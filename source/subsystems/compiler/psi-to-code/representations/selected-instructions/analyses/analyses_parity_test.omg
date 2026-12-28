@@ -67,6 +67,37 @@ public machine test_port_model_q12_and_bottlenecks()
     // Subtract restores port pressure cleanly without underflow.
     |port_model|::port_pressure_sub_entry(@mutable pressure, alu_entry);
     require_true(|port_model|::port_pressure_twelfth_cycles(@pressure, 0u64) == 24u32);
+
+    // Dual-pipe micro-fused entry splits pressure across primary and secondary pipes cleanly.
+    let fp12: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(|port_model|::port_mask_single(1u8), |port_model|::port_mask_single(2u8));
+    let agu_load: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(
+        |port_model|::port_mask_union(|port_model|::port_mask_single(4u8), |port_model|::port_mask_single(5u8)),
+        |port_model|::port_mask_single(6u8)
+    );
+    let fused_insert: |port_model|::ScheduleEntry = |port_model|::schedule_entry_fused(7u16, 2u16, 2u8, agu_load, fp12);
+    require_true(|port_model|::schedule_entry_per_port_twelfth_cycles(fused_insert) == 4u32);
+    require_true(|port_model|::schedule_entry_secondary_per_port_twelfth_cycles(fused_insert) == 6u32);
+
+    mutable dual_pressure: |port_model|::PortPressure = |port_model|::port_pressure_new();
+    |port_model|::port_pressure_add_entry_repeated(@mutable dual_pressure, fused_insert, 2u32);
+    require_true(|port_model|::port_pressure_total_uops(@dual_pressure) == 4u32);
+    require_true(|port_model|::port_pressure_twelfth_cycles(@dual_pressure, 4u64) == 8u32);
+    require_true(|port_model|::port_pressure_twelfth_cycles(@dual_pressure, 1u64) == 12u32);
+    require_true(|port_model|::port_pressure_min_for_entry_twelfth_cycles(@dual_pressure, fused_insert) == 12u32);
+    require_true(|port_model|::port_pressure_max_for_entry_twelfth_cycles(@dual_pressure, fused_insert) == 12u32);
+    |port_model|::port_pressure_sub_entry(@mutable dual_pressure, fused_insert);
+    |port_model|::port_pressure_sub_entry(@mutable dual_pressure, fused_insert);
+    require_true(|port_model|::port_pressure_total_uops(@dual_pressure) == 0u32);
+    require_true(|port_model|::port_pressure_max_twelfth_cycles(@dual_pressure) == 0u32);
+
+    // Zen 4 VecLoad = 7 cyc and ScalarSelect = 1 cyc across Zen 4 / Skylake / Alder Lake-P.
+    let zen4_prof: |simd_cost|::SimdProfile = |simd_cost|::simd_profile_x86_64_zen4();
+    let skl_prof: |simd_cost|::SimdProfile = |simd_cost|::simd_profile_x86_64_skylake();
+    let adl_prof: |simd_cost|::SimdProfile = |simd_cost|::simd_profile_x86_64_alder_lake_p();
+    require_true(zen4_prof.vec_load.latency == 7u32);
+    require_true(zen4_prof.scalar_select.latency == 1u32 && zen4_prof.scalar_select.recip_throughput_q4 == 1u16);
+    require_true(skl_prof.scalar_select.latency == 1u32 && skl_prof.scalar_select.recip_throughput_q4 == 2u16);
+    require_true(adl_prof.scalar_select.latency == 1u32 && adl_prof.scalar_select.recip_throughput_q4 == 2u16);
 }
 
 public machine test_feature_availability_guard_inversion_and_disabled_policy()

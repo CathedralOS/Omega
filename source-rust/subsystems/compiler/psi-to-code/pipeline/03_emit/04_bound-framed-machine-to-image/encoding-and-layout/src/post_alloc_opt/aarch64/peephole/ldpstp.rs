@@ -228,9 +228,9 @@ fn can_move_earlier(
         if ((between_reads | between_writes) & rt_mask) != 0 {
             return false;
         }
-        // Cannot hoist a load across a potentially aliasing store.
+        // Cannot hoist a load across a potentially aliasing store or RMW.
         for &mem in between_mems {
-            if let MemAccess::Store(store_loc) = mem
+            if let MemAccess::Store(store_loc) | MemAccess::ReadModifyWrite(store_loc) = mem
                 && may_alias_loc(store_loc, loc)
             {
                 return false;
@@ -242,13 +242,20 @@ fn can_move_earlier(
         if (between_writes & rt_mask) != 0 {
             return false;
         }
-        // Cannot hoist a store across any potentially aliasing load or store.
+        // Cannot hoist a store across any potentially aliasing load, store, or RMW.
         for &mem in between_mems {
             match mem {
-                MemAccess::Load(other) | MemAccess::Store(other) if may_alias_loc(other, loc) => {
+                MemAccess::Load(other)
+                | MemAccess::Store(other)
+                | MemAccess::ReadModifyWrite(other)
+                    if may_alias_loc(other, loc) =>
+                {
                     return false;
                 }
-                MemAccess::None | MemAccess::Load(_) | MemAccess::Store(_) => {}
+                MemAccess::None
+                | MemAccess::Load(_)
+                | MemAccess::Store(_)
+                | MemAccess::ReadModifyWrite(_) => {}
             }
         }
     }
@@ -269,10 +276,17 @@ fn can_move_store_later(
     }
     for &mem in between_mems {
         match mem {
-            MemAccess::Load(other) | MemAccess::Store(other) if may_alias_loc(other, loc) => {
+            MemAccess::Load(other)
+            | MemAccess::Store(other)
+            | MemAccess::ReadModifyWrite(other)
+                if may_alias_loc(other, loc) =>
+            {
                 return false;
             }
-            MemAccess::None | MemAccess::Load(_) | MemAccess::Store(_) => {}
+            MemAccess::None
+            | MemAccess::Load(_)
+            | MemAccess::Store(_)
+            | MemAccess::ReadModifyWrite(_) => {}
         }
     }
     true

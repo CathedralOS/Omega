@@ -68,6 +68,8 @@ public data SimdProfile [copy] {
     narrow: OpCost;
     widen: OpCost;
     widen_high: OpCost;
+    vec_load: OpCost;
+    scalar_select: OpCost;
     loads: u32;
     stores: u32;
     transfers: u32;
@@ -350,6 +352,8 @@ public machine simd_profile_apple_m4(
         narrow: op_cost(2u32, 2u16),
         widen: op_cost(2u32, 2u16),
         widen_high: op_cost(2u32, 2u16),
+        vec_load: op_cost(4u32, 2u16),
+        scalar_select: op_cost(1u32, 2u16),
         loads: 3u32,
         stores: 2u32,
         transfers: 4u32,
@@ -388,6 +392,8 @@ public machine simd_profile_arm64_neoverse_v2(
         narrow: op_cost(4u32, 2u16),
         widen: op_cost(2u32, 2u16),
         widen_high: op_cost(2u32, 2u16),
+        vec_load: op_cost(4u32, 2u16),
+        scalar_select: op_cost(1u32, 2u16),
         loads: 3u32,
         stores: 2u32,
         transfers: 3u32,
@@ -426,6 +432,8 @@ public machine simd_profile_arm64_neoverse_n2(
         narrow: op_cost(4u32, 4u16),
         widen: op_cost(2u32, 4u16),
         widen_high: op_cost(2u32, 4u16),
+        vec_load: op_cost(4u32, 2u16),
+        scalar_select: op_cost(1u32, 2u16),
         loads: 3u32,
         stores: 2u32,
         transfers: 3u32,
@@ -464,6 +472,8 @@ public machine simd_profile_x86_64_zen4(
         narrow: op_cost(2u32, 2u16),
         widen: op_cost(2u32, 2u16),
         widen_high: op_cost(3u32, 3u16),
+        vec_load: op_cost(7u32, 2u16),
+        scalar_select: op_cost(1u32, 1u16),
         loads: 2u32,
         stores: 1u32,
         transfers: 3u32,
@@ -502,6 +512,8 @@ public machine simd_profile_x86_64_skylake(
         narrow: op_cost(1u32, 4u16),
         widen: op_cost(1u32, 4u16),
         widen_high: op_cost(2u32, 8u16),
+        vec_load: op_cost(4u32, 2u16),
+        scalar_select: op_cost(1u32, 2u16),
         loads: 2u32,
         stores: 1u32,
         transfers: 3u32,
@@ -540,6 +552,8 @@ public machine simd_profile_x86_64_alder_lake_p(
         narrow: op_cost(3u32, 4u16),
         widen: op_cost(1u32, 2u16),
         widen_high: op_cost(2u32, 4u16),
+        vec_load: op_cost(4u32, 2u16),
+        scalar_select: op_cost(1u32, 2u16),
         loads: 3u32,
         stores: 2u32,
         transfers: 5u32,
@@ -578,6 +592,8 @@ public machine simd_profile_generic(
         narrow: op_cost(2u32, 2u16),
         widen: op_cost(2u32, 2u16),
         widen_high: op_cost(2u32, 2u16),
+        vec_load: op_cost(4u32, 2u16),
+        scalar_select: op_cost(1u32, 2u16),
         loads: 3u32,
         stores: 2u32,
         transfers: 4u32,
@@ -661,6 +677,6 @@ public machine simd_profile_eq(
         && op_cost_eq(@left.f64_mul, @right.f64_mul) && op_cost_eq(@left.fp_fma, @right.fp_fma) && op_cost_eq(@left.narrow, @right.narrow) && op_cost_eq(
         @left.widen,
         @right.widen
-    ) && op_cost_eq(@left.widen_high, @right.widen_high) && left.loads == right.loads && left.stores == right.stores && left.transfers == right.transfers
-        && left.dispatch == right.dispatch
+    ) && op_cost_eq(@left.widen_high, @right.widen_high) && op_cost_eq(@left.vec_load, @right.vec_load) && op_cost_eq(@left.scalar_select, @right.scalar_select)
+        && left.loads == right.loads && left.stores == right.stores && left.transfers == right.transfers && left.dispatch == right.dispatch
 }

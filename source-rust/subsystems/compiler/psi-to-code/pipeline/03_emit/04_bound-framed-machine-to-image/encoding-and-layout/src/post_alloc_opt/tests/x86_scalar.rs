@@ -958,11 +958,24 @@ fn scalar_reload_preserves_immediates_and_test_order() {
 
 #[test]
 fn scalar_reload_rejects_aliases_width_changes_and_rip_relative_addresses() {
+    use super::super::aarch64::decode::{MemAccess, MemLoc, REG_FLAGS};
+    let rmw = decode_liveness(&[0x83, 0x44, 0x24, 8, 1]); // ADD modifies memory
+    assert!(!rmw.is_barrier);
+    assert_eq!(
+        rmw.mem,
+        MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+            base: 4,
+            offset: 8,
+            size: 4,
+        })
+    );
+    assert_eq!(rmw.reads, 1 << 4);
+    assert_eq!(rmw.writes, REG_FLAGS);
+
     for unsupported in [
-        &[0x83, 0x44, 0x24, 8, 1][..],      // ADD modifies memory
-        &[0xf7, 0x54, 0x24, 8, 1, 2, 3, 4], // wrong group extension
-        &[0x81, 0x7c, 0x24, 8, 1, 2, 3],    // truncated CMP
-        &[0x66, 0x83, 0x7c, 0x24, 8, 1],    // word CMP
+        &[0xf7, 0x54, 0x24, 8, 1, 2, 3, 4][..], // wrong group extension
+        &[0x81, 0x7c, 0x24, 8, 1, 2, 3],        // truncated CMP
+        &[0x66, 0x83, 0x7c, 0x24, 8, 1],        // word CMP
     ] {
         assert!(decode_liveness(unsupported).is_barrier);
     }
@@ -1697,5 +1710,284 @@ fn x86_64_indirect_parameter_and_return_liveness_stay_precise() {
         return_live & (1u32 << 2),
         0,
         "indirect sret return must not keep rdx live"
+    );
+}
+
+#[test]
+fn x86_folded_rm_rmw_and_vex_decoder_models_exact_classes_and_fails_closed() {
+    use super::super::aarch64::decode::{MemAccess, MemLoc, REG_FLAGS, simd_reg};
+    use super::super::cost::estimate;
+    use super::super::x86::decode::decode_x86_64_for_model;
+    use crate::pgo_layout::PgoProfile;
+    use selected_instruction_analyses::simd_cost::MicroarchModel;
+    use selected_instructions::InstructionSchedulingClass;
+
+    let zen4 = MicroarchModel::X86_64_ZEN4;
+    let skylake = MicroarchModel::X86_64_SKYLAKE;
+
+    // 1. All 4 folded R, M sites carry true load+op latency and dual-port classes (never bare ScalarLoad).
+    for model in [&zen4, &skylake] {
+        // (a) `imul rax, [rdi]` (`0x0f 0xaf`)
+        let imul_rm = decode_x86_64_for_model(&[0x48, 0x0f, 0xaf, 0x07], model);
+        assert!(!imul_rm.is_barrier);
+        assert_eq!(
+            imul_rm.scheduling_class,
+            InstructionSchedulingClass::ScalarMulMem
+        );
+        assert_eq!(imul_rm.latency, 7);
+        assert_eq!(
+            imul_rm.mem,
+            MemAccess::Load(MemLoc::BaseOffset {
+                base: 7,
+                offset: 0,
+                size: 8,
+            })
+        );
+        assert!(
+            !model
+                .entry(imul_rm.scheduling_class)
+                .secondary_port_mask
+                .is_empty()
+        );
+
+        // (b) `imul rax, [rdi], imm8` (`0x6b`) & `imul rax, [rdi], imm32` (`0x69`)
+        for bytes in [
+            &[0x48, 0x6b, 0x07, 0x05][..],
+            &[0x48, 0x69, 0x07, 1, 2, 3, 4],
+        ] {
+            let imul_imm = decode_x86_64_for_model(bytes, model);
+            assert!(!imul_imm.is_barrier);
+            assert_eq!(
+                imul_imm.scheduling_class,
+                InstructionSchedulingClass::ScalarMulMem
+            );
+            assert_eq!(imul_imm.latency, 7);
+            assert!(matches!(imul_imm.mem, MemAccess::Load(_)));
+        }
+
+        // (c) `add/or/and/sub/xor/cmp/test rax, [rdi]`
+        for opcode in [0x03, 0x0b, 0x23, 0x2b, 0x33, 0x3b, 0x85] {
+            let alu_rm = decode_x86_64_for_model(&[0x48, opcode, 0x07], model);
+            assert!(!alu_rm.is_barrier);
+            assert_eq!(
+                alu_rm.scheduling_class,
+                InstructionSchedulingClass::ScalarAluMem
+            );
+            assert_eq!(alu_rm.latency, 5);
+            assert!(matches!(alu_rm.mem, MemAccess::Load(_)));
+            assert!(
+                !model
+                    .entry(alu_rm.scheduling_class)
+                    .secondary_port_mask
+                    .is_empty()
+            );
+        }
+
+        // (d) `cmp qword [rdi], imm8/imm32` and `test qword [rdi], imm32`
+        for bytes in [
+            &[0x48, 0x83, 0x3f, 0x01][..],
+            &[0x48, 0x81, 0x3f, 1, 0, 0, 0],
+            &[0x48, 0xf7, 0x07, 0xff, 0, 0, 0],
+        ] {
+            let cmp_mem = decode_x86_64_for_model(bytes, model);
+            assert!(!cmp_mem.is_barrier);
+            assert_eq!(
+                cmp_mem.scheduling_class,
+                InstructionSchedulingClass::ScalarAluMem
+            );
+            assert_eq!(cmp_mem.latency, 5);
+            assert_eq!(cmp_mem.writes, REG_FLAGS);
+            assert!(matches!(cmp_mem.mem, MemAccess::Load(_)));
+        }
+    }
+
+    // 2. M, R and M, I RMW ops decode as ReadModifyWrite + ScalarRmwMem and count as both load and store.
+    for rmw_bytes in [
+        &[0x48, 0x01, 0x07][..],         // add [rdi], rax
+        &[0x48, 0x29, 0x07],             // sub [rdi], rax
+        &[0x48, 0x21, 0x07],             // and [rdi], rax
+        &[0x48, 0x09, 0x07],             // or  [rdi], rax
+        &[0x48, 0x31, 0x07],             // xor [rdi], rax
+        &[0x48, 0x83, 0x07, 0x01],       // add qword [rdi], 1
+        &[0x48, 0x81, 0x2f, 1, 0, 0, 0], // sub qword [rdi], 1
+    ] {
+        let rmw = decode_x86_64_for_model(rmw_bytes, &zen4);
+        assert!(!rmw.is_barrier);
+        assert_eq!(
+            rmw.scheduling_class,
+            InstructionSchedulingClass::ScalarRmwMem
+        );
+        assert_eq!(rmw.writes, REG_FLAGS);
+        assert_eq!(
+            rmw.mem,
+            MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+                base: 7,
+                offset: 0,
+                size: 8,
+            })
+        );
+    }
+    let rmw_fragment = super::make_x86_single_block_fragment(&[&[0x48, 0x01, 0x07]]);
+    let rmw_cost = estimate(&rmw_fragment, &PgoProfile::default());
+    assert!(rmw_cost.instructions > 0);
+    assert_eq!(rmw_cost.loads, rmw_cost.instructions);
+    assert_eq!(rmw_cost.stores, rmw_cost.instructions);
+
+    // 3. VEX SIMD decoding: exact simd_reg masks, exact memory widths, folded dual-port classes.
+    // vmovdqu ymm0, [rdi]
+    let vload = decode_x86_64_for_model(&[0xc5, 0xfe, 0x6f, 0x07], &zen4);
+    assert!(!vload.is_barrier);
+    assert_eq!(vload.scheduling_class, InstructionSchedulingClass::VecLoad);
+    assert_eq!(vload.latency, 7);
+    assert_eq!(vload.reads, 1 << 7);
+    assert_eq!(vload.writes, simd_reg(0));
+    assert_eq!(
+        vload.mem,
+        MemAccess::Load(MemLoc::BaseOffset {
+            base: 7,
+            offset: 0,
+            size: 32,
+        })
+    );
+
+    // vmovdqu [rsi], ymm1
+    let vstore = decode_x86_64_for_model(&[0xc5, 0xfe, 0x7f, 0x0e], &zen4);
+    assert!(!vstore.is_barrier);
+    assert_eq!(
+        vstore.scheduling_class,
+        InstructionSchedulingClass::VecStore
+    );
+    assert_eq!(vstore.reads, simd_reg(1) | (1 << 6));
+    assert_eq!(vstore.writes, 0);
+    assert_eq!(
+        vstore.mem,
+        MemAccess::Store(MemLoc::BaseOffset {
+            base: 6,
+            offset: 0,
+            size: 32,
+        })
+    );
+
+    // vpxor ymm2, ymm2, ymm2 -> VecZero with no read dep
+    let vzero = decode_x86_64_for_model(&[0xc5, 0xed, 0xef, 0xd2], &zen4);
+    assert!(!vzero.is_barrier);
+    assert_eq!(vzero.scheduling_class, InstructionSchedulingClass::VecZero);
+    assert_eq!(vzero.reads, 0);
+    assert_eq!(vzero.writes, simd_reg(2));
+
+    // vfmadd231ps ymm3, ymm1, [rdx] (`c4 e2 75 b8 1a`)
+    let vfma_mem = decode_x86_64_for_model(&[0xc4, 0xe2, 0x75, 0xb8, 0x1a], &zen4);
+    assert!(!vfma_mem.is_barrier);
+    assert_eq!(
+        vfma_mem.scheduling_class,
+        InstructionSchedulingClass::VecFpFmaMem
+    );
+    assert_eq!(vfma_mem.latency, 11);
+    assert_eq!(vfma_mem.reads, simd_reg(3) | simd_reg(1) | (1 << 2));
+    assert_eq!(vfma_mem.writes, simd_reg(3));
+
+    // vpmovzxbw ymm0, [rdi] (`c4 e2 7d 30 07`): half-width 16-byte load!
+    let vwiden_mem = decode_x86_64_for_model(&[0xc4, 0xe2, 0x7d, 0x30, 0x07], &zen4);
+    assert!(!vwiden_mem.is_barrier);
+    assert_eq!(
+        vwiden_mem.scheduling_class,
+        InstructionSchedulingClass::VecWidenMem
+    );
+    assert_eq!(
+        vwiden_mem.mem,
+        MemAccess::Load(MemLoc::BaseOffset {
+            base: 7,
+            offset: 0,
+            size: 16,
+        })
+    );
+
+    // vpbroadcastd ymm0, dword [rdi] (`c4 e2 7d 58 07`): 4-byte load!
+    let vbcast_mem = decode_x86_64_for_model(&[0xc4, 0xe2, 0x7d, 0x58, 0x07], &zen4);
+    assert!(!vbcast_mem.is_barrier);
+    assert_eq!(
+        vbcast_mem.scheduling_class,
+        InstructionSchedulingClass::VecBroadcastMem
+    );
+    assert_eq!(
+        vbcast_mem.mem,
+        MemAccess::Load(MemLoc::BaseOffset {
+            base: 7,
+            offset: 0,
+            size: 4,
+        })
+    );
+
+    // vinserti128 ymm0, ymm1, [rdi], 1 (`c4 e3 75 38 07 01`): 16-byte load, VecLaneInsertMem!
+    let vinsert_mem = decode_x86_64_for_model(&[0xc4, 0xe3, 0x75, 0x38, 0x07, 0x01], &zen4);
+    assert!(!vinsert_mem.is_barrier);
+    assert_eq!(
+        vinsert_mem.scheduling_class,
+        InstructionSchedulingClass::VecLaneInsertMem
+    );
+    assert_eq!(vinsert_mem.latency, 7);
+    assert_eq!(
+        vinsert_mem.mem,
+        MemAccess::Load(MemLoc::BaseOffset {
+            base: 7,
+            offset: 0,
+            size: 16,
+        })
+    );
+
+    // vextracti128 [rsi], ymm0, 1 (`c4 e3 7d 39 06 01`): 16-byte store, VecLaneExtractMem!
+    let vextract_mem = decode_x86_64_for_model(&[0xc4, 0xe3, 0x7d, 0x39, 0x06, 0x01], &zen4);
+    assert!(!vextract_mem.is_barrier);
+    assert_eq!(
+        vextract_mem.scheduling_class,
+        InstructionSchedulingClass::VecLaneExtractMem
+    );
+    assert_eq!(
+        vextract_mem.mem,
+        MemAccess::Store(MemLoc::BaseOffset {
+            base: 6,
+            offset: 0,
+            size: 16,
+        })
+    );
+
+    // Fail-closed barriers: EVEX (unmasked & opmasked), vzeroupper, RIP-relative VEX, unknown VEX opcode.
+    for barrier_bytes in [
+        &[0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x07][..], // EVEX vmovdqu64 zmm0, [rdi]
+        &[0x62, 0xf1, 0xfe, 0x49, 0x6f, 0x07],     // EVEX with opmask k1
+        &[0xc5, 0xf8, 0x77],                       // vzeroupper
+        &[0xc5, 0xfe, 0x6f, 0x05, 0, 0, 0, 0],     // RIP-relative vmovdqu ymm0, [rip+0]
+        &[0xc4, 0xe2, 0x7d, 0xff, 0xc0],           // unknown map-2 opcode
+        &[0xc4, 0xe2, 0xfb, 0xf7, 0xc1],           // BMI2 shrx (GPR VEX, barrier in decode_x86_64)
+    ] {
+        assert!(
+            decode_x86_64_for_model(barrier_bytes, &zen4).is_barrier,
+            "expected barrier for {barrier_bytes:02x?}"
+        );
+    }
+
+    // 4. Regression check for `is_vec_dead_from` with decoded VEX instructions:
+    // With two VEX consumers of `ymm0` followed by `vpxor ymm0, ymm0, ymm0`, `is_vec_dead_from`
+    // after the first `vpaddd` MUST observe the second decoded VEX `vpaddd`'s read of `ymm0`
+    // and refuse to fold/elide `vmovdqu ymm0, [rsp+32]`. With only one consumer before `vpxor`,
+    // `ymm0` is dead after the fold; with zero consumers before `vpxor`, the dead load is elided.
+    let vload_sp: &[u8] = &[0xc5, 0xfe, 0x6f, 0x44, 0x24, 0x20]; // vmovdqu ymm0, [rsp+32]
+    let vpadd_use_1: &[u8] = &[0xc5, 0xfd, 0xfe, 0xca]; // vpaddd ymm1, ymm0, ymm2
+    let vpadd_use_2: &[u8] = &[0xc5, 0xfd, 0xfe, 0xdc]; // vpaddd ymm3, ymm0, ymm4
+    let vpxor_kill: &[u8] = &[0xc5, 0xfd, 0xef, 0xc0]; // vpxor ymm0, ymm0, ymm0
+    let kept = optimize(&[vload_sp, vpadd_use_1, vpadd_use_2, vpxor_kill], u16::MAX);
+    assert_eq!(
+        kept[0], vload_sp,
+        "live ymm0 read by second decoded VEX op must keep stack load"
+    );
+    let folded = optimize(&[vload_sp, vpadd_use_1, vpxor_kill], u16::MAX);
+    assert!(
+        folded[0].is_empty() && folded[1] != vpadd_use_1,
+        "single-use ymm0 killed by decoded VEX zero-idiom should fold into vpaddd"
+    );
+    let killed = optimize(&[vload_sp, vpxor_kill], u16::MAX);
+    assert!(
+        killed[0].is_empty(),
+        "dead ymm0 overwritten by decoded VEX zero-idiom should elide stack load"
     );
 }

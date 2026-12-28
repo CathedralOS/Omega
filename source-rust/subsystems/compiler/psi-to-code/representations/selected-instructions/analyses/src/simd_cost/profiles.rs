@@ -133,7 +133,7 @@ const fn zen4_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::ScalarLea => ScheduleEntry::new(1, 2, 1, alu01),
         Class::ScalarShift => ScheduleEntry::new(1, 2, 1, alu01),
         Class::ScalarShiftedAlu => ScheduleEntry::new(2, 4, 2, alu01),
-        Class::ScalarSelect => ScheduleEntry::new(2, 2, 1, alu01),
+        Class::ScalarSelect => ScheduleEntry::new(1, 1, 1, alu_all),
         Class::ScalarMul => ScheduleEntry::new(3, 4, 1, alu1),
         Class::ScalarMadd => ScheduleEntry::new(4, 4, 2, alu1),
         Class::ScalarDiv => ScheduleEntry::new(14, 16, 2, alu1),
@@ -166,17 +166,38 @@ const fn zen4_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecShuffleInLane => ScheduleEntry::new(1, 2, 1, fp12),
         Class::VecPermuteCrossLane => ScheduleEntry::new(3, 2, 1, fp12),
         Class::VecLaneInsertReg => ScheduleEntry::new(3, 2, 1, fp12),
-        Class::VecLaneInsertMem => ScheduleEntry::new(7, 2, 2, fp12),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(7, 2, 2, agu_load, fp12),
         Class::VecLaneExtractReg => ScheduleEntry::new(3, 2, 1, fp12),
-        Class::VecLaneExtractMem => ScheduleEntry::new(3, 4, 2, agu_store),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(3, 4, 2, fp12, agu_store),
         Class::VecTernlog => ScheduleEntry::new(1, 1, 1, fp_all),
         Class::VecCrypto => ScheduleEntry::new(4, 2, 1, fp01),
         Class::VecGprTransfer => ScheduleEntry::new(3, 2, 1, fp12),
         Class::VecReduce => ScheduleEntry::new(5, 4, 3, fp12),
-        Class::VecLoad => ScheduleEntry::new(4, 2, 1, agu_load),
+        Class::VecLoad => ScheduleEntry::new(7, 2, 1, agu_load),
         Class::VecStore => ScheduleEntry::new(1, 2, 1, agu_store),
         Class::Branch => ScheduleEntry::new(1, 2, 1, alu01),
         Class::CallOrBarrier => ScheduleEntry::new(1, 4, 1, alu_all),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, agu_load, alu_all),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 4, 2, agu_load, alu1),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 4, 3, agu_store, alu_all),
+        Class::VecIntAluMem => ScheduleEntry::fused(8, 2, 2, agu_load, fp_all),
+        Class::VecSatAluMem => ScheduleEntry::fused(9, 2, 2, agu_load, fp01),
+        Class::VecShiftMem => ScheduleEntry::fused(8, 2, 2, agu_load, fp12),
+        Class::VecMulI16Mem => ScheduleEntry::fused(10, 2, 2, agu_load, fp03),
+        Class::VecMulI32Mem => ScheduleEntry::fused(10, 2, 2, agu_load, fp03),
+        Class::VecMlaI16Mem => ScheduleEntry::fused(11, 3, 2, agu_load, fp03),
+        Class::VecF32AluMem => ScheduleEntry::fused(10, 2, 2, agu_load, fp23),
+        Class::VecF64AluMem => ScheduleEntry::fused(10, 2, 2, agu_load, fp23),
+        Class::VecF32MulMem => ScheduleEntry::fused(10, 2, 2, agu_load, fp01),
+        Class::VecF64MulMem => ScheduleEntry::fused(10, 2, 2, agu_load, fp01),
+        Class::VecFpFmaMem => ScheduleEntry::fused(11, 2, 2, agu_load, fp01),
+        Class::VecFpDivMem => ScheduleEntry::fused(18, 16, 2, agu_load, P1),
+        Class::VecConvertMem => ScheduleEntry::fused(10, 2, 2, agu_load, fp23),
+        Class::VecNarrowMem => ScheduleEntry::fused(9, 2, 2, agu_load, fp12),
+        Class::VecWidenMem => ScheduleEntry::fused(9, 2, 2, agu_load, fp12),
+        Class::VecShuffleInLaneMem => ScheduleEntry::fused(8, 2, 2, agu_load, fp12),
+        Class::VecPermuteCrossLaneMem => ScheduleEntry::fused(10, 2, 2, agu_load, fp12),
+        Class::VecBroadcastMem => ScheduleEntry::fused(8, 2, 2, agu_load, fp12),
     }
 }
 
@@ -203,7 +224,7 @@ const fn skylake_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::ScalarLea => ScheduleEntry::new(1, 2, 1, p15),
         Class::ScalarShift => ScheduleEntry::new(1, 2, 1, p06),
         Class::ScalarShiftedAlu => ScheduleEntry::new(2, 4, 2, p06),
-        Class::ScalarSelect => ScheduleEntry::new(2, 2, 1, p06),
+        Class::ScalarSelect => ScheduleEntry::new(1, 2, 1, p06),
         Class::ScalarMul => ScheduleEntry::new(3, 4, 1, p1),
         Class::ScalarMadd => ScheduleEntry::new(4, 4, 2, p1),
         Class::ScalarDiv => ScheduleEntry::new(26, 24, 4, p0),
@@ -236,9 +257,9 @@ const fn skylake_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecShuffleInLane => ScheduleEntry::new(1, 4, 1, p5),
         Class::VecPermuteCrossLane => ScheduleEntry::new(3, 4, 1, p5),
         Class::VecLaneInsertReg => ScheduleEntry::new(3, 4, 1, p5),
-        Class::VecLaneInsertMem => ScheduleEntry::new(7, 4, 2, p5),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(7, 4, 2, p23, p5),
         Class::VecLaneExtractReg => ScheduleEntry::new(3, 4, 1, p5),
-        Class::VecLaneExtractMem => ScheduleEntry::new(3, 4, 2, p4),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(3, 4, 2, p5, p4),
         Class::VecTernlog => ScheduleEntry::new(1, 2, 1, p015),
         Class::VecCrypto => ScheduleEntry::new(4, 4, 1, p0),
         Class::VecGprTransfer => ScheduleEntry::new(2, 4, 1, p5),
@@ -247,6 +268,27 @@ const fn skylake_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecStore => ScheduleEntry::new(1, 4, 1, p4),
         Class::Branch => ScheduleEntry::new(1, 2, 1, p06),
         Class::CallOrBarrier => ScheduleEntry::new(1, 4, 1, p0156),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, p23, p0156),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 4, 2, p23, p1),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 4, 3, p4, p0156),
+        Class::VecIntAluMem => ScheduleEntry::fused(5, 2, 2, p23, p015),
+        Class::VecSatAluMem => ScheduleEntry::fused(5, 2, 2, p23, p01),
+        Class::VecShiftMem => ScheduleEntry::fused(5, 2, 2, p23, p01),
+        Class::VecMulI16Mem => ScheduleEntry::fused(9, 2, 2, p23, p01),
+        Class::VecMulI32Mem => ScheduleEntry::fused(14, 4, 3, p23, p01),
+        Class::VecMlaI16Mem => ScheduleEntry::fused(10, 3, 2, p23, p01),
+        Class::VecF32AluMem => ScheduleEntry::fused(8, 2, 2, p23, p01),
+        Class::VecF64AluMem => ScheduleEntry::fused(8, 2, 2, p23, p01),
+        Class::VecF32MulMem => ScheduleEntry::fused(8, 2, 2, p23, p01),
+        Class::VecF64MulMem => ScheduleEntry::fused(8, 2, 2, p23, p01),
+        Class::VecFpFmaMem => ScheduleEntry::fused(8, 2, 2, p23, p01),
+        Class::VecFpDivMem => ScheduleEntry::fused(15, 16, 2, p23, p0),
+        Class::VecConvertMem => ScheduleEntry::fused(8, 2, 2, p23, p01),
+        Class::VecNarrowMem => ScheduleEntry::fused(5, 4, 2, p23, p5),
+        Class::VecWidenMem => ScheduleEntry::fused(5, 4, 2, p23, p5),
+        Class::VecShuffleInLaneMem => ScheduleEntry::fused(5, 4, 2, p23, p5),
+        Class::VecPermuteCrossLaneMem => ScheduleEntry::fused(7, 4, 2, p23, p5),
+        Class::VecBroadcastMem => ScheduleEntry::fused(5, 4, 2, p23, p5),
     }
 }
 
@@ -275,8 +317,28 @@ const fn alder_lake_p_entry(class: InstructionSchedulingClass) -> ScheduleEntry 
         Class::VecNarrow => ScheduleEntry::new(3, 4, 1, p5),
         Class::VecWiden => ScheduleEntry::new(1, 2, 1, p15),
         Class::VecWidenHigh => ScheduleEntry::new(2, 4, 2, p15),
-        Class::VecLaneExtractMem => ScheduleEntry::new(3, 2, 2, p_store),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(7, 4, 2, p_load, p5),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(3, 2, 2, p5, p_store),
         Class::VecIntAlu | Class::VecCopy | Class::VecTernlog => ScheduleEntry::new(1, 1, 1, p015),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, p_load, p_alu),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 4, 2, p_load, p1),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 2, 3, p_store, p_alu),
+        Class::VecIntAluMem => ScheduleEntry::fused(5, 2, 2, p_load, p015),
+        Class::VecSatAluMem | Class::VecShiftMem => ScheduleEntry::fused(5, 2, 2, p_load, p01),
+        Class::VecMulI16Mem => ScheduleEntry::fused(9, 2, 2, p_load, p01),
+        Class::VecMulI32Mem => ScheduleEntry::fused(14, 4, 3, p_load, p01),
+        Class::VecMlaI16Mem => ScheduleEntry::fused(10, 3, 2, p_load, p01),
+        Class::VecF32AluMem | Class::VecF64AluMem => ScheduleEntry::fused(6, 2, 2, p_load, p01),
+        Class::VecF32MulMem | Class::VecF64MulMem | Class::VecFpFmaMem | Class::VecConvertMem => {
+            ScheduleEntry::fused(8, 2, 2, p_load, p01)
+        }
+        Class::VecFpDivMem => ScheduleEntry::fused(15, 16, 2, p_load, p0),
+        Class::VecNarrowMem => ScheduleEntry::fused(7, 4, 2, p_load, p5),
+        Class::VecWidenMem => ScheduleEntry::fused(5, 2, 2, p_load, p15),
+        Class::VecShuffleInLaneMem | Class::VecBroadcastMem => {
+            ScheduleEntry::fused(5, 4, 2, p_load, p5)
+        }
+        Class::VecPermuteCrossLaneMem => ScheduleEntry::fused(7, 4, 2, p_load, p5),
         Class::ZeroIdiom
         | Class::ScalarLea
         | Class::ScalarShift
@@ -305,7 +367,6 @@ const fn alder_lake_p_entry(class: InstructionSchedulingClass) -> ScheduleEntry 
         | Class::VecShuffleInLane
         | Class::VecPermuteCrossLane
         | Class::VecLaneInsertReg
-        | Class::VecLaneInsertMem
         | Class::VecLaneExtractReg
         | Class::VecCrypto
         | Class::VecGprTransfer
@@ -367,9 +428,9 @@ const fn apple_m4_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecShuffleInLane => ScheduleEntry::new(2, 1, 1, v_all),
         Class::VecPermuteCrossLane => ScheduleEntry::new(2, 2, 1, v01),
         Class::VecLaneInsertReg => ScheduleEntry::new(2, 1, 1, v_all),
-        Class::VecLaneInsertMem => ScheduleEntry::new(4, 2, 2, v01),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(4, 2, 2, ld_all, v01),
         Class::VecLaneExtractReg => ScheduleEntry::new(2, 1, 1, v_all),
-        Class::VecLaneExtractMem => ScheduleEntry::new(2, 2, 2, st_all),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(2, 2, 2, v01, st_all),
         Class::VecTernlog => ScheduleEntry::new(2, 1, 1, v_all),
         Class::VecCrypto => ScheduleEntry::new(3, 1, 1, v_all),
         Class::VecGprTransfer => ScheduleEntry::new(2, 2, 1, v01),
@@ -378,6 +439,25 @@ const fn apple_m4_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecStore => ScheduleEntry::new(1, 2, 1, st_all),
         Class::Branch => ScheduleEntry::new(1, 2, 1, int01),
         Class::CallOrBarrier => ScheduleEntry::new(1, 4, 1, int_all),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, ld_all, int_all),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 2, 2, ld_all, int01),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 2, 3, st_all, int_all),
+        Class::VecIntAluMem
+        | Class::VecSatAluMem
+        | Class::VecShiftMem
+        | Class::VecF32AluMem
+        | Class::VecShuffleInLaneMem
+        | Class::VecBroadcastMem => ScheduleEntry::fused(6, 2, 2, ld_all, v_all),
+        Class::VecMulI16Mem | Class::VecMulI32Mem | Class::VecMlaI16Mem | Class::VecF32MulMem => {
+            ScheduleEntry::fused(7, 2, 2, ld_all, v_all)
+        }
+        Class::VecF64AluMem
+        | Class::VecConvertMem
+        | Class::VecNarrowMem
+        | Class::VecWidenMem
+        | Class::VecPermuteCrossLaneMem => ScheduleEntry::fused(6, 2, 2, ld_all, v01),
+        Class::VecF64MulMem | Class::VecFpFmaMem => ScheduleEntry::fused(7, 2, 2, ld_all, v01),
+        Class::VecFpDivMem => ScheduleEntry::fused(14, 12, 2, ld_all, P0),
     }
 }
 
@@ -433,9 +513,9 @@ const fn neoverse_v2_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecShuffleInLane => ScheduleEntry::new(2, 2, 1, v01),
         Class::VecPermuteCrossLane => ScheduleEntry::new(2, 2, 1, v01),
         Class::VecLaneInsertReg => ScheduleEntry::new(2, 2, 1, v01),
-        Class::VecLaneInsertMem => ScheduleEntry::new(5, 2, 2, v01),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(5, 2, 2, ls_load, v01),
         Class::VecLaneExtractReg => ScheduleEntry::new(2, 2, 1, v01),
-        Class::VecLaneExtractMem => ScheduleEntry::new(3, 2, 2, ls_store),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(3, 2, 2, v01, ls_store),
         Class::VecTernlog => ScheduleEntry::new(2, 1, 1, v_all),
         Class::VecCrypto => ScheduleEntry::new(3, 2, 1, v01),
         Class::VecGprTransfer => ScheduleEntry::new(2, 2, 1, v01),
@@ -444,6 +524,24 @@ const fn neoverse_v2_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecStore => ScheduleEntry::new(1, 2, 1, ls_store),
         Class::Branch => ScheduleEntry::new(1, 2, 1, int01),
         Class::CallOrBarrier => ScheduleEntry::new(1, 4, 1, int_all),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, ls_load, int_all),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 2, 2, ls_load, int01),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 2, 3, ls_store, int_all),
+        Class::VecIntAluMem | Class::VecSatAluMem | Class::VecF32AluMem | Class::VecF64AluMem => {
+            ScheduleEntry::fused(6, 2, 2, ls_load, v_all)
+        }
+        Class::VecF32MulMem | Class::VecF64MulMem => ScheduleEntry::fused(7, 2, 2, ls_load, v_all),
+        Class::VecFpFmaMem => ScheduleEntry::fused(8, 2, 2, ls_load, v_all),
+        Class::VecShiftMem
+        | Class::VecWidenMem
+        | Class::VecShuffleInLaneMem
+        | Class::VecPermuteCrossLaneMem
+        | Class::VecBroadcastMem => ScheduleEntry::fused(6, 2, 2, ls_load, v01),
+        Class::VecConvertMem => ScheduleEntry::fused(7, 2, 2, ls_load, v01),
+        Class::VecMulI16Mem | Class::VecMulI32Mem | Class::VecMlaI16Mem | Class::VecNarrowMem => {
+            ScheduleEntry::fused(8, 2, 2, ls_load, v01)
+        }
+        Class::VecFpDivMem => ScheduleEntry::fused(14, 12, 2, ls_load, v01),
     }
 }
 
@@ -499,10 +597,28 @@ const fn neoverse_n2_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         | Class::VecNarrow
         | Class::VecReduce => ScheduleEntry::new(4, 4, 1, v0),
         Class::VecConvert | Class::VecCrypto => ScheduleEntry::new(3, 4, 1, v0),
-        Class::VecLaneInsertMem => ScheduleEntry::new(5, 4, 2, v0),
-        Class::VecLaneExtractMem => ScheduleEntry::new(3, 4, 2, ls_store),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(5, 4, 2, ls_load, v0),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(3, 4, 2, v0, ls_store),
         Class::Branch => ScheduleEntry::new(1, 2, 1, mask2(P5, P6)),
         Class::CallOrBarrier => ScheduleEntry::new(1, 4, 1, int_all),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, ls_load, int_all),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 4, 2, ls_load, P5),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 2, 3, ls_store, int_all),
+        Class::VecIntAluMem | Class::VecSatAluMem | Class::VecF32AluMem | Class::VecF64AluMem => {
+            ScheduleEntry::fused(6, 2, 2, ls_load, v01)
+        }
+        Class::VecF32MulMem | Class::VecF64MulMem => ScheduleEntry::fused(7, 2, 2, ls_load, v01),
+        Class::VecFpFmaMem => ScheduleEntry::fused(8, 2, 2, ls_load, v01),
+        Class::VecShiftMem
+        | Class::VecWidenMem
+        | Class::VecShuffleInLaneMem
+        | Class::VecPermuteCrossLaneMem
+        | Class::VecBroadcastMem => ScheduleEntry::fused(6, 4, 2, ls_load, v0),
+        Class::VecConvertMem => ScheduleEntry::fused(7, 4, 2, ls_load, v0),
+        Class::VecMulI16Mem | Class::VecMulI32Mem | Class::VecMlaI16Mem | Class::VecNarrowMem => {
+            ScheduleEntry::fused(8, 4, 2, ls_load, v0)
+        }
+        Class::VecFpDivMem => ScheduleEntry::fused(14, 16, 2, ls_load, v0),
     }
 }
 
@@ -556,12 +672,33 @@ const fn riscv_rvv_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         | Class::VecPermuteCrossLane
         | Class::VecLaneInsertReg
         | Class::VecLaneExtractReg
-        | Class::VecLaneExtractMem
         | Class::VecCrypto
         | Class::VecReduce => ScheduleEntry::new(4, 4, 1, v0),
-        Class::VecLaneInsertMem => ScheduleEntry::new(6, 4, 2, v0),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(6, 4, 2, ls_load, v0),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(4, 4, 2, v0, ls_store),
         Class::Branch => ScheduleEntry::new(1, 2, 1, mask2(P4, P5)),
         Class::CallOrBarrier => ScheduleEntry::new(1, 4, 1, int_all),
+        Class::ScalarAluMem => ScheduleEntry::fused(5, 2, 2, ls_load, int_all),
+        Class::ScalarMulMem => ScheduleEntry::fused(7, 4, 2, ls_load, P4),
+        Class::ScalarRmwMem => ScheduleEntry::fused(6, 4, 3, ls_store, int_all),
+        Class::VecIntAluMem | Class::VecSatAluMem | Class::VecShiftMem | Class::VecWidenMem => {
+            ScheduleEntry::fused(6, 2, 2, ls_load, v01)
+        }
+        Class::VecF32AluMem
+        | Class::VecF64AluMem
+        | Class::VecF32MulMem
+        | Class::VecF64MulMem
+        | Class::VecFpFmaMem => ScheduleEntry::fused(10, 2, 2, ls_load, v01),
+        Class::VecMulI16Mem | Class::VecMulI32Mem | Class::VecMlaI16Mem => {
+            ScheduleEntry::fused(10, 4, 2, ls_load, v0)
+        }
+        Class::VecConvertMem | Class::VecShuffleInLaneMem | Class::VecBroadcastMem => {
+            ScheduleEntry::fused(7, 4, 2, ls_load, v0)
+        }
+        Class::VecNarrowMem | Class::VecPermuteCrossLaneMem => {
+            ScheduleEntry::fused(8, 4, 2, ls_load, v0)
+        }
+        Class::VecFpDivMem => ScheduleEntry::fused(18, 16, 2, ls_load, v0),
     }
 }
 
@@ -575,8 +712,8 @@ const fn generic_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         Class::VecPermuteCrossLane | Class::VecLaneInsertReg | Class::VecLaneExtractReg => {
             ScheduleEntry::new(3, 4, 1, P0)
         }
-        Class::VecLaneInsertMem => ScheduleEntry::new(6, 4, 2, P0),
-        Class::VecLaneExtractMem => ScheduleEntry::new(3, 4, 2, P7),
+        Class::VecLaneInsertMem => ScheduleEntry::fused(6, 4, 2, mask3(P4, P5, P6), P0),
+        Class::VecLaneExtractMem => ScheduleEntry::fused(3, 4, 2, P0, P7),
         Class::ZeroIdiom
         | Class::ScalarMove
         | Class::ScalarAlu
@@ -618,7 +755,28 @@ const fn generic_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
         | Class::VecLoad
         | Class::VecStore
         | Class::Branch
-        | Class::CallOrBarrier => base,
+        | Class::CallOrBarrier
+        | Class::ScalarAluMem
+        | Class::ScalarMulMem
+        | Class::ScalarRmwMem
+        | Class::VecIntAluMem
+        | Class::VecSatAluMem
+        | Class::VecShiftMem
+        | Class::VecMulI16Mem
+        | Class::VecMulI32Mem
+        | Class::VecMlaI16Mem
+        | Class::VecF32AluMem
+        | Class::VecF64AluMem
+        | Class::VecF32MulMem
+        | Class::VecF64MulMem
+        | Class::VecFpFmaMem
+        | Class::VecFpDivMem
+        | Class::VecConvertMem
+        | Class::VecNarrowMem
+        | Class::VecWidenMem
+        | Class::VecShuffleInLaneMem
+        | Class::VecPermuteCrossLaneMem
+        | Class::VecBroadcastMem => base,
     }
 }
 
@@ -1500,5 +1658,74 @@ mod tests {
             zen4.instruction_entry(SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg),
             zen4.entry(InstructionSchedulingClass::VecMlaI16)
         );
+    }
+
+    #[test]
+    fn x86_microarch_vecload_cmov_and_dual_port_fused_entries_match_hardware() {
+        let zen4 = SimdProfile::X86_64_ZEN4;
+        let skylake = SimdProfile::X86_64_SKYLAKE;
+        let alder_lake = SimdProfile::X86_64_ALDER_LAKE_P;
+
+        // Zen 4 XMM/YMM L1D load-to-use latency is 7 cycles, matching VecLaneInsertMem.
+        assert_eq!(
+            zen4.entry(InstructionSchedulingClass::VecLoad)
+                .latency_cycles,
+            7
+        );
+        // cmovcc r, r is 1 cycle on Zen 4 (4 ALU pipes), Skylake (p06), and Alder Lake-P (p06).
+        assert_eq!(
+            zen4.entry(InstructionSchedulingClass::ScalarSelect),
+            ScheduleEntry::new(1, 1, 1, mask4(P7, P8, P9, P10))
+        );
+        assert_eq!(
+            skylake.entry(InstructionSchedulingClass::ScalarSelect),
+            ScheduleEntry::new(1, 2, 1, mask2(P0, P3))
+        );
+        assert_eq!(
+            alder_lake.entry(InstructionSchedulingClass::ScalarSelect),
+            ScheduleEntry::new(1, 2, 1, mask2(P0, P3))
+        );
+
+        // Multi-port micro-fused load+op / op+store entries split port pressure across both pipes.
+        let zen4_insert_mem = zen4.entry(InstructionSchedulingClass::VecLaneInsertMem);
+        assert_eq!(zen4_insert_mem.execution_port_mask, mask3(P4, P5, P6));
+        assert_eq!(zen4_insert_mem.secondary_port_mask, mask2(P1, P2));
+        let zen4_extract_mem = zen4.entry(InstructionSchedulingClass::VecLaneExtractMem);
+        assert_eq!(zen4_extract_mem.execution_port_mask, mask2(P1, P2));
+        assert_eq!(zen4_extract_mem.secondary_port_mask, mask2(P4, P5));
+
+        let skl_insert_mem = skylake.entry(InstructionSchedulingClass::VecLaneInsertMem);
+        assert_eq!(skl_insert_mem.execution_port_mask, mask2(P4, P5));
+        assert_eq!(skl_insert_mem.secondary_port_mask, P2);
+        let skl_extract_mem = skylake.entry(InstructionSchedulingClass::VecLaneExtractMem);
+        assert_eq!(skl_extract_mem.execution_port_mask, P2);
+        assert_eq!(skl_extract_mem.secondary_port_mask, P6);
+
+        // Folded scalar R, M ops carry load + op latency and split AGU + ALU/mul port masks.
+        let zen4_alu_mem = zen4.entry(InstructionSchedulingClass::ScalarAluMem);
+        assert_eq!(zen4_alu_mem.latency_cycles, 5);
+        assert_eq!(zen4_alu_mem.execution_port_mask, mask3(P4, P5, P6));
+        assert_eq!(zen4_alu_mem.secondary_port_mask, mask4(P7, P8, P9, P10));
+
+        let zen4_mul_mem = zen4.entry(InstructionSchedulingClass::ScalarMulMem);
+        assert_eq!(zen4_mul_mem.latency_cycles, 7);
+        assert_eq!(zen4_mul_mem.execution_port_mask, mask3(P4, P5, P6));
+        assert_eq!(zen4_mul_mem.secondary_port_mask, P8);
+
+        let skl_mul_mem = skylake.entry(InstructionSchedulingClass::ScalarMulMem);
+        assert_eq!(skl_mul_mem.latency_cycles, 7);
+        assert_eq!(skl_mul_mem.execution_port_mask, mask2(P4, P5));
+        assert_eq!(skl_mul_mem.secondary_port_mask, P1);
+
+        // Folded vector load+op entries carry VecLoad + op latency and split load + FP pipes.
+        let zen4_vec_alu_mem = zen4.entry(InstructionSchedulingClass::VecIntAluMem);
+        assert_eq!(zen4_vec_alu_mem.latency_cycles, 8);
+        assert_eq!(zen4_vec_alu_mem.execution_port_mask, mask3(P4, P5, P6));
+        assert_eq!(zen4_vec_alu_mem.secondary_port_mask, mask4(P0, P1, P2, P3));
+
+        let zen4_vec_fma_mem = zen4.entry(InstructionSchedulingClass::VecFpFmaMem);
+        assert_eq!(zen4_vec_fma_mem.latency_cycles, 11);
+        assert_eq!(zen4_vec_fma_mem.execution_port_mask, mask3(P4, P5, P6));
+        assert_eq!(zen4_vec_fma_mem.secondary_port_mask, mask2(P0, P1));
     }
 }

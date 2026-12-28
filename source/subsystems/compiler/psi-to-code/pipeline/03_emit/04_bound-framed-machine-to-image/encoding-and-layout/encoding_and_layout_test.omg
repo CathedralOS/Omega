@@ -1616,6 +1616,52 @@ public machine test_post_alloc_decoders_and_x86_liveness()
     require_true(!d_imul_immediate.is_barrier && d_imul_immediate.reads_gpr == 2u16 && d_imul_immediate.writes_gpr == 1u16 && d_imul_immediate.writes_flags
         && d_imul_immediate.latency == 3u16);
 
+    // 2c. Folded R, M ops carry true load+op latency, M, R / M, I RMW ops use MEM_ACCESS_READ_MODIFY_WRITE,
+    // and VEX SIMD ops decode with exact vector masks and fail closed on EVEX / vzeroupper / RIP-relative.
+    let imul_mem: [u8; 4] = [0x48u8, 0x0fu8, 0xafu8, 0x07u8]; // imul rax, [rdi]
+    let d_imul_mem: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@imul_mem[..]);
+    require_true(!d_imul_mem.is_barrier && d_imul_mem.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_LOAD && d_imul_mem.latency == 7u16);
+
+    let imul_mem_imm: [u8; 4] = [0x48u8, 0x6bu8, 0x07u8, 0x05u8]; // imul rax, [rdi], 5
+    let d_imul_mem_imm: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@imul_mem_imm[..]);
+    require_true(!d_imul_mem_imm.is_barrier && d_imul_mem_imm.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_LOAD && d_imul_mem_imm.latency == 7u16);
+
+    let add_rm_mem: [u8; 3] = [0x48u8, 0x03u8, 0x07u8]; // add rax, [rdi]
+    let d_add_rm_mem: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@add_rm_mem[..]);
+    require_true(!d_add_rm_mem.is_barrier && d_add_rm_mem.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_LOAD && d_add_rm_mem.latency == 5u16);
+
+    let cmp_mem_imm: [u8; 4] = [0x48u8, 0x83u8, 0x3fu8, 0x01u8]; // cmp qword ptr [rdi], 1
+    let d_cmp_mem_imm: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@cmp_mem_imm[..]);
+    require_true(!d_cmp_mem_imm.is_barrier && d_cmp_mem_imm.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_LOAD && d_cmp_mem_imm.latency == 5u16
+        && d_cmp_mem_imm.writes_gpr == 0u16 && d_cmp_mem_imm.writes_flags);
+
+    let add_rmw_reg: [u8; 3] = [0x48u8, 0x01u8, 0x07u8]; // add [rdi], rax
+    let d_rmw_reg: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@add_rmw_reg[..]);
+    require_true(!d_rmw_reg.is_barrier && d_rmw_reg.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_READ_MODIFY_WRITE && d_rmw_reg.writes_gpr == 0u16
+        && d_rmw_reg.writes_flags && d_rmw_reg.latency == 6u16);
+
+    let add_rmw_imm: [u8; 5] = [0x83u8, 0x44u8, 0x24u8, 0x08u8, 0x01u8]; // add dword ptr [rsp+8], 1
+    let d_rmw_imm: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@add_rmw_imm[..]);
+    require_true(!d_rmw_imm.is_barrier && d_rmw_imm.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_READ_MODIFY_WRITE && d_rmw_imm.mem_base_known
+        && d_rmw_imm.mem_base_register == 4u8 && d_rmw_imm.mem_displacement == 8i64 && d_rmw_imm.mem_size == 4u8);
+
+    let vex_load: [u8; 4] = [0xc5u8, 0xfeu8, 0x6fu8, 0x07u8]; // vmovdqu ymm0, [rdi]
+    let d_vex_load: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@vex_load[..]);
+    require_true(!d_vex_load.is_barrier && d_vex_load.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_LOAD && d_vex_load.mem_size == 32u8
+        && d_vex_load.reads_gpr == (1u16 << 7u16) && d_vex_load.writes_vec == 1u16 && d_vex_load.latency == 7u16);
+
+    let vex_add_mem: [u8; 4] = [0xc5u8, 0xfdu8, 0xfeu8, 0x0eu8]; // vpaddd ymm1, ymm0, [rsi]
+    let d_vex_add_mem: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_insn(@vex_add_mem[..]);
+    require_true(!d_vex_add_mem.is_barrier && d_vex_add_mem.mem_access == |post_alloc_decode_and_liveness|::MEM_ACCESS_LOAD && d_vex_add_mem.reads_vec == 1u16
+        && d_vex_add_mem.writes_vec == 2u16 && d_vex_add_mem.latency == 8u16);
+
+    let vex_vzeroupper: [u8; 3] = [0xc5u8, 0xf8u8, 0x77u8];
+    let evex_load: [u8; 6] = [0x62u8, 0xf1u8, 0xfeu8, 0x48u8, 0x6fu8, 0x07u8];
+    let vex_rip_load: [u8; 8] = [0xc5u8, 0xfeu8, 0x6fu8, 0x05u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8];
+    require_true(|post_alloc_decode_and_liveness|::decode_x86_64_insn(@vex_vzeroupper[..]).is_barrier);
+    require_true(|post_alloc_decode_and_liveness|::decode_x86_64_insn(@evex_load[..]).is_barrier);
+    require_true(|post_alloc_decode_and_liveness|::decode_x86_64_insn(@vex_rip_load[..]).is_barrier);
+
     // 3. Affine liveness transfer + 2-block CSR fixpoint (B0 -> B1 -> exit).
     let tf_xor: |post_alloc_decode_and_liveness|::AffineLivenessTransfer = |post_alloc_decode_and_liveness|::x86_64_row_liveness_transfer(d_xor, false, false);
     require_true((tf_xor.keep_mask & 1u32) == 0u32 && (tf_xor.keep_mask & |post_alloc_decode_and_liveness|::LIVE_FLAGS_BIT) == 0u32 && tf_xor.use_mask == 0u32);

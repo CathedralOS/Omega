@@ -31,6 +31,10 @@ pub(crate) fn estimate_with_model(
             match decoded.mem {
                 MemAccess::Load(_) => result.loads += weight,
                 MemAccess::Store(_) => result.stores += weight,
+                MemAccess::ReadModifyWrite(_) => {
+                    result.loads += weight;
+                    result.stores += weight;
+                }
                 MemAccess::None => {}
             }
             if decoded.is_barrier {

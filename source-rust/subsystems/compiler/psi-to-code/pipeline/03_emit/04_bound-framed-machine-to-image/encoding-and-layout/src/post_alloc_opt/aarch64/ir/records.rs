@@ -652,6 +652,11 @@ pub(in crate::post_alloc_opt) fn lower(
                 base: 31,
                 offset,
                 size,
+            })
+            | MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+                base: 31,
+                offset,
+                size,
             }) = decode_aarch64(instruction_word).mem
                 && offset < slot_index as i64 * 4 + 8
                 && offset + i64::from(size) > slot_index as i64 * 4

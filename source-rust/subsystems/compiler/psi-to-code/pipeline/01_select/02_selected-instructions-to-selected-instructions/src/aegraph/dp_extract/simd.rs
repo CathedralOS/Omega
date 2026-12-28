@@ -197,11 +197,12 @@ pub(in super::super) fn placed_score(
         } else {
             costs.next().copied()?
         };
-        Some(ScheduleEntry::new(
+        Some(ScheduleEntry::fused(
             cost.latency as u16,
             cost.cycles_per_issue_quarter_cycles,
             base.uops,
             base.execution_port_mask,
+            base.secondary_port_mask,
         ))
     })?;
     costs.next().is_none().then(|| {

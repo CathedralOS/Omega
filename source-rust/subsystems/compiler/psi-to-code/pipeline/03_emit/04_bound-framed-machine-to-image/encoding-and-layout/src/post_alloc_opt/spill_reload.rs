@@ -749,11 +749,14 @@ pub(super) fn promote_loop_invariant_reloads(
                         loop_ok = false;
                         break;
                     }
-                    if matches!(decoded.mem, MemAccess::Store(_)) {
+                    if matches!(
+                        decoded.mem,
+                        MemAccess::Store(_) | MemAccess::ReadModifyWrite(_)
+                    ) {
                         if let Some((_, store_key)) = match_x86_64_stack_operand(&row.bytes, 0x89) {
                             written_slots.push(store_key);
                         } else if (decoded.reads & (1u128 << X86_RSP)) != 0 {
-                            // Unmatched SP-relative store (e.g., byte/imm/indexed): fail closed.
+                            // Unmatched SP-relative store or RMW (e.g., byte/imm/indexed/VEX): fail closed.
                             loop_ok = false;
                             break;
                         }
@@ -1471,15 +1474,22 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEsca
             base: X86_RSP,
             offset,
             size,
+        })
+        | MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+            base: X86_RSP,
+            offset,
+            size,
         }) => {
             state.invalidate_overlapping_slot(offset, size);
         }
-        // An indexed stack store can reach even a private slot without
+        // An indexed stack store or RMW can reach even a private slot without
         // first materializing its address in another register.
-        MemAccess::Store(MemLoc::Unknown) if decoded.reads & (1u128 << X86_RSP) != 0 => {
+        MemAccess::Store(MemLoc::Unknown) | MemAccess::ReadModifyWrite(MemLoc::Unknown)
+            if decoded.reads & (1u128 << X86_RSP) != 0 =>
+        {
             state.clear();
         }
-        MemAccess::Store(_) => {
+        MemAccess::Store(_) | MemAccess::ReadModifyWrite(_) => {
             state.keep_only_non_escaping(escape);
         }
         MemAccess::None | MemAccess::Load(_) => {}
@@ -1522,11 +1532,20 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEsc
             base: AARCH64_SP,
             offset,
             size,
+        })
+        | MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+            base: AARCH64_SP,
+            offset,
+            size,
         }) => {
             state.invalidate_overlapping_slot(offset, size);
         }
-        MemAccess::Store(MemLoc::Unknown) if decoded.reads & REG_SP != 0 => state.clear(),
-        MemAccess::Store(_) => {
+        MemAccess::Store(MemLoc::Unknown) | MemAccess::ReadModifyWrite(MemLoc::Unknown)
+            if decoded.reads & REG_SP != 0 =>
+        {
+            state.clear();
+        }
+        MemAccess::Store(_) | MemAccess::ReadModifyWrite(_) => {
             state.keep_only_non_escaping(escape);
         }
         MemAccess::None | MemAccess::Load(_) => {}

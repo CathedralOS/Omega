@@ -23,6 +23,7 @@ public const REG_CLASS_B: u8 = 4u8;
 public const MEM_ACCESS_NONE: u8 = 0u8;
 public const MEM_ACCESS_LOAD: u8 = 1u8;
 public const MEM_ACCESS_STORE: u8 = 2u8;
+public const MEM_ACCESS_READ_MODIFY_WRITE: u8 = 3u8;
 
 public const LIVE_FLAGS_BIT: u32 = 65536u32;
 public const LIVE_ALL_MASK: u32 = 131071u32;
@@ -57,6 +58,8 @@ public data DecodedX86Insn [copy] {
     is_barrier: bool8;
     reads_gpr: u16;
     writes_gpr: u16;
+    reads_vec: u16;
+    writes_vec: u16;
     reads_flags: bool8;
     writes_flags: bool8;
     mem_access: u8;
@@ -180,6 +183,8 @@ machine barrier_x86_insn(
         is_barrier: true,
         reads_gpr: 0u16,
         writes_gpr: 0u16,
+        reads_vec: 0u16,
+        writes_vec: 0u16,
         reads_flags: false,
         writes_flags: false,
         mem_access: MEM_ACCESS_NONE,
@@ -204,6 +209,8 @@ machine pure_x86_insn(
         is_barrier: false,
         reads_gpr: reads_gpr,
         writes_gpr: writes_gpr,
+        reads_vec: 0u16,
+        writes_vec: 0u16,
         reads_flags: reads_flags,
         writes_flags: writes_flags,
         mem_access: MEM_ACCESS_NONE,
@@ -211,6 +218,59 @@ machine pure_x86_insn(
         mem_base_register: 0u8,
         mem_displacement: 0i64,
         mem_size: 0u8,
+        latency: latency
+    }
+}
+
+machine pure_vex_x86_insn(
+    reads_gpr: u16,
+    writes_gpr: u16,
+    reads_vec: u16,
+    writes_vec: u16,
+    latency: u16
+) -> DecodedX86Insn
+    reaches none
+{
+    DecodedX86Insn {
+        is_barrier: false,
+        reads_gpr: reads_gpr,
+        writes_gpr: writes_gpr,
+        reads_vec: reads_vec,
+        writes_vec: writes_vec,
+        reads_flags: false,
+        writes_flags: false,
+        mem_access: MEM_ACCESS_NONE,
+        mem_base_known: false,
+        mem_base_register: 0u8,
+        mem_displacement: 0i64,
+        mem_size: 0u8,
+        latency: latency
+    }
+}
+
+machine mem_vex_x86_insn(
+    mask: ModrmResult,
+    reads_vec: u16,
+    writes_vec: u16,
+    mem_access: u8,
+    memory_size: u8,
+    latency: u16
+) -> DecodedX86Insn
+    reaches none
+{
+    DecodedX86Insn {
+        is_barrier: false,
+        reads_gpr: mask.mem_reads_gpr,
+        writes_gpr: 0u16,
+        reads_vec: reads_vec,
+        writes_vec: writes_vec,
+        reads_flags: false,
+        writes_flags: false,
+        mem_access: mem_access,
+        mem_base_known: mask.mem_base_known,
+        mem_base_register: mask.mem_base_register,
+        mem_displacement: mask.mem_displacement,
+        mem_size: memory_size,
         latency: latency
     }
 }
@@ -418,6 +478,33 @@ public machine decode_x86_modrm(
     }
 }
 
+machine load_x86_insn_latency(
+    mask: ModrmResult,
+    reads_gpr: u16,
+    writes_gpr: u16,
+    writes_flags: bool8,
+    memory_size: u8,
+    latency: u16
+) -> DecodedX86Insn
+    reaches none
+{
+    DecodedX86Insn {
+        is_barrier: false,
+        reads_gpr: reads_gpr,
+        writes_gpr: writes_gpr,
+        reads_vec: 0u16,
+        writes_vec: 0u16,
+        reads_flags: false,
+        writes_flags: writes_flags,
+        mem_access: MEM_ACCESS_LOAD,
+        mem_base_known: mask.mem_base_known,
+        mem_base_register: mask.mem_base_register,
+        mem_displacement: mask.mem_displacement,
+        mem_size: memory_size,
+        latency: latency
+    }
+}
+
 machine load_x86_insn(
     mask: ModrmResult,
     reads_gpr: u16,
@@ -427,18 +514,31 @@ machine load_x86_insn(
 ) -> DecodedX86Insn
     reaches none
 {
+    load_x86_insn_latency(mask, reads_gpr, writes_gpr, writes_flags, memory_size, 4u16)
+}
+
+machine rmw_x86_insn(
+    mask: ModrmResult,
+    reads_gpr: u16,
+    writes_flags: bool8,
+    memory_size: u8
+) -> DecodedX86Insn
+    reaches none
+{
     DecodedX86Insn {
         is_barrier: false,
         reads_gpr: reads_gpr,
-        writes_gpr: writes_gpr,
+        writes_gpr: 0u16,
+        reads_vec: 0u16,
+        writes_vec: 0u16,
         reads_flags: false,
         writes_flags: writes_flags,
-        mem_access: MEM_ACCESS_LOAD,
+        mem_access: MEM_ACCESS_READ_MODIFY_WRITE,
         mem_base_known: mask.mem_base_known,
         mem_base_register: mask.mem_base_register,
         mem_displacement: mask.mem_displacement,
         mem_size: memory_size,
-        latency: 4u16
+        latency: 6u16
     }
 }
 
@@ -491,12 +591,13 @@ machine decode_x86_64_two_byte_0f(
                                 3u16
                             ),
                         _ ->
-                            load_x86_insn(
+                            load_x86_insn_latency(
                                 mid_index,
                                 gpr_bit_u16(mid_index.reg_code) | mid_index.mem_reads_gpr,
                                 gpr_bit_u16(mid_index.reg_code),
                                 true,
-                                operation_size
+                                operation_size,
+                                7u16
                             )
                     }
                 },
@@ -585,6 +686,8 @@ machine decode_x86_64_extended_one_byte(
                                                 is_barrier: false,
                                                 reads_gpr: member.mem_reads_gpr | gpr_bit_u16(member.reg_code),
                                                 writes_gpr: 0u16,
+                                                reads_vec: 0u16,
+                                                writes_vec: 0u16,
                                                 reads_flags: false,
                                                 writes_flags: false,
                                                 mem_access: MEM_ACCESS_STORE,
@@ -599,18 +702,33 @@ machine decode_x86_64_extended_one_byte(
                     }
                 },
                 false ->
-                    // `test r8, imm8` (`0xf6 /0 imm8`) and `test r32/r64, imm32` (`0xf7 /0 imm32`), reg only, no 0x66.
+                    // `test r8, imm8` (`0xf6 /0 imm8`) and `test r/m32|64, imm32` (`0xf7 /0 imm32`), no 0x66.
                     match (operation == 0xf6u8 || operation == 0xf7u8) && !has_66 {
                         true -> {
                             let immediate_length: u64 = match operation == 0xf6u8 {
                                 true -> 1u64,
                                 false -> 4u64
                             };
+                            let operation_size: u8 = match rex_w {
+                                true -> 8u8,
+                                false -> 4u8
+                            };
                             let mid_index: ModrmResult = decode_x86_modrm(bytes, payload_index, 0u8, rex_x, rex_b);
-                            match mid_index.valid && mid_index.is_reg_operand && mid_index.reg_code == 0u8 && mid_index.end_index <= bytes.length
-                                    && bytes.length - mid_index.end_index == immediate_length && (operation != 0xf6u8 || has_rex || mid_index.rm_reg_code < 4u8) {
-                                true -> pure_x86_insn(gpr_bit_u16(mid_index.rm_reg_code), 0u16, false, true, 1u16),
-                                false -> barrier_x86_insn()
+                            match mid_index.valid && mid_index.reg_code == 0u8 && mid_index.end_index <= bytes.length && bytes.length - mid_index.end_index == immediate_length {
+                                false -> barrier_x86_insn(),
+                                true ->
+                                    match mid_index.is_reg_operand {
+                                        true ->
+                                            match operation != 0xf6u8 || has_rex || mid_index.rm_reg_code < 4u8 {
+                                                true -> pure_x86_insn(gpr_bit_u16(mid_index.rm_reg_code), 0u16, false, true, 1u16),
+                                                false -> barrier_x86_insn()
+                                            },
+                                        false ->
+                                            match operation == 0xf7u8 {
+                                                true -> load_x86_insn_latency(mid_index, mid_index.mem_reads_gpr, 0u16, true, operation_size, 5u16),
+                                                false -> barrier_x86_insn()
+                                            }
+                                    }
                             }
                         },
                         false ->
@@ -632,7 +750,7 @@ machine decode_x86_64_extended_one_byte(
                                         true ->
                                             match mode.is_reg_operand {
                                                 true -> pure_x86_insn(gpr_bit_u16(mode.rm_reg_code), gpr_bit_u16(mode.reg_code), false, true, 3u16),
-                                                false -> load_x86_insn(mode, mode.mem_reads_gpr, gpr_bit_u16(mode.reg_code), true, operation_size)
+                                                false -> load_x86_insn_latency(mode, mode.mem_reads_gpr, gpr_bit_u16(mode.reg_code), true, operation_size, 7u16)
                                             }
                                     }
                                 }
@@ -666,6 +784,8 @@ machine decode_x86_64_mov_or_lea(
                 is_barrier: false,
                 reads_gpr: mask.mem_reads_gpr | gpr_bit_u16(mask.reg_code),
                 writes_gpr: 0u16,
+                reads_vec: 0u16,
+                writes_vec: 0u16,
                 reads_flags: false,
                 writes_flags: false,
                 mem_access: MEM_ACCESS_STORE,
@@ -712,7 +832,7 @@ machine decode_x86_64_alu_rm(
             pure_x86_insn(reads, writes, false, true, 1u16)
         },
         destination_is_register || is_cmp_or_test ->
-            load_x86_insn(
+            load_x86_insn_latency(
                 mask,
                 mask.mem_reads_gpr | gpr_bit_u16(mask.reg_code),
                 match is_cmp_or_test {
@@ -720,9 +840,10 @@ machine decode_x86_64_alu_rm(
                     false -> gpr_bit_u16(mask.reg_code)
                 },
                 true,
-                operation_size
+                operation_size,
+                5u16
             ),
-        _ -> barrier_x86_insn()
+        _ -> rmw_x86_insn(mask, mask.mem_reads_gpr | gpr_bit_u16(mask.reg_code), true, operation_size)
     };
     outcome
 }
@@ -742,35 +863,435 @@ machine decode_x86_64_alu_imm_or_shift(
         true -> 4u64,
         false -> 1u64
     };
+    let operation_size: u8 = match rex_w {
+        true -> 8u8,
+        false -> 4u8
+    };
     let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, 0u8, rex_x, rex_b);
     let shift_ok: bool8 = operation != 0xc1u8 || mask.reg_code == 4u8 || mask.reg_code == 5u8 || mask.reg_code == 7u8;
-    let outcome: DecodedX86Insn = match mask.valid && mask.is_reg_operand && mask.end_index <= bytes.length && bytes.length - mask.end_index == immediate_length
-            && shift_ok {
+    let is_rmw_subop: bool8 = operation != 0xc1u8 && (mask.reg_code == 0u8 || mask.reg_code == 1u8 || mask.reg_code == 4u8 || mask.reg_code == 5u8
+        || mask.reg_code == 6u8);
+    let outcome: DecodedX86Insn = match mask.valid && mask.end_index <= bytes.length && bytes.length - mask.end_index == immediate_length {
         false -> barrier_x86_insn(),
-        true -> {
-            let is_cmp: bool8 = operation != 0xc1u8 && mask.reg_code == 7u8;
-            let reads_carry: bool8 = operation != 0xc1u8 && (mask.reg_code == 2u8 || mask.reg_code == 3u8);
-            let writes: u16 = match is_cmp {
-                true -> 0u16,
-                false -> gpr_bit_u16(mask.rm_reg_code)
-            };
-            let writes_flags: bool8 = match operation == 0xc1u8 && mask.end_index < bytes.length {
-                true -> {
-                    let count_mask: u8 = match rex_w {
-                        true -> 63u8,
-                        false -> 31u8
-                    };
-                    (bytes[mask.end_index] & count_mask) != 0u8
-                },
-                false -> true
-            };
-            pure_x86_insn(gpr_bit_u16(mask.rm_reg_code), writes, reads_carry, writes_flags, 1u16)
-        }
+        true ->
+            match mask.is_reg_operand {
+                true ->
+                    match shift_ok {
+                        false -> barrier_x86_insn(),
+                        true -> {
+                            let is_cmp: bool8 = operation != 0xc1u8 && mask.reg_code == 7u8;
+                            let reads_carry: bool8 = operation != 0xc1u8 && (mask.reg_code == 2u8 || mask.reg_code == 3u8);
+                            let writes: u16 = match is_cmp {
+                                true -> 0u16,
+                                false -> gpr_bit_u16(mask.rm_reg_code)
+                            };
+                            let writes_flags: bool8 = match operation == 0xc1u8 && mask.end_index < bytes.length {
+                                true -> {
+                                    let count_mask: u8 = match rex_w {
+                                        true -> 63u8,
+                                        false -> 31u8
+                                    };
+                                    (bytes[mask.end_index] & count_mask) != 0u8
+                                },
+                                false -> true
+                            };
+                            pure_x86_insn(gpr_bit_u16(mask.rm_reg_code), writes, reads_carry, writes_flags, 1u16)
+                        }
+                    },
+                false ->
+                    match {
+                        operation != 0xc1u8 && mask.reg_code == 7u8 -> load_x86_insn_latency(mask, mask.mem_reads_gpr, 0u16, true, operation_size, 5u16),
+                        is_rmw_subop -> rmw_x86_insn(mask, mask.mem_reads_gpr, true, operation_size),
+                        _ -> barrier_x86_insn()
+                    }
+            }
     };
     outcome
 }
 
-// 1:1 mirror of `x86_decode.rs::decode_x86_64` GPR/ALU/MOV/LEA/ZERO-IDIOM/IMUL/CMOV/SETCC/MOVZX/MOVSX/TEST subset.
+// 1:1 mirror of `x86/decode.rs::decode_vex_x86_64` for VEX (`0xC5`/`0xC4`) SIMD instructions
+// using AMD Zen 4 latencies (`VecLoad = 7`, folded `Vec*Mem = 7 + op_lat`).
+// Fails closed on EVEX (`0x62`), `vzeroupper`, RIP-relative addressing, or unknown opcodes.
+machine decode_x86_64_vex(
+    bytes: @[u8]
+) -> DecodedX86Insn
+    requires bytes.length >= 1u64
+    reaches none
+{
+    let lead: u8 = bytes[0u64];
+    let outcome: DecodedX86Insn = match lead == 0xc5u8 {
+        true ->
+            match bytes.length < 4u64 {
+                true -> barrier_x86_insn(),
+                false -> {
+                    let b1: u8 = bytes[1u64];
+                    let vex_r: u8 = match (b1 & 128u8) == 0u8 {
+                        true -> 8u8,
+                        false -> 0u8
+                    };
+                    let vex_vvvv: u8 = ((b1 >> 3u8) & 15u8) ^ 15u8;
+                    let vex_l: u8 = (b1 >> 2u8) & 1u8;
+                    let vex_pp: u8 = b1 & 3u8;
+                    let vex_op: u8 = bytes[2u64];
+                    decode_vex_body(bytes, 3u64, 1u8, 0u8, vex_r, 0u8, 0u8, vex_vvvv, vex_l, vex_pp, vex_op)
+                }
+            },
+        false ->
+            match lead == 0xc4u8 && bytes.length >= 5u64 {
+                false -> barrier_x86_insn(),
+                true -> {
+                    let b1: u8 = bytes[1u64];
+                    let b2: u8 = bytes[2u64];
+                    let map: u8 = b1 & 31u8;
+                    match map >= 1u8 && map <= 3u8 {
+                        false -> barrier_x86_insn(),
+                        true -> {
+                            let vex_r: u8 = match (b1 & 128u8) == 0u8 {
+                                true -> 8u8,
+                                false -> 0u8
+                            };
+                            let vex_x: u8 = match (b1 & 64u8) == 0u8 {
+                                true -> 8u8,
+                                false -> 0u8
+                            };
+                            let vex_b: u8 = match (b1 & 32u8) == 0u8 {
+                                true -> 8u8,
+                                false -> 0u8
+                            };
+                            let vex_w: u8 = (b2 >> 7u8) & 1u8;
+                            let vex_vvvv: u8 = ((b2 >> 3u8) & 15u8) ^ 15u8;
+                            let vex_l: u8 = (b2 >> 2u8) & 1u8;
+                            let vex_pp: u8 = b2 & 3u8;
+                            let vex_op: u8 = bytes[3u64];
+                            decode_vex_body(bytes, 4u64, map, vex_w, vex_r, vex_x, vex_b, vex_vvvv, vex_l, vex_pp, vex_op)
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine vex_unary(
+        bytes: @[u8],
+        mask: ModrmResult,
+        vex_vvvv: u8,
+        access_size: u8,
+        expected_imm: u64,
+        reg_lat: u16,
+        mem_lat: u16
+    ) -> DecodedX86Insn
+        reaches none
+    {
+        let outcome: DecodedX86Insn = match vex_vvvv == 0u8 && mask.valid && mask.end_index <= bytes.length && bytes.length - mask.end_index == expected_imm {
+            false -> barrier_x86_insn(),
+            true ->
+                match mask.is_reg_operand {
+                    true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), reg_lat),
+                    false -> mem_vex_x86_insn(mask, 0u16, gpr_bit_u16(mask.reg_code), MEM_ACCESS_LOAD, access_size, mem_lat)
+                }
+        };
+        outcome
+    }
+
+    machine vex_binary(
+        bytes: @[u8],
+        mask: ModrmResult,
+        vex_vvvv: u8,
+        access_size: u8,
+        expected_imm: u64,
+        reg_lat: u16,
+        mem_lat: u16
+    ) -> DecodedX86Insn
+        reaches none
+    {
+        let outcome: DecodedX86Insn = match mask.valid && mask.end_index <= bytes.length && bytes.length - mask.end_index == expected_imm {
+            false -> barrier_x86_insn(),
+            true ->
+                match mask.is_reg_operand {
+                    true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(vex_vvvv) | gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), reg_lat),
+                    false -> mem_vex_x86_insn(mask, gpr_bit_u16(vex_vvvv), gpr_bit_u16(mask.reg_code), MEM_ACCESS_LOAD, access_size, mem_lat)
+                }
+        };
+        outcome
+    }
+
+    machine is_packed_fma_opcode(
+        map: u8,
+        pp: u8,
+        opcode: u8
+    ) -> bool8
+        reaches none
+    {
+        let high_nibble: u8 = opcode >> 4u8;
+        let low_nibble: u8 = opcode & 15u8;
+        map == 2u8 && pp == 1u8 && high_nibble >= 9u8 && high_nibble <= 11u8 && (low_nibble == 6u8 || low_nibble == 7u8 || low_nibble == 8u8 || low_nibble == 10u8
+            || low_nibble == 12u8 || low_nibble == 14u8)
+    }
+
+    machine decode_vex_body(
+        bytes: @[u8],
+        modrm_index: u64,
+        map: u8,
+        vex_w: u8,
+        vex_r: u8,
+        vex_x: u8,
+        vex_b: u8,
+        vex_vvvv: u8,
+        vex_l: u8,
+        vex_pp: u8,
+        opcode: u8
+    ) -> DecodedX86Insn
+        requires modrm_index <= bytes.length
+        reaches none
+    {
+        let vec_bytes: u8 = match vex_l == 1u8 {
+            true -> 32u8,
+            false -> 16u8
+        };
+        let mask: ModrmResult = decode_x86_modrm(bytes, modrm_index, vex_r, vex_x, vex_b);
+        let outcome: DecodedX86Insn = match !mask.valid {
+            true -> barrier_x86_insn(),
+            false ->
+                match is_packed_fma_opcode(map, vex_pp, opcode) {
+                    true ->
+                        match mask.end_index == bytes.length {
+                            false -> barrier_x86_insn(),
+                            true -> {
+                                let base_reads: u16 = gpr_bit_u16(mask.reg_code) | gpr_bit_u16(vex_vvvv);
+                                match mask.is_reg_operand {
+                                    true -> pure_vex_x86_insn(0u16, 0u16, base_reads | gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), 4u16),
+                                    false -> mem_vex_x86_insn(mask, base_reads, gpr_bit_u16(mask.reg_code), MEM_ACCESS_LOAD, vec_bytes, 11u16)
+                                }
+                            }
+                        },
+                    false ->
+                        match map {
+                            1u8 -> decode_vex_map1(bytes, mask, modrm_index, vex_w, vex_vvvv, vex_pp, opcode, vec_bytes),
+                            2u8 -> decode_vex_map2(bytes, mask, vex_vvvv, vex_pp, opcode, vec_bytes),
+                            3u8 -> decode_vex_map3(bytes, mask, vex_vvvv, vex_pp, opcode, vec_bytes),
+                            _ -> barrier_x86_insn()
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine decode_vex_map1(
+        bytes: @[u8],
+        mask: ModrmResult,
+        modrm_index: u64,
+        vex_w: u8,
+        vex_vvvv: u8,
+        vex_pp: u8,
+        opcode: u8,
+        vec_bytes: u8
+    ) -> DecodedX86Insn
+        requires modrm_index <= bytes.length
+        reaches none
+    {
+        let scalar_size: u8 = match vex_pp == 2u8 {
+            true -> 4u8,
+            false -> 8u8
+        };
+        let movd_size: u8 = match vex_w != 0u8 {
+            true -> 8u8,
+            false -> 4u8
+        };
+        let is_unpack: bool8 = (opcode >= 0x60u8 && opcode <= 0x62u8) || (opcode >= 0x68u8 && opcode <= 0x6au8) || opcode == 0x6cu8 || opcode == 0x6du8;
+        let is_pack: bool8 = opcode == 0x63u8 || opcode == 0x67u8 || opcode == 0x6bu8;
+        let is_sat: bool8 = opcode == 0xd8u8 || opcode == 0xd9u8 || opcode == 0xdcu8 || opcode == 0xddu8 || opcode == 0xe8u8 || opcode == 0xe9u8
+            || opcode == 0xecu8 || opcode == 0xedu8;
+        let is_mul16: bool8 = opcode == 0xd5u8 || opcode == 0xe4u8 || opcode == 0xe5u8 || opcode == 0xf4u8;
+        let is_int_alu: bool8 = (opcode >= 0x64u8 && opcode <= 0x66u8) || (opcode >= 0x74u8 && opcode <= 0x76u8) || opcode == 0xd4u8 || opcode == 0xdau8
+            || opcode == 0xdbu8 || opcode == 0xdeu8 || opcode == 0xdfu8 || opcode == 0xe0u8 || opcode == 0xe3u8 || opcode == 0xeau8 || opcode == 0xebu8
+            || opcode == 0xeeu8 || opcode == 0xefu8 || opcode == 0xf6u8 || (opcode >= 0xf8u8 && opcode <= 0xfeu8);
+        let outcome: DecodedX86Insn = match {
+            (opcode == 0x10u8 || opcode == 0x28u8) && (vex_pp == 0u8 || vex_pp == 1u8) -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 0u16, 7u16),
+            opcode == 0x6fu8 && (vex_pp == 1u8 || vex_pp == 2u8) -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 0u16, 7u16),
+            opcode == 0x10u8 && (vex_pp == 2u8 || vex_pp == 3u8) ->
+                match mask.is_reg_operand {
+                    true -> vex_binary(bytes, mask, vex_vvvv, scalar_size, 0u64, 1u16, 8u16),
+                    false -> vex_unary(bytes, mask, vex_vvvv, scalar_size, 0u64, 0u16, 7u16)
+                },
+            ((opcode == 0x11u8 || opcode == 0x29u8) && (vex_pp == 0u8 || vex_pp == 1u8)) || (opcode == 0x7fu8 && (vex_pp == 1u8 || vex_pp == 2u8)) ->
+                match vex_vvvv == 0u8 && mask.end_index == bytes.length {
+                    false -> barrier_x86_insn(),
+                    true ->
+                        match mask.is_reg_operand {
+                            true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(mask.reg_code), gpr_bit_u16(mask.rm_reg_code), 0u16),
+                            false -> mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, vec_bytes, 1u16)
+                        }
+                },
+            opcode == 0xe7u8 && vex_pp == 1u8 && !mask.is_reg_operand && vex_vvvv == 0u8 && mask.end_index == bytes.length ->
+                mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, vec_bytes, 1u16),
+            opcode == 0x11u8 && (vex_pp == 2u8 || vex_pp == 3u8) && mask.end_index == bytes.length ->
+                match mask.is_reg_operand {
+                    true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(vex_vvvv) | gpr_bit_u16(mask.reg_code), gpr_bit_u16(mask.rm_reg_code), 1u16),
+                    false ->
+                        match vex_vvvv == 0u8 {
+                            true -> mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, scalar_size, 1u16),
+                            false -> barrier_x86_insn()
+                        }
+                },
+            (opcode == 0x12u8 || opcode == 0x16u8) && (vex_pp == 0u8 || vex_pp == 1u8) && !mask.is_reg_operand && mask.end_index == bytes.length ->
+                mem_vex_x86_insn(mask, gpr_bit_u16(vex_vvvv), gpr_bit_u16(mask.reg_code), MEM_ACCESS_LOAD, 8u8, 8u16),
+            (opcode == 0x13u8 || opcode == 0x17u8) && (vex_pp == 0u8 || vex_pp == 1u8) && !mask.is_reg_operand && vex_vvvv == 0u8 && mask.end_index == bytes.length ->
+                mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, 8u8, 1u16),
+            opcode == 0x6eu8 && vex_pp == 1u8 && vex_vvvv == 0u8 && mask.end_index == bytes.length ->
+                match mask.is_reg_operand {
+                    true -> pure_vex_x86_insn(gpr_bit_u16(mask.rm_reg_code), 0u16, 0u16, gpr_bit_u16(mask.reg_code), 3u16),
+                    false -> mem_vex_x86_insn(mask, 0u16, gpr_bit_u16(mask.reg_code), MEM_ACCESS_LOAD, movd_size, 7u16)
+                },
+            opcode == 0x7eu8 && vex_pp == 1u8 && vex_vvvv == 0u8 && mask.end_index == bytes.length ->
+                match mask.is_reg_operand {
+                    true -> pure_vex_x86_insn(0u16, gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), 0u16, 3u16),
+                    false -> mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, movd_size, 1u16)
+                },
+            opcode == 0x7eu8 && vex_pp == 2u8 -> vex_unary(bytes, mask, vex_vvvv, 8u8, 0u64, 0u16, 7u16),
+            opcode == 0xd6u8 && vex_pp == 1u8 && vex_vvvv == 0u8 && mask.end_index == bytes.length ->
+                match mask.is_reg_operand {
+                    true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(mask.reg_code), gpr_bit_u16(mask.rm_reg_code), 0u16),
+                    false -> mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, 8u8, 1u16)
+                },
+            opcode == 0xd7u8 && vex_pp == 1u8 && mask.is_reg_operand && vex_vvvv == 0u8 && mask.end_index == bytes.length ->
+                pure_vex_x86_insn(0u16, gpr_bit_u16(mask.reg_code), gpr_bit_u16(mask.rm_reg_code), 0u16, 3u16),
+            (opcode == 0x57u8 && (vex_pp == 0u8 || vex_pp == 1u8) || opcode == 0xefu8 && vex_pp == 1u8) && mask.is_reg_operand && vex_vvvv == mask.rm_reg_code && mask.end_index == bytes.length ->
+                pure_vex_x86_insn(0u16, 0u16, 0u16, gpr_bit_u16(mask.reg_code), 0u16),
+            opcode >= 0x54u8 && opcode <= 0x57u8 && (vex_pp == 0u8 || vex_pp == 1u8) -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+            opcode == 0x58u8 || opcode == 0x59u8 || opcode == 0x5cu8 || opcode == 0x5du8 || opcode == 0x5fu8 -> {
+                let fp_size: u8 = match vex_pp == 2u8 || vex_pp == 3u8 {
+                    true -> scalar_size,
+                    false -> vec_bytes
+                };
+                vex_binary(bytes, mask, vex_vvvv, fp_size, 0u64, 3u16, 10u16)
+            },
+            opcode == 0x5eu8 -> {
+                let fp_size: u8 = match vex_pp == 2u8 || vex_pp == 3u8 {
+                    true -> scalar_size,
+                    false -> vec_bytes
+                };
+                vex_binary(bytes, mask, vex_vvvv, fp_size, 0u64, 11u16, 18u16)
+            },
+            opcode == 0x5au8 ->
+                match vex_pp {
+                    0u8 -> vex_unary(bytes, mask, vex_vvvv, vec_bytes / 2u8, 0u64, 3u16, 10u16),
+                    1u8 -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 3u16, 10u16),
+                    2u8 -> vex_binary(bytes, mask, vex_vvvv, 4u8, 0u64, 3u16, 10u16),
+                    _ -> vex_binary(bytes, mask, vex_vvvv, 8u8, 0u64, 3u16, 10u16)
+                },
+            opcode == 0x5bu8 && vex_pp <= 2u8 -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 3u16, 10u16),
+            opcode == 0xe6u8 && vex_pp >= 1u8 && vex_pp <= 3u8 -> {
+                let cvt_size: u8 = match vex_pp == 2u8 {
+                    true -> vec_bytes / 2u8,
+                    false -> vec_bytes
+                };
+                vex_unary(bytes, mask, vex_vvvv, cvt_size, 0u64, 3u16, 10u16)
+            },
+            opcode == 0x70u8 && vex_pp >= 1u8 && vex_pp <= 3u8 -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 1u64, 1u16, 8u16),
+            opcode >= 0x71u8 && opcode <= 0x73u8 && vex_pp == 1u8 && mask.is_reg_operand && mask.end_index <= bytes.length && bytes.length - mask.end_index == 1u64 && modrm_index < bytes.length -> {
+                let subop: u8 = (bytes[modrm_index] >> 3u8) & 7u8;
+                let valid_subop: bool8 = match opcode == 0x73u8 {
+                    true -> subop == 2u8 || subop == 3u8 || subop == 6u8 || subop == 7u8,
+                    false -> subop == 2u8 || subop == 4u8 || subop == 6u8
+                };
+                match valid_subop {
+                    true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(vex_vvvv), 1u16),
+                    false -> barrier_x86_insn()
+                }
+            },
+            opcode == 0xc6u8 && (vex_pp == 0u8 || vex_pp == 1u8) -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 1u64, 1u16, 8u16),
+            vex_pp == 1u8 && is_unpack -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+            vex_pp == 1u8 && is_pack -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 2u16, 9u16),
+            vex_pp == 1u8 && is_sat -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 2u16, 9u16),
+            vex_pp == 1u8 && is_mul16 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 3u16, 10u16),
+            vex_pp == 1u8 && opcode == 0xf5u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 4u16, 11u16),
+            vex_pp == 1u8 && is_int_alu -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+            _ -> barrier_x86_insn()
+        };
+        outcome
+    }
+
+    machine decode_vex_map2(
+        bytes: @[u8],
+        mask: ModrmResult,
+        vex_vvvv: u8,
+        vex_pp: u8,
+        opcode: u8,
+        vec_bytes: u8
+    ) -> DecodedX86Insn
+        reaches none
+    {
+        let is_widen: bool8 = (opcode >= 0x20u8 && opcode <= 0x25u8) || (opcode >= 0x30u8 && opcode <= 0x35u8);
+        let is_bcast: bool8 = opcode == 0x18u8 || opcode == 0x19u8 || opcode == 0x58u8 || opcode == 0x59u8 || opcode == 0x78u8 || opcode == 0x79u8;
+        let outcome: DecodedX86Insn = match vex_pp != 1u8 {
+            true -> barrier_x86_insn(),
+            false ->
+                match {
+                    opcode == 0x00u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+                    opcode == 0x04u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 4u16, 11u16),
+                    opcode == 0x0bu8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 3u16, 10u16),
+                    opcode == 0x16u8 || opcode == 0x36u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 3u16, 10u16),
+                    is_bcast -> {
+                        let bcast_size: u8 = match {
+                            opcode == 0x78u8 -> 1u8,
+                            opcode == 0x79u8 -> 2u8,
+                            opcode == 0x18u8 || opcode == 0x58u8 -> 4u8,
+                            _ -> 8u8
+                        };
+                        vex_unary(bytes, mask, vex_vvvv, bcast_size, 0u64, 1u16, 8u16)
+                    },
+                    (opcode == 0x1au8 || opcode == 0x5au8) && !mask.is_reg_operand -> vex_unary(bytes, mask, vex_vvvv, 16u8, 0u64, 1u16, 8u16),
+                    opcode >= 0x1cu8 && opcode <= 0x1eu8 -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+                    is_widen -> {
+                        let low_nibble: u8 = opcode & 15u8;
+                        let widen_size: u8 = match {
+                            low_nibble == 0u8 || low_nibble == 3u8 || low_nibble == 5u8 -> vec_bytes / 2u8,
+                            low_nibble == 1u8 || low_nibble == 4u8 -> vec_bytes / 4u8,
+                            _ -> vec_bytes / 8u8
+                        };
+                        vex_unary(bytes, mask, vex_vvvv, widen_size, 0u64, 2u16, 9u16)
+                    },
+                    opcode == 0x2bu8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 2u16, 9u16),
+                    opcode == 0x40u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 3u16, 10u16),
+                    opcode >= 0x45u8 && opcode <= 0x47u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+                    opcode == 0x29u8 || (opcode >= 0x37u8 && opcode <= 0x3fu8) -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 0u64, 1u16, 8u16),
+                    _ -> barrier_x86_insn()
+                }
+        };
+        outcome
+    }
+
+    machine decode_vex_map3(
+        bytes: @[u8],
+        mask: ModrmResult,
+        vex_vvvv: u8,
+        vex_pp: u8,
+        opcode: u8,
+        vec_bytes: u8
+    ) -> DecodedX86Insn
+        reaches none
+    {
+        let outcome: DecodedX86Insn = match vex_pp != 1u8 {
+            true -> barrier_x86_insn(),
+            false ->
+                match {
+                    opcode == 0x00u8 || opcode == 0x01u8 -> vex_unary(bytes, mask, vex_vvvv, vec_bytes, 1u64, 3u16, 10u16),
+                    opcode == 0x46u8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 1u64, 3u16, 10u16),
+                    opcode == 0x02u8 || opcode == 0x0eu8 || opcode == 0x0fu8 -> vex_binary(bytes, mask, vex_vvvv, vec_bytes, 1u64, 1u16, 8u16),
+                    opcode == 0x18u8 || opcode == 0x38u8 -> vex_binary(bytes, mask, vex_vvvv, 16u8, 1u64, 3u16, 7u16),
+                    (opcode == 0x19u8 || opcode == 0x39u8) && vex_vvvv == 0u8 && mask.end_index <= bytes.length && bytes.length - mask.end_index == 1u64 ->
+                        match mask.is_reg_operand {
+                            true -> pure_vex_x86_insn(0u16, 0u16, gpr_bit_u16(mask.reg_code), gpr_bit_u16(mask.rm_reg_code), 3u16),
+                            false -> mem_vex_x86_insn(mask, gpr_bit_u16(mask.reg_code), 0u16, MEM_ACCESS_STORE, 16u8, 3u16)
+                        },
+                    _ -> barrier_x86_insn()
+                }
+        };
+        outcome
+    }
+}
+
+// 1:1 mirror of `x86/decode.rs::decode_x86_64` GPR/ALU/MOV/LEA/ZERO-IDIOM/IMUL/CMOV/SETCC/MOVZX/MOVSX/TEST/RMW/VEX subset.
 public machine decode_x86_64_insn(
     bytes: @[u8]
 ) -> DecodedX86Insn
@@ -778,79 +1299,84 @@ public machine decode_x86_64_insn(
 {
     let outcome: DecodedX86Insn = match bytes.length == 0u64 {
         true -> barrier_x86_insn(),
-        false -> {
-            let has_66: bool8 = bytes[0u64] == 0x66u8;
-            let after_66: u64 = match has_66 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            match after_66 >= bytes.length {
-                true -> barrier_x86_insn(),
+        false ->
+            match bytes[0u64] == 0xc4u8 || bytes[0u64] == 0xc5u8 {
+                true -> decode_x86_64_vex(bytes),
                 false -> {
-                    let maybe_rex: u8 = bytes[after_66];
-                    let has_rex: bool8 = (maybe_rex & 0xf0u8) == 0x40u8;
-                    let rex: u8 = match has_rex {
-                        true -> maybe_rex,
-                        false -> 0u8
+                    let has_66: bool8 = bytes[0u64] == 0x66u8;
+                    let after_66: u64 = match has_66 {
+                        true -> 1u64,
+                        false -> 0u64
                     };
-                    let operation_index: u64 = match has_rex {
-                        true -> after_66 + 1u64,
-                        false -> after_66
-                    };
-                    let rex_w: bool8 = (rex & 0x08u8) != 0u8;
-                    match operation_index >= bytes.length || (has_66 && !rex_w) {
+                    match after_66 >= bytes.length {
                         true -> barrier_x86_insn(),
                         false -> {
-                            let operation: u8 = bytes[operation_index];
-                            let payload_index: u64 = operation_index + 1u64;
-                            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
-                            let rex_x: u8 = ((rex >> 1u8) & 1u8) << 3u8;
-                            let rex_b: u8 = (rex & 1u8) << 3u8;
-                            let operation_size: u8 = match rex_w {
-                                true -> 8u8,
-                                false -> 4u8
+                            let maybe_rex: u8 = bytes[after_66];
+                            let has_rex: bool8 = (maybe_rex & 0xf0u8) == 0x40u8;
+                            let rex: u8 = match has_rex {
+                                true -> maybe_rex,
+                                false -> 0u8
                             };
-                            let is_alu_rm: bool8 = operation == 0x01u8 || operation == 0x03u8 || operation == 0x09u8 || operation == 0x0bu8 || operation == 0x21u8
-                                || operation == 0x23u8 || operation == 0x29u8 || operation == 0x2bu8 || operation == 0x31u8 || operation == 0x33u8
-                                || operation == 0x39u8 || operation == 0x3bu8 || operation == 0x85u8;
-                            match {
-                                operation >= 0xb8u8 && operation <= 0xbfu8 -> {
-                                    let immediate_length: u64 = match rex_w {
-                                        true -> 8u64,
-                                        false -> 4u64
+                            let operation_index: u64 = match has_rex {
+                                true -> after_66 + 1u64,
+                                false -> after_66
+                            };
+                            let rex_w: bool8 = (rex & 0x08u8) != 0u8;
+                            match operation_index >= bytes.length || (has_66 && !rex_w) {
+                                true -> barrier_x86_insn(),
+                                false -> {
+                                    let operation: u8 = bytes[operation_index];
+                                    let payload_index: u64 = operation_index + 1u64;
+                                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                                    let rex_x: u8 = ((rex >> 1u8) & 1u8) << 3u8;
+                                    let rex_b: u8 = (rex & 1u8) << 3u8;
+                                    let operation_size: u8 = match rex_w {
+                                        true -> 8u8,
+                                        false -> 4u8
                                     };
-                                    match bytes.length - payload_index == immediate_length {
-                                        true -> pure_x86_insn(0u16, gpr_bit_u16((operation - 0xb8u8) | rex_b), false, false, 1u16),
-                                        false -> barrier_x86_insn()
+                                    let is_alu_rm: bool8 = operation == 0x01u8 || operation == 0x03u8 || operation == 0x09u8 || operation == 0x0bu8
+                                        || operation == 0x21u8 || operation == 0x23u8 || operation == 0x29u8 || operation == 0x2bu8 || operation == 0x31u8
+                                        || operation == 0x33u8 || operation == 0x39u8 || operation == 0x3bu8 || operation == 0x85u8;
+                                    match {
+                                        operation >= 0xb8u8 && operation <= 0xbfu8 -> {
+                                            let immediate_length: u64 = match rex_w {
+                                                true -> 8u64,
+                                                false -> 4u64
+                                            };
+                                            match bytes.length - payload_index == immediate_length {
+                                                true -> pure_x86_insn(0u16, gpr_bit_u16((operation - 0xb8u8) | rex_b), false, false, 1u16),
+                                                false -> barrier_x86_insn()
+                                            }
+                                        },
+                                        operation == 0x0fu8 ->
+                                            decode_x86_64_two_byte_0f(bytes, payload_index, has_66, has_rex, operation_size, rex_r, rex_x, rex_b),
+                                        operation == 0x89u8 || operation == 0x8bu8 || operation == 0x8du8 ->
+                                            decode_x86_64_mov_or_lea(bytes, operation, payload_index, operation_size, rex_r, rex_x, rex_b),
+                                        (operation == 0x11u8 || operation == 0x19u8) && rex_w -> {
+                                            let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
+                                            match mask.valid && mask.is_reg_operand && mask.end_index == bytes.length {
+                                                true ->
+                                                    pure_x86_insn(
+                                                        gpr_bit_u16(mask.reg_code) | gpr_bit_u16(mask.rm_reg_code),
+                                                        gpr_bit_u16(mask.rm_reg_code),
+                                                        true,
+                                                        true,
+                                                        1u16
+                                                    ),
+                                                false -> barrier_x86_insn()
+                                            }
+                                        },
+                                        is_alu_rm -> decode_x86_64_alu_rm(bytes, operation, payload_index, operation_size, rex_r, rex_x, rex_b),
+                                        operation == 0x81u8 || operation == 0x83u8 || operation == 0xc1u8 ->
+                                            decode_x86_64_alu_imm_or_shift(bytes, operation, payload_index, rex_w, rex_x, rex_b),
+                                        _ -> decode_x86_64_extended_one_byte(bytes, operation, payload_index, has_66, has_rex, rex_w, rex_r, rex_x, rex_b)
                                     }
-                                },
-                                operation == 0x0fu8 -> decode_x86_64_two_byte_0f(bytes, payload_index, has_66, has_rex, operation_size, rex_r, rex_x, rex_b),
-                                operation == 0x89u8 || operation == 0x8bu8 || operation == 0x8du8 ->
-                                    decode_x86_64_mov_or_lea(bytes, operation, payload_index, operation_size, rex_r, rex_x, rex_b),
-                                (operation == 0x11u8 || operation == 0x19u8) && rex_w -> {
-                                    let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-                                    match mask.valid && mask.is_reg_operand && mask.end_index == bytes.length {
-                                        true ->
-                                            pure_x86_insn(
-                                                gpr_bit_u16(mask.reg_code) | gpr_bit_u16(mask.rm_reg_code),
-                                                gpr_bit_u16(mask.rm_reg_code),
-                                                true,
-                                                true,
-                                                1u16
-                                            ),
-                                        false -> barrier_x86_insn()
-                                    }
-                                },
-                                is_alu_rm -> decode_x86_64_alu_rm(bytes, operation, payload_index, operation_size, rex_r, rex_x, rex_b),
-                                operation == 0x81u8 || operation == 0x83u8 || operation == 0xc1u8 ->
-                                    decode_x86_64_alu_imm_or_shift(bytes, operation, payload_index, rex_w, rex_x, rex_b),
-                                _ -> decode_x86_64_extended_one_byte(bytes, operation, payload_index, has_66, has_rex, rex_w, rex_r, rex_x, rex_b)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     };
     outcome
 }
@@ -1505,11 +2031,11 @@ machine cost_fill_ready(
     value: u64,
     index: u64
 )
-    requires ready.length == 17u64 && index <= 17u64
-    terminates by 17u64 - index
+    requires ready.length == 33u64 && index <= 33u64
+    terminates by 33u64 - index
     reaches none
 {
-    match index >= 17u64 {
+    match index >= 33u64 {
         true -> {},
         false -> {
             ready[index] = value;
@@ -1520,11 +2046,12 @@ machine cost_fill_ready(
 
 machine cost_max_read_ready(
     ready: @[u64],
-    reads_gpr: u16,
+    mask: u16,
+    base_slot: u64,
     index: u64,
     accumulator: u64
 ) -> u64
-    requires ready.length == 17u64 && index <= 16u64
+    requires ready.length == 33u64 && base_slot <= 17u64 && index <= 16u64
     terminates by 16u64 - index
     reaches none
 {
@@ -1532,11 +2059,12 @@ machine cost_max_read_ready(
         true -> accumulator,
         false -> {
             let bit: u16 = 1u16 << (index as u16);
-            let next_acc: u64 = match (reads_gpr & bit) != 0u16 && ready[index] > accumulator {
-                true -> ready[index],
+            let slot: u64 = base_slot + index;
+            let next_acc: u64 = match (mask & bit) != 0u16 && ready[slot] > accumulator {
+                true -> ready[slot],
                 false -> accumulator
             };
-            cost_max_read_ready(ready, reads_gpr, index + 1u64, next_acc)
+            cost_max_read_ready(ready, mask, base_slot, index + 1u64, next_acc)
         }
     };
     outcome
@@ -1544,11 +2072,12 @@ machine cost_max_read_ready(
 
 machine cost_mark_write_ready(
     ready: @mutable [u64],
-    writes_gpr: u16,
+    mask: u16,
+    base_slot: u64,
     done: u64,
     index: u64
 )
-    requires ready.length == 17u64 && index <= 16u64
+    requires ready.length == 33u64 && base_slot <= 17u64 && index <= 16u64
     terminates by 16u64 - index
     reaches none
 {
@@ -1556,13 +2085,14 @@ machine cost_mark_write_ready(
         true -> {},
         false -> {
             let bit: u16 = 1u16 << (index as u16);
-            match (writes_gpr & bit) != 0u16 {
+            let slot: u64 = base_slot + index;
+            match (mask & bit) != 0u16 {
                 true -> {
-                    ready[index] = done;
+                    ready[slot] = done;
                 },
                 false -> {}
             };
-            cost_mark_write_ready(ready, writes_gpr, done, index + 1u64)
+            cost_mark_write_ready(ready, mask, base_slot, done, index + 1u64)
         }
     };
 }
@@ -1579,7 +2109,7 @@ machine estimate_x86_block_cost_loop(
     loads: u64,
     stores: u64
 ) -> EmittedBlockCost
-    requires offsets.length == lens.length && index <= offsets.length && ready.length == 17u64
+    requires offsets.length == lens.length && index <= offsets.length && ready.length == 33u64
     requires weight <= COST_WEIGHT_CAP && end_cycle <= COST_CYCLE_CAP
     requires instructions <= COST_CYCLE_CAP && loads <= COST_CYCLE_CAP && stores <= COST_CYCLE_CAP
     terminates by offsets.length - index
@@ -1604,11 +2134,11 @@ machine estimate_x86_block_cost_loop(
                         true -> {
                             let next_instructions: u64 = cost_add_capped(instructions, weight);
                             let depth: DecodedX86Insn = decode_x86_64_insn(@tail[0u64..byte_length]);
-                            let next_loads: u64 = match depth.mem_access == MEM_ACCESS_LOAD {
+                            let next_loads: u64 = match depth.mem_access == MEM_ACCESS_LOAD || depth.mem_access == MEM_ACCESS_READ_MODIFY_WRITE {
                                 true -> cost_add_capped(loads, weight),
                                 false -> loads
                             };
-                            let next_stores: u64 = match depth.mem_access == MEM_ACCESS_STORE {
+                            let next_stores: u64 = match depth.mem_access == MEM_ACCESS_STORE || depth.mem_access == MEM_ACCESS_READ_MODIFY_WRITE {
                                 true -> cost_add_capped(stores, weight),
                                 false -> stores
                             };
@@ -1630,10 +2160,11 @@ machine estimate_x86_block_cost_loop(
                                     )
                                 },
                                 false -> {
-                                    let gpr_start: u64 = cost_max_read_ready(@ready[..], depth.reads_gpr, 0u64, 0u64);
-                                    let start: u64 = match depth.reads_flags && ready[16u64] > gpr_start {
+                                    let gpr_start: u64 = cost_max_read_ready(@ready[..], depth.reads_gpr, 0u64, 0u64, 0u64);
+                                    let vec_start: u64 = cost_max_read_ready(@ready[..], depth.reads_vec, 17u64, 0u64, gpr_start);
+                                    let start: u64 = match depth.reads_flags && ready[16u64] > vec_start {
                                         true -> ready[16u64],
-                                        false -> gpr_start
+                                        false -> vec_start
                                     };
                                     let lat: u64 = match depth.latency == 0u16 {
                                         true -> 1u64,
@@ -1644,7 +2175,8 @@ machine estimate_x86_block_cost_loop(
                                         true -> done,
                                         false -> end_cycle
                                     };
-                                    cost_mark_write_ready(ready, depth.writes_gpr, done, 0u64);
+                                    cost_mark_write_ready(ready, depth.writes_gpr, 0u64, done, 0u64);
+                                    cost_mark_write_ready(ready, depth.writes_vec, 17u64, done, 0u64);
                                     match depth.writes_flags {
                                         true -> {
                                             ready[16u64] = done;
@@ -1687,7 +2219,7 @@ public machine estimate_x86_block_cost(
         true -> COST_WEIGHT_CAP,
         false -> weight
     };
-    mutable ready: [u64; 17];
+    mutable ready: [u64; 33];
     cost_fill_ready(@mutable ready[..], 0u64, 0u64);
     estimate_x86_block_cost_loop(bytes, offsets, lens, 0u64, clamped_weight, @mutable ready[..], 0u64, 0u64, 0u64, 0u64)
 }

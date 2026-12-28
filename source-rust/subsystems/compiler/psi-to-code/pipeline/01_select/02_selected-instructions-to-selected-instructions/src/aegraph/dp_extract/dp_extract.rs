@@ -394,11 +394,12 @@ impl TargetCostModel {
         } else {
             base.uops
         };
-        ScheduleEntry::new(
+        ScheduleEntry::fused(
             cost.latency as u16,
             cost.cycles_per_issue_quarter_cycles,
             uops,
             base.execution_port_mask,
+            base.secondary_port_mask,
         )
     }
 

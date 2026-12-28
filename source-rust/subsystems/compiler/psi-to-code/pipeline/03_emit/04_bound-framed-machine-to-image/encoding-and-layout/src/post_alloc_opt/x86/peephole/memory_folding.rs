@@ -737,12 +737,16 @@ pub(super) fn stack_source(
                 Some(VexMemEffect::StoreOther) | None => return None,
             }
         }
-        if let MemAccess::Load(location) | MemAccess::Store(location) = decoded.mem {
-            if let MemLoc::BaseOffset {
-                base: 4,
-                offset: start,
-                size: width,
-            } = location
+        if let MemAccess::Load(location)
+        | MemAccess::Store(location)
+        | MemAccess::ReadModifyWrite(location) = decoded.mem
+        {
+            if !matches!(decoded.mem, MemAccess::ReadModifyWrite(_))
+                && let MemLoc::BaseOffset {
+                    base: 4,
+                    offset: start,
+                    size: width,
+                } = location
                 && start == offset
                 && width >= size
             {
@@ -757,7 +761,11 @@ pub(super) fn stack_source(
                     }
                 }
             }
-            if matches!(decoded.mem, MemAccess::Store(_)) && may_alias_loc(slot, location) {
+            if matches!(
+                decoded.mem,
+                MemAccess::Store(_) | MemAccess::ReadModifyWrite(_)
+            ) && may_alias_loc(slot, location)
+            {
                 return None;
             }
         }

@@ -4,7 +4,7 @@
 use instructions/instruction_introspection.omg;
 use instructions/vector_metadata.omg;
 
-// InstructionSchedulingClass ordinals (dense 0..=49, COUNT = 50).
+// InstructionSchedulingClass ordinals (dense 0..=70, COUNT = 71).
 public const SCHED_ZERO_IDIOM: u8 = 0u8;
 public const SCHED_SCALAR_MOVE: u8 = 1u8;
 public const SCHED_SCALAR_ALU: u8 = 2u8;
@@ -55,7 +55,28 @@ public const SCHED_VEC_LOAD: u8 = 46u8;
 public const SCHED_VEC_STORE: u8 = 47u8;
 public const SCHED_BRANCH: u8 = 48u8;
 public const SCHED_CALL_OR_BARRIER: u8 = 49u8;
-public const SCHED_CLASS_COUNT: u8 = 50u8;
+public const SCHED_SCALAR_ALU_MEM: u8 = 50u8;
+public const SCHED_SCALAR_MUL_MEM: u8 = 51u8;
+public const SCHED_SCALAR_RMW_MEM: u8 = 52u8;
+public const SCHED_VEC_INT_ALU_MEM: u8 = 53u8;
+public const SCHED_VEC_SAT_ALU_MEM: u8 = 54u8;
+public const SCHED_VEC_SHIFT_MEM: u8 = 55u8;
+public const SCHED_VEC_MUL_I16_MEM: u8 = 56u8;
+public const SCHED_VEC_MUL_I32_MEM: u8 = 57u8;
+public const SCHED_VEC_MLA_I16_MEM: u8 = 58u8;
+public const SCHED_VEC_F32_ALU_MEM: u8 = 59u8;
+public const SCHED_VEC_F64_ALU_MEM: u8 = 60u8;
+public const SCHED_VEC_F32_MUL_MEM: u8 = 61u8;
+public const SCHED_VEC_F64_MUL_MEM: u8 = 62u8;
+public const SCHED_VEC_FP_FMA_MEM: u8 = 63u8;
+public const SCHED_VEC_FP_DIV_MEM: u8 = 64u8;
+public const SCHED_VEC_CONVERT_MEM: u8 = 65u8;
+public const SCHED_VEC_NARROW_MEM: u8 = 66u8;
+public const SCHED_VEC_WIDEN_MEM: u8 = 67u8;
+public const SCHED_VEC_SHUFFLE_IN_LANE_MEM: u8 = 68u8;
+public const SCHED_VEC_PERMUTE_CROSS_LANE_MEM: u8 = 69u8;
+public const SCHED_VEC_BROADCAST_MEM: u8 = 70u8;
+public const SCHED_CLASS_COUNT: u8 = 71u8;
 public const SCHED_CLASS_INVALID: u8 = 255u8;
 
 // Sub-operation class tags for `NearestIeeeFloatArithmetic` / `ScalarFloat*Reg`.

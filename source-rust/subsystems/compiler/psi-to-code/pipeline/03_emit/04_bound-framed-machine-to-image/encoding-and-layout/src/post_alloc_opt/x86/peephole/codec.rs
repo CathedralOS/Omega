@@ -2,7 +2,7 @@
 
 use super::memory_folds;
 use super::vex_simd::{decode_vex_simd_gpr_reads, vex_simd_mem_op_imm_len};
-use crate::post_alloc_opt::aarch64::decode::REG_FLAGS;
+use crate::post_alloc_opt::aarch64::decode::{MemAccess, REG_FLAGS};
 use crate::post_alloc_opt::x86::decode::decode_x86_64;
 use machine_code::FunctionFragmentInstructionSpan;
 
@@ -342,7 +342,11 @@ pub(super) fn scalar_result_flags(bytes: &[u8]) -> Option<KnownFlagOp> {
     };
     let decoded = decode_x86_64(bytes);
     let written = decoded.writes as u16;
-    if decoded.is_barrier || !written.is_power_of_two() || decoded.writes & REG_FLAGS == 0 {
+    if decoded.is_barrier
+        || matches!(decoded.mem, MemAccess::ReadModifyWrite(_))
+        || !written.is_power_of_two()
+        || decoded.writes & REG_FLAGS == 0
+    {
         return None;
     }
     Some(KnownFlagOp::Result {
@@ -711,20 +715,20 @@ pub(super) fn match_movzx_same_reg(bytes: &[u8], target: u8, opcode: u8) -> bool
 
 /// Parsed x86-64 non-RIP-relative memory operand (`ModRM` + optional `SIB` + optional `disp`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MemAddr {
-    pub(super) rex_x: u8,       // 0 or 1
-    pub(super) rex_b: u8,       // 0 or 1
-    pub(super) mod_bits: u8,    // 0, 1, or 2 (never 3)
-    pub(super) rm_low: u8,      // 0..=7 (never mod==0 && rm_low==5)
-    pub(super) sib: Option<u8>, // Some(sib) iff rm_low == 4
-    pub(super) disp_len: u8,    // 0, 1, or 4
-    pub(super) disp: [u8; 4],   // little-endian displacement bytes
+pub(in crate::post_alloc_opt::x86) struct MemAddr {
+    pub(in crate::post_alloc_opt::x86) rex_x: u8, // 0 or 1
+    pub(in crate::post_alloc_opt::x86) rex_b: u8, // 0 or 1
+    pub(in crate::post_alloc_opt::x86) mod_bits: u8, // 0, 1, or 2 (never 3)
+    pub(in crate::post_alloc_opt::x86) rm_low: u8, // 0..=7 (never mod==0 && rm_low==5)
+    pub(in crate::post_alloc_opt::x86) sib: Option<u8>, // Some(sib) iff rm_low == 4
+    pub(in crate::post_alloc_opt::x86) disp_len: u8, // 0, 1, or 4
+    pub(in crate::post_alloc_opt::x86) disp: [u8; 4], // little-endian displacement bytes
 }
 
 impl MemAddr {
     /// Parse a non-RIP-relative memory operand starting at `bytes[modrm_idx]`.
     /// Returns `(reg_low, addr, end_idx)`.
-    pub(super) fn parse(
+    pub(in crate::post_alloc_opt::x86) fn parse(
         bytes: &[u8],
         modrm_index: usize,
         rex_x: u8,
@@ -805,7 +809,7 @@ impl MemAddr {
     }
 
     /// Bitmask of GPRs (`0..15`) read by this memory operand.
-    pub(super) fn gpr_reads(&self) -> u16 {
+    pub(in crate::post_alloc_opt::x86) fn gpr_reads(&self) -> u16 {
         if let Some(sib) = self.sib {
             let base_low = sib & 7;
             let index_low = (sib >> 3) & 7;
@@ -911,37 +915,37 @@ impl MemAddr {
 
 /// Canonical VEX or unmasked, full-tuple EVEX prefix.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct VexPrefix {
-    pub(super) evex: bool,
+pub(in crate::post_alloc_opt::x86) struct VexPrefix {
+    pub(in crate::post_alloc_opt::x86) evex: bool,
     /// Logical register extension R + 2*R' (EVEX bits 7 and 4).
-    pub(super) r: u8,
+    pub(in crate::post_alloc_opt::x86) r: u8,
     /// Logical REX.X bit (`0` or `1`, non-inverted).
-    pub(super) x: u8,
+    pub(in crate::post_alloc_opt::x86) x: u8,
     /// Logical REX.B bit (`0` or `1`, non-inverted).
-    pub(super) b: u8,
+    pub(in crate::post_alloc_opt::x86) b: u8,
     /// Opcode map (`1` = `0F`, `2` = `0F38`, `3` = `0F3A`).
-    pub(super) map: u8,
+    pub(in crate::post_alloc_opt::x86) map: u8,
     /// VEX.W bit (`0` or `1`).
-    pub(super) w: u8,
+    pub(in crate::post_alloc_opt::x86) w: u8,
     /// Logical source register encoded in `vvvv` (`0..=31`, non-inverted).
-    pub(super) vvvv: u8,
+    pub(in crate::post_alloc_opt::x86) vvvv: u8,
     /// Vector length (`0` = 128-bit, `1` = 256-bit, `2` = 512-bit).
-    pub(super) l: u8,
+    pub(in crate::post_alloc_opt::x86) l: u8,
     /// Implied legacy prefix (`0` = none, `1` = `66`, `2` = `F3`, `3` = `F2`).
-    pub(super) pp: u8,
+    pub(in crate::post_alloc_opt::x86) pp: u8,
     /// Opcode byte immediately following the VEX prefix.
-    pub(super) opcode: u8,
+    pub(in crate::post_alloc_opt::x86) opcode: u8,
     /// Index of the `ModRM` byte in the instruction slice.
-    pub(super) modrm_idx: usize,
+    pub(in crate::post_alloc_opt::x86) modrm_idx: usize,
 }
 
 impl VexPrefix {
-    pub(super) fn rm_register(self, modrm: u8) -> u8 {
+    pub(in crate::post_alloc_opt::x86) fn rm_register(self, modrm: u8) -> u8 {
         debug_assert_eq!(modrm >> 6, 3);
         (modrm & 7) | (self.b << 3) | if self.evex { self.x << 4 } else { 0 }
     }
 
-    pub(super) fn vector_bytes(self) -> u8 {
+    pub(in crate::post_alloc_opt::x86) fn vector_bytes(self) -> u8 {
         16 << self.l
     }
 
@@ -959,7 +963,7 @@ impl VexPrefix {
         }
     }
 
-    pub(super) fn packed_fma(self) -> bool {
+    pub(in crate::post_alloc_opt::x86) fn packed_fma(self) -> bool {
         self.map == 2
             && self.pp == 1
             // 132, 213 and 231 opcodes share the same packed forms.
@@ -989,7 +993,7 @@ impl VexPrefix {
         }
     }
 
-    pub(super) fn parse(bytes: &[u8]) -> Option<Self> {
+    pub(in crate::post_alloc_opt::x86) fn parse(bytes: &[u8]) -> Option<Self> {
         match *bytes.first()? {
             0x62 => {
                 let &[_, p0, p1, p2, opcode, _, ..] = bytes else {

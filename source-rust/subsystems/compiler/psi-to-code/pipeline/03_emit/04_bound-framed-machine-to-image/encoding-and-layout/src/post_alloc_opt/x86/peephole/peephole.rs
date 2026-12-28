@@ -31,6 +31,7 @@ mod vector_tests;
 
 pub(in crate::post_alloc_opt) use carry::fuse_carry;
 pub(in crate::post_alloc_opt) use codec::is_partial_gpr_write;
+pub(in crate::post_alloc_opt::x86) use codec::{MemAddr, VexPrefix};
 pub(in crate::post_alloc_opt) use memory_folding::fold_masked_shifts;
 pub(in crate::post_alloc_opt) use vex_simd::{
     VexMemEffect, classify_vex_simd_mem, decode_vex_simd_gpr_reads, forward_stack_lanes,

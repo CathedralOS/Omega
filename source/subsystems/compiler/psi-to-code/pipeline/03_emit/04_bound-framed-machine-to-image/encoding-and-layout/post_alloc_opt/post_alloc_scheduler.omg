@@ -7,6 +7,7 @@ use {backend_target}/target_profile.omg;
 public const MEM_NONE: u8 = 0u8;
 public const MEM_LOAD: u8 = 1u8;
 public const MEM_STORE: u8 = 2u8;
+public const MEM_RMW: u8 = 3u8;
 
 public const LOC_UNKNOWN: u8 = 0u8;
 public const LOC_BASE_OFFSET: u8 = 1u8;
@@ -226,7 +227,7 @@ public machine schedule_region(
             false -> false,
             true -> {
                 let depth: DecodedInsn = instructions[index];
-                match depth.is_barrier || depth.mem_kind > MEM_STORE {
+                match depth.is_barrier || depth.mem_kind > MEM_RMW {
                     true -> true,
                     false -> region_has_barrier(instructions, index + 1u64, count)
                 }
@@ -326,13 +327,19 @@ public machine schedule_region(
             true -> {
                 let left: DecodedInsn = instructions[index];
                 let right: DecodedInsn = instructions[inner_index];
-                let barrier_hit: bool8 = left.is_barrier || right.is_barrier || left.mem_kind > MEM_STORE || right.mem_kind > MEM_STORE;
+                let barrier_hit: bool8 = left.is_barrier || right.is_barrier || left.mem_kind > MEM_RMW || right.mem_kind > MEM_RMW;
                 let raw_hit: bool8 = ((left.writes_lo & right.reads_lo) != 0u64) || (left.writes_flags && right.reads_flags);
                 let waw_hit: bool8 = ((left.writes_lo & right.writes_lo) != 0u64) || (left.writes_flags && right.writes_flags);
                 let war_hit: bool8 = ((left.reads_lo & right.writes_lo) != 0u64) || (left.reads_flags && right.writes_flags);
-                let memory_sl: bool8 = left.mem_kind == MEM_STORE && right.mem_kind == MEM_LOAD && mem_may_alias_across(left.mem_loc, right.mem_loc, mod_lo);
-                let memory_ls: bool8 = left.mem_kind == MEM_LOAD && right.mem_kind == MEM_STORE && mem_may_alias_across(left.mem_loc, right.mem_loc, mod_lo);
-                let memory_ss: bool8 = left.mem_kind == MEM_STORE && right.mem_kind == MEM_STORE && mem_may_alias_across(left.mem_loc, right.mem_loc, mod_lo);
+                let left_reads_mem: bool8 = left.mem_kind == MEM_LOAD || left.mem_kind == MEM_RMW;
+                let left_writes_mem: bool8 = left.mem_kind == MEM_STORE || left.mem_kind == MEM_RMW;
+                let right_reads_mem: bool8 = right.mem_kind == MEM_LOAD || right.mem_kind == MEM_RMW;
+                let right_writes_mem: bool8 = right.mem_kind == MEM_STORE || right.mem_kind == MEM_RMW;
+                let alias_hit: bool8 = (left_writes_mem || right_writes_mem) && (left_reads_mem || left_writes_mem) && (right_reads_mem || right_writes_mem)
+                    && mem_may_alias_across(left.mem_loc, right.mem_loc, mod_lo);
+                let memory_sl: bool8 = alias_hit && left_writes_mem && right_reads_mem;
+                let memory_ls: bool8 = alias_hit && left_reads_mem && right_writes_mem;
+                let memory_ss: bool8 = alias_hit && left_writes_mem && right_writes_mem;
                 let has_dep: bool8 = barrier_hit || raw_hit || waw_hit || war_hit || memory_sl || memory_ls || memory_ss;
                 match !has_dep {
                     true -> build_dag_inner(instructions, edges, in_degree, index, inner_index + 1u64, count, mod_lo | right.writes_lo, edge_cursor),
