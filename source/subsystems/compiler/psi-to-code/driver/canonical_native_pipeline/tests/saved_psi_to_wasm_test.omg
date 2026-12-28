@@ -8,14 +8,15 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
-use {backend_wasm}/components/component_model.omg as comp_model;
-use {backend_wasm}/components/component_validator.omg as comp_val;
+use {backend_wasm}/components/component_model.omg;
+use {backend_wasm}/components/component_validator.omg;
 use {backend_wasm}/binary/leb128.omg;
 use {backend_wasm}/binary/module_codec.omg;
 use {backend_wasm}/lowering/atomics_and_memory64.omg as atomics;
 use {backend_wasm}/binary/validator_binary.omg as validator;
 use lowering/stack.omg;
 use {backend_wasm}/emit.omg as wasm_compiler;
+use tests/canonical_native_support_test.omg as support;
 
 public data SavedPsiWasmTestBuffers<'storage>
     requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
@@ -107,138 +108,110 @@ public trait SavedPsiToWasmTests {
         crashes? Trap;
 }
 
-machine require_true(
-    condition: bool8
-)
-    ensures condition
-    crashes? Trap
+machine publish_wasm_artifact(
+    buffers: @mutable SavedPsiWasmTestBuffers
+) -> |canonical_publish|::CanonicalPublishResult {
+    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+}
+
+machine compile_core_module(
+    buffers: @mutable SavedPsiWasmTestBuffers,
+    backend: @mutable |stack|::ModuleWorkspace,
+    artifact_length: u64,
+    entry_mode: |wasm_compiler|::CoreEntry
+) -> |wasm_compiler|::CompiledWasmModule
+    requires artifact_length <= 16384u64
 {
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
+    |stack|::compile_module(
+        @buffers.artifact_bytes[0u64..artifact_length],
+        |closed_module|::default_load_limits(),
+        entry_mode,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        backend,
+        @mutable buffers.wasm_output[..]
+    )
+}
+
+machine compile_wasm_component(
+    buffers: @mutable SavedPsiWasmTestBuffers,
+    backend: @mutable |stack|::ModuleWorkspace,
+    artifact_length: u64,
+    package_name: @[u8],
+    export_name: @[u8]
+) -> |wasm_compiler|::CompiledWasmComponent
+    requires artifact_length <= 16384u64
+{
+    |stack|::compile_component(
+        @buffers.artifact_bytes[0u64..artifact_length],
+        |closed_module|::default_load_limits(),
+        package_name,
+        export_name,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        backend,
+        @mutable buffers.component_output[..],
+        @mutable buffers.wit_output[..]
+    )
+}
+
+machine validate_single_i64_function_ops(
+    operations: @[|atomics|::WasmOp],
+    operation_count: u64,
+    function_count: u64
+) -> u8
+    requires operation_count <= operations.length && operations.length <= 2048u64 && function_count <= 16u64
+{
+    let signature: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan {
+        param_start: 0u64,
+        param_count: 0u64,
+        result_start: 0u64,
+        result_count: 1u64
+    };
+    mutable function_types: [|module_codec|::WasmFuncTypeSpan; 18];
+    function_types[0u64] = signature;
+    mutable value_types: [u8; 128];
+    value_types[0u64] = |atomics|::BLOCK_VAL_I64;
+    mutable locals: [u8; 512];
+    mutable all_operations: [|atomics|::WasmOp; 2048];
+    copy_ops(@mutable all_operations[..], operations, operation_count, 0u64);
+    mutable stack_values: [u8; 256];
+    mutable control_frames: [|validator|::ControlFrame; 2049];
+    |wasm_compiler|::validate_function_wasm_ops(
+        signature,
+        0u64,
+        0u64,
+        0u64,
+        operation_count,
+        function_count,
+        |wasm_compiler|::LinearMemory::Absent,
+        @function_types[..],
+        @value_types[..],
+        @locals[..],
+        @all_operations[..],
+        @mutable stack_values[..],
+        @mutable control_frames[..]
+    )
+
+    machine copy_ops(
+        destination: @mutable [|atomics|::WasmOp],
+        source: @[|atomics|::WasmOp],
+        limit: u64,
+        operation_index: u64
+    )
+        requires operation_index <= limit && limit <= destination.length && limit <= source.length
+        terminates by limit - operation_index
+    {
+        match operation_index < limit {
+            true -> {
+                destination[operation_index] = source[operation_index];
+            },
+            false -> {}
+        };
+        transition operation_index < limit {
+            true -> copy_ops(destination, source, limit, operation_index + 1u64),
+            false -> {}
         }
-    }
-}
-
-machine sample_package_key(
-    fill_byte: u8
-) -> [u8; 32] {
-    [
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte,
-        fill_byte
-    ]
-}
-
-machine bytes_equal(
-    left_bytes: @[u8],
-    right_bytes: @[u8]
-) -> bool8 {
-    transition left_bytes.length != right_bytes.length {
-        true -> false,
-        false -> compare_step(left_bytes, right_bytes, 0u64)
-    }
-
-    machine compare_step(
-        first: @[u8],
-        second: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires first.length == second.length && byte_index <= first.length
-        terminates by first.length - byte_index
-    {
-        let outcome: bool8 = match byte_index >= first.length {
-            true -> true,
-            false ->
-                match first[byte_index] == second[byte_index] {
-                    false -> false,
-                    true -> compare_step(first, second, byte_index + 1u64)
-                }
-        };
-        outcome
-    }
-}
-
-machine contains_subsequence(
-    haystack: @[u8],
-    needle: @[u8]
-) -> bool8 {
-    transition needle.length == 0u64 {
-        true -> true,
-        false -> scan_offset(haystack, needle, 0u64)
-    }
-
-    machine matches_at(
-        source: @[u8],
-        pattern: @[u8],
-        start_offset: u64,
-        pattern_index: u64
-    ) -> bool8
-        requires start_offset <= source.length && pattern.length <= source.length - start_offset && pattern_index <= pattern.length
-        terminates by pattern.length - pattern_index
-    {
-        let outcome: bool8 = match pattern_index >= pattern.length {
-            true -> true,
-            false ->
-                match source[start_offset + pattern_index] == pattern[pattern_index] {
-                    false -> false,
-                    true -> matches_at(source, pattern, start_offset, pattern_index + 1u64)
-                }
-        };
-        outcome
-    }
-
-    machine scan_offset(
-        source: @[u8],
-        pattern: @[u8],
-        start_offset: u64
-    ) -> bool8
-        requires start_offset <= source.length
-        terminates by source.length - start_offset
-    {
-        let outcome: bool8 = match pattern.length > source.length - start_offset {
-            true -> false,
-            false ->
-                match matches_at(source, pattern, start_offset, 0u64) {
-                    true -> true,
-                    false ->
-                        match start_offset < source.length {
-                            true -> scan_offset(source, pattern, start_offset + 1u64),
-                            false -> false
-                        }
-                }
-        };
-        outcome
     }
 }
 
@@ -249,13 +222,13 @@ machine build_constant_add_psiart_v4(
     include_entry: bool8,
     operation_kind: u8
 ) -> |canonical_publish|::CanonicalPublishResult {
-    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    build_binary_psiart(buffers, word, first_constant, word, second_constant, include_entry, operation_kind)
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    build_binary_psiart(buffers, word_type, first_constant, word_type, second_constant, include_entry, operation_kind)
 }
 
 machine build_binary_psiart(
     buffers: @mutable SavedPsiWasmTestBuffers,
-    word_type: |scalar_body|::ScalarType,
+    left_type: |scalar_body|::ScalarType,
     first_constant: u64,
     right_type: |scalar_body|::ScalarType,
     second_constant: u64,
@@ -268,70 +241,32 @@ machine build_binary_psiart(
         false -> |semantic_prefix|::CallableEntry::None
     };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
-        id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: first_constant,
-        left: 0u64,
-        right: 0u64,
-        ..
+    buffers.publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, left_type, first_constant);
+    buffers.publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, right_type, second_constant);
+    let is_comparison: bool8 = operation_kind == |scalar_body|::INTEGER_EQUAL || operation_kind == |scalar_body|::INTEGER_LESS_THAN || operation_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL;
+    let result_type: |scalar_body|::ScalarType = match is_comparison {
+        true -> |scalar_body|::boolean_type(),
+        false -> left_type
     };
-    buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
-        id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: right_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: second_constant,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    let result_type: |scalar_body|::ScalarType = match {
-        operation_kind == |scalar_body|::INTEGER_EQUAL || operation_kind == |scalar_body|::INTEGER_LESS_THAN || operation_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
-            |scalar_body|::boolean_type(),
-        _ -> word_type
-    };
-    buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
-        id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: result_type },
-        kind: operation_kind,
-        constant: 0u64,
-        left: 1u64,
-        right: 2u64,
-        ..
-    };
+    buffers.publish_input.ops[2u64] = |support|::scalar_binary_operation(3u64, 3u64, result_type, operation_kind, 1u64, 2u64);
     buffers.publish_input.op_count = 3u64;
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 3u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-        ..
-    };
+    buffers.publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 3u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 });
     buffers.publish_input.blocks.count = 1u64;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(31u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: name_start,
-        name_len: 10u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: result_type },
-        ..
-    };
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::filled_package_key(31u8),
+        1u64,
+        name_start,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(3u64, result_type),
+        0u8
+    );
     buffers.publish_input.machine_count = 1u64;
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+    publish_wasm_artifact(buffers)
 }
 
 machine build_arith_bitwise_compare_psiart_v4(
@@ -341,148 +276,38 @@ machine build_arith_bitwise_compare_psiart_v4(
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::calc");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let boolean_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
 
-    buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
-        id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 50u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
-        id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 8u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
-        id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
-        kind: |scalar_body|::WRAPPING_INTEGER_SUBTRACT,
-        constant: 0u64,
-        left: 1u64,
-        right: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
-        id: 4u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
-        kind: |scalar_body|::WRAPPING_INTEGER_MULTIPLY,
-        constant: 0u64,
-        left: 3u64,
-        right: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[4u64] = |scalar_body|::ScalarOperation {
-        id: 5u64,
-        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_BITWISE_AND,
-        constant: 0u64,
-        left: 4u64,
-        right: 1u64,
-        ..
-    };
-    buffers.publish_input.ops[5u64] = |scalar_body|::ScalarOperation {
-        id: 6u64,
-        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_BITWISE_OR,
-        constant: 0u64,
-        left: 5u64,
-        right: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[6u64] = |scalar_body|::ScalarOperation {
-        id: 7u64,
-        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_BITWISE_XOR,
-        constant: 0u64,
-        left: 6u64,
-        right: 3u64,
-        ..
-    };
-    buffers.publish_input.ops[7u64] = |scalar_body|::ScalarOperation {
-        id: 8u64,
-        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_BITWISE_NOT,
-        constant: 0u64,
-        left: 7u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[8u64] = |scalar_body|::ScalarOperation {
-        id: 9u64,
-        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_type },
-        kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
-        constant: 0u64,
-        left: 8u64,
-        right: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[9u64] = |scalar_body|::ScalarOperation {
-        id: 10u64,
-        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: word_type },
-        kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
-        constant: 0u64,
-        left: 9u64,
-        right: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[10u64] = |scalar_body|::ScalarOperation {
-        id: 11u64,
-        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: bool_type },
-        kind: |scalar_body|::INTEGER_LESS_THAN,
-        constant: 0u64,
-        left: 10u64,
-        right: 1u64,
-        ..
-    };
-    buffers.publish_input.ops[11u64] = |scalar_body|::ScalarOperation {
-        id: 12u64,
-        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: bool_type },
-        kind: |scalar_body|::BOOLEAN_NOT,
-        constant: 0u64,
-        left: 11u64,
-        right: 0u64,
-        ..
-    };
+    buffers.publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, word_type, 50u64);
+    buffers.publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, word_type, 8u64);
+    buffers.publish_input.ops[2u64] = |support|::scalar_binary_operation(3u64, 3u64, word_type, |scalar_body|::WRAPPING_INTEGER_SUBTRACT, 1u64, 2u64);
+    buffers.publish_input.ops[3u64] = |support|::scalar_binary_operation(4u64, 4u64, word_type, |scalar_body|::WRAPPING_INTEGER_MULTIPLY, 3u64, 2u64);
+    buffers.publish_input.ops[4u64] = |support|::scalar_binary_operation(5u64, 5u64, word_type, |scalar_body|::INTEGER_BITWISE_AND, 4u64, 1u64);
+    buffers.publish_input.ops[5u64] = |support|::scalar_binary_operation(6u64, 6u64, word_type, |scalar_body|::INTEGER_BITWISE_OR, 5u64, 2u64);
+    buffers.publish_input.ops[6u64] = |support|::scalar_binary_operation(7u64, 7u64, word_type, |scalar_body|::INTEGER_BITWISE_XOR, 6u64, 3u64);
+    buffers.publish_input.ops[7u64] = |support|::scalar_unary_operation(8u64, 8u64, word_type, |scalar_body|::INTEGER_BITWISE_NOT, 7u64);
+    buffers.publish_input.ops[8u64] = |support|::scalar_binary_operation(9u64, 9u64, word_type, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, 8u64, 2u64);
+    buffers.publish_input.ops[9u64] = |support|::scalar_binary_operation(10u64, 10u64, word_type, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 9u64, 2u64);
+    buffers.publish_input.ops[10u64] = |support|::scalar_binary_operation(11u64, 11u64, boolean_type, |scalar_body|::INTEGER_LESS_THAN, 10u64, 1u64);
+    buffers.publish_input.ops[11u64] = |support|::scalar_unary_operation(12u64, 12u64, boolean_type, |scalar_body|::BOOLEAN_NOT, 11u64);
     buffers.publish_input.op_count = 12u64;
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 12u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 },
-        ..
-    };
+    buffers.publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 12u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 });
     buffers.publish_input.blocks.count = 1u64;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(41u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: name_start,
-        name_len: 10u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: bool_type },
-        ..
-    };
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::filled_package_key(41u8),
+        1u64,
+        name_start,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(12u64, boolean_type),
+        0u8
+    );
     buffers.publish_input.machine_count = 1u64;
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+    publish_wasm_artifact(buffers)
 }
 
 // Multi-block diamond CFG with conditional branch and block-argument join:
@@ -498,69 +323,24 @@ machine build_multi_block_diamond_psiart_v4(
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::branch");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let boolean_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
 
-    // Block 1 ops: indices 0..3
-    buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
-        id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 10u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
-        id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 20u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
-        id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_type },
-        kind: |scalar_body|::INTEGER_LESS_THAN,
-        constant: 0u64,
-        left: 1u64,
-        right: 2u64,
-        ..
-    };
-    // Block 2 op: index 3
-    buffers.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
-        id: 4u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 100u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    // Block 3 op: index 4
-    buffers.publish_input.ops[4u64] = |scalar_body|::ScalarOperation {
-        id: 5u64,
-        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 200u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
+    buffers.publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, word_type, 10u64);
+    buffers.publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, word_type, 20u64);
+    buffers.publish_input.ops[2u64] = |support|::scalar_binary_operation(3u64, 3u64, boolean_type, |scalar_body|::INTEGER_LESS_THAN, 1u64, 2u64);
+    buffers.publish_input.ops[3u64] = |support|::scalar_const_operation(4u64, 4u64, word_type, 100u64);
+    buffers.publish_input.ops[4u64] = |support|::scalar_const_operation(5u64, 5u64, word_type, 200u64);
     buffers.publish_input.op_count = 5u64;
 
-    join_arguments(@mutable buffers.publish_input, 0);
-    buffers.publish_input.arg_count = 34;
-    buffers.publish_input.blocks.param_count = 17;
+    join_arguments(@mutable buffers.publish_input, 0u64);
+    buffers.publish_input.arg_count = 34u64;
+    buffers.publish_input.blocks.param_count = 17u64;
 
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 3u64,
-        exit: |scalar_body|::ScalarExit::Conditional {
+    buffers.publish_input.blocks.rows[0u64] = |support|::scalar_block(
+        1u64,
+        0u64,
+        3u64,
+        |scalar_body|::ScalarExit::Conditional {
             condition: 3u64,
             when_true: |scalar_body|::ScalarSuccessor {
                 edge: 1u64,
@@ -574,106 +354,95 @@ machine build_multi_block_diamond_psiart_v4(
                 argument_start: 0u64,
                 argument_count: 0u64
             }
-        },
-        ..
-    };
-    buffers.publish_input.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
-        id: 2u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 3u64,
-        op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Jump {
+        }
+    );
+    buffers.publish_input.blocks.rows[1u64] = |support|::scalar_block(
+        2u64,
+        3u64,
+        1u64,
+        |scalar_body|::ScalarExit::Jump {
             successor: |scalar_body|::ScalarSuccessor {
                 edge: 3u64,
                 target: 4u64,
                 argument_start: 0u64,
-                argument_count: 17
+                argument_count: 17u64
             }
-        },
-        ..
-    };
-    buffers.publish_input.blocks.rows[2u64] = |scalar_body|::ScalarBlock {
-        id: 3u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 4u64,
-        op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Jump {
+        }
+    );
+    buffers.publish_input.blocks.rows[2u64] = |support|::scalar_block(
+        3u64,
+        4u64,
+        1u64,
+        |scalar_body|::ScalarExit::Jump {
             successor: |scalar_body|::ScalarSuccessor {
                 edge: 4u64,
                 target: 4u64,
-                argument_start: 17,
-                argument_count: 17
+                argument_start: 17u64,
+                argument_count: 17u64
             }
-        },
-        ..
-    };
-    buffers.publish_input.blocks.rows[3u64] = |scalar_body|::ScalarBlock {
-        id: 4u64,
-        first_param: 0u64,
-        param_count: 17,
-        first_op: 5u64,
-        op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 104 },
-        ..
-    };
+        }
+    );
+    buffers.publish_input.blocks.rows[3u64] = |support|::scalar_block_with_params(
+        4u64,
+        0u64,
+        17u64,
+        5u64,
+        0u64,
+        |scalar_body|::ScalarExit::Return { edge: 5u64, value: 104u64 }
+    );
     buffers.publish_input.blocks.count = 4u64;
 
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(51u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: name_start,
-        name_len: 12u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 4u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 104, scalar_type: word_type },
-        ..
-    };
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::filled_package_key(51u8),
+        1u64,
+        name_start,
+        12u64,
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        1u64,
+        |support|::scalar_value(104u64, word_type),
+        0u8
+    );
     buffers.publish_input.machine_count = 1u64;
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+    publish_wasm_artifact(buffers)
 
     machine join_arguments(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
-        index: u64
+        argument_index: u64
     )
-        requires index <= 17
-        terminates by 17 - index
+        requires argument_index <= 17u64
+        terminates by 17u64 - argument_index
         crashes? Trap
     {
         |pub_test_storage|::require_test_input(input);
-        match index < 17 {
+        match argument_index < 17u64 {
             false -> {},
             true -> {
-                let word: bool8 = index % 2 == 0;
-                input.args[index] = match word {
-                    true -> 4,
-                    false -> 3
+                let is_word: bool8 = argument_index % 2u64 == 0u64;
+                input.args[argument_index] = match is_word {
+                    true -> 4u64,
+                    false -> 3u64
                 };
-                input.args[17 + index] = match word {
-                    true -> 5,
-                    false -> 3
+                input.args[17u64 + argument_index] = match is_word {
+                    true -> 5u64,
+                    false -> 3u64
                 };
-                input.blocks.params[index] = |scalar_body|::ScalarValue {
+                input.blocks.params[argument_index] = |support|::scalar_value(
                     // Sparse descending IDs exercise lookup across both incoming edges.
-                    id: 120 - index,
-                    scalar_type: match word {
-                        true -> |scalar_body|::unsigned_type(64),
+                    120u64 - argument_index,
+                    match is_word {
+                        true -> |scalar_body|::unsigned_type(64u16),
                         false -> |scalar_body|::boolean_type()
                     }
-                };
-                join_arguments(input, index + 1)
+                );
             }
         };
+        transition argument_index < 17u64 {
+            false -> {},
+            true -> join_arguments(input, argument_index + 1u64)
+        }
     }
 }
 
@@ -686,7 +455,7 @@ machine build_multi_machine_call_psiart_v4(
     crashes? Trap
 {
     seed_call(buffers);
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+    publish_wasm_artifact(buffers)
 }
 
 machine seed_call(
@@ -700,203 +469,109 @@ machine seed_call(
     let helper_name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::add_pair");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
 
-    // Parameters for machine 2 (ids 10, 11)
-    buffers.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar_body|::ScalarValue { id: 10u64, scalar_type: word_type },
-        is_mutable: false
-    };
-    buffers.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar_body|::ScalarValue { id: 11u64, scalar_type: word_type },
-        is_mutable: false
-    };
+    buffers.publish_input.params[0u64] = |support|::immutable_parameter(10u64, word_type);
+    buffers.publish_input.params[1u64] = |support|::immutable_parameter(11u64, word_type);
     buffers.publish_input.param_count = 2u64;
 
-    // Call arguments for machine 1 -> machine 2
     buffers.publish_input.args[0u64] = 1u64;
     buffers.publish_input.args[1u64] = 2u64;
     buffers.publish_input.arg_count = 2u64;
 
-    // Machine 1 ops: 0..3
-    buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
-        id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 17u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
-        id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
-        kind: |scalar_body|::INTEGER_CONSTANT,
-        constant: 25u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
-        id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
-        constant: 0u64,
-        callee: 2u64,
-        argument_count: 2u64,
-        argument_start: 0u64,
-        left: 0u64,
-        right: 0u64,
-        ..
-    };
-    // Machine 2 ops: 3..4
-    buffers.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
-        id: 12u64,
-        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: word_type },
-        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
-        constant: 0u64,
-        left: 10u64,
-        right: 11u64,
-        ..
-    };
+    buffers.publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, word_type, 17u64);
+    buffers.publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, word_type, 25u64);
+    buffers.publish_input.ops[2u64] = |support|::scalar_call_operation(3u64, 3u64, word_type, 2u64, 0u64, 2u64);
+    buffers.publish_input.ops[3u64] = |support|::scalar_binary_operation(12u64, 12u64, word_type, |scalar_body|::WRAPPING_INTEGER_ADD, 10u64, 11u64);
     buffers.publish_input.op_count = 4u64;
 
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 3u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-        ..
-    };
-    buffers.publish_input.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 3u64,
-        op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 },
-        ..
-    };
+    buffers.publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 3u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 });
+    buffers.publish_input.blocks.rows[1u64] = |support|::scalar_block(1u64, 3u64, 1u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 });
     buffers.publish_input.blocks.count = 2u64;
 
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(61u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: main_name_start,
-        name_len: 10u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
-        ..
-    };
-    buffers.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(61u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 2u64,
-        name_start: helper_name_start,
-        name_len: 14u64,
-        first_param: 0u64,
-        param_count: 2u64,
-        first_block: 1u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: word_type },
-        ..
-    };
+    let package_key: [u8; 32] = |support|::filled_package_key(61u8);
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        package_key,
+        1u64,
+        main_name_start,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(3u64, word_type),
+        0u8
+    );
+    buffers.publish_input.machines[1u64] = |support|::published_machine_spec(
+        package_key,
+        2u64,
+        helper_name_start,
+        14u64,
+        0u64,
+        2u64,
+        1u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(12u64, word_type),
+        0u8
+    );
     buffers.publish_input.machine_count = 2u64;
 }
 
 machine build_parameterized_entry_psiart_v4(
     buffers: @mutable SavedPsiWasmTestBuffers,
-    count: u64
+    parameter_count: u64
 ) -> |canonical_publish|::CanonicalPublishResult
-    requires count >= 2 && count <= 17
+    requires parameter_count >= 2u64 && parameter_count <= 17u64
     crashes? Trap
 {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::compute_total_sum");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    parameters(@mutable buffers.publish_input, word_type, count, 0);
-    buffers.publish_input.param_count = count;
-    let result_id: u64 = count + 1;
-    buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
-        id: result_id,
-        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: word_type },
-        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
-        constant: 0u64,
-        left: 1u64,
-        right: 2u64,
-        ..
-    };
+    fill_parameters(@mutable buffers.publish_input, word_type, parameter_count, 0u64);
+    buffers.publish_input.param_count = parameter_count;
+    let result_id: u64 = parameter_count + 1u64;
+    buffers.publish_input.ops[0u64] = |support|::scalar_binary_operation(result_id, result_id, word_type, |scalar_body|::WRAPPING_INTEGER_ADD, 1u64, 2u64);
     buffers.publish_input.op_count = 1u64;
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: result_id },
-        ..
-    };
+    buffers.publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 1u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: result_id });
     buffers.publish_input.blocks.count = 1u64;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(71u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: name_start,
-        name_len: 23u64,
-        first_param: 0u64,
-        param_count: count,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: word_type },
-        ..
-    };
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::filled_package_key(71u8),
+        1u64,
+        name_start,
+        23u64,
+        0u64,
+        parameter_count,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(result_id, word_type),
+        0u8
+    );
     buffers.publish_input.machine_count = 1u64;
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+    publish_wasm_artifact(buffers)
 
-    machine parameters(
+    machine fill_parameters(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
-        ty: |scalar_body|::ScalarType,
+        scalar_type: |scalar_body|::ScalarType,
         count: u64,
-        index: u64
+        parameter_index: u64
     )
-        requires index <= count && count <= 17
-        terminates by count - index
+        requires parameter_index <= count && count <= 17u64
+        terminates by count - parameter_index
         crashes? Trap
     {
         |pub_test_storage|::require_test_input(input);
-        match index < count {
+        match parameter_index < count {
             false -> {},
             true -> {
-                input.params[index] = |canonical_publish|::PublishedParameter {
-                    value: |scalar_body|::ScalarValue { id: index + 1, scalar_type: ty },
-                    is_mutable: false
-                };
-                parameters(input, ty, count, index + 1)
+                input.params[parameter_index] = |support|::immutable_parameter(parameter_index + 1u64, scalar_type);
             }
         };
+        transition parameter_index < count {
+            false -> {},
+            true -> fill_parameters(input, scalar_type, count, parameter_index + 1u64)
+        }
     }
 }
 
@@ -906,39 +581,24 @@ machine build_unit_entry_psiart_v4(
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::run_unit_task");
-    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     buffers.publish_input.op_count = 0u64;
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 },
-        ..
-    };
+    buffers.publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 0u64, |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 });
     buffers.publish_input.blocks.count = 1u64;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(81u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: name_start,
-        name_len: 19u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
-        ..
-    };
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::filled_package_key(81u8),
+        1u64,
+        name_start,
+        19u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::unit_scalar_value(),
+        0u8
+    );
     buffers.publish_input.machine_count = 1u64;
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+    publish_wasm_artifact(buffers)
 }
 
 public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
@@ -948,90 +608,55 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     satisfies SavedPsiToWasmTests::run
     crashes? Trap
 {
-    let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-
     // 1. Constant addition: main() -> u64 { 19u64 +% 23u64 } (= 42).
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true, |scalar_body|::WRAPPING_INTEGER_ADD);
-    require_true(published.ok && published.written > 0u64 && published.written <= 16384u64);
-    let compiled: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..published.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK);
-    require_true(compiled.validator_status == |validator|::VALIDATE_OK);
-    require_true(compiled.entry_machine_id == 1u64);
-    require_true(compiled.entry_func_index == 0u32);
-    require_true(compiled.function_count == 1u64);
-    require_true(compiled.section_count == 4u64); // Type, Function, Export, Code
-    require_true(compiled.entry_has_result && compiled.entry_result_val_type == 0x7Eu8);
-    require_true(|closed_module|::digest32_eq(@compiled.program_fingerprint, @published.fingerprint) == true);
-    require_true(compiled.wasm_byte_length > 8u64 && compiled.wasm_byte_length <= 8192u64);
+    |support|::require_ok(published.ok && published.written > 0u64 && published.written <= 16384u64);
+    let compiled: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, published.written, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.validator_status == |validator|::VALIDATE_OK);
+    |support|::require_ok(compiled.entry_machine_id == 1u64 && compiled.entry_func_index == 0u32 && compiled.function_count == 1u64 && compiled.section_count == 4u64);
+    |support|::require_ok(compiled.entry_has_result && compiled.entry_result_val_type == 0x7Eu8);
+    |support|::require_ok(|closed_module|::digest32_eq(@compiled.program_fingerprint, @published.fingerprint) == true);
+    |support|::require_ok(compiled.wasm_byte_length > 8u64 && compiled.wasm_byte_length <= 8192u64);
 
-    // Verify exact core Wasm v1 preamble (`\0asm\x01\x00\x00\x00`).
+    // Verify exact core Wasm v1 preamble (`\0asm\x01\x00\x00\x00`), Type/Function/Export sections, and body opcodes.
     let expected_header: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
-    require_true(bytes_equal(@buffers.wasm_output[0u64..8u64], @expected_header[..]));
-
-    // Verify Type section (`0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7E`),
-    // Function section (`0x03, 0x02, 0x01, 0x00`),
-    // Export section (`0x07, 0x08, 0x01, 0x04, 'm','a','i','n', 0x00, 0x00`),
-    // and exact optimized body opcodes (`i64.const 19; i64.const 23; i64.add; end`).
+    |support|::require_ok(|support|::bytes_equal(@buffers.wasm_output[0u64..8u64], @expected_header[..]));
     let expected_type_and_function: [u8; 11] = [
         0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Eu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8
     ];
-    require_true(bytes_equal(@buffers.wasm_output[8u64..19u64], @expected_type_and_function[..]));
+    |support|::require_ok(|support|::bytes_equal(@buffers.wasm_output[8u64..19u64], @expected_type_and_function[..]));
     let expected_export: [u8; 10] = [
         0x07u8, 0x08u8, 0x01u8, 0x04u8, 0x6Du8, 0x61u8, 0x69u8, 0x6Eu8, 0x00u8, 0x00u8
     ];
-    require_true(bytes_equal(@buffers.wasm_output[19u64..29u64], @expected_export[..]));
-    let expected_body_operations: [u8; 6] = [
-        0x42u8,
-        19u8, // i64.const 19
-        0x42u8,
-        23u8, // i64.const 23
-        0x7Cu8, // i64.add
-        0x0Bu8 // end
-    ];
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..compiled.wasm_byte_length], @expected_body_operations[..]));
+    |support|::require_ok(|support|::bytes_equal(@buffers.wasm_output[19u64..29u64], @expected_export[..]));
+    let expected_body_operations: [u8; 6] = [0x42u8, 19u8, 0x42u8, 23u8, 0x7Cu8, 0x0Bu8];
+    |support|::require_ok(|support|::contains_subsequence(@buffers.wasm_output[0u64..compiled.wasm_byte_length], @expected_body_operations[..]));
 
     // 2. Full arithmetic + bitwise + shift + comparison + boolean-not module.
     let published_calc: |canonical_publish|::CanonicalPublishResult = build_arith_bitwise_compare_psiart_v4(buffers);
-    require_true(published_calc.ok && published_calc.written > 0u64 && published_calc.written <= 16384u64);
-    let compiled_calc: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..published_calc.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(compiled_calc.status == |wasm_compiler|::WASM_COMPILE_OK);
-    require_true(compiled_calc.validator_status == |validator|::VALIDATE_OK);
-    require_true(compiled_calc.entry_has_result && compiled_calc.entry_result_val_type == 0x7Fu8); // bool -> i32
-    require_true(compiled_calc.wasm_byte_length > 8u64 && compiled_calc.wasm_byte_length <= 8192u64);
-    let calc_byte_length: u64 = compiled_calc.wasm_byte_length;
+    |support|::require_ok(published_calc.ok && published_calc.written > 0u64 && published_calc.written <= 16384u64);
+    let compiled_calc: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, published_calc.written, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(compiled_calc.status == |wasm_compiler|::WASM_COMPILE_OK && compiled_calc.validator_status == |validator|::VALIDATE_OK);
+    |support|::require_ok(compiled_calc.entry_has_result && compiled_calc.entry_result_val_type == 0x7Fu8);
+    |support|::require_ok(compiled_calc.wasm_byte_length > 8u64 && compiled_calc.wasm_byte_length <= 8192u64);
+    let calc_bytes: @[u8] = @buffers.wasm_output[0u64..compiled_calc.wasm_byte_length];
     // Constants propagate and single-use locals elide; `!(v10 < 50)` folds to `i64.ge_u`.
-    let sub_sequence: [u8; 3] = [0x7Du8, 0x22u8, 0x00u8]; // i64.sub; local.tee 0
-    let mul_sequence: [u8; 3] = [0x42u8, 8u8, 0x7Eu8]; // i64.const 8; i64.mul
-    let and_sequence: [u8; 3] = [0x42u8, 50u8, 0x83u8]; // i64.const 50; i64.and
-    let or_sequence: [u8; 3] = [0x42u8, 8u8, 0x84u8]; // i64.const 8; i64.or
-    let xor_sequence: [u8; 3] = [0x20u8, 0x00u8, 0x85u8]; // local.get 0; i64.xor
-    let shl_sequence: [u8; 3] = [0x42u8, 8u8, 0x86u8]; // i64.const 8; i64.shl
-    let shru_sequence: [u8; 3] = [0x42u8, 8u8, 0x88u8]; // i64.const 8; i64.shr_u
-    let geu_seq: [u8; 4] = [0x42u8, 50u8, 0x5Au8, 0x0Bu8]; // i64.const 50; i64.ge_u; end
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @sub_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @mul_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @and_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @or_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @xor_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @shl_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @shru_sequence[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @geu_seq[..]));
+    let sub_sequence: [u8; 3] = [0x7Du8, 0x22u8, 0x00u8];
+    let mul_sequence: [u8; 3] = [0x42u8, 8u8, 0x7Eu8];
+    let and_sequence: [u8; 3] = [0x42u8, 50u8, 0x83u8];
+    let or_sequence: [u8; 3] = [0x42u8, 8u8, 0x84u8];
+    let xor_sequence: [u8; 3] = [0x20u8, 0x00u8, 0x85u8];
+    let shl_sequence: [u8; 3] = [0x42u8, 8u8, 0x86u8];
+    let shru_sequence: [u8; 3] = [0x42u8, 8u8, 0x88u8];
+    let geu_sequence: [u8; 4] = [0x42u8, 50u8, 0x5Au8, 0x0Bu8];
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @sub_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @mul_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @and_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @or_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @xor_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @shl_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @shru_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(calc_bytes, @geu_sequence[..]));
 }
 
 public machine test_wrapping_integer_carriers(
@@ -1041,70 +666,75 @@ public machine test_wrapping_integer_carriers(
     satisfies SavedPsiToWasmTests::run
     crashes? Trap
 {
-    let byte: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
-    let half: |scalar_body|::ScalarType = |scalar_body|::signed_type(16);
-    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    // 127i8 <<% 9u64 == -2. Reduce the count before shifting, then
-    // sign-extend the wrapped byte. Constant-cast folding turns `i64.const 9; i32.wrap_i64`
-    // into `i32.const 9` and local optimization drops the unread result local.
-    let narrow: [u8; 8] = [0x41, 9, 0x41, 7, 0x71, 0x74, 0xC0, 0x0B];
-    check(buffers, backend, byte, 127, word, 9, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @narrow[..]);
-    let wide: [u8; 4] = [0x42, 1, 0x88, 0x0B];
-    check(buffers, backend, word, 63, byte, 1, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, @wide[..]);
-    let sum: [u8; 3] = [0x6A, 0xC1, 0x0B];
-    check(buffers, backend, half, 32767, half, 1, |scalar_body|::WRAPPING_INTEGER_ADD, @sum[..]);
+    let signed_byte: |scalar_body|::ScalarType = |scalar_body|::signed_type(8u16);
+    let signed_half: |scalar_body|::ScalarType = |scalar_body|::signed_type(16u16);
+    let unsigned_word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let narrow_shift: [u8; 8] = [0x41u8, 9u8, 0x41u8, 7u8, 0x71u8, 0x74u8, 0xC0u8, 0x0Bu8];
+    check_carrier(buffers, backend, signed_byte, 127u64, unsigned_word, 9u64, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @narrow_shift[..]);
+    let wide_shift: [u8; 4] = [0x42u8, 1u8, 0x88u8, 0x0Bu8];
+    check_carrier(buffers, backend, unsigned_word, 63u64, signed_byte, 1u64, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, @wide_shift[..]);
+    let half_sum: [u8; 3] = [0x6Au8, 0xC1u8, 0x0Bu8];
+    check_carrier(buffers, backend, signed_half, 32767u64, signed_half, 1u64, |scalar_body|::WRAPPING_INTEGER_ADD, @half_sum[..]);
 
-    // Saturation selects the carrier bound when the operand magnitude
-    // exceeds the remaining distance. Multiplication divides the limit
-    // by a nonzero magnitude before that same comparison.
-    let clamp: [u8; 4] = [0x54, 0x1b, 0xa7, 0xc0];
-    check(buffers, backend, byte, 127, byte, 1, |scalar_body|::SATURATING_INTEGER_ADD, @clamp[..]);
-    check(buffers, backend, byte, 18446744073709551488, byte, 1, |scalar_body|::SATURATING_INTEGER_SUBTRACT, @clamp[..]);
-    let product: [u8; 5] = [0x50, 0x1b, 0x80, 0x42, 2];
-    check(buffers, backend, word, 18446744073709551615, word, 2, |scalar_body|::SATURATING_INTEGER_MULTIPLY, @product[..]);
+    let saturate_clamp: [u8; 4] = [0x54u8, 0x1bu8, 0xa7u8, 0xc0u8];
+    check_carrier(buffers, backend, signed_byte, 127u64, signed_byte, 1u64, |scalar_body|::SATURATING_INTEGER_ADD, @saturate_clamp[..]);
+    check_carrier(buffers, backend, signed_byte, 18446744073709551488u64, signed_byte, 1u64, |scalar_body|::SATURATING_INTEGER_SUBTRACT, @saturate_clamp[..]);
+    let saturate_product: [u8; 5] = [0x50u8, 0x1bu8, 0x80u8, 0x42u8, 2u8];
+    check_carrier(
+        buffers,
+        backend,
+        unsigned_word,
+        18446744073709551615u64,
+        unsigned_word,
+        2u64,
+        |scalar_body|::SATURATING_INTEGER_MULTIPLY,
+        @saturate_product[..]
+    );
 
-    // A negative count must be reduced before it is narrowed to i32.
-    let odd: |scalar_body|::ScalarType = |scalar_body|::signed_type(24);
-    let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(64);
-    let reduce: [u8; 11] = [0x42, 24, 0x81, 0x42, 24, 0x7C, 0x42, 24, 0x82, 0xA7, 0x74];
-    check(buffers, backend, odd, 3, signed, 18446744073709551615, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @reduce[..]);
-
-    // Widen the signed left operand for i8 < u64. For u64 == i64,
-    // identical bits do not imply equal values when i64 is negative.
-    // Constant propagation folds `i32.const -1; i64.extend_i32_s` to `i64.const -1`
-    // and peephole inversion turns `i64.lt_s; i32.eqz` into `i64.ge_s`.
-    let ordering: [u8; 11] = [
-        0x42, 0x7F, 0x42, 0x00, 0x54, 0x41, 0x7F, 0x41, 0x00, 0x48, 0x72
+    let signed_24: |scalar_body|::ScalarType = |scalar_body|::signed_type(24u16);
+    let signed_word: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
+    let reduced_count: [u8; 11] = [
+        0x42u8, 24u8, 0x81u8, 0x42u8, 24u8, 0x7Cu8, 0x42u8, 24u8, 0x82u8, 0xA7u8, 0x74u8
     ];
-    let equality: [u8; 7] = [0x51, 0x42, 0x7F, 0x42, 0x00, 0x59, 0x71];
-    check(buffers, backend, byte, 18446744073709551615, word, 0, |scalar_body|::INTEGER_LESS_THAN, @ordering[..]);
-    check(buffers, backend, word, 18446744073709551615, signed, 18446744073709551615, |scalar_body|::INTEGER_EQUAL, @equality[..]);
+    check_carrier(buffers, backend, signed_24, 3u64, signed_word, 18446744073709551615u64, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @reduced_count[..]);
 
-    machine check(
-        buffers: @mutable SavedPsiWasmTestBuffers,
-        backend: @mutable |stack|::ModuleWorkspace,
+    let ordering: [u8; 11] = [
+        0x42u8, 0x7Fu8, 0x42u8, 0x00u8, 0x54u8, 0x41u8, 0x7Fu8, 0x41u8, 0x00u8, 0x48u8, 0x72u8
+    ];
+    let equality: [u8; 7] = [0x51u8, 0x42u8, 0x7Fu8, 0x42u8, 0x00u8, 0x59u8, 0x71u8];
+    check_carrier(buffers, backend, signed_byte, 18446744073709551615u64, unsigned_word, 0u64, |scalar_body|::INTEGER_LESS_THAN, @ordering[..]);
+    check_carrier(buffers, backend, unsigned_word, 18446744073709551615u64, signed_word, 18446744073709551615u64, |scalar_body|::INTEGER_EQUAL, @equality[..]);
+
+    machine check_carrier(
+        test_buffers: @mutable SavedPsiWasmTestBuffers,
+        wasm_backend: @mutable |stack|::ModuleWorkspace,
         left_type: |scalar_body|::ScalarType,
-        left: u64,
+        left_value: u64,
         right_type: |scalar_body|::ScalarType,
-        right: u64,
-        operation: u8,
-        expected: @[u8]
+        right_value: u64,
+        operation_kind: u8,
+        expected_bytes: @[u8]
     )
         crashes? Trap
     {
-        let published: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, left_type, left, right_type, right, true, operation);
-        require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
-        let compiled: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-            @buffers.artifact_bytes[..published.written],
-            |closed_module|::default_load_limits(),
-            |wasm_compiler|::CoreEntry::Function,
-            @mutable buffers.ids[..],
-            @mutable buffers.inspection,
-            backend,
-            @mutable buffers.wasm_output[..]
+        let published: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(
+            test_buffers,
+            left_type,
+            left_value,
+            right_type,
+            right_value,
+            true,
+            operation_kind
         );
-        require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.wasm_byte_length <= buffers.wasm_output.length);
-        require_true(contains_subsequence(@buffers.wasm_output[..compiled.wasm_byte_length], expected));
+        |support|::require_ok(published.ok && published.written > 0u64 && published.written <= 16384u64);
+        let compiled: |wasm_compiler|::CompiledWasmModule = compile_core_module(
+            test_buffers,
+            wasm_backend,
+            published.written,
+            |wasm_compiler|::CoreEntry::Function
+        );
+        |support|::require_ok(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.wasm_byte_length <= test_buffers.wasm_output.length);
+        |support|::require_ok(|support|::contains_subsequence(@test_buffers.wasm_output[..compiled.wasm_byte_length], expected_bytes));
     }
 }
 
@@ -1117,107 +747,89 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
 {
     // Seventeen blocks with four values each fit the module's pools.
     // The last transfer must resolve block 17 and return local 67.
-    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
-    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    fill(@mutable buffers.publish_input, word, 0);
-    buffers.publish_input.op_count = 68;
-    buffers.publish_input.blocks.count = 17;
-    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(51),
-        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-        id: 1,
-        name_start: name,
-        name_len: 10,
-        block_count: 17,
-        entry_block: 1,
-        result: |scalar_body|::ScalarValue { id: 68, scalar_type: word },
-        ..
-    };
-    buffers.publish_input.machine_count = 1;
-    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.artifact_bytes[..]
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
+    fill_fallthrough_chain(@mutable buffers.publish_input, word_type, 0u64);
+    buffers.publish_input.op_count = 68u64;
+    buffers.publish_input.blocks.count = 17u64;
+    buffers.publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::filled_package_key(51u8),
+        1u64,
+        name_start,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        17u64,
+        1u64,
+        |support|::scalar_value(68u64, word_type),
+        0u8
     );
-    require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
-    let compiled: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[..published.written],
-        |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Process { memory64: false },
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    buffers.publish_input.machine_count = 1u64;
+    let published: |canonical_publish|::CanonicalPublishResult = publish_wasm_artifact(buffers);
+    |support|::require_ok(published.ok && published.written > 0u64 && published.written <= 16384u64);
+    let compiled: |wasm_compiler|::CompiledWasmModule = compile_core_module(
+        buffers,
         backend,
-        @mutable buffers.wasm_output[..]
+        published.written,
+        |wasm_compiler|::CoreEntry::Process { memory64: false }
     );
-    require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.source_op_count == 68 && compiled.function_count == 2);
+    |support|::require_ok(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.source_op_count == 68u64 && compiled.function_count == 2u64);
 
-    // 0x0e is both the br_table opcode and an immediate in i64.const 14
-    // and local.set 14. Check instruction boundaries in the first body.
-    require_true(compiled.validator_status == |validator|::VALIDATE_OK);
-    require_true(compiled.wasm_byte_length > 8 && compiled.wasm_byte_length <= buffers.wasm_output.length);
-    let bytes: @[u8] = @buffers.wasm_output[..compiled.wasm_byte_length];
-    let sections: |validator|::SectionScanResult = |validator|::scan_wasm_sections(bytes, bytes.length);
-    require_true(sections.status == |validator|::VALIDATE_OK && sections.code_section_offset < bytes.length);
-    let code: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes, sections.code_section_offset + 1);
-    let functions: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes, code.next_cursor);
-    let size: |leb128|::DecodeU32Result = |leb128|::decode_u32(bytes, functions.next_cursor);
-    require_true(code.status == |leb128|::CODEC_OK && functions.status == |leb128|::CODEC_OK && functions.value == 2 && size.status == |leb128|::CODEC_OK);
-    let end: u64 = size.next_cursor +| (size.value as u64);
-    require_true(size.next_cursor < end && end <= bytes.length);
-    let body: @[u8] = @bytes[size.next_cursor..end];
-    // Local optimization propagates the final constant 67 across the 17
-    // fallthrough blocks and eliminates all 68 dead constant locals, leaving
-    // zero local declarations and no dispatch `br_table`:
-    //   0 locals; i64.const 67; return; unreachable; end.
-    require_true(body.length >= 2 && body[0] == 0 && body[1] == 0x42);
-    let final_const: |leb128|::DecodeU64Result = |leb128|::decode_i64_bits(body, 2);
-    let tail: [u8; 3] = [0x0f, 0x00, 0x0b];
-    require_true(final_const.status == |leb128|::CODEC_OK && final_const.value == 67 && final_const.next_cursor <= body.length);
-    require_true(bytes_equal(@body[final_const.next_cursor..], @tail[..]));
+    |support|::require_ok(compiled.validator_status == |validator|::VALIDATE_OK);
+    |support|::require_ok(compiled.wasm_byte_length > 8u64 && compiled.wasm_byte_length <= buffers.wasm_output.length);
+    let wasm_bytes: @[u8] = @buffers.wasm_output[..compiled.wasm_byte_length];
+    let sections: |validator|::SectionScanResult = |validator|::scan_wasm_sections(wasm_bytes, wasm_bytes.length);
+    |support|::require_ok(sections.status == |validator|::VALIDATE_OK && sections.code_section_offset < wasm_bytes.length);
+    let code_section: |leb128|::DecodeU32Result = |leb128|::decode_u32(wasm_bytes, sections.code_section_offset + 1u64);
+    let functions: |leb128|::DecodeU32Result = |leb128|::decode_u32(wasm_bytes, code_section.next_cursor);
+    let body_size: |leb128|::DecodeU32Result = |leb128|::decode_u32(wasm_bytes, functions.next_cursor);
+    |support|::require_ok(code_section.status == |leb128|::CODEC_OK && functions.status == |leb128|::CODEC_OK && functions.value == 2u32 && body_size.status == |leb128|::CODEC_OK);
+    let body_end: u64 = body_size.next_cursor +| (body_size.value as u64);
+    |support|::require_ok(body_size.next_cursor < body_end && body_end <= wasm_bytes.length);
+    let body: @[u8] = @wasm_bytes[body_size.next_cursor..body_end];
+    |support|::require_ok(body.length >= 2u64 && body[0u64] == 0u8 && body[1u64] == 0x42u8);
+    let final_const: |leb128|::DecodeU64Result = |leb128|::decode_i64_bits(body, 2u64);
+    let expected_tail: [u8; 3] = [0x0fu8, 0x00u8, 0x0bu8];
+    |support|::require_ok(final_const.status == |leb128|::CODEC_OK && final_const.value == 67u64 && final_const.next_cursor <= body.length);
+    |support|::require_ok(|support|::bytes_equal(@body[final_const.next_cursor..], @expected_tail[..]));
 
-    machine fill(
+    machine fill_fallthrough_chain(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
-        word: |scalar_body|::ScalarType,
-        index: u64
+        scalar_type: |scalar_body|::ScalarType,
+        operation_index: u64
     )
-        requires index <= 68
-        terminates by 68 - index
+        requires operation_index <= 68u64
+        terminates by 68u64 - operation_index
         crashes? Trap
     {
         |pub_test_storage|::require_test_input(input);
-        match index < 68 {
+        match operation_index < 68u64 {
             false -> {},
             true -> {
-                input.ops[index] = |scalar_body|::ScalarOperation {
-                    id: index + 1,
-                    result: |scalar_body|::ScalarValue { id: index + 1, scalar_type: word },
-                    kind: |scalar_body|::INTEGER_CONSTANT,
-                    constant: index,
-                    ..
-                };
-                let block: u64 = index / 4;
-                match index % 4 == 0 && block < 17 {
+                input.ops[operation_index] = |support|::scalar_const_operation(operation_index + 1u64, operation_index + 1u64, scalar_type, operation_index);
+                let block_index: u64 = operation_index / 4u64;
+                match operation_index % 4u64 == 0u64 && block_index < 17u64 {
                     true -> {
-                        input.blocks.rows[block] = |scalar_body|::ScalarBlock {
-                            id: block + 1,
-                            first_op: index,
-                            op_count: 4,
-                            exit: match block == 16 {
-                                true -> |scalar_body|::ScalarExit::Return { edge: 17, value: 68 },
-                                false -> |scalar_body|::ScalarExit::Jump {
-                                        successor: |scalar_body|::ScalarSuccessor { edge: block + 1, target: block + 2, .. }
-                                    }
-                            },
-                            ..
+                        let block_exit: |scalar_body|::ScalarExit = match block_index == 16u64 {
+                            true -> |scalar_body|::ScalarExit::Return { edge: 17u64, value: 68u64 },
+                            false ->
+                                |scalar_body|::ScalarExit::Jump {
+                                    successor: |scalar_body|::ScalarSuccessor { edge: block_index + 1u64, target: block_index + 2u64, .. }
+                                }
                         };
+                        input.blocks.rows[block_index] = |support|::scalar_block(block_index + 1u64, operation_index, 4u64, block_exit);
                     },
                     false -> {}
                 };
-                fill(input, word, index + 1)
             }
         };
+        transition operation_index < 68u64 {
+            false -> {},
+            true -> fill_fallthrough_chain(input, scalar_type, operation_index + 1u64)
+        }
     }
 }
 
@@ -1228,68 +840,43 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     satisfies SavedPsiToWasmTests::run
     crashes? Trap
 {
-    let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-
     // 1. Multi-block diamond CFG with conditional branch and parallel block-argument join.
     let published_diamond: |canonical_publish|::CanonicalPublishResult = build_multi_block_diamond_psiart_v4(buffers);
-    require_true(published_diamond.ok && published_diamond.written > 0u64 && published_diamond.written <= 16384u64);
-    let compiled_diamond: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..published_diamond.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    |support|::require_ok(published_diamond.ok && published_diamond.written > 0u64 && published_diamond.written <= 16384u64);
+    let compiled_diamond: |wasm_compiler|::CompiledWasmModule = compile_core_module(
+        buffers,
         backend,
-        @mutable buffers.wasm_output[..]
+        published_diamond.written,
+        |wasm_compiler|::CoreEntry::Function
     );
-    require_true(compiled_diamond.status == |wasm_compiler|::WASM_COMPILE_OK);
-    require_true(compiled_diamond.validator_status == |validator|::VALIDATE_OK);
-    require_true(compiled_diamond.function_count == 1u64);
-    require_true(compiled_diamond.section_count == 4u64);
-    require_true(compiled_diamond.wasm_byte_length > 8u64 && compiled_diamond.wasm_byte_length <= 8192u64);
-    let diamond_byte_length: u64 = compiled_diamond.wasm_byte_length;
-    // The diamond opens forward scopes. Each arm exits its selected
-    // block from inside the conditional, then copies into the join.
-    let block_header: [u8; 2] = [0x02, 0x40];
-    let loop_header: [u8; 2] = [0x03, 0x40];
-    let if_header: [u8; 2] = [0x04, 0x40];
-    let taken: [u8; 2] = [0x0C, 2];
-    let other: [u8; 2] = [0x0C, 1];
-    let return_operation: [u8; 1] = [0x0F];
-    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @block_header[..]));
-    require_true(!contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @loop_header[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @if_header[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @taken[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @other[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @return_operation[..]));
-
-    // Public diamond module verification already confirmed block/if/taken/other/return structure above;
-    // backend.plan and backend.target pools are transient per-invocation buffers after DynamicBuffer conversion.
-    require_true(diamond_byte_length > 8 && diamond_byte_length <= buffers.wasm_output.length);
+    |support|::require_ok(compiled_diamond.status == |wasm_compiler|::WASM_COMPILE_OK && compiled_diamond.validator_status == |validator|::VALIDATE_OK);
+    |support|::require_ok(compiled_diamond.function_count == 1u64 && compiled_diamond.section_count == 4u64);
+    |support|::require_ok(compiled_diamond.wasm_byte_length > 8u64 && compiled_diamond.wasm_byte_length <= 8192u64);
+    let diamond_bytes: @[u8] = @buffers.wasm_output[..compiled_diamond.wasm_byte_length];
+    let block_header: [u8; 2] = [0x02u8, 0x40u8];
+    let loop_header: [u8; 2] = [0x03u8, 0x40u8];
+    let if_header: [u8; 2] = [0x04u8, 0x40u8];
+    let taken_branch: [u8; 2] = [0x0Cu8, 2u8];
+    let other_branch: [u8; 2] = [0x0Cu8, 1u8];
+    let return_operation: [u8; 1] = [0x0Fu8];
+    |support|::require_ok(|support|::contains_subsequence(diamond_bytes, @block_header[..]));
+    |support|::require_ok(!|support|::contains_subsequence(diamond_bytes, @loop_header[..]));
+    |support|::require_ok(|support|::contains_subsequence(diamond_bytes, @if_header[..]));
+    |support|::require_ok(|support|::contains_subsequence(diamond_bytes, @taken_branch[..]));
+    |support|::require_ok(|support|::contains_subsequence(diamond_bytes, @other_branch[..]));
+    |support|::require_ok(|support|::contains_subsequence(diamond_bytes, @return_operation[..]));
+    |support|::require_ok(compiled_diamond.wasm_byte_length > 8u64 && compiled_diamond.wasm_byte_length <= buffers.wasm_output.length);
 
     // 2. Multi-machine direct `SCALAR_CALL` (machine 1 calls machine 2 with 2 u64 args).
     let published_call: |canonical_publish|::CanonicalPublishResult = build_multi_machine_call_psiart_v4(buffers);
-    require_true(published_call.ok && published_call.written > 0u64 && published_call.written <= 16384u64);
-    let compiled_call: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..published_call.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(compiled_call.status == |wasm_compiler|::WASM_COMPILE_OK);
-    require_true(compiled_call.validator_status == |validator|::VALIDATE_OK);
-    require_true(compiled_call.function_count == 2u64);
-    require_true(compiled_call.entry_func_index == 0u32);
-    require_true(compiled_call.section_count == 4u64);
-    require_true(compiled_call.wasm_byte_length > 8u64 && compiled_call.wasm_byte_length <= 8192u64);
-    let call_byte_length: u64 = compiled_call.wasm_byte_length;
-    // Leaf wrapping-add helper `add_pair` is exposed inline into `main` by
-    // 2-pass arithmetic exposure: `i64.const 17; i64.const 25; i64.add; end`.
+    |support|::require_ok(published_call.ok && published_call.written > 0u64 && published_call.written <= 16384u64);
+    let compiled_call: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, published_call.written, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(compiled_call.status == |wasm_compiler|::WASM_COMPILE_OK && compiled_call.validator_status == |validator|::VALIDATE_OK);
+    |support|::require_ok(compiled_call.function_count == 2u64 && compiled_call.entry_func_index == 0u32 && compiled_call.section_count == 4u64);
+    |support|::require_ok(compiled_call.wasm_byte_length > 8u64 && compiled_call.wasm_byte_length <= 8192u64);
+    // Leaf wrapping-add helper `add_pair` is exposed inline into `main`: `i64.const 17; i64.const 25; i64.add; end`.
     let expected_call_sequence: [u8; 6] = [0x42u8, 17u8, 0x42u8, 25u8, 0x7Cu8, 0x0Bu8];
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..call_byte_length], @expected_call_sequence[..]));
+    |support|::require_ok(|support|::contains_subsequence(@buffers.wasm_output[0u64..compiled_call.wasm_byte_length], @expected_call_sequence[..]));
 }
 
 public machine test_freestanding_entry_wraps_the_selected_function(
@@ -1300,80 +887,46 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     crashes? Trap
 {
     let published: |canonical_publish|::CanonicalPublishResult = build_multi_machine_call_psiart_v4(buffers);
-    require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
+    |support|::require_ok(published.ok && published.written > 0u64 && published.written <= 16384u64);
     // An undersized identity table must refuse before writing the module.
-    // Reuse the same inspection workspace immediately with the full table.
-    buffers.wasm_output[0] = 0xa5;
-    let short: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
+    buffers.wasm_output[0u64] = 0xa5u8;
+    let short_identity_result: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
         @buffers.artifact_bytes[..published.written],
         |closed_module|::default_load_limits(),
         |wasm_compiler|::CoreEntry::Process { memory64: false },
-        @mutable buffers.ids[..1],
+        @mutable buffers.ids[..1u64],
         @mutable buffers.inspection,
         backend,
         @mutable buffers.wasm_output[..]
     );
-    require_true(short.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT && buffers.wasm_output[0] == 0xa5);
-    let module_result: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[..published.written],
-        |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Process { memory64: false },
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    |support|::require_ok(short_identity_result.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT && buffers.wasm_output[0u64] == 0xa5u8);
+    let module_result: |wasm_compiler|::CompiledWasmModule = compile_core_module(
+        buffers,
         backend,
-        @mutable buffers.wasm_output[..]
+        published.written,
+        |wasm_compiler|::CoreEntry::Process { memory64: false }
     );
-    require_true(module_result.status == |wasm_compiler|::WASM_COMPILE_OK && module_result.validator_status == |validator|::VALIDATE_OK);
-    require_true(module_result.entry_func_index == 0 && module_result.function_count == 3);
-    require_true(module_result.section_count == 6 && backend.target.exports[0].kind == |module_codec|::EXPORT_KIND_MEMORY);
-    require_true(backend.target.exports[1].item_index == 2 && backend.target.exports[1].name_len == 6);
-    // A call produces just one i64. An addition after it still needs
-    // a second operand, even when the function also returns an i64.
-    let signature: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan {
-        param_start: 0,
-        param_count: 0,
-        result_start: 0,
-        result_count: 1
-    };
-    mutable test_function_types: [|module_codec|::WasmFuncTypeSpan; 18];
-    test_function_types[0] = signature;
-    mutable test_value_types: [u8; 128];
-    test_value_types[0] = |atomics|::BLOCK_VAL_I64;
-    mutable test_locals: [u8; 512];
-    mutable test_operations: [|atomics|::WasmOp; 2048];
-    test_operations[0] = |atomics|::wasm_op_u32(|atomics|::OP_CALL, 0);
-    test_operations[1] = |atomics|::wasm_op_simple(|atomics|::OP_I64_ADD);
-    mutable test_stack_values: [u8; 256];
-    mutable test_ctrl_frames: [|validator|::ControlFrame; 2049];
-    let bad_stack: u8 = |wasm_compiler|::validate_function_wasm_ops(
-        signature,
-        0,
-        0,
-        0,
-        2,
-        2,
-        |wasm_compiler|::LinearMemory::Absent,
-        @test_function_types[..],
-        @test_value_types[..],
-        @test_locals[..],
-        @test_operations[..],
-        @mutable test_stack_values[..],
-        @mutable test_ctrl_frames[..]
-    );
-    require_true(bad_stack == |validator|::VALIDATE_ERR_STACK_UNDERFLOW);
+    |support|::require_ok(module_result.status == |wasm_compiler|::WASM_COMPILE_OK && module_result.validator_status == |validator|::VALIDATE_OK);
+    |support|::require_ok(module_result.entry_func_index == 0u32 && module_result.function_count == 3u64);
+    |support|::require_ok(module_result.section_count == 6u64 && backend.target.exports[0u64].kind == |module_codec|::EXPORT_KIND_MEMORY);
+    |support|::require_ok(backend.target.exports[1u64].item_index == 2u32 && backend.target.exports[1u64].name_len == 6u64);
 
-    let parameterized: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 2);
-    require_true(parameterized.ok && parameterized.written > 0 && parameterized.written <= buffers.artifact_bytes.length);
-    let invalid: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[..parameterized.written],
-        |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Process { memory64: false },
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    // A call produces just one i64. An addition after it still needs a second operand.
+    let underflow_operations: [|atomics|::WasmOp; 2] = [
+        |atomics|::wasm_op_u32(|atomics|::OP_CALL, 0u32),
+        |atomics|::wasm_op_simple(|atomics|::OP_I64_ADD)
+    ];
+    |support|::require_ok(validate_single_i64_function_ops(@underflow_operations[..], 2u64, 2u64) == |validator|::VALIDATE_ERR_STACK_UNDERFLOW);
+
+    let parameterized: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 2u64);
+    |support|::require_ok(parameterized.ok && parameterized.written > 0u64 && parameterized.written <= 16384u64);
+    let invalid_entry: |wasm_compiler|::CompiledWasmModule = compile_core_module(
+        buffers,
         backend,
-        @mutable buffers.wasm_output[..]
+        parameterized.written,
+        |wasm_compiler|::CoreEntry::Process { memory64: false }
     );
-    require_true(invalid.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
+    |support|::require_ok(invalid_entry.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
 }
 
 public machine test_saved_psi_to_wasm_component_and_wit_interface(
@@ -1383,137 +936,102 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     satisfies SavedPsiToWasmTests::run
     crashes? Trap
 {
-    let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-
-    // 1. Parameterized u64 component + WIT rendering with camelCase/snake_case -> kebab-case normalization.
-    let published_parameter: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 2);
-    require_true(published_parameter.ok && published_parameter.written > 0u64 && published_parameter.written <= 16384u64);
-    let pkg_name: [u8; 15] = "omega_math_demo";
+    // 1. Parameterized u64 component + WIT rendering with kebab-case normalization.
+    let published_parameter: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 2u64);
+    |support|::require_ok(published_parameter.ok && published_parameter.written > 0u64 && published_parameter.written <= 16384u64);
+    let package_name: [u8; 15] = "omega_math_demo";
     let raw_export_name: [u8; 17] = "compute_total_sum";
-    let comp_result: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[0u64..published_parameter.written],
-        load_limits,
-        @pkg_name[..],
-        @raw_export_name[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    let component_result: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(
+        buffers,
         backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
+        published_parameter.written,
+        @package_name[..],
+        @raw_export_name[..]
     );
-    require_true(comp_result.status == |wasm_compiler|::WASM_COMPILE_OK);
-    require_true(comp_result.component_validator_status == |comp_val|::COMP_VAL_OK);
-    require_true(comp_result.entry_wrapper_policy == |wasm_compiler|::DIRECT_EXPORT_POLICY);
-    require_true(comp_result.core_module_count == 1u32);
-    require_true(comp_result.component_export_count == 1u32);
-    require_true(comp_result.component_section_count == 8u64);
-    require_true(comp_result.kebab_export_length == 17u64);
-    require_true(comp_result.component_byte_length > 8u64 && comp_result.component_byte_length <= 16384u64);
-    require_true(comp_result.wit_byte_length > 0u64 && comp_result.wit_byte_length <= 1024u64);
-    require_true(|closed_module|::digest32_eq(@comp_result.program_fingerprint, @published_parameter.fingerprint) == true);
+    |support|::require_ok(component_result.status == |wasm_compiler|::WASM_COMPILE_OK && component_result.component_validator_status == |component_validator|::COMP_VAL_OK);
+    |support|::require_ok(component_result.entry_wrapper_policy == |wasm_compiler|::DIRECT_EXPORT_POLICY && component_result.core_module_count == 1u32
+        && component_result.component_export_count == 1u32);
+    |support|::require_ok(component_result.component_section_count == 8u64 && component_result.kebab_export_length == 17u64);
+    |support|::require_ok(component_result.component_byte_length > 8u64 && component_result.component_byte_length <= 16384u64);
+    |support|::require_ok(component_result.wit_byte_length > 0u64 && component_result.wit_byte_length <= 1024u64);
+    |support|::require_ok(|closed_module|::digest32_eq(@component_result.program_fingerprint, @published_parameter.fingerprint) == true);
 
-    // Verify Component Model magic/version (`\0asm\x0d\x00\x01\x00`).
-    let expected_comp_header: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
-    require_true(bytes_equal(@buffers.component_output[0u64..8u64], @expected_comp_header[..]));
+    let expected_component_header: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
+    |support|::require_ok(|support|::bytes_equal(@buffers.component_output[0u64..8u64], @expected_component_header[..]));
 
-    // Verify exact rendered `.wit` interface document with kebab-case export name.
     let expected_wit: [u8; 123] = "package omega:omega-math-demo@0.1.0;\n\nworld omega-math-demo {\n  export compute-total-sum: func(p0: u64, p1: u64) -> u64;\n}\n";
-    require_true(comp_result.wit_byte_length == 123u64);
-    require_true(bytes_equal(@buffers.wit_output[0u64..123u64], @expected_wit[..]));
+    |support|::require_ok(component_result.wit_byte_length == 123u64 && |support|::bytes_equal(@buffers.wit_output[0u64..123u64], @expected_wit[..]));
 
-    // Verify component binary contains kebab export `"compute-total-sum"` and embedded `"omega.wit"` custom section.
-    let kebab_needle: [u8; 17] = "compute-total-sum";
-    require_true(contains_subsequence(@buffers.component_output[0u64..comp_result.component_byte_length], @kebab_needle[..]));
-    require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], "wit-world"));
-    require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], @expected_wit[..]));
-    // The embedded core exports its Canonical ABI memory and allocator.
-    // The public interface still exposes only the lifted function.
-    require_true(contains_subsequence(@buffers.component_output[..comp_result.component_byte_length], "cabi_realloc"));
-    require_true(backend.target.exports[0].kind == |module_codec|::EXPORT_KIND_MEMORY);
-    require_true(backend.target.exports[1].kind == |module_codec|::EXPORT_KIND_FUNC && backend.target.exports[1].item_index == 0);
-    require_true(backend.target.exports[2].kind == |module_codec|::EXPORT_KIND_FUNC && backend.target.exports[2].item_index == 1);
+    let component_bytes: @[u8] = @buffers.component_output[0u64..component_result.component_byte_length];
+    |support|::require_ok(|support|::contains_subsequence(component_bytes, "compute-total-sum"));
+    |support|::require_ok(|support|::contains_subsequence(component_bytes, "wit-world"));
+    |support|::require_ok(|support|::contains_subsequence(component_bytes, @expected_wit[..]));
+    |support|::require_ok(|support|::contains_subsequence(component_bytes, "cabi_realloc"));
+    |support|::require_ok(backend.target.exports[0u64].kind == |module_codec|::EXPORT_KIND_MEMORY);
+    |support|::require_ok(backend.target.exports[1u64].kind == |module_codec|::EXPORT_KIND_FUNC && backend.target.exports[1u64].item_index == 0u32);
+    |support|::require_ok(backend.target.exports[2u64].kind == |module_codec|::EXPORT_KIND_FUNC && backend.target.exports[2u64].item_index == 1u32);
 
     // 2. Unit-returning component (`run_unit_task` -> `"run-unit-task": func();`).
     let published_unit: |canonical_publish|::CanonicalPublishResult = build_unit_entry_psiart_v4(buffers);
-    require_true(published_unit.ok && published_unit.written > 0u64 && published_unit.written <= 16384u64);
-    let unit_pkg: [u8; 9] = "unit_demo";
+    |support|::require_ok(published_unit.ok && published_unit.written > 0u64 && published_unit.written <= 16384u64);
+    let unit_package: [u8; 9] = "unit_demo";
     let unit_export: [u8; 13] = "run_unit_task";
-    let unit_comp: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[0u64..published_unit.written],
-        load_limits,
-        @unit_pkg[..],
-        @unit_export[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    let unit_component: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(
+        buffers,
         backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
+        published_unit.written,
+        @unit_package[..],
+        @unit_export[..]
     );
-    require_true(unit_comp.status == |wasm_compiler|::WASM_COMPILE_OK);
-    require_true(unit_comp.component_validator_status == |comp_val|::COMP_VAL_OK);
-    require_true(unit_comp.core_module_count == 1u32);
-    require_true(unit_comp.component_export_count == 1u32);
+    |support|::require_ok(unit_component.status == |wasm_compiler|::WASM_COMPILE_OK && unit_component.component_validator_status == |component_validator|::COMP_VAL_OK);
+    |support|::require_ok(unit_component.core_module_count == 1u32 && unit_component.component_export_count == 1u32);
     let expected_unit_wit: [u8; 84] = "package omega:unit-demo@0.1.0;\n\nworld unit-demo {\n  export run-unit-task: func();\n}\n";
-    require_true(unit_comp.wit_byte_length == 84u64);
-    require_true(bytes_equal(@buffers.wit_output[0u64..84u64], @expected_unit_wit[..]));
+    |support|::require_ok(unit_component.wit_byte_length == 84u64 && |support|::bytes_equal(@buffers.wit_output[0u64..84u64], @expected_unit_wit[..]));
 
-    // A suspension contract cannot reuse a successful synchronous
-    // admission. Both output forms must leave the destination intact.
-    buffers.publish_input.machines[0].may_suspend = true;
-    let suspending: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.artifact_bytes[..]
-    );
-    require_true(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
-    buffers.wasm_output[0] = 91u8;
-    buffers.component_output[0] = 92u8;
-    buffers.wit_output[0] = 93u8;
-    let refused_module: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[..suspending.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
+    // A suspension contract cannot reuse a successful synchronous admission.
+    buffers.publish_input.machines[0u64].may_suspend = true;
+    let suspending: |canonical_publish|::CanonicalPublishResult = publish_wasm_artifact(buffers);
+    |support|::require_ok(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
+    buffers.wasm_output[0u64] = 91u8;
+    buffers.component_output[0u64] = 92u8;
+    buffers.wit_output[0u64] = 93u8;
+    let refused_module: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, suspending.written, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(refused_module.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE && refused_module.wasm_byte_length == 0u64
+        && buffers.wasm_output[0u64] == 91u8);
+    let refused_component: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(
+        buffers,
         backend,
-        @mutable buffers.wasm_output[..]
+        suspending.written,
+        @unit_package[..],
+        @unit_export[..]
     );
-    require_true(refused_module.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE);
-    require_true(refused_module.wasm_byte_length == 0u64 && buffers.wasm_output[0] == 91u8);
-    let refused_component: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[..suspending.written],
-        load_limits,
-        @unit_pkg[..],
-        @unit_export[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
-    );
-    require_true(refused_component.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE);
-    require_true(refused_component.component_byte_length == 0u64 && refused_component.wit_byte_length == 0u64);
-    require_true(buffers.component_output[0] == 92u8 && buffers.wit_output[0] == 93u8);
+    |support|::require_ok(refused_component.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE);
+    |support|::require_ok(refused_component.component_byte_length == 0u64 && refused_component.wit_byte_length == 0u64);
+    |support|::require_ok(buffers.component_output[0u64] == 92u8 && buffers.wit_output[0u64] == 93u8);
 
     // A core i24 result has no matching component primitive.
-    let odd: |scalar_body|::ScalarType = |scalar_body|::signed_type(24);
-    let partial: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, odd, 1, odd, 2, true, |scalar_body|::WRAPPING_INTEGER_ADD);
-    require_true(partial.ok && partial.written > 0 && partial.written <= buffers.artifact_bytes.length);
-    buffers.wit_output[0] = 91;
-    buffers.component_output[0] = 92;
-    let refused_width: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[..partial.written],
-        load_limits,
-        @pkg_name[..],
-        @raw_export_name[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
+    let signed_24: |scalar_body|::ScalarType = |scalar_body|::signed_type(24u16);
+    let partial: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(
+        buffers,
+        signed_24,
+        1u64,
+        signed_24,
+        2u64,
+        true,
+        |scalar_body|::WRAPPING_INTEGER_ADD
     );
-    require_true(refused_width.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
-    require_true(buffers.wit_output[0] == 91 && buffers.component_output[0] == 92);
+    |support|::require_ok(partial.ok && partial.written > 0u64 && partial.written <= 16384u64);
+    buffers.wit_output[0u64] = 91u8;
+    buffers.component_output[0u64] = 92u8;
+    let refused_width: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(
+        buffers,
+        backend,
+        partial.written,
+        @package_name[..],
+        @raw_export_name[..]
+    );
+    |support|::require_ok(refused_width.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
+    |support|::require_ok(buffers.wit_output[0u64] == 91u8 && buffers.component_output[0u64] == 92u8);
 }
 
 public machine test_component_flat_parameter_limit(
@@ -1523,40 +1041,20 @@ public machine test_component_flat_parameter_limit(
     satisfies SavedPsiToWasmTests::run
     crashes? Trap
 {
-    let flat: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 16);
-    require_true(flat.ok && flat.written <= buffers.artifact_bytes.length);
-    let direct: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[..flat.written],
-        |closed_module|::default_load_limits(),
-        "many",
-        "sum",
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
-    );
-    require_true(direct.status == |wasm_compiler|::WASM_COMPILE_OK && direct.wit_byte_length <= buffers.wit_output.length);
-    require_true(contains_subsequence(@buffers.wit_output[..direct.wit_byte_length], "p9: u64, p10: u64, p11: u64"));
-    require_true(contains_subsequence(@buffers.wit_output[..direct.wit_byte_length], "p15: u64) -> u64;"));
+    let flat_artifact: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 16u64);
+    |support|::require_ok(flat_artifact.ok && flat_artifact.written <= 16384u64);
+    let direct_component: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(buffers, backend, flat_artifact.written, "many", "sum");
+    |support|::require_ok(direct_component.status == |wasm_compiler|::WASM_COMPILE_OK && direct_component.wit_byte_length <= buffers.wit_output.length);
+    |support|::require_ok(|support|::contains_subsequence(@buffers.wit_output[..direct_component.wit_byte_length], "p9: u64, p10: u64, p11: u64"));
+    |support|::require_ok(|support|::contains_subsequence(@buffers.wit_output[..direct_component.wit_byte_length], "p15: u64) -> u64;"));
 
-    let indirect: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 17);
-    require_true(indirect.ok && indirect.written <= buffers.artifact_bytes.length);
-    buffers.component_output[0] = 91;
-    buffers.wit_output[0] = 92;
-    let refused: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[..indirect.written],
-        |closed_module|::default_load_limits(),
-        "many",
-        "sum",
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
-    );
-    require_true(refused.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
-    require_true(buffers.component_output[0] == 91 && buffers.wit_output[0] == 92);
+    let indirect_artifact: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 17u64);
+    |support|::require_ok(indirect_artifact.ok && indirect_artifact.written <= 16384u64);
+    buffers.component_output[0u64] = 91u8;
+    buffers.wit_output[0u64] = 92u8;
+    let refused: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(buffers, backend, indirect_artifact.written, "many", "sum");
+    |support|::require_ok(refused.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
+    |support|::require_ok(buffers.component_output[0u64] == 91u8 && buffers.wit_output[0u64] == 92u8);
 }
 
 public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
@@ -1568,34 +1066,18 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
 {
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true, |scalar_body|::WRAPPING_INTEGER_ADD);
-    require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
+    |support|::require_ok(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let valid_length: u64 = published.written;
 
     // 1. Truncated PSIART v4 bytes fail closed.
-    let trunc_res: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..24u64],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(trunc_res.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT);
+    let truncated_result: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, 24u64, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(truncated_result.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT);
 
     // 2. Corrupt (bit-flipped) PSIART v4 payload fails closed.
     let flip_index: u64 = valid_length - 8u64;
     buffers.artifact_bytes[flip_index] = buffers.artifact_bytes[flip_index] ^ 0xFFu8;
-    let corrupt_res: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..valid_length],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(corrupt_res.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT);
+    let corrupt_result: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, valid_length, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(corrupt_result.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT);
     buffers.artifact_bytes[flip_index] = buffers.artifact_bytes[flip_index] ^ 0xFFu8;
 
     // 3. Undersized core `.wasm` output buffer fails closed.
@@ -1608,132 +1090,74 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         backend,
         @mutable buffers.wasm_output[0u64..12u64]
     );
-    require_true(small_core.status == |wasm_compiler|::WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
+    |support|::require_ok(small_core.status == |wasm_compiler|::WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
 
     // 4. Undersized component / WIT output buffers fail closed.
-    let pkg_name: [u8; 4] = "demo";
-    let exp_name: [u8; 4] = "main";
+    let package_name: [u8; 4] = "demo";
+    let export_name: [u8; 4] = "main";
     let small_wit: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
         @buffers.artifact_bytes[0u64..valid_length],
         load_limits,
-        @pkg_name[..],
-        @exp_name[..],
+        @package_name[..],
+        @export_name[..],
         @mutable buffers.ids[..],
         @mutable buffers.inspection,
         backend,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[0u64..16u64]
     );
-    require_true(small_wit.status == |wasm_compiler|::WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
-    let small_comp: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
+    |support|::require_ok(small_wit.status == |wasm_compiler|::WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
+    let small_component: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
         @buffers.artifact_bytes[0u64..valid_length],
         load_limits,
-        @pkg_name[..],
-        @exp_name[..],
+        @package_name[..],
+        @export_name[..],
         @mutable buffers.ids[..],
         @mutable buffers.inspection,
         backend,
         @mutable buffers.component_output[0u64..20u64],
         @mutable buffers.wit_output[..]
     );
-    require_true(small_comp.status == |wasm_compiler|::WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
+    |support|::require_ok(small_component.status == |wasm_compiler|::WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
 
     // 5. Tampered core `.wasm` binary is rejected by canonical `validator_binary.omg`.
-    let good_core: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..valid_length],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(good_core.status == |wasm_compiler|::WASM_COMPILE_OK && good_core.wasm_byte_length > 16u64 && good_core.wasm_byte_length <= 8192u64);
-    // Tamper magic byte -> VALIDATE_ERR_BAD_MAGIC.
+    let good_core: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, valid_length, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(good_core.status == |wasm_compiler|::WASM_COMPILE_OK && good_core.wasm_byte_length > 16u64 && good_core.wasm_byte_length <= 8192u64);
     buffers.wasm_output[0u64] = 0xFFu8;
-    require_true(|wasm_compiler|::validate_core_wasm_binary(@buffers.wasm_output[..], good_core.wasm_byte_length).status == |validator|::VALIDATE_ERR_BAD_MAGIC);
+    |support|::require_ok(|wasm_compiler|::validate_core_wasm_binary(@buffers.wasm_output[..], good_core.wasm_byte_length).status == |validator|::VALIDATE_ERR_BAD_MAGIC);
     buffers.wasm_output[0u64] = |module_codec|::WASM_MAGIC_0;
-    // Truncate final code section by 1 byte -> VALIDATE_ERR_SECTION_TRUNCATED.
-    require_true(|wasm_compiler|::validate_core_wasm_binary(@buffers.wasm_output[..], good_core.wasm_byte_length - 1u64).status == |validator|::VALIDATE_ERR_SECTION_TRUNCATED);
-    // Corrupt section ID at offset 8 from Type (1) to Export (7) -> VALIDATE_ERR_SECTION_ORDER on next section (Function = 3).
+    |support|::require_ok(|wasm_compiler|::validate_core_wasm_binary(@buffers.wasm_output[..], good_core.wasm_byte_length - 1u64).status == |validator|::VALIDATE_ERR_SECTION_TRUNCATED);
     buffers.wasm_output[8u64] = |module_codec|::SECTION_ID_EXPORT;
-    require_true(|wasm_compiler|::validate_core_wasm_binary(@buffers.wasm_output[..], good_core.wasm_byte_length).status == |validator|::VALIDATE_ERR_SECTION_ORDER);
+    |support|::require_ok(|wasm_compiler|::validate_core_wasm_binary(@buffers.wasm_output[..], good_core.wasm_byte_length).status == |validator|::VALIDATE_ERR_SECTION_ORDER);
 
     // 6. Tampered component `.wasm` binary is rejected by canonical `component_validator.omg`.
-    let good_comp: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[0u64..valid_length],
-        load_limits,
-        @pkg_name[..],
-        @exp_name[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.component_output[..],
-        @mutable buffers.wit_output[..]
-    );
-    require_true(good_comp.status == |wasm_compiler|::WASM_COMPILE_OK && good_comp.component_byte_length > 24u64 && good_comp.component_byte_length <= 16384u64);
-    // Corrupt component version byte -> COMP_VAL_ERR_BAD_HEADER.
+    let good_component: |wasm_compiler|::CompiledWasmComponent = compile_wasm_component(buffers, backend, valid_length, @package_name[..], @export_name[..]);
+    |support|::require_ok(good_component.status == |wasm_compiler|::WASM_COMPILE_OK && good_component.component_byte_length > 24u64 && good_component.component_byte_length <= 16384u64);
     buffers.component_output[4u64] = 0x01u8;
-    require_true(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_comp.component_byte_length).status == |comp_val|::COMP_VAL_ERR_BAD_HEADER);
-    buffers.component_output[4u64] = |comp_model|::COMPONENT_VERSION_0;
-    // Truncate component binary -> COMP_VAL_ERR_SECTION_TRUNCATED.
-    require_true(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_comp.component_byte_length - 1u64).status == |comp_val|::COMP_VAL_ERR_SECTION_TRUNCATED);
-    // Corrupt the embedded module magic after the variable-length section size.
-    require_true(buffers.component_output[8] == |comp_model|::COMP_SECTION_CORE_MODULE);
-    let size: |leb128|::DecodeU32Result = |leb128|::decode_u32(@buffers.component_output[..good_comp.component_byte_length], 9);
-    require_true(size.status == |leb128|::CODEC_OK && size.value >= 8 && size.next_cursor < good_comp.component_byte_length);
-    require_true(buffers.component_output[size.next_cursor] == 0);
-    buffers.component_output[size.next_cursor] = 0xFFu8;
-    require_true(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_comp.component_byte_length).status == |comp_val|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+    |support|::require_ok(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_component.component_byte_length).status == |component_validator|::COMP_VAL_ERR_BAD_HEADER);
+    buffers.component_output[4u64] = |component_model|::COMPONENT_VERSION_0;
+    |support|::require_ok(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_component.component_byte_length - 1u64).status == |component_validator|::COMP_VAL_ERR_SECTION_TRUNCATED);
+    |support|::require_ok(buffers.component_output[8u64] == |component_model|::COMP_SECTION_CORE_MODULE);
+    let section_size: |leb128|::DecodeU32Result = |leb128|::decode_u32(@buffers.component_output[..good_component.component_byte_length], 9u64);
+    |support|::require_ok(section_size.status == |leb128|::CODEC_OK && section_size.value >= 8u32 && section_size.next_cursor < good_component.component_byte_length);
+    |support|::require_ok(buffers.component_output[section_size.next_cursor] == 0u8);
+    buffers.component_output[section_size.next_cursor] = 0xFFu8;
+    |support|::require_ok(|wasm_compiler|::validate_component_wasm_binary(@buffers.component_output[..], good_component.component_byte_length).status == |component_validator|::COMP_VAL_ERR_INVALID_CORE_MODULE);
 
     // 7. Missing entry machine (`CallableEntry::None`) fails closed.
     let no_entry: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, false, |scalar_body|::WRAPPING_INTEGER_ADD);
-    require_true(no_entry.ok && no_entry.written > 0u64 && no_entry.written <= 16384u64);
-    let no_entry_res: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[0u64..no_entry.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(no_entry_res.status == |wasm_compiler|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE);
+    |support|::require_ok(no_entry.ok && no_entry.written > 0u64 && no_entry.written <= 16384u64);
+    let no_entry_result: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, no_entry.written, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(no_entry_result.status == |wasm_compiler|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE);
 
     // An invalid select condition must fail even with two matching values.
-    let signature: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan {
-        param_start: 0,
-        param_count: 0,
-        result_start: 0,
-        result_count: 1
-    };
-    mutable test_function_types: [|module_codec|::WasmFuncTypeSpan; 18];
-    test_function_types[0] = signature;
-    mutable test_value_types: [u8; 128];
-    test_value_types[0] = |atomics|::BLOCK_VAL_I64;
-    mutable test_locals: [u8; 512];
-    mutable test_operations: [|atomics|::WasmOp; 2048];
-    test_operations[0] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 1);
-    test_operations[1] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 2);
-    test_operations[2] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0);
-    test_operations[3] = |atomics|::wasm_op_simple(|atomics|::OP_SELECT_I64);
-    mutable test_stack_values: [u8; 256];
-    mutable test_ctrl_frames: [|validator|::ControlFrame; 2049];
-    require_true(|wasm_compiler|::validate_function_wasm_ops(
-        signature,
-        0,
-        0,
-        0,
-        4,
-        1,
-        |wasm_compiler|::LinearMemory::Absent,
-        @test_function_types[..],
-        @test_value_types[..],
-        @test_locals[..],
-        @test_operations[..],
-        @mutable test_stack_values[..],
-        @mutable test_ctrl_frames[..]
-    ) == |validator|::VALIDATE_ERR_TYPE_MISMATCH);
+    let bad_select_operations: [|atomics|::WasmOp; 4] = [
+        |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 1u64),
+        |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 2u64),
+        |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0u64),
+        |atomics|::wasm_op_simple(|atomics|::OP_SELECT_I64)
+    ];
+    |support|::require_ok(validate_single_i64_function_ops(@bad_select_operations[..], 4u64, 1u64) == |validator|::VALIDATE_ERR_TYPE_MISMATCH);
 }
 
 // The helper uses the ninth argument and defines value 129. Both
@@ -1746,83 +1170,75 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
     crashes? Trap
 {
     seed_call(buffers);
-    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    extend_signature(@mutable buffers.publish_input, word, 2);
-    buffers.publish_input.machines[1].param_count = 9;
-    buffers.publish_input.param_count = 9;
-    buffers.publish_input.ops[2].argument_count = 9;
-    buffers.publish_input.arg_count = 9;
-    add_terms(@mutable buffers.publish_input.ops[3..123], word, 0);
-    buffers.publish_input.op_count = 123;
-    buffers.publish_input.blocks.rows[1].op_count = 120;
-    buffers.publish_input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 138 };
-    buffers.publish_input.machines[1].result.id = 138;
-    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.artifact_bytes[..]
-    );
-    require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
-    let module: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[..published.written],
-        |closed_module|::default_load_limits(),
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        backend,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(module.status == |wasm_compiler|::WASM_COMPILE_OK && module.source_op_count == 123);
-    require_true(backend.plan.admitted && backend.plan.arguments.count == 9);
-    require_true(module.function_count == 2 && module.validator_status == |validator|::VALIDATE_OK && module.wasm_byte_length > 8);
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    extend_signature(@mutable buffers.publish_input, word_type, 2u64);
+    buffers.publish_input.machines[1u64].param_count = 9u64;
+    buffers.publish_input.param_count = 9u64;
+    buffers.publish_input.ops[2u64].argument_count = 9u64;
+    buffers.publish_input.arg_count = 9u64;
+    add_terms(@mutable buffers.publish_input.ops[3u64..123u64], word_type, 0u64);
+    buffers.publish_input.op_count = 123u64;
+    buffers.publish_input.blocks.rows[1u64].op_count = 120u64;
+    buffers.publish_input.blocks.rows[1u64].exit = |scalar_body|::ScalarExit::Return { edge: 1u64, value: 138u64 };
+    buffers.publish_input.machines[1u64].result.id = 138u64;
+    let published: |canonical_publish|::CanonicalPublishResult = publish_wasm_artifact(buffers);
+    |support|::require_ok(published.ok && published.written > 0u64 && published.written <= 16384u64);
+    let compiled_module: |wasm_compiler|::CompiledWasmModule = compile_core_module(buffers, backend, published.written, |wasm_compiler|::CoreEntry::Function);
+    |support|::require_ok(compiled_module.status == |wasm_compiler|::WASM_COMPILE_OK && compiled_module.source_op_count == 123u64);
+    |support|::require_ok(backend.plan.admitted && backend.plan.arguments.count == 9u64);
+    |support|::require_ok(compiled_module.function_count == 2u64 && compiled_module.validator_status == |validator|::VALIDATE_OK && compiled_module.wasm_byte_length > 8u64);
 
     machine extend_signature(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
-        ty: |scalar_body|::ScalarType,
-        index: u64
+        scalar_type: |scalar_body|::ScalarType,
+        parameter_index: u64
     )
-        requires index <= 9
-        terminates by 9 - index
+        requires parameter_index <= 9u64
+        terminates by 9u64 - parameter_index
         crashes? Trap
     {
         |pub_test_storage|::require_test_input(input);
-        match index < 9 {
+        match parameter_index < 9u64 {
             false -> {},
             true -> {
-                input.params[index] = |canonical_publish|::PublishedParameter {
-                    value: |scalar_body|::ScalarValue { id: 10 + index, scalar_type: ty },
-                    is_mutable: false
-                };
-                input.args[index] = 2;
-                extend_signature(input, ty, index + 1)
+                input.params[parameter_index] = |support|::immutable_parameter(10u64 + parameter_index, scalar_type);
+                input.args[parameter_index] = 2u64;
             }
         };
+        transition parameter_index < 9u64 {
+            false -> {},
+            true -> extend_signature(input, scalar_type, parameter_index + 1u64)
+        }
     }
 
     machine add_terms(
         operations: @mutable [|scalar_body|::ScalarOperation],
-        ty: |scalar_body|::ScalarType,
-        index: u64
+        scalar_type: |scalar_body|::ScalarType,
+        operation_index: u64
     )
-        requires index <= operations.length && operations.length == 120
-        terminates by operations.length - index
+        requires operation_index <= operations.length && operations.length == 120u64
+        terminates by operations.length - operation_index
     {
-        match index < operations.length {
+        match operation_index < operations.length {
             false -> {},
             true -> {
-                operations[index] = |scalar_body|::ScalarOperation {
-                    id: 12 + index,
-                    result: |scalar_body|::ScalarValue { id: 19 + index, scalar_type: ty },
-                    kind: |scalar_body|::WRAPPING_INTEGER_ADD,
-                    left: match index == 0 {
-                        true -> 10,
-                        false -> 18 + index
-                    },
-                    right: 18,
-                    ..
+                let left_value: u64 = match operation_index == 0u64 {
+                    true -> 10u64,
+                    false -> 18u64 + operation_index
                 };
-                add_terms(operations, ty, index + 1)
+                operations[operation_index] = |support|::scalar_binary_operation(
+                    12u64 + operation_index,
+                    19u64 + operation_index,
+                    scalar_type,
+                    |scalar_body|::WRAPPING_INTEGER_ADD,
+                    left_value,
+                    18u64
+                );
             }
         };
+        transition operation_index < operations.length {
+            false -> {},
+            true -> add_terms(operations, scalar_type, operation_index + 1u64)
+        }
     }
 }

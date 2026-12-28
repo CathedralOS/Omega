@@ -2,16 +2,24 @@
 // static ELF64 emission, multi-block CFG, RV64FD scalar floats, and scalar field
 // load/store lowering in `canonical_native_pipeline`.
 
-use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {compiler_foundation}/optimization-selections/catalog.omg;
-use {compiler_foundation}/optimization-selections/selections.omg;
+use {system}/virtual_memory/pages.omg as virtual_memory_pages;
+use {system}/virtual_memory/virtual_memory.omg;
 use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
+use tests/canonical_native_support_test.omg as support;
+
+data Rv32WordMatchKind [copy] {
+    case ExactWord;
+    case AddiT2SpPositive;
+    case ZbbWord;
+    case OpcodeFunct3;
+    case BackwardJalZero;
+    case AddiImmediate;
+}
 
 public data Riscv64TestBufs {
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
@@ -27,26 +35,26 @@ public data Riscv64TestBufs {
     image_output: [u8; 147456];
 }
 
-public data Riscv64TestFn = machine(bufs: @mutable Riscv64TestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data Riscv64TestFn = machine(bufs: @mutable Riscv64TestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_riscv64_bufs<const Test: Riscv64TestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |vm_pages|::allocate_zeroed::<Riscv64TestBufs>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
+    match |virtual_memory_pages|::allocate_zeroed::<Riscv64TestBufs>(1u64) {
+        |virtual_memory_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable bufs_page: |vm_pages|::PageBuffer<Riscv64TestBufs> = move raw_bufs;
-            let bufs_slice: @mutable [Riscv64TestBufs] = |vm_pages|::as_mut_slice::<Riscv64TestBufs>(@mutable bufs_page);
-            match bufs_slice.length >= 1u64 {
+        |virtual_memory_pages|::ZeroedAllocation::Ready { storage as raw_buffers } -> {
+            mutable buffers_page: |virtual_memory_pages|::PageBuffer<Riscv64TestBufs> = move raw_buffers;
+            let buffers_slice: @mutable [Riscv64TestBufs] = |virtual_memory_pages|::as_mut_slice::<Riscv64TestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
                 true -> {
-                    Test(@mutable bufs_slice[0u64]);
-                    |vm_pages|::release_plain::<Riscv64TestBufs>(move bufs_page);
+                    Test(@mutable buffers_slice[0u64]);
+                    |virtual_memory_pages|::release_plain::<Riscv64TestBufs>(move buffers_page);
                 },
                 false -> {
-                    |vm_pages|::release_plain::<Riscv64TestBufs>(move bufs_page);
+                    |virtual_memory_pages|::release_plain::<Riscv64TestBufs>(move buffers_page);
                     crash Trap;
                 }
             }
@@ -58,306 +66,311 @@ public trait Riscv64PipelineTests {
     machine run(
         bufs: @mutable Riscv64TestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-machine all_opt_selections(
-) -> |selections|::OptimizationSelections {
-    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+machine run_profile(
+    buffers: @mutable Riscv64TestBufs,
+    target_profile: u8
+) -> |driver|::CanonicalNativeResult {
+    |driver|::run_canonical_native_pipeline(
+        @buffers.input_program,
+        @buffers.ad_types[..],
+        @buffers.ad_bindings[..],
+        @buffers.ad_args[..],
+        @buffers.ad_ev_idx[..],
+        @buffers.ad_ev_rows[..],
+        @buffers.ad_fns[..],
+        @buffers.ad_blks[..],
+        @buffers.ad_ops[..],
+        target_profile,
+        |support|::all_optimization_selections(),
+        @mutable buffers.pipeline_workspace,
+        @mutable buffers.image_output[..]
+    )
 }
 
-machine require_ok(
-    condition: bool8
+machine run_rv64(
+    buffers: @mutable Riscv64TestBufs
+) -> |driver|::CanonicalNativeResult {
+    run_profile(buffers, |target_profile_mod|::PROFILE_LINUX_RISCV64)
+}
+
+machine require_rv64_refusal(
+    buffers: @mutable Riscv64TestBufs,
+    expected_stage: u8,
+    expected_status: u32
 )
-    ensures condition
     crashes? Trap
 {
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
+    let compilation: |driver|::CanonicalNativeResult = run_rv64(buffers);
+    |support|::require_ok(!compilation.admitted && compilation.failed_stage == expected_stage && compilation.status_code == expected_status && compilation.image_byte_length == 0u64);
+}
+
+machine rv64_function_input(
+    machine_id: u64,
+    entry_block_id: u64,
+    parameter_start: u32,
+    parameter_count: u32,
+    result_scalar_type: u8,
+    blocks_start: u64
+) -> |abstract_ir|::AdmittedFunctionInput {
+    |abstract_ir|::AdmittedFunctionInput {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(parameter_start, parameter_count),
+        result_kind: 1u8,
+        result_scalar_type: result_scalar_type,
+        blocks_start: blocks_start,
+        blocks_len: 1u64,
+        ..
     }
 }
 
-machine seed_constant_add_input(
-    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    target_arch: u8
-)
-    requires ad_fns.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && ad_blks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && ad_ops.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-{
-    input.target_arch = target_arch;
-    input.entry_machine_id = 1u64;
-    input.entry = |abstract_ir|::EntryInput::Declared {
-        custody: |abstract_ir|::AdmittedEntryCustodyInput {
-            custody_kind: 1u32,
-            custody_package_id: 0u32,
-            trait_has_package: false,
-            trait_package_id: 0u32,
-            slot_has_boundary_schema: true,
-            slot_boundary_schema_id: 10u32,
-            trait_name_id: 10u32,
-            boundary_kind: 2u64,
-            execution_kind: 1u64,
-            semantic_declaration_hash: 1001u64,
-            machine_identity_hash: 2002u64,
-            callable_identity_hash: 3003u64
-        },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: 0u8,
-            entry_control: 0u8,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (target_arch as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 700u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
-    };
-    input.scalar_types.count = 0u64;
-    input.arguments.count = 0u64;
-    input.external_imports.count = 0u64;
-    input.literals.count = 0u64;
-    input.function_count = 1u64;
-    input.block_count = 1u64;
-    input.operation_count = 3u64;
-    ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
-    ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1u64,
-        scalar_param_count: 0u64,
-        structural_param_count: 0u64,
-        operations_start: 0u32,
-        operations_len: 3u32,
+machine rv64_return_block(
+    block_id: u64,
+    operations_start: u32,
+    operations_length: u32,
+    return_value_id: u32
+) -> |abstract_ir|::AdmittedBlockInput {
+    |abstract_ir|::AdmittedBlockInput {
+        block_id: block_id,
+        operations_start: operations_start,
+        operations_len: operations_length,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 3u32,
+        terminator_value_id: return_value_id,
         terminator_return_kind: 1u8,
-        true_target_block: 0u64,
-        false_target_block: 0u64,
-        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u32,
         ..
-    };
-    // v1 = 19; v2 = 23; v3 = v1 + v2; return v3
-    ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 19u64,
-        ..
-    };
-    ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 23u64,
-        ..
-    };
-    ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-        psi_operation: 3,
-        result_value_id: 3u64,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        overflow_policy: 0u8,
-        ..
-    };
+    }
 }
 
-machine seed_golden_float_input(
-    bufs: @mutable Riscv64TestBufs,
-    target_arch: u8
+machine seed_single_fn_ops(
+    buffers: @mutable Riscv64TestBufs,
+    operation_count: u32,
+    return_value_id: u32,
+    return_scalar_type: u8
 ) {
-    seed_constant_add_input(@mutable bufs.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], target_arch);
-    bufs.input_program.operation_count = 8u64;
-    bufs.ad_blks[0u64].operations_len = 8u32;
-    bufs.ad_blks[0u64].terminator_value_id = 8u32;
-    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 610u64,
-        ..
-    };
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 377u64,
-        ..
-    };
-    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 1u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 4u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 2u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 5u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 3u64,
-        right_value_id: 4u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_DIV_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 6u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 0x4059_0000_0000_0000u64,
-        ..
-    };
-    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 7u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 5u64,
-        right_value_id: 6u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_MUL_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 8u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 7u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64,
-        ..
-    };
-}
-
-machine read_u16_le(
-    bytes: @[u8],
-    offset: u64
-) -> u16
-    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
-{
-    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
-}
-
-machine read_u32_le(
-    bytes: @[u8],
-    offset: u64
-) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
-    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
-}
-
-machine read_u64_le(
-    bytes: @[u8],
-    offset: u64
-) -> u64
-    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-{
-    (read_u32_le(bytes, offset) as u64) | ((read_u32_le(bytes, offset + 4u64) as u64) << 32u64)
+    |support|::seed_constant_add_input(
+        @mutable buffers.input_program,
+        @mutable buffers.ad_fns[..],
+        @mutable buffers.ad_blks[..],
+        @mutable buffers.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
+    );
+    buffers.input_program.operation_count = operation_count as u64;
+    buffers.ad_fns[0u64].result_scalar_type = return_scalar_type;
+    buffers.ad_blks[0u64].operations_len = operation_count;
+    buffers.ad_blks[0u64].terminator_value_id = return_value_id;
 }
 
 machine all_rv32_words_valid(
     bytes: @[u8],
     offset: u64,
-    end: u64
+    end_offset: u64
 ) -> bool8
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
+    requires end_offset <= bytes.length && offset <= end_offset
+    terminates by end_offset - offset
 {
-    transition offset == end {
-        true -> true,
-        false -> check_rv32_word(bytes, offset, end)
+    let word_valid: bool8 = match bytes.length >= 4u64 && end_offset - offset >= 4u64 && offset <= bytes.length - 4u64 {
+        false -> false,
+        true -> {
+            let word: u32 = |support|::read_u32_le(bytes, offset);
+            (word & 3u32) == 3u32 && (word & 31u32) != 31u32
+        }
+    };
+    transition offset != end_offset && bytes.length >= 4u64 && end_offset - offset >= 4u64 && offset <= bytes.length - 4u64 && word_valid {
+        true -> all_rv32_words_valid(bytes, offset + 4u64, end_offset),
+        false -> offset == end_offset
     }
+}
 
-    machine check_rv32_word(
-        bytes: @[u8],
-        offset: u64,
-        end: u64
-    ) -> bool8
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
+machine rv32_word_matches(
+    word: u32,
+    match_kind: Rv32WordMatchKind,
+    param_a: u32,
+    param_b: u32,
+    param_c: u32
+) -> bool8 {
+    let opcode: u32 = word & 127u32;
+    let destination_register: u32 = (word >> 7u32) & 31u32;
+    let funct3: u32 = (word >> 12u32) & 7u32;
+    let source_register: u32 = (word >> 15u32) & 31u32;
+    let imm12: u32 = word >> 20u32;
+    let funct7: u32 = word >> 25u32;
+    transition match_kind {
+        Rv32WordMatchKind::ExactWord -> word == param_a,
+        Rv32WordMatchKind::AddiT2SpPositive ->
+            opcode == 19u32 && destination_register == 7u32 && funct3 == 0u32 && source_register == 2u32 && imm12 > 0u32 && imm12 < 2048u32,
+        Rv32WordMatchKind::ZbbWord ->
+            ((opcode == 19u32 || opcode == 27u32) && funct3 == 1u32 && funct7 == 48u32) || (opcode == 19u32 && funct3 == 5u32 && (imm12 == 1720u32
+                || imm12 == 1688u32)),
+        Rv32WordMatchKind::OpcodeFunct3 -> opcode == param_a && funct3 == param_b,
+        Rv32WordMatchKind::BackwardJalZero -> opcode == 111u32 && destination_register == 0u32 && (word >> 31u32) == 1u32,
+        Rv32WordMatchKind::AddiImmediate ->
+            opcode == 19u32 && funct3 == 0u32 && destination_register == param_a && source_register == param_b && imm12 == param_c
+    }
+}
+
+machine count_rv32_words(
+    bytes: @[u8],
+    offset: u64,
+    end_offset: u64,
+    match_kind: Rv32WordMatchKind,
+    param_a: u32,
+    param_b: u32,
+    param_c: u32
+) -> u64
+    requires end_offset <= bytes.length && offset <= end_offset
+{
+    scan_words(bytes, offset, end_offset, match_kind, param_a, param_b, param_c, 0u64)
+
+    machine scan_words(
+        source: @[u8],
+        cursor: u64,
+        limit: u64,
+        kind: Rv32WordMatchKind,
+        first_param: u32,
+        second_param: u32,
+        third_param: u32,
+        matched_count: u64
+    ) -> u64
+        requires limit <= source.length && cursor <= limit
+        terminates by limit - cursor
     {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> false,
-            false -> verify_one_rv32_word(bytes, offset, end)
+        let next_count: u64 = match source.length >= 4u64 && limit - cursor >= 4u64 && cursor <= source.length - 4u64 {
+            false -> matched_count,
+            true ->
+                match rv32_word_matches(|support|::read_u32_le(source, cursor), kind, first_param, second_param, third_param) {
+                    true -> matched_count +| 1u64,
+                    false -> matched_count
+                }
+        };
+        transition source.length >= 4u64 && limit - cursor >= 4u64 && cursor <= source.length - 4u64 {
+            false -> matched_count,
+            true -> scan_words(source, cursor + 4u64, limit, kind, first_param, second_param, third_param, next_count)
         }
     }
+}
 
-    machine verify_one_rv32_word(
-        bytes: @[u8],
-        offset: u64,
-        end: u64
-    ) -> bool8
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
+machine count_auipc_jalr_pairs(
+    bytes: @[u8],
+    offset: u64,
+    end_offset: u64
+) -> u64
+    requires end_offset <= bytes.length && offset <= end_offset
+{
+    scan_pairs(bytes, offset, end_offset, 0u64)
+
+    machine scan_pairs(
+        source: @[u8],
+        cursor: u64,
+        limit: u64,
+        matched_count: u64
+    ) -> u64
+        requires limit <= source.length && cursor <= limit
+        terminates by limit - cursor
     {
-        let word: u32 = read_u32_le(bytes, offset);
-        let valid: bool8 = (word & 3u32) == 3u32 && (word & 31u32) != 31u32;
-        transition valid {
-            false -> false,
-            true -> all_rv32_words_valid(bytes, offset + 4u64, end)
+        let next_count: u64 = match source.length >= 8u64 && limit - cursor >= 8u64 && cursor <= source.length - 8u64 {
+            false -> matched_count,
+            true -> {
+                let first_word: u32 = |support|::read_u32_le(source, cursor);
+                let second_word: u32 = |support|::read_u32_le(source, cursor + 4u64);
+                let is_auipc_ra: bool8 = (first_word & 127u32) == 23u32 && ((first_word >> 7u32) & 31u32) == 1u32;
+                let is_jalr_ra_ra: bool8 = (second_word & 127u32) == 103u32 && ((second_word >> 7u32) & 31u32) == 1u32 && ((second_word >> 15u32) & 31u32) == 1u32
+                    && ((second_word >> 12u32) & 7u32) == 0u32;
+                match is_auipc_ra && is_jalr_ra_ra {
+                    true -> matched_count +| 1u64,
+                    false -> matched_count
+                }
+            }
+        };
+        transition source.length >= 8u64 && limit - cursor >= 8u64 && cursor <= source.length - 8u64 {
+            false -> matched_count,
+            true -> scan_pairs(source, cursor + 4u64, limit, next_count)
         }
+    }
+}
+
+machine decode_jal_ra_positive_offset(
+    word: u32
+) -> u64 {
+    let opcode_ok: bool8 = (word & 127u32) == 111u32 && ((word >> 7u32) & 31u32) == 1u32 && (word >> 31u32) == 0u32;
+    let imm_19_12: u32 = (word >> 12u32) & 255u32;
+    let imm_11: u32 = (word >> 20u32) & 1u32;
+    let imm_10_1: u32 = (word >> 21u32) & 1023u32;
+    let offset: u32 = (imm_19_12 << 12u32) | (imm_11 << 11u32) | (imm_10_1 << 1u32);
+    transition opcode_ok {
+        false -> 0u64,
+        true -> offset as u64
+    }
+}
+
+machine verify_rv64_elf(
+    image_output: @[u8],
+    compilation: |driver|::CanonicalNativeResult
+) -> u64
+    ensures compilation.text_file_offset <= image_output.length
+    ensures compilation.text_byte_length >= 16u64
+    ensures compilation.text_byte_length <= image_output.length - compilation.text_file_offset
+    ensures result <= image_output.length
+    ensures compilation.text_file_offset <= result
+    crashes? Trap
+{
+    |support|::require_ok(compilation.admitted && compilation.failed_stage == |driver|::STAGE_NONE && compilation.status_code == |driver|::EMIT_OK);
+    |support|::require_ok(compilation.text_byte_length >= 16u64 && (compilation.text_byte_length % 4u64) == 0u64);
+    |support|::require_ok(compilation.text_file_offset <= image_output.length && compilation.text_byte_length <= image_output.length - compilation.text_file_offset);
+    let text_end: u64 = compilation.text_file_offset + compilation.text_byte_length;
+    |support|::require_ok(all_rv32_words_valid(image_output, compilation.text_file_offset, text_end));
+    |support|::require_ok(|driver|::verify_native_executable(compilation, @image_output[compilation.text_file_offset..text_end], image_output));
+    text_end
+}
+
+machine verify_auipc_addi_t0_target(
+    bytes: @[u8],
+    offset: u64,
+    end_offset: u64,
+    expected_vaddr: u64
+) -> bool8
+    requires end_offset <= bytes.length && offset <= end_offset
+    terminates by end_offset - offset
+{
+    let is_auipc_t0: bool8 = match bytes.length >= 8u64 && end_offset - offset >= 8u64 && offset <= bytes.length - 8u64 {
+        false -> false,
+        true -> {
+            let first_word: u32 = |support|::read_u32_le(bytes, offset);
+            (first_word & 127u32) == 23u32 && ((first_word >> 7u32) & 31u32) == 5u32
+        }
+    };
+    let pair_matches: bool8 = match bytes.length >= 8u64 && end_offset - offset >= 8u64 && offset <= bytes.length - 8u64 && is_auipc_t0 {
+        false -> false,
+        true -> {
+            let first_word: u32 = |support|::read_u32_le(bytes, offset);
+            let second_word: u32 = |support|::read_u32_le(bytes, offset + 4u64);
+            let is_addi_t0: bool8 = (second_word & 127u32) == 19u32 && ((second_word >> 12u32) & 7u32) == 0u32 && ((second_word >> 7u32) & 31u32) == 5u32
+                && ((second_word >> 15u32) & 31u32) == 5u32;
+            let high_raw: u32 = first_word & 4294963200u32;
+            let high_signed: i64 = match (high_raw >> 31u32) == 1u32 {
+                true -> (high_raw as i64) - 4294967296i64,
+                false -> high_raw as i64
+            };
+            let low_raw: u32 = second_word >> 20u32;
+            let low_signed: i64 = match low_raw >= 2048u32 {
+                true -> (low_raw as i64) - 4096i64,
+                false -> low_raw as i64
+            };
+            let range_ok: bool8 = offset <= 1048576u64 && expected_vaddr <= 1073741824u64;
+            let program_counter_vaddr: i64 = match range_ok {
+                true -> (4194304u64 + offset) as i64,
+                false -> 0i64
+            };
+            is_addi_t0 && range_ok && (program_counter_vaddr + high_signed + low_signed) == (expected_vaddr as i64)
+        }
+    };
+    transition bytes.length >= 8u64 && end_offset - offset >= 8u64 && offset <= bytes.length - 8u64 && !is_auipc_t0 {
+        true -> verify_auipc_addi_t0_target(bytes, offset + 4u64, end_offset, expected_vaddr),
+        false -> pair_matches
     }
 }
 
@@ -365,57 +378,39 @@ public machine test_riscv64_static_elf_emission_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 1: Single-block `19 + 23 = 42` lowered through `backend_isa_riscv64` into static ELF64.
-    seed_constant_add_input(
+    |support|::seed_constant_add_input(
         @mutable bufs.input_program,
         @mutable bufs.ad_fns[..],
         @mutable bufs.ad_blks[..],
         @mutable bufs.ad_ops[..],
         |target_profile_mod|::ARCH_RISCV64
     );
-    let rv_ok: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(rv_ok.admitted && rv_ok.failed_stage == |driver|::STAGE_NONE && rv_ok.status_code == |driver|::EMIT_OK);
-    require_ok(rv_ok.target_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64);
-    require_ok(rv_ok.object_format == |target_profile_mod|::FMT_ELF && rv_ok.architecture == |target_profile_mod|::ARCH_RISCV64);
-    require_ok(rv_ok.abstract_operation_count == 3u64 && rv_ok.allocated_vreg_count == 3u64);
-    require_ok(rv_ok.text_byte_length >= 36u64 && (rv_ok.text_byte_length % 4u64) == 0u64);
-    require_ok(rv_ok.text_file_offset <= bufs.image_output.length && rv_ok.text_byte_length <= bufs.image_output.length - rv_ok.text_file_offset);
-    require_ok(rv_ok.image_byte_length >= rv_ok.text_file_offset + rv_ok.text_byte_length && rv_ok.image_byte_length <= bufs.image_output.length);
+    let rv_ok: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let text_end: u64 = verify_rv64_elf(@bufs.image_output[..], rv_ok);
+    |support|::require_ok(rv_ok.target_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64);
+    |support|::require_ok(rv_ok.object_format == |target_profile_mod|::FMT_ELF && rv_ok.architecture == |target_profile_mod|::ARCH_RISCV64);
+    |support|::require_ok(rv_ok.abstract_operation_count == 3u64 && rv_ok.allocated_vreg_count == 3u64);
+    |support|::require_ok(rv_ok.text_byte_length >= 36u64);
+    |support|::require_ok(rv_ok.text_file_offset <= bufs.image_output.length && rv_ok.text_byte_length <= bufs.image_output.length - rv_ok.text_file_offset);
+    |support|::require_ok(rv_ok.image_byte_length >= text_end && rv_ok.image_byte_length <= bufs.image_output.length);
 
     // Check ELF64 header: magic, 64-bit LE, ET_EXEC, EM_RISCV (243), EF_RISCV_FLOAT_ABI_DOUBLE (4), e_entry.
-    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
-    require_ok(bufs.image_output[4] == 2u8 && bufs.image_output[5] == 1u8);
-    require_ok(read_u16_le(@bufs.image_output[..], 16u64) == 2u16);
-    require_ok(read_u16_le(@bufs.image_output[..], 18u64) == 243u16);
-    require_ok(read_u64_le(@bufs.image_output[..], 24u64) == rv_ok.entry_address);
-    require_ok(rv_ok.entry_address == 4194304u64 + rv_ok.text_file_offset);
-    require_ok(read_u32_le(@bufs.image_output[..], 48u64) == 4u32);
+    |support|::require_ok(bufs.image_output[0u64] == 127u8 && bufs.image_output[1u64] == 69u8 && bufs.image_output[2u64] == 76u8 && bufs.image_output[3u64] == 70u8);
+    |support|::require_ok(bufs.image_output[4u64] == 2u8 && bufs.image_output[5u64] == 1u8);
+    |support|::require_ok(|support|::read_u16_le(@bufs.image_output[..], 16u64) == 2u16 && |support|::read_u16_le(@bufs.image_output[..], 18u64) == 243u16);
+    |support|::require_ok(|support|::read_u64_le(@bufs.image_output[..], 24u64) == rv_ok.entry_address && rv_ok.entry_address == 4194304u64 + rv_ok.text_file_offset);
+    |support|::require_ok(|support|::read_u32_le(@bufs.image_output[..], 48u64) == 4u32);
 
-    // Check `_start` trampoline (jal ra, +16; addi a7, x0, 94; ecall; ebreak) and 32-bit instruction stream.
-    let text_end: u64 = rv_ok.text_file_offset + rv_ok.text_byte_length;
-    require_ok(read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset) == 16777455u32);
-    require_ok(read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset + 4u64) == 98568339u32);
-    require_ok(read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset + 8u64) == 115u32);
-    require_ok(read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset + 12u64) == 1048691u32);
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], rv_ok.text_file_offset, text_end));
-    require_ok(|driver|::verify_native_executable(rv_ok, @bufs.image_output[rv_ok.text_file_offset..text_end], @bufs.image_output[..]));
+    // Check `_start` trampoline (jal ra, +16; addi a7, x0, 94; ecall; ebreak).
+    |support|::require_ok(bufs.image_output.length >= 16u64 && rv_ok.text_file_offset <= bufs.image_output.length - 16u64);
+    |support|::require_ok(|support|::read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset) == 16777455u32);
+    |support|::require_ok(|support|::read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset + 4u64) == 98568339u32);
+    |support|::require_ok(|support|::read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset + 8u64) == 115u32);
+    |support|::require_ok(|support|::read_u32_le(@bufs.image_output[..], rv_ok.text_file_offset + 12u64) == 1048691u32);
 
     // Positive 2: Multi-block CFG with comparison, conditional branch, parallel edge binding, and crash arm.
     bufs.input_program.block_count = 3u64;
@@ -468,30 +463,13 @@ public machine test_riscv64_static_elf_emission_and_refusals(
         terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
         ..
     };
-    let rv_cfg: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(rv_cfg.admitted && rv_cfg.failed_stage == |driver|::STAGE_NONE && rv_cfg.allocated_vreg_count == 4u64);
-    require_ok(rv_cfg.text_file_offset <= bufs.image_output.length && rv_cfg.text_byte_length <= bufs.image_output.length - rv_cfg.text_file_offset);
-    let cfg_end: u64 = rv_cfg.text_file_offset + rv_cfg.text_byte_length;
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], rv_cfg.text_file_offset, cfg_end));
-    require_ok(|driver|::verify_native_executable(rv_cfg, @bufs.image_output[rv_cfg.text_file_offset..cfg_end], @bufs.image_output[..]));
+    let cfg_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], cfg_result);
+    |support|::require_ok(cfg_result.allocated_vreg_count == 4u64);
 
     // Negative 1: tiny buffer fails closed without clobbering sentinel byte.
     bufs.image_output[0u64] = 77u8;
-    let rv_short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+    let short_result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -502,813 +480,191 @@ public machine test_riscv64_static_elf_emission_and_refusals(
         @bufs.ad_blks[..],
         @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
+        |support|::all_optimization_selections(),
         @mutable bufs.pipeline_workspace,
         @mutable bufs.image_output[..16u64]
     );
-    require_ok(!rv_short.admitted && rv_short.failed_stage == |driver|::STAGE_EMIT && rv_short.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
-    require_ok(bufs.image_output[0u64] == 77u8);
+    |support|::require_ok(!short_result.admitted && short_result.failed_stage == |driver|::STAGE_EMIT && short_result.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+        && bufs.image_output[0u64] == 77u8);
 
     // Negative 2: unsupported op fails closed at STAGE_SELECT.
     bufs.ad_ops[2u64].operation_kind = 255u8;
-    let rv_unsup: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_unsup.admitted && rv_unsup.failed_stage == |driver|::STAGE_SELECT && rv_unsup.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
-    require_ok(rv_unsup.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative 3: external imports refused for standalone linux_riscv64.
     bufs.input_program.external_imports.count = 1u64;
-    let rv_ext: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_ext.admitted && rv_ext.failed_stage == |driver|::STAGE_ADMIT && rv_ext.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    require_ok(rv_ext.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     // Negative 4: target arch mismatch (x86_64 input with PROFILE_LINUX_RISCV64).
     bufs.input_program.external_imports.count = 0u64;
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
-    let rv_mismatch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_mismatch.admitted && rv_mismatch.failed_stage == |driver|::STAGE_ADMIT && rv_mismatch.status_code == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
-    require_ok(rv_mismatch.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
 
     // Negative 5: published profile mismatch (PROFILE_LINUX_X64 published entry with PROFILE_LINUX_RISCV64).
     bufs.input_program.target_arch = |target_profile_mod|::ARCH_RISCV64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published {
         entry: |publication|::PublishedEntry { target_profile: |target_profile_mod|::PROFILE_LINUX_X64, .. }
     };
-    let rv_pub_mismatch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_pub_mismatch.admitted && rv_pub_mismatch.failed_stage == |driver|::STAGE_ADMIT && rv_pub_mismatch.status_code == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
-    require_ok(rv_pub_mismatch.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
 
     // Negative 6: ARCH_RISCV64 input rejected by non-RISC-V profile (PROFILE_LINUX_X64).
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { .. };
-    let x64_with_rv: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!x64_with_rv.admitted && x64_with_rv.failed_stage == |driver|::STAGE_ADMIT && x64_with_rv.image_byte_length == 0u64);
+    let x64_with_riscv: |driver|::CanonicalNativeResult = run_profile(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    |support|::require_ok(!x64_with_riscv.admitted && x64_with_riscv.failed_stage == |driver|::STAGE_ADMIT && x64_with_riscv.image_byte_length == 0u64);
 }
 
 public machine test_riscv64_float_and_field_ops_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 1: Golden ratio RV64FD scalar float lowering (`(610.0 / 377.0) * 100.0 -> i32`).
-    seed_golden_float_input(bufs, |target_profile_mod|::ARCH_RISCV64);
-    let rv_golden: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
+    |support|::seed_golden_float_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
     );
-    require_ok(rv_golden.admitted && rv_golden.failed_stage == |driver|::STAGE_NONE && rv_golden.status_code == |driver|::EMIT_OK);
-    require_ok(rv_golden.object_format == |target_profile_mod|::FMT_ELF && rv_golden.architecture == |target_profile_mod|::ARCH_RISCV64);
-    require_ok(rv_golden.text_file_offset <= bufs.image_output.length && rv_golden.text_byte_length <= bufs.image_output.length - rv_golden.text_file_offset);
-    let golden_end: u64 = rv_golden.text_file_offset + rv_golden.text_byte_length;
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], rv_golden.text_file_offset, golden_end));
-    require_ok(|driver|::verify_native_executable(rv_golden, @bufs.image_output[rv_golden.text_file_offset..golden_end], @bufs.image_output[..]));
+    let golden_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], golden_result);
+    |support|::require_ok(golden_result.object_format == |target_profile_mod|::FMT_ELF && golden_result.architecture == |target_profile_mod|::ARCH_RISCV64);
 
     // Positive 2: Broader RV64FD op families (f32 arith, f32/f64 compares, conversions, -1.0f64 bit pattern, to_i64_sat).
-    seed_constant_add_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        |target_profile_mod|::ARCH_RISCV64
-    );
-    bufs.input_program.operation_count = 16u64;
-    bufs.ad_blks[0u64].operations_len = 16u32;
-    bufs.ad_blks[0u64].terminator_value_id = 16u32;
-    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 7u64,
-        ..
-    };
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 0xbff0_0000_0000_0000u64,
-        ..
-    };
-    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 1u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I64_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 4u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 3u64,
-        right_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 5u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 4u64,
-        right_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_SUB_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 6u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 5u64,
-        right_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_MUL_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 7u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 6u64,
-        right_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_DIV_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 8u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 7u64,
-        right_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_CMP_EQ_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 9u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 7u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_F32_TO_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 10u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 9u64,
-        right_value_id: 2u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_CMP_NE_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[10u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 11u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 9u64,
-        right_value_id: 2u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_CMP_GT_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[11u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 12u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 7u64,
-        right_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_CMP_GE_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[12u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 13u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 9u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_F64_TO_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[13u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 14u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 13u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[14u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 15u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 13u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 as u64,
-        ..
-    };
-    bufs.ad_ops[15u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 16u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 9u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64 as u64,
-        ..
-    };
-    let rv_fp_all: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(rv_fp_all.admitted && rv_fp_all.failed_stage == |driver|::STAGE_NONE);
-    require_ok(rv_fp_all.text_file_offset <= bufs.image_output.length && rv_fp_all.text_byte_length <= bufs.image_output.length - rv_fp_all.text_file_offset);
-    let fp_all_end: u64 = rv_fp_all.text_file_offset + rv_fp_all.text_byte_length;
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], rv_fp_all.text_file_offset, fp_all_end));
-    require_ok(|driver|::verify_native_executable(rv_fp_all, @bufs.image_output[rv_fp_all.text_file_offset..fp_all_end], @bufs.image_output[..]));
+    seed_single_fn_ops(bufs, 16u32, 16u32, |abstract_ir|::SCALAR_TYPE_I64);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 7u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_F64, 0xbff0_0000_0000_0000u64, false);
+    bufs.ad_ops[2u64] = |support|::admitted_float_op(3u64, |abstract_ir|::SCALAR_TYPE_F32, 1u64, 0u64, |abstract_ir|::FLOAT_OP_FROM_I64_F32 as u64);
+    bufs.ad_ops[3u64] = |support|::admitted_float_op(4u64, |abstract_ir|::SCALAR_TYPE_F32, 3u64, 3u64, |abstract_ir|::FLOAT_OP_ADD_F32 as u64);
+    bufs.ad_ops[4u64] = |support|::admitted_float_op(5u64, |abstract_ir|::SCALAR_TYPE_F32, 4u64, 3u64, |abstract_ir|::FLOAT_OP_SUB_F32 as u64);
+    bufs.ad_ops[5u64] = |support|::admitted_float_op(6u64, |abstract_ir|::SCALAR_TYPE_F32, 5u64, 3u64, |abstract_ir|::FLOAT_OP_MUL_F32 as u64);
+    bufs.ad_ops[6u64] = |support|::admitted_float_op(7u64, |abstract_ir|::SCALAR_TYPE_F32, 6u64, 3u64, |abstract_ir|::FLOAT_OP_DIV_F32 as u64);
+    bufs.ad_ops[7u64] = |support|::admitted_float_op(8u64, |abstract_ir|::SCALAR_TYPE_BOOL, 7u64, 3u64, |abstract_ir|::FLOAT_OP_CMP_EQ_F32 as u64);
+    bufs.ad_ops[8u64] = |support|::admitted_float_op(9u64, |abstract_ir|::SCALAR_TYPE_F64, 7u64, 0u64, |abstract_ir|::FLOAT_OP_F32_TO_F64 as u64);
+    bufs.ad_ops[9u64] = |support|::admitted_float_op(10u64, |abstract_ir|::SCALAR_TYPE_BOOL, 9u64, 2u64, |abstract_ir|::FLOAT_OP_CMP_NE_F64 as u64);
+    bufs.ad_ops[10u64] = |support|::admitted_float_op(11u64, |abstract_ir|::SCALAR_TYPE_BOOL, 9u64, 2u64, |abstract_ir|::FLOAT_OP_CMP_GT_F64 as u64);
+    bufs.ad_ops[11u64] = |support|::admitted_float_op(12u64, |abstract_ir|::SCALAR_TYPE_BOOL, 7u64, 3u64, |abstract_ir|::FLOAT_OP_CMP_GE_F32 as u64);
+    bufs.ad_ops[12u64] = |support|::admitted_float_op(13u64, |abstract_ir|::SCALAR_TYPE_F32, 9u64, 0u64, |abstract_ir|::FLOAT_OP_F64_TO_F32 as u64);
+    bufs.ad_ops[13u64] = |support|::admitted_float_op(14u64, |abstract_ir|::SCALAR_TYPE_I32, 13u64, 0u64, |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 as u64);
+    bufs.ad_ops[14u64] = |support|::admitted_float_op(15u64, |abstract_ir|::SCALAR_TYPE_I64, 13u64, 0u64, |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 as u64);
+    bufs.ad_ops[15u64] = |support|::admitted_float_op(16u64, |abstract_ir|::SCALAR_TYPE_I64, 9u64, 0u64, |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64 as u64);
+    let float_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], float_result);
 
     // Positive 3: Scalar LOAD_FIELD and STORE_FIELD across 1, 2, 4, and 8 byte widths.
-    seed_constant_add_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        |target_profile_mod|::ARCH_RISCV64
-    );
-    bufs.input_program.operation_count = 10u64;
-    bufs.ad_blks[0u64].operations_len = 10u32;
-    bufs.ad_blks[0u64].terminator_value_id = 6u32;
-    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        storage_byte_offset: 0u32,
-        storage_access_bytes: 1u8,
-        ..
-    };
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        storage_byte_offset: 2u32,
-        storage_access_bytes: 2u8,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        storage_byte_offset: 4u32,
-        storage_access_bytes: 4u8,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        storage_byte_offset: 2040u32,
-        storage_access_bytes: 8u8,
-        ..
-    };
-    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
-        result_value_id: 3u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I8,
-        storage_byte_offset: 0u32,
-        storage_access_bytes: 1u8,
-        ..
-    };
-    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
-        result_value_id: 4u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U16,
-        storage_byte_offset: 2u32,
-        storage_access_bytes: 2u8,
-        ..
-    };
-    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
-        result_value_id: 5u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        storage_byte_offset: 4u32,
-        storage_access_bytes: 4u8,
-        ..
-    };
-    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
-        result_value_id: 6u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        storage_byte_offset: 2040u32,
-        storage_access_bytes: 8u8,
-        ..
-    };
-    let rv_mem: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(rv_mem.admitted && rv_mem.failed_stage == |driver|::STAGE_NONE);
-    require_ok(rv_mem.text_file_offset <= bufs.image_output.length && rv_mem.text_byte_length <= bufs.image_output.length - rv_mem.text_file_offset);
-    let mem_end: u64 = rv_mem.text_file_offset + rv_mem.text_byte_length;
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], rv_mem.text_file_offset, mem_end));
-    require_ok(|driver|::verify_native_executable(rv_mem, @bufs.image_output[rv_mem.text_file_offset..mem_end], @bufs.image_output[..]));
+    seed_single_fn_ops(bufs, 10u32, 6u32, |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.ad_ops[2u64] = |support|::admitted_field_store_op(1u64, 2u64, 0u32, 1u8);
+    bufs.ad_ops[3u64] = |support|::admitted_field_store_op(1u64, 2u64, 2u32, 2u8);
+    bufs.ad_ops[4u64] = |support|::admitted_field_store_op(1u64, 2u64, 4u32, 4u8);
+    bufs.ad_ops[5u64] = |support|::admitted_field_store_op(1u64, 2u64, 2040u32, 8u8);
+    bufs.ad_ops[6u64] = |support|::admitted_field_load_op(3u64, |abstract_ir|::SCALAR_TYPE_I8, 1u64, 0u32, 1u8);
+    bufs.ad_ops[7u64] = |support|::admitted_field_load_op(4u64, |abstract_ir|::SCALAR_TYPE_U16, 1u64, 2u32, 2u8);
+    bufs.ad_ops[8u64] = |support|::admitted_field_load_op(5u64, |abstract_ir|::SCALAR_TYPE_I32, 1u64, 4u32, 4u8);
+    bufs.ad_ops[9u64] = |support|::admitted_field_load_op(6u64, |abstract_ir|::SCALAR_TYPE_U64, 1u64, 2040u32, 8u8);
+    let field_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], field_result);
 
     // Negative 1: unsupported field width (3 bytes) fails closed.
     bufs.ad_ops[9u64].storage_access_bytes = 3u8;
-    let rv_bad_width: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_bad_width.admitted && rv_bad_width.failed_stage == |driver|::STAGE_SELECT && rv_bad_width.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
-    require_ok(rv_bad_width.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative 2: LOAD_FIELD with zero destination value id fails closed.
     bufs.ad_ops[9u64].storage_access_bytes = 8u8;
     bufs.ad_ops[9u64].result_value_id = 0u64;
-    let rv_bad_load_dst: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_bad_load_dst.admitted && rv_bad_load_dst.failed_stage == |driver|::STAGE_SELECT && rv_bad_load_dst.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
-    require_ok(rv_bad_load_dst.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Negative 3: STORE_FIELD offset exceeding signed 12-bit max (2048 > 2047) fails closed.
     bufs.ad_ops[5u64].storage_byte_offset = 2048u32;
-    let rv_bad_off: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_bad_off.admitted && rv_bad_off.failed_stage == |driver|::STAGE_SELECT && rv_bad_off.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
-    require_ok(rv_bad_off.image_byte_length == 0u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative 4: invalid float sub-op fails closed.
-    seed_golden_float_input(bufs, |target_profile_mod|::ARCH_RISCV64);
-    bufs.ad_ops[4u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
-    let rv_bad_fp: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_bad_fp.admitted && rv_bad_fp.failed_stage == |driver|::STAGE_SELECT && rv_bad_fp.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
-    require_ok(rv_bad_fp.image_byte_length == 0u64);
-
-    // Negative 5: float op with immediate flag fails closed.
-    bufs.ad_ops[4u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_DIV_F64 as u64;
-    bufs.ad_ops[4u64].has_immediate = true;
-    let rv_bad_fp_imm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(!rv_bad_fp_imm.admitted && rv_bad_fp_imm.failed_stage == |driver|::STAGE_SELECT && rv_bad_fp_imm.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
-    require_ok(rv_bad_fp_imm.image_byte_length == 0u64);
-}
-
-machine count_auipc_jalr_pairs(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    count: u64
-) -> u64
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> count,
-        false -> guard_pair(bytes, offset, end, count)
-    }
-
-    machine guard_pair(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 8u64 || end - offset < 8u64 || offset > bytes.length - 8u64 {
-            true -> count,
-            false -> check_pair(bytes, offset, end, count)
-        }
-    }
-
-    machine check_pair(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 8u64
-        requires offset <= bytes.length - 8u64
-        requires end - offset >= 8u64
-        terminates by end - offset
-    {
-        let w0: u32 = read_u32_le(bytes, offset);
-        let w1: u32 = read_u32_le(bytes, offset + 4u64);
-        let is_auipc_ra: bool8 = (w0 & 127u32) == 23u32 && ((w0 >> 7u32) & 31u32) == 1u32;
-        let is_jalr_ra_ra: bool8 = (w1 & 127u32) == 103u32 && ((w1 >> 7u32) & 31u32) == 1u32 && ((w1 >> 15u32) & 31u32) == 1u32 && ((w1 >> 12u32) & 7u32) == 0u32;
-        let next_count: u64 = match is_auipc_ra && is_jalr_ra_ra {
-            true -> count +| 1u64,
-            false -> count
-        };
-        count_auipc_jalr_pairs(bytes, offset + 4u64, end, next_count)
-    }
-}
-
-machine decode_jal_ra_positive_offset(
-    word: u32
-) -> u64 {
-    let opcode_ok: bool8 = (word & 127u32) == 111u32 && ((word >> 7u32) & 31u32) == 1u32 && (word >> 31u32) == 0u32;
-    let imm_19_12: u32 = (word >> 12u32) & 255u32;
-    let imm_11: u32 = (word >> 20u32) & 1u32;
-    let imm_10_1: u32 = (word >> 21u32) & 1023u32;
-    let offset: u32 = (imm_19_12 << 12u32) | (imm_11 << 11u32) | (imm_10_1 << 1u32);
-    transition opcode_ok {
-        false -> 0u64,
-        true -> offset as u64
-    }
-}
-
-machine run_rv64(
-    bufs: @mutable Riscv64TestBufs
-) -> |driver|::CanonicalNativeResult {
-    |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
-        @mutable bufs.pipeline_workspace,
-        @mutable bufs.image_output[..]
-    )
-}
-
-machine seed_nested_three_fn_program(
-    bufs: @mutable Riscv64TestBufs
-) {
-    seed_constant_add_input(
+    |support|::seed_golden_float_input(
         @mutable bufs.input_program,
         @mutable bufs.ad_fns[..],
         @mutable bufs.ad_blks[..],
         @mutable bufs.ad_ops[..],
         |target_profile_mod|::ARCH_RISCV64
     );
-    bufs.input_program.entry_machine_id = 1u64;
-    bufs.input_program.function_count = 3u64;
-    bufs.input_program.block_count = 3u64;
-    bufs.input_program.operation_count = 9u64;
-    bufs.input_program.scalar_types.count = 5u64;
-    bufs.input_program.arguments.count = 5u64;
+    bufs.ad_ops[4u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+
+    // Negative 5: float op with immediate flag fails closed.
+    bufs.ad_ops[4u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_DIV_F64 as u64;
+    bufs.ad_ops[4u64].has_immediate = true;
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+}
+
+machine seed_nested_three_fn_program(
+    buffers: @mutable Riscv64TestBufs
+) {
+    |support|::seed_constant_add_input(
+        @mutable buffers.input_program,
+        @mutable buffers.ad_fns[..],
+        @mutable buffers.ad_blks[..],
+        @mutable buffers.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
+    );
+    buffers.input_program.entry_machine_id = 1u64;
+    buffers.input_program.function_count = 3u64;
+    buffers.input_program.block_count = 3u64;
+    buffers.input_program.operation_count = 9u64;
+    buffers.input_program.scalar_types.count = 5u64;
+    buffers.input_program.arguments.count = 5u64;
 
     // Param types: fn0 `inner(u64, i32, u8)` at [0..3], fn1 `outer(u64, i32)` at [3..5].
-    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_I32;
-    bufs.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_U8;
-    bufs.ad_types[3u64] = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_types[4u64] = |abstract_ir|::SCALAR_TYPE_I32;
+    buffers.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    buffers.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_I32;
+    buffers.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_U8;
+    buffers.ad_types[3u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    buffers.ad_types[4u64] = |abstract_ir|::SCALAR_TYPE_I32;
 
     // fn0: `inner(p1: u64, p2: i32, p3: u8) -> u64` = (p1 + p2) + p3
-    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 10u64,
-        entry_block_id: 10u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 3u32),
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
-    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 10u64,
-        operations_start: 0u32,
-        operations_len: 2u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 5u32,
-        terminator_return_kind: 1u8,
-        ..
-    };
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-        result_value_id: 4u64,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-        result_value_id: 5u64,
-        left_value_id: 4u64,
-        right_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
+    buffers.ad_fns[0u64] = rv64_function_input(10u64, 10u64, 0u32, 3u32, |abstract_ir|::SCALAR_TYPE_U64, 0u64);
+    buffers.ad_blks[0u64] = rv64_return_block(10u64, 0u32, 2u32, 5u32);
+    buffers.ad_ops[0u64] = |support|::admitted_binary_op(|abstract_ir|::ADMIT_OP_ADD, 0u64, 4u64, |abstract_ir|::SCALAR_TYPE_U64, 1u64, 2u64);
+    buffers.ad_ops[1u64] = |support|::admitted_binary_op(|abstract_ir|::ADMIT_OP_ADD, 0u64, 5u64, |abstract_ir|::SCALAR_TYPE_U64, 4u64, 3u64);
 
     // fn1: `outer(p1: u64, p2: i32) -> u64` = inner(p1, p2, 12u8)
-    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 20u64,
-        entry_block_id: 20u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(3u32, 2u32),
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 1u64,
-        blocks_len: 1u64,
-        ..
-    };
-    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 20u64,
-        operations_start: 2u32,
-        operations_len: 2u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 4u32,
-        terminator_return_kind: 1u8,
-        ..
-    };
-    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 12u64,
-        ..
-    };
-    bufs.ad_args[0u64] = 1u32;
-    bufs.ad_args[1u64] = 2u32;
-    bufs.ad_args[2u64] = 3u32;
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
-        result_value_id: 4u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        call_target_id: 10u64,
-        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 3u32 },
-        ..
-    };
+    buffers.ad_fns[1u64] = rv64_function_input(20u64, 20u64, 3u32, 2u32, |abstract_ir|::SCALAR_TYPE_U64, 1u64);
+    buffers.ad_blks[1u64] = rv64_return_block(20u64, 2u32, 2u32, 4u32);
+    buffers.ad_ops[2u64] = |support|::admitted_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U8, 12u64, false);
+    buffers.ad_args[0u64] = 1u32;
+    buffers.ad_args[1u64] = 2u32;
+    buffers.ad_args[2u64] = 3u32;
+    buffers.ad_ops[3u64] = |support|::admitted_call_op(4u64, |abstract_ir|::SCALAR_TYPE_U64, 10u64, 0u32, 3u32);
 
     // fn2 (entry_machine_id = 1, non-zero function index 2): `entry() -> u64` = outer(10u64, 20i32)
-    bufs.ad_fns[2u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 1u64,
-        entry_block_id: 30u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 2u64,
-        blocks_len: 1u64,
-        ..
-    };
-    bufs.ad_blks[2u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 30u64,
-        operations_start: 4u32,
-        operations_len: 3u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 3u32,
-        terminator_return_kind: 1u8,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 10u64,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 20u64,
-        ..
-    };
-    bufs.ad_args[3u64] = 1u32;
-    bufs.ad_args[4u64] = 2u32;
-    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        call_target_id: 20u64,
-        arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 2u32 },
-        ..
-    };
+    buffers.ad_fns[2u64] = rv64_function_input(1u64, 30u64, 0u32, 0u32, |abstract_ir|::SCALAR_TYPE_U64, 2u64);
+    buffers.ad_blks[2u64] = rv64_return_block(30u64, 4u32, 3u32, 3u32);
+    buffers.ad_ops[4u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 10u64, false);
+    buffers.ad_ops[5u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I32, 20u64, false);
+    buffers.ad_args[3u64] = 1u32;
+    buffers.ad_args[4u64] = 2u32;
+    buffers.ad_ops[6u64] = |support|::admitted_call_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 20u64, 3u32, 2u32);
 }
 
 public machine test_riscv64_multifunc_params_calls_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 1: 3-function nested call with entry_machine_id at index 2 (not index 0).
     seed_nested_three_fn_program(bufs);
     let nested: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(nested.admitted && nested.failed_stage == |driver|::STAGE_NONE && nested.status_code == |driver|::EMIT_OK);
-    require_ok(nested.machine_count == 3u64 && nested.entry_machine_id == 1u64);
-    require_ok(nested.text_byte_length >= 16u64 && (nested.text_byte_length % 4u64) == 0u64);
-    require_ok(nested.text_file_offset <= bufs.image_output.length && nested.text_byte_length <= bufs.image_output.length - nested.text_file_offset);
-    require_ok(nested.image_byte_length >= nested.text_file_offset + nested.text_byte_length && nested.image_byte_length <= bufs.image_output.length);
-    let nested_end: u64 = nested.text_file_offset + nested.text_byte_length;
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], nested.text_file_offset, nested_end));
-    require_ok(|driver|::verify_native_executable(nested, @bufs.image_output[nested.text_file_offset..nested_end], @bufs.image_output[..]));
-    // `_start` word 0 must jump past helper functions (> +16 bytes) and stay word-aligned inside `.text`.
-    require_ok(bufs.image_output.length >= 4u64 && nested.text_file_offset <= bufs.image_output.length - 4u64);
-    let start_target: u64 = decode_jal_ra_positive_offset(read_u32_le(@bufs.image_output[..], nested.text_file_offset));
-    require_ok(start_target > 16u64 && (start_target % 4u64) == 0u64 && start_target < nested.text_byte_length);
-    // Must contain at least 2 patched `auipc ra, hi20; jalr ra, lo12(ra)` cross-function call pairs.
-    require_ok(count_auipc_jalr_pairs(@bufs.image_output[..], nested.text_file_offset, nested_end, 0u64) >= 2u64);
+    let nested_end: u64 = verify_rv64_elf(@bufs.image_output[..], nested);
+    |support|::require_ok(nested.machine_count == 3u64 && nested.entry_machine_id == 1u64);
+    |support|::require_ok(nested.image_byte_length >= nested_end && nested.image_byte_length <= bufs.image_output.length);
+    |support|::require_ok(bufs.image_output.length >= 4u64 && nested.text_file_offset <= bufs.image_output.length - 4u64);
+    let start_target: u64 = decode_jal_ra_positive_offset(|support|::read_u32_le(@bufs.image_output[..], nested.text_file_offset));
+    |support|::require_ok(start_target > 16u64 && (start_target % 4u64) == 0u64 && start_target < nested.text_byte_length);
+    |support|::require_ok(count_auipc_jalr_pairs(@bufs.image_output[..], nested.text_file_offset, nested_end) >= 2u64);
 
     // Positive 2: 2-function LP64D float parameters/return (`double_sum(f64, f64) -> f64` called by entry).
-    seed_constant_add_input(
+    |support|::seed_constant_add_input(
         @mutable bufs.input_program,
         @mutable bufs.ad_fns[..],
         @mutable bufs.ad_blks[..],
@@ -1323,101 +679,20 @@ public machine test_riscv64_multifunc_params_calls_and_refusals(
     bufs.input_program.arguments.count = 2u64;
     bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_F64;
     bufs.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_F64;
-    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
-    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1u64,
-        operations_start: 0u32,
-        operations_len: 4u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 4u32,
-        terminator_return_kind: 1u8,
-        ..
-    };
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 0x4035_0000_0000_0000u64,
-        ..
-    };
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 0x4035_0000_0000_0000u64,
-        ..
-    };
+    bufs.ad_fns[0u64] = rv64_function_input(1u64, 1u64, 0u32, 0u32, |abstract_ir|::SCALAR_TYPE_I32, 0u64);
+    bufs.ad_blks[0u64] = rv64_return_block(1u64, 0u32, 4u32, 4u32);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_F64, 0x4035_0000_0000_0000u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_F64, 0x4035_0000_0000_0000u64, false);
     bufs.ad_args[0u64] = 1u32;
     bufs.ad_args[1u64] = 2u32;
-    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        call_target_id: 2u64,
-        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
-        ..
-    };
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 4u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 3u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64,
-        ..
-    };
-    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 2u64,
-        entry_block_id: 2u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 2u32),
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        blocks_start: 1u64,
-        blocks_len: 1u64,
-        ..
-    };
-    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 2u64,
-        operations_start: 4u32,
-        operations_len: 1u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 3u32,
-        terminator_return_kind: 1u8,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_F64 as u64,
-        ..
-    };
-    let fp_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(fp_call.admitted && fp_call.failed_stage == |driver|::STAGE_NONE && fp_call.machine_count == 2u64);
-    require_ok(fp_call.text_file_offset <= bufs.image_output.length && fp_call.text_byte_length <= bufs.image_output.length - fp_call.text_file_offset);
-    let fp_call_end: u64 = fp_call.text_file_offset + fp_call.text_byte_length;
-    require_ok(all_rv32_words_valid(@bufs.image_output[..], fp_call.text_file_offset, fp_call_end));
-    require_ok(|driver|::verify_native_executable(fp_call, @bufs.image_output[fp_call.text_file_offset..fp_call_end], @bufs.image_output[..]));
-    require_ok(count_auipc_jalr_pairs(@bufs.image_output[..], fp_call.text_file_offset, fp_call_end, 0u64) == 1u64);
+    bufs.ad_ops[2u64] = |support|::admitted_call_op(3u64, |abstract_ir|::SCALAR_TYPE_F64, 2u64, 0u32, 2u32);
+    bufs.ad_ops[3u64] = |support|::admitted_float_op(4u64, |abstract_ir|::SCALAR_TYPE_I32, 3u64, 0u64, |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64);
+    bufs.ad_fns[1u64] = rv64_function_input(2u64, 2u64, 0u32, 2u32, |abstract_ir|::SCALAR_TYPE_F64, 1u64);
+    bufs.ad_blks[1u64] = rv64_return_block(2u64, 4u32, 1u32, 3u32);
+    bufs.ad_ops[4u64] = |support|::admitted_float_op(3u64, |abstract_ir|::SCALAR_TYPE_F64, 1u64, 2u64, |abstract_ir|::FLOAT_OP_ADD_F64 as u64);
+    let float_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let float_call_end: u64 = verify_rv64_elf(@bufs.image_output[..], float_call);
+    |support|::require_ok(float_call.machine_count == 2u64 && count_auipc_jalr_pairs(@bufs.image_output[..], float_call.text_file_offset, float_call_end) == 1u64);
 
     // Positive 3: unit-returning callee (`result_kind == 0u8`, `result_value_id == 0u64`).
     bufs.ad_fns[1u64].result_kind = 0u8;
@@ -1429,696 +704,326 @@ public machine test_riscv64_multifunc_params_calls_and_refusals(
     bufs.ad_blks[0u64].operations_len = 3u32;
     bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
     let unit_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(unit_call.admitted && unit_call.failed_stage == |driver|::STAGE_NONE);
+    |support|::require_ok(unit_call.admitted && unit_call.failed_stage == |driver|::STAGE_NONE);
 
-    // Negative 1: unknown callee `machine_id` fails closed.
+    // Negative 1..9: callee, arity, param count/type, entry params, external call, return mismatch, duplicate id, struct return.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].call_target_id = 999u64;
-    let bad_callee: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_callee.admitted && bad_callee.failed_stage == |driver|::STAGE_ADMIT && bad_callee.status_code == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
 
-    // Negative 2: arity mismatch (calling 2-param `outer` with 1 arg) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].arguments = |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 };
-    let bad_arity: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_arity.admitted && bad_arity.failed_stage == |driver|::STAGE_ADMIT && bad_arity.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
-    // Negative 3: unsupported param count (9 params > 8) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.input_program.scalar_types.count = 14u64;
     bufs.ad_fns[0u64].parameter_types = |abstract_ir|::scalar_type_span(0u32, 9u32);
-    let bad_param_count: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_param_count.admitted && bad_param_count.failed_stage == |driver|::STAGE_SELECT && bad_param_count.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
-    // Negative 4: unsupported param type (`SCALAR_TYPE_UNIT`) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_UNIT;
-    let bad_param_type: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_param_type.admitted && bad_param_type.failed_stage == |driver|::STAGE_SELECT && bad_param_type.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
-    // Negative 5: entry function with parameters fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_fns[2u64].parameter_types = |abstract_ir|::scalar_type_span(3u32, 1u32);
-    let bad_entry_params: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_entry_params.admitted && bad_entry_params.failed_stage == |driver|::STAGE_ADMIT && bad_entry_params.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
-    // Negative 6: `ADMIT_OP_CALL_EXTERNAL` fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].operation_kind = |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
-    let bad_ext_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_ext_call.admitted && bad_ext_call.failed_stage == |driver|::STAGE_ADMIT && bad_ext_call.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
-    // Negative 7: return scalar type mismatch on call fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    let bad_ret_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_ret_ty.admitted && bad_ret_ty.failed_stage == |driver|::STAGE_ADMIT && bad_ret_ty.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
-    // Negative 8: duplicate callee `machine_id` fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_fns[1u64].machine_id = 10u64;
-    let bad_dup_fn: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_dup_fn.admitted && bad_dup_fn.failed_stage == |driver|::STAGE_ADMIT && bad_dup_fn.status_code == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
 
-    // Negative 9: structural multi-field call return (`result_field_count != 0`) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].result_field_count = 2u32;
-    let bad_struct_ret: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_struct_ret.admitted && bad_struct_ret.failed_stage == |driver|::STAGE_ADMIT && bad_struct_ret.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-}
-
-machine count_matching_word(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    target_word: u32,
-    count: u64
-) -> u64
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> count,
-        false -> guard_word(bytes, offset, end, target_word, count)
-    }
-
-    machine guard_word(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        target_word: u32,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> count,
-            false -> check_word(bytes, offset, end, target_word, count)
-        }
-    }
-
-    machine check_word(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        target_word: u32,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
-    {
-        let next_count: u64 = match read_u32_le(bytes, offset) == target_word {
-            true -> count +| 1u64,
-            false -> count
-        };
-        count_matching_word(bytes, offset + 4u64, end, target_word, next_count)
-    }
-}
-
-machine count_addi_t2_sp(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    count: u64
-) -> u64
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> count,
-        false -> guard_addi(bytes, offset, end, count)
-    }
-
-    machine guard_addi(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> count,
-            false -> check_addi(bytes, offset, end, count)
-        }
-    }
-
-    machine check_addi(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
-    {
-        let word: u32 = read_u32_le(bytes, offset);
-        // addi t2 (x7), sp (x2), imm12 with imm12 > 0
-        let is_match: bool8 = (word & 127u32) == 19u32 && ((word >> 7u32) & 31u32) == 7u32 && ((word >> 12u32) & 7u32) == 0u32 && ((word >> 15u32) & 31u32) == 2u32
-            && (word >> 20u32) > 0u32 && (word >> 20u32) < 2048u32;
-        let next_count: u64 = match is_match {
-            true -> count +| 1u64,
-            false -> count
-        };
-        count_addi_t2_sp(bytes, offset + 4u64, end, next_count)
-    }
-}
-
-machine count_zbb_words(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    count: u64
-) -> u64
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> count,
-        false -> guard_zbb(bytes, offset, end, count)
-    }
-
-    machine guard_zbb(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> count,
-            false -> check_zbb(bytes, offset, end, count)
-        }
-    }
-
-    machine check_zbb(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
-    {
-        let word: u32 = read_u32_le(bytes, offset);
-        let opcode: u32 = word & 127u32;
-        let funct3: u32 = (word >> 12u32) & 7u32;
-        let funct7: u32 = word >> 25u32;
-        let is_zbb_unary: bool8 = (opcode == 19u32 || opcode == 27u32) && funct3 == 1u32 && funct7 == 48u32;
-        let is_rev8: bool8 = opcode == 19u32 && funct3 == 5u32 && ((word >> 20u32) == 1720u32 || (word >> 20u32) == 1688u32);
-        let next_count: u64 = match is_zbb_unary || is_rev8 {
-            true -> count +| 1u64,
-            false -> count
-        };
-        count_zbb_words(bytes, offset + 4u64, end, next_count)
-    }
-}
-
-machine seed_single_fn_ops(
-    bufs: @mutable Riscv64TestBufs,
-    op_count: u32,
-    return_value_id: u32,
-    return_scalar_type: u8
-) {
-    seed_constant_add_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        |target_profile_mod|::ARCH_RISCV64
-    );
-    bufs.input_program.operation_count = op_count as u64;
-    bufs.ad_fns[0u64].result_scalar_type = return_scalar_type;
-    bufs.ad_blks[0u64].operations_len = op_count;
-    bufs.ad_blks[0u64].terminator_value_id = return_value_id;
-}
-
-machine make_const_op(
-    result_id: u64,
-    scalar_type: u8,
-    magnitude: u64,
-    negative: bool8
-) -> |abstract_ir|::AdmittedOpInput {
-    |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: result_id,
-        result_scalar_type: scalar_type,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_negative: negative,
-        immediate_magnitude: magnitude,
-        ..
-    }
-}
-
-machine make_trap_op(
-    psi_op: u64,
-    primitive: u8,
-    operand_type: u8,
-    result_id: u64,
-    result_type: u8,
-    left_id: u64,
-    right_id: u64
-) -> |abstract_ir|::AdmittedOpInput {
-    |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
-        psi_operation: psi_op,
-        result_value_id: result_id,
-        left_value_id: left_id,
-        right_value_id: right_id,
-        result_scalar_type: result_type,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        trapping: |abstract_ir|::TrappingInteger { primitive: primitive, operand_type: operand_type },
-        ..
-    }
-}
-
-machine verify_rv64_elf(
-    image_output: @[u8],
-    res: |driver|::CanonicalNativeResult
-) -> u64
-    ensures res.text_file_offset <= image_output.length
-    ensures result <= image_output.length
-    ensures res.text_file_offset <= result
-    crashes? Trap
-{
-    require_ok(res.admitted && res.failed_stage == |driver|::STAGE_NONE && res.status_code == |driver|::EMIT_OK);
-    require_ok(res.text_byte_length >= 16u64 && (res.text_byte_length % 4u64) == 0u64);
-    require_ok(res.text_file_offset <= image_output.length && res.text_byte_length <= image_output.length - res.text_file_offset);
-    let text_end: u64 = res.text_file_offset + res.text_byte_length;
-    require_ok(all_rv32_words_valid(image_output, res.text_file_offset, text_end));
-    require_ok(|driver|::verify_native_executable(res, @image_output[res.text_file_offset..text_end], image_output));
-    text_end
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
 
 public machine test_riscv64_frame_address_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 1: ADMIT_OP_FRAME_ADDRESS (two locals, 13B aligned to 16 + 8B) + STORE_FIELD/LOAD_FIELD roundtrip.
     seed_single_fn_ops(bufs, 6u32, 6u32, |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        local_storage_bytes: 13u32,
-        ..
-    };
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        local_storage_bytes: 8u32,
-        ..
-    };
-    bufs.ad_ops[2u64] = make_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64, false);
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
-        left_value_id: 1u64,
-        right_value_id: 3u64,
-        storage_access_bytes: 8u8,
-        storage_byte_offset: 0u32,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
-        result_value_id: 5u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        storage_access_bytes: 8u8,
-        storage_byte_offset: 0u32,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
-        result_value_id: 6u64,
-        left_value_id: 5u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    let frame_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let frame_end: u64 = verify_rv64_elf(@bufs.image_output[..], frame_res);
-    require_ok(frame_res.total_frame_bytes >= 64u64 && frame_res.total_frame_bytes <= 2032u64);
-    require_ok(count_addi_t2_sp(@bufs.image_output[..], frame_res.text_file_offset, frame_end, 0u64) == 2u64);
+    bufs.ad_ops[0u64] = |support|::admitted_frame_address_op(1u64, 13u32);
+    bufs.ad_ops[1u64] = |support|::admitted_frame_address_op(2u64, 8u32);
+    bufs.ad_ops[2u64] = |support|::admitted_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64, false);
+    bufs.ad_ops[3u64] = |support|::admitted_field_store_op(1u64, 3u64, 0u32, 8u8);
+    bufs.ad_ops[4u64] = |support|::admitted_field_load_op(5u64, |abstract_ir|::SCALAR_TYPE_U64, 1u64, 0u32, 8u8);
+    bufs.ad_ops[4u64].register_class = |abstract_ir|::REG_CLASS_GPR64;
+    bufs.ad_ops[5u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_COPY_VALUE, 6u64, |abstract_ir|::SCALAR_TYPE_U64, 5u64);
+    let frame_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let frame_end: u64 = verify_rv64_elf(@bufs.image_output[..], frame_result);
+    |support|::require_ok(frame_result.total_frame_bytes >= 64u64 && frame_result.total_frame_bytes <= 2032u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        frame_result.text_file_offset,
+        frame_end,
+        Rv32WordMatchKind::AddiT2SpPositive,
+        0u32,
+        0u32,
+        0u32
+    ) == 2u64);
 
-    // Negative 1: FRAME_ADDRESS with zero local_storage_bytes fails closed.
+    // Negative 1..4: zero size, non-u64 result, non-zero left operand, oversized single frame.
     seed_single_fn_ops(bufs, 1u32, 1u32, |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        local_storage_bytes: 0u32,
-        ..
-    };
-    let bad_frame_zero: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_frame_zero.admitted && bad_frame_zero.failed_stage == |driver|::STAGE_SELECT && bad_frame_zero.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[0u64] = |support|::admitted_frame_address_op(1u64, 0u32);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    // Negative 2: FRAME_ADDRESS with non-u64 result type fails closed.
     bufs.ad_ops[0u64].local_storage_bytes = 8u32;
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    let bad_frame_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_frame_ty.admitted && bad_frame_ty.failed_stage == |driver|::STAGE_SELECT && bad_frame_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    // Negative 3: FRAME_ADDRESS with non-zero left operand fails closed.
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_ops[0u64].left_value_id = 9u64;
-    let bad_frame_lhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_frame_lhs.admitted && bad_frame_lhs.failed_stage == |driver|::STAGE_SELECT && bad_frame_lhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    // Negative 4: FRAME_ADDRESS exceeding MAX_RV_FRAME_BYTES fails closed.
     bufs.ad_ops[0u64].left_value_id = 0u64;
     bufs.ad_ops[0u64].local_storage_bytes = 2048u32;
-    let bad_frame_big: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_frame_big.admitted && bad_frame_big.failed_stage == |driver|::STAGE_SELECT && bad_frame_big.status_code == |selected_ir|::SELECT_REFUSAL_CAPACITY);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY);
 
     // Negative 5: Cumulative local frame allocations overflowing MAX_RV_FRAME_BYTES fail closed.
     seed_single_fn_ops(bufs, 2u32, 2u32, |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        local_storage_bytes: 1024u32,
-        ..
-    };
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        local_storage_bytes: 1024u32,
-        ..
-    };
-    let bad_frame_sum: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_frame_sum.admitted && bad_frame_sum.failed_stage == |driver|::STAGE_SELECT && bad_frame_sum.status_code == |selected_ir|::SELECT_REFUSAL_CAPACITY);
+    bufs.ad_ops[0u64] = |support|::admitted_frame_address_op(1u64, 1024u32);
+    bufs.ad_ops[1u64] = |support|::admitted_frame_address_op(2u64, 1024u32);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY);
 }
 
 public machine test_riscv64_integer_casts_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 2: ADMIT_OP_INTEGER_WIDEN (3) + ADMIT_OP_INTEGER_EXACT_CAST (5) -> 1 (_start) + 5 = 6 ebreaks.
     seed_single_fn_ops(bufs, 11u32, 11u32, |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I8, 5u64, false);
-    bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U8, 200u64, false);
-    bufs.ad_ops[2u64] = make_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U32, 70000u64, false);
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
-        psi_operation: 4u64,
-        result_value_id: 4u64,
-        left_value_id: 1u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_I8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
-        psi_operation: 5u64,
-        result_value_id: 5u64,
-        left_value_id: 2u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_U8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
-        psi_operation: 6u64,
-        result_value_id: 6u64,
-        left_value_id: 3u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_U32,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 7u64,
-        obligation: 1u64,
-        result_value_id: 7u64,
-        left_value_id: 4u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_I64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 8u64,
-        obligation: 2u64,
-        result_value_id: 8u64,
-        left_value_id: 6u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_U64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 9u64,
-        obligation: 3u64,
-        result_value_id: 9u64,
-        left_value_id: 4u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_I64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I16,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 10u64,
-        obligation: 4u64,
-        result_value_id: 10u64,
-        left_value_id: 6u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_U64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[10u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 11u64,
-        obligation: 5u64,
-        result_value_id: 11u64,
-        left_value_id: 4u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_I64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    let cast_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let cast_end: u64 = verify_rv64_elf(@bufs.image_output[..], cast_res);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I8, 5u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U8, 200u64, false);
+    bufs.ad_ops[2u64] = |support|::admitted_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U32, 70000u64, false);
+    bufs.ad_ops[3u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+        4u64,
+        4u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        1u64,
+        |abstract_ir|::SCALAR_TYPE_I8,
+        0u64
+    );
+    bufs.ad_ops[4u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+        5u64,
+        5u64,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        2u64,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        0u64
+    );
+    bufs.ad_ops[5u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+        6u64,
+        6u64,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        3u64,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        0u64
+    );
+    bufs.ad_ops[6u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        7u64,
+        7u64,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        4u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        1u64
+    );
+    bufs.ad_ops[7u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        8u64,
+        8u64,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        6u64,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        2u64
+    );
+    bufs.ad_ops[8u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        9u64,
+        9u64,
+        |abstract_ir|::SCALAR_TYPE_I16,
+        4u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        3u64
+    );
+    bufs.ad_ops[9u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        10u64,
+        10u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        6u64,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        4u64
+    );
+    bufs.ad_ops[10u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        11u64,
+        11u64,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        4u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        5u64
+    );
+    let cast_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let cast_end: u64 = verify_rv64_elf(@bufs.image_output[..], cast_result);
     // 1 (`_start`) + 5 exact casts = 6 `ebreak` words (`0x0010_0073` = 1048691).
-    require_ok(count_matching_word(@bufs.image_output[..], cast_res.text_file_offset, cast_end, 1048691u32, 0u64) == 6u64);
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], cast_result.text_file_offset, cast_end, Rv32WordMatchKind::ExactWord, 1048691u32, 0u32, 0u32) == 6u64);
 
-    // Negative 6: INTEGER_EXACT_CAST without obligation fails closed.
+    // Negative 6..8: exact cast without obligation, narrowing widen, non-standard width u12.
     seed_single_fn_ops(bufs, 2u32, 2u32, |abstract_ir|::SCALAR_TYPE_U8);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 5u64, false);
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 2u64,
-        obligation: 0u64,
-        result_value_id: 2u64,
-        left_value_id: 1u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_I64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    let bad_exact_obl: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_exact_obl.admitted && bad_exact_obl.failed_stage == |driver|::STAGE_SELECT && bad_exact_obl.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 5u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        2u64,
+        2u64,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        1u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        0u64
+    );
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    // Negative 7: INTEGER_WIDEN narrowing fails closed.
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
-        psi_operation: 2u64,
-        obligation: 0u64,
-        result_value_id: 2u64,
-        left_value_id: 1u64,
-        conversion_source_type: |abstract_ir|::SCALAR_TYPE_I64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    let bad_widen_narrow: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_widen_narrow.admitted && bad_widen_narrow.failed_stage == |driver|::STAGE_SELECT && bad_widen_narrow.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[1u64] = |support|::admitted_cast_op(
+        |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+        2u64,
+        2u64,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        1u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        0u64
+    );
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    // Negative 8: INTEGER_WIDEN with non-standard width (u12) fails closed.
-    let u12_ty: u8 = |abstract_ir|::integer_type(12u16, false);
-    bufs.ad_ops[1u64].conversion_source_type = u12_ty;
+    bufs.ad_ops[1u64].conversion_source_type = |abstract_ir|::integer_type(12u16, false);
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let bad_widen_width: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_widen_width.admitted && bad_widen_width.failed_stage == |driver|::STAGE_SELECT && bad_widen_width.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_riscv64_scalar_bitops_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 3: All 4 scalar bit ops for BOTH u32 and u64 (pure base RV64I, zero Zbb).
     seed_single_fn_ops(bufs, 10u32, 10u32, |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U32, 0x1122_3344u64, false);
-    bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 0x0102_0304_0506_0708u64, false);
-    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
-        result_value_id: 3u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_TRAILING_ZEROS,
-        result_value_id: 4u64,
-        left_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_COUNT_ONES,
-        result_value_id: 5u64,
-        left_value_id: 4u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SWAP_BYTES,
-        result_value_id: 6u64,
-        left_value_id: 5u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
-        result_value_id: 7u64,
-        left_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_TRAILING_ZEROS,
-        result_value_id: 8u64,
-        left_value_id: 7u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_COUNT_ONES,
-        result_value_id: 9u64,
-        left_value_id: 8u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SWAP_BYTES,
-        result_value_id: 10u64,
-        left_value_id: 9u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    let bit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let bit_end: u64 = verify_rv64_elf(@bufs.image_output[..], bit_res);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U32, 0x1122_3344u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 0x0102_0304_0506_0708u64, false);
+    bufs.ad_ops[2u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_LEADING_ZEROS, 3u64, |abstract_ir|::SCALAR_TYPE_U32, 1u64);
+    bufs.ad_ops[3u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_TRAILING_ZEROS, 4u64, |abstract_ir|::SCALAR_TYPE_U32, 3u64);
+    bufs.ad_ops[4u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_COUNT_ONES, 5u64, |abstract_ir|::SCALAR_TYPE_U32, 4u64);
+    bufs.ad_ops[5u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_SWAP_BYTES, 6u64, |abstract_ir|::SCALAR_TYPE_U32, 5u64);
+    bufs.ad_ops[6u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_LEADING_ZEROS, 7u64, |abstract_ir|::SCALAR_TYPE_U64, 2u64);
+    bufs.ad_ops[7u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_TRAILING_ZEROS, 8u64, |abstract_ir|::SCALAR_TYPE_U64, 7u64);
+    bufs.ad_ops[8u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_COUNT_ONES, 9u64, |abstract_ir|::SCALAR_TYPE_U64, 8u64);
+    bufs.ad_ops[9u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_SWAP_BYTES, 10u64, |abstract_ir|::SCALAR_TYPE_U64, 9u64);
+    let bit_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bit_end: u64 = verify_rv64_elf(@bufs.image_output[..], bit_result);
     // Zero Zbb instructions emitted; 2 backward `jal x0, -16` (0xFF1F_F06F = 4280283247) from u32/u64 COUNT_ONES loops.
-    require_ok(count_zbb_words(@bufs.image_output[..], bit_res.text_file_offset, bit_end, 0u64) == 0u64);
-    require_ok(count_matching_word(@bufs.image_output[..], bit_res.text_file_offset, bit_end, 4280283247u32, 0u64) == 2u64);
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], bit_result.text_file_offset, bit_end, Rv32WordMatchKind::ZbbWord, 0u32, 0u32, 0u32) == 0u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        bit_result.text_file_offset,
+        bit_end,
+        Rv32WordMatchKind::ExactWord,
+        4280283247u32,
+        0u32,
+        0u32
+    ) == 2u64);
 
     // Negative 9: Signed bit op (i32 LEADING_ZEROS) and narrow width (u8 SWAP_BYTES, u16 TRAILING_ZEROS) fail closed.
     seed_single_fn_ops(bufs, 2u32, 2u32, |abstract_ir|::SCALAR_TYPE_I32);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, false);
-    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
-        result_value_id: 2u64,
-        left_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        ..
-    };
-    let bad_bit_signed: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_bit_signed.admitted && bad_bit_signed.failed_stage == |driver|::STAGE_SELECT && bad_bit_signed.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_unary_op(|abstract_ir|::ADMIT_OP_LEADING_ZEROS, 2u64, |abstract_ir|::SCALAR_TYPE_I32, 1u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SWAP_BYTES;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
-    let bad_bit_u8: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_bit_u8.admitted && bad_bit_u8.failed_stage == |driver|::STAGE_SELECT && bad_bit_u8.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_TRAILING_ZEROS;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
-    let bad_bit_u16: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_bit_u16.admitted && bad_bit_u16.failed_stage == |driver|::STAGE_SELECT && bad_bit_u16.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_LEADING_ZEROS;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_ops[1u64].has_immediate = true;
-    let bad_bit_imm: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_bit_imm.admitted && bad_bit_imm.failed_stage == |driver|::STAGE_SELECT && bad_bit_imm.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
 public machine test_riscv64_trapping_integer_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 4: All 8 ADMIT_OP_TRAPPING_INTEGER primitives across narrow and 64-bit signed/unsigned.
     seed_single_fn_ops(bufs, 27u32, 27u32, |abstract_ir|::SCALAR_TYPE_I64);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 100u64, false);
-    bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I64, 3u64, false);
-    bufs.ad_ops[2u64] = make_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 50u64, false);
-    bufs.ad_ops[3u64] = make_const_op(4u64, |abstract_ir|::SCALAR_TYPE_U64, 4u64, false);
-    bufs.ad_ops[4u64] = make_const_op(5u64, |abstract_ir|::SCALAR_TYPE_I8, 10u64, false);
-    bufs.ad_ops[5u64] = make_const_op(6u64, |abstract_ir|::SCALAR_TYPE_U8, 2u64, false);
-    bufs.ad_ops[6u64] = make_const_op(7u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, false);
-    bufs.ad_ops[7u64] = make_const_op(8u64, |abstract_ir|::SCALAR_TYPE_U32, 9u64, false);
-    bufs.ad_ops[8u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_I64, 9u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    bufs.ad_ops[9u64] = make_trap_op(2u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_U64, 10u64, |abstract_ir|::SCALAR_TYPE_U64, 3u64, 4u64);
-    bufs.ad_ops[10u64] = make_trap_op(3u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_I8, 11u64, |abstract_ir|::SCALAR_TYPE_I8, 5u64, 5u64);
-    bufs.ad_ops[11u64] = make_trap_op(4u64, |abstract_ir|::TRAPPING_SUBTRACT, |abstract_ir|::SCALAR_TYPE_I64, 12u64, |abstract_ir|::SCALAR_TYPE_I64, 9u64, 2u64);
-    bufs.ad_ops[12u64] = make_trap_op(
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 100u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I64, 3u64, false);
+    bufs.ad_ops[2u64] = |support|::admitted_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 50u64, false);
+    bufs.ad_ops[3u64] = |support|::admitted_const_op(4u64, |abstract_ir|::SCALAR_TYPE_U64, 4u64, false);
+    bufs.ad_ops[4u64] = |support|::admitted_const_op(5u64, |abstract_ir|::SCALAR_TYPE_I8, 10u64, false);
+    bufs.ad_ops[5u64] = |support|::admitted_const_op(6u64, |abstract_ir|::SCALAR_TYPE_U8, 2u64, false);
+    bufs.ad_ops[6u64] = |support|::admitted_const_op(7u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, false);
+    bufs.ad_ops[7u64] = |support|::admitted_const_op(8u64, |abstract_ir|::SCALAR_TYPE_U32, 9u64, false);
+    bufs.ad_ops[8u64] = |support|::admitted_trap_op(
+        1u64,
+        |abstract_ir|::TRAPPING_ADD,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        9u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        1u64,
+        2u64
+    );
+    bufs.ad_ops[9u64] = |support|::admitted_trap_op(
+        2u64,
+        |abstract_ir|::TRAPPING_ADD,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        10u64,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        3u64,
+        4u64
+    );
+    bufs.ad_ops[10u64] = |support|::admitted_trap_op(
+        3u64,
+        |abstract_ir|::TRAPPING_ADD,
+        |abstract_ir|::SCALAR_TYPE_I8,
+        11u64,
+        |abstract_ir|::SCALAR_TYPE_I8,
+        5u64,
+        5u64
+    );
+    bufs.ad_ops[11u64] = |support|::admitted_trap_op(
+        4u64,
+        |abstract_ir|::TRAPPING_SUBTRACT,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        12u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        9u64,
+        2u64
+    );
+    bufs.ad_ops[12u64] = |support|::admitted_trap_op(
         5u64,
         |abstract_ir|::TRAPPING_SUBTRACT,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -2127,8 +1032,16 @@ public machine test_riscv64_trapping_integer_and_refusals(
         10u64,
         4u64
     );
-    bufs.ad_ops[13u64] = make_trap_op(6u64, |abstract_ir|::TRAPPING_SUBTRACT, |abstract_ir|::SCALAR_TYPE_U8, 14u64, |abstract_ir|::SCALAR_TYPE_U8, 6u64, 6u64);
-    bufs.ad_ops[14u64] = make_trap_op(
+    bufs.ad_ops[13u64] = |support|::admitted_trap_op(
+        6u64,
+        |abstract_ir|::TRAPPING_SUBTRACT,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        14u64,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        6u64,
+        6u64
+    );
+    bufs.ad_ops[14u64] = |support|::admitted_trap_op(
         7u64,
         |abstract_ir|::TRAPPING_MULTIPLY,
         |abstract_ir|::SCALAR_TYPE_I64,
@@ -2137,7 +1050,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         12u64,
         2u64
     );
-    bufs.ad_ops[15u64] = make_trap_op(
+    bufs.ad_ops[15u64] = |support|::admitted_trap_op(
         8u64,
         |abstract_ir|::TRAPPING_MULTIPLY,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -2146,10 +1059,34 @@ public machine test_riscv64_trapping_integer_and_refusals(
         13u64,
         4u64
     );
-    bufs.ad_ops[16u64] = make_trap_op(9u64, |abstract_ir|::TRAPPING_MULTIPLY, |abstract_ir|::SCALAR_TYPE_I32, 17u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, 7u64);
-    bufs.ad_ops[17u64] = make_trap_op(10u64, |abstract_ir|::TRAPPING_DIVIDE, |abstract_ir|::SCALAR_TYPE_I64, 18u64, |abstract_ir|::SCALAR_TYPE_I64, 15u64, 2u64);
-    bufs.ad_ops[18u64] = make_trap_op(11u64, |abstract_ir|::TRAPPING_DIVIDE, |abstract_ir|::SCALAR_TYPE_U32, 19u64, |abstract_ir|::SCALAR_TYPE_U32, 8u64, 8u64);
-    bufs.ad_ops[19u64] = make_trap_op(
+    bufs.ad_ops[16u64] = |support|::admitted_trap_op(
+        9u64,
+        |abstract_ir|::TRAPPING_MULTIPLY,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        17u64,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        7u64,
+        7u64
+    );
+    bufs.ad_ops[17u64] = |support|::admitted_trap_op(
+        10u64,
+        |abstract_ir|::TRAPPING_DIVIDE,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        18u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        15u64,
+        2u64
+    );
+    bufs.ad_ops[18u64] = |support|::admitted_trap_op(
+        11u64,
+        |abstract_ir|::TRAPPING_DIVIDE,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        19u64,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        8u64,
+        8u64
+    );
+    bufs.ad_ops[19u64] = |support|::admitted_trap_op(
         12u64,
         |abstract_ir|::TRAPPING_REMAINDER,
         |abstract_ir|::SCALAR_TYPE_I64,
@@ -2158,7 +1095,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         18u64,
         2u64
     );
-    bufs.ad_ops[20u64] = make_trap_op(
+    bufs.ad_ops[20u64] = |support|::admitted_trap_op(
         13u64,
         |abstract_ir|::TRAPPING_REMAINDER,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -2167,7 +1104,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         16u64,
         4u64
     );
-    bufs.ad_ops[21u64] = make_trap_op(
+    bufs.ad_ops[21u64] = |support|::admitted_trap_op(
         14u64,
         |abstract_ir|::TRAPPING_SHIFT_LEFT,
         |abstract_ir|::SCALAR_TYPE_U8,
@@ -2176,7 +1113,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         21u64,
         6u64
     );
-    bufs.ad_ops[22u64] = make_trap_op(
+    bufs.ad_ops[22u64] = |support|::admitted_trap_op(
         15u64,
         |abstract_ir|::TRAPPING_SHIFT_LEFT,
         |abstract_ir|::SCALAR_TYPE_I64,
@@ -2185,7 +1122,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         17u64,
         2u64
     );
-    bufs.ad_ops[23u64] = make_trap_op(
+    bufs.ad_ops[23u64] = |support|::admitted_trap_op(
         16u64,
         |abstract_ir|::TRAPPING_SHIFT_RIGHT,
         |abstract_ir|::SCALAR_TYPE_U32,
@@ -2194,7 +1131,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         20u64,
         8u64
     );
-    bufs.ad_ops[24u64] = make_trap_op(
+    bufs.ad_ops[24u64] = |support|::admitted_trap_op(
         17u64,
         |abstract_ir|::TRAPPING_SHIFT_RIGHT,
         |abstract_ir|::SCALAR_TYPE_U8,
@@ -2203,8 +1140,16 @@ public machine test_riscv64_trapping_integer_and_refusals(
         19u64,
         6u64
     );
-    bufs.ad_ops[25u64] = make_trap_op(18u64, |abstract_ir|::TRAPPING_CONVERT, |abstract_ir|::SCALAR_TYPE_I64, 26u64, |abstract_ir|::SCALAR_TYPE_U8, 24u64, 0u64);
-    bufs.ad_ops[26u64] = make_trap_op(
+    bufs.ad_ops[25u64] = |support|::admitted_trap_op(
+        18u64,
+        |abstract_ir|::TRAPPING_CONVERT,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        26u64,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        24u64,
+        0u64
+    );
+    bufs.ad_ops[26u64] = |support|::admitted_trap_op(
         19u64,
         |abstract_ir|::TRAPPING_CONVERT,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -2213,343 +1158,71 @@ public machine test_riscv64_trapping_integer_and_refusals(
         22u64,
         0u64
     );
-    let trap_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let trap_end: u64 = verify_rv64_elf(@bufs.image_output[..], trap_res);
+    let trap_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let trap_end: u64 = verify_rv64_elf(@bufs.image_output[..], trap_result);
     // 1 (`_start`) + 9 (add/sub/mul) + 3 (div) + 3 (rem) + 4 (shift) + 2 (convert) = 22 `ebreak` words.
-    require_ok(count_matching_word(@bufs.image_output[..], trap_res.text_file_offset, trap_end, 1048691u32, 0u64) == 22u64);
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], trap_result.text_file_offset, trap_end, Rv32WordMatchKind::ExactWord, 1048691u32, 0u32, 0u32) == 22u64);
 
-    // Negative 10: TRAPPING_INTEGER invalid primitive (0 / 9), bad convert right operand, mismatched operand_type, non-zero obligation, bad width (u12).
-    let u12_ty: u8 = |abstract_ir|::integer_type(12u16, false);
+    // Negative 10: invalid primitive (0 / 9), bad convert rhs, mismatched operand_type, non-zero obligation, bad width (u12).
+    let u12_type: u8 = |abstract_ir|::integer_type(12u16, false);
     seed_single_fn_ops(bufs, 3u32, 3u32, |abstract_ir|::SCALAR_TYPE_I64);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 10u64, false);
-    bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I64, 2u64, false);
-    bufs.ad_ops[2u64] = make_trap_op(1u64, 0u8, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    let bad_trap_zero: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_trap_zero.admitted && bad_trap_zero.failed_stage == |driver|::STAGE_SELECT && bad_trap_zero.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 10u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I64, 2u64, false);
+    bufs.ad_ops[2u64] = |support|::admitted_trap_op(1u64, 0u8, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    bufs.ad_ops[2u64] = make_trap_op(1u64, 9u8, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    let bad_trap_nine: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_trap_nine.admitted && bad_trap_nine.failed_stage == |driver|::STAGE_SELECT && bad_trap_nine.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[2u64] = |support|::admitted_trap_op(1u64, 9u8, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_CONVERT, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_U8, 1u64, 2u64);
-    let bad_trap_cvt_rhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_trap_cvt_rhs.admitted && bad_trap_cvt_rhs.failed_stage == |driver|::STAGE_SELECT && bad_trap_cvt_rhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[2u64] = |support|::admitted_trap_op(
+        1u64,
+        |abstract_ir|::TRAPPING_CONVERT,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        3u64,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        1u64,
+        2u64
+    );
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_U32, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    let bad_trap_mismatch: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_trap_mismatch.admitted && bad_trap_mismatch.failed_stage == |driver|::STAGE_SELECT && bad_trap_mismatch.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ad_ops[2u64] = |support|::admitted_trap_op(
+        1u64,
+        |abstract_ir|::TRAPPING_ADD,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        3u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        1u64,
+        2u64
+    );
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
+    bufs.ad_ops[2u64] = |support|::admitted_trap_op(
+        1u64,
+        |abstract_ir|::TRAPPING_ADD,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        3u64,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        1u64,
+        2u64
+    );
     bufs.ad_ops[2u64].obligation = 1u64;
-    let bad_trap_obl: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_trap_obl.admitted && bad_trap_obl.failed_stage == |driver|::STAGE_SELECT && bad_trap_obl.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, u12_ty, 3u64, u12_ty, 1u64, 2u64);
-    let bad_trap_width: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_trap_width.admitted && bad_trap_width.failed_stage == |driver|::STAGE_SELECT && bad_trap_width.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
-}
-
-machine count_opcode_funct3(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    target_opcode: u32,
-    target_funct3: u32,
-    count: u64
-) -> u64
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> count,
-        false -> guard_op_f3(bytes, offset, end, target_opcode, target_funct3, count)
-    }
-
-    machine guard_op_f3(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        target_opcode: u32,
-        target_funct3: u32,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> count,
-            false -> check_op_f3(bytes, offset, end, target_opcode, target_funct3, count)
-        }
-    }
-
-    machine check_op_f3(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        target_opcode: u32,
-        target_funct3: u32,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
-    {
-        let word: u32 = read_u32_le(bytes, offset);
-        let matches: bool8 = (word & 127u32) == target_opcode && ((word >> 12u32) & 7u32) == target_funct3;
-        let next_count: u64 = match matches {
-            true -> count +| 1u64,
-            false -> count
-        };
-        count_opcode_funct3(bytes, offset + 4u64, end, target_opcode, target_funct3, next_count)
-    }
-}
-
-machine count_backward_jal_zero(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    count: u64
-) -> u64
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> count,
-        false -> guard_jal(bytes, offset, end, count)
-    }
-
-    machine guard_jal(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> count,
-            false -> check_jal(bytes, offset, end, count)
-        }
-    }
-
-    machine check_jal(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
-    {
-        let word: u32 = read_u32_le(bytes, offset);
-        let is_back_jal: bool8 = (word & 127u32) == 111u32 && ((word >> 7u32) & 31u32) == 0u32 && (word >> 31u32) == 1u32;
-        let next_count: u64 = match is_back_jal {
-            true -> count +| 1u64,
-            false -> count
-        };
-        count_backward_jal_zero(bytes, offset + 4u64, end, next_count)
-    }
-}
-
-machine has_addi_imm(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    target_rd: u32,
-    target_rs1: u32,
-    target_imm12: u32
-) -> bool8
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> false,
-        false -> guard_addi_imm(bytes, offset, end, target_rd, target_rs1, target_imm12)
-    }
-
-    machine guard_addi_imm(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        target_rd: u32,
-        target_rs1: u32,
-        target_imm12: u32
-    ) -> bool8
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 4u64 || end - offset < 4u64 || offset > bytes.length - 4u64 {
-            true -> false,
-            false -> check_addi_imm(bytes, offset, end, target_rd, target_rs1, target_imm12)
-        }
-    }
-
-    machine check_addi_imm(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        target_rd: u32,
-        target_rs1: u32,
-        target_imm12: u32
-    ) -> bool8
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 4u64
-        requires offset <= bytes.length - 4u64
-        requires end - offset >= 4u64
-        terminates by end - offset
-    {
-        let word: u32 = read_u32_le(bytes, offset);
-        let is_match: bool8 = (word & 127u32) == 19u32 && ((word >> 12u32) & 7u32) == 0u32 && ((word >> 7u32) & 31u32) == target_rd && ((word >> 15u32) & 31u32) == target_rs1
-            && (word >> 20u32) == target_imm12;
-        transition is_match {
-            true -> true,
-            false -> has_addi_imm(bytes, offset + 4u64, end, target_rd, target_rs1, target_imm12)
-        }
-    }
-}
-
-machine verify_auipc_addi_t0_target(
-    bytes: @[u8],
-    offset: u64,
-    end: u64,
-    expected_vaddr: u64
-) -> bool8
-    requires end <= bytes.length
-    requires offset <= end
-    terminates by end - offset
-{
-    transition offset == end {
-        true -> false,
-        false -> guard_pair(bytes, offset, end, expected_vaddr)
-    }
-
-    machine guard_pair(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        expected_vaddr: u64
-    ) -> bool8
-        requires end <= bytes.length
-        requires offset < end
-        terminates by end - offset
-    {
-        transition bytes.length < 8u64 || end - offset < 8u64 || offset > bytes.length - 8u64 {
-            true -> false,
-            false -> check_pair(bytes, offset, end, expected_vaddr)
-        }
-    }
-
-    machine check_pair(
-        bytes: @[u8],
-        offset: u64,
-        end: u64,
-        expected_vaddr: u64
-    ) -> bool8
-        requires end <= bytes.length
-        requires offset < end
-        requires bytes.length >= 8u64
-        requires offset <= bytes.length - 8u64
-        requires end - offset >= 8u64
-        terminates by end - offset
-    {
-        let word0: u32 = read_u32_le(bytes, offset);
-        let is_auipc_t0: bool8 = (word0 & 127u32) == 23u32 && ((word0 >> 7u32) & 31u32) == 5u32;
-        transition is_auipc_t0 {
-            false -> verify_auipc_addi_t0_target(bytes, offset + 4u64, end, expected_vaddr),
-            true -> check_target_math(bytes, offset, word0, expected_vaddr)
-        }
-    }
-
-    machine check_target_math(
-        bytes: @[u8],
-        offset: u64,
-        word0: u32,
-        expected_vaddr: u64
-    ) -> bool8
-        requires bytes.length >= 8u64
-        requires offset <= bytes.length - 8u64
-    {
-        let word1: u32 = read_u32_le(bytes, offset + 4u64);
-        let is_addi_t0: bool8 = (word1 & 127u32) == 19u32 && ((word1 >> 12u32) & 7u32) == 0u32 && ((word1 >> 7u32) & 31u32) == 5u32 && ((word1 >> 15u32) & 31u32) == 5u32;
-        let hi_raw: u32 = word0 & 4294963200u32;
-        let hi_signed: i64 = match (hi_raw >> 31u32) == 1u32 {
-            true -> (hi_raw as i64) - 4294967296i64,
-            false -> hi_raw as i64
-        };
-        let lo_raw: u32 = word1 >> 20u32;
-        let lo_signed: i64 = match lo_raw >= 2048u32 {
-            true -> (lo_raw as i64) - 4096i64,
-            false -> lo_raw as i64
-        };
-        let range_ok: bool8 = offset <= 1048576u64 && expected_vaddr <= 1073741824u64;
-        let pc_vaddr: i64 = match range_ok {
-            true -> (4194304u64 + offset) as i64,
-            false -> 0i64
-        };
-        is_addi_t0 && range_ok && (pc_vaddr + hi_signed + lo_signed) == (expected_vaddr as i64)
-    }
-}
-
-machine bytes_equal_at(
-    actual: @[u8],
-    actual_offset: u64,
-    expected: @[u8],
-    index: u64
-) -> bool8
-    requires actual_offset <= actual.length
-    requires expected.length <= actual.length - actual_offset
-    requires index <= expected.length
-    terminates by expected.length - index
-{
-    transition index == expected.length {
-        true -> true,
-        false -> compare_one_byte(actual, actual_offset, expected, index)
-    }
-
-    machine compare_one_byte(
-        actual: @[u8],
-        actual_offset: u64,
-        expected: @[u8],
-        index: u64
-    ) -> bool8
-        requires actual_offset <= actual.length
-        requires expected.length <= actual.length - actual_offset
-        requires index < expected.length
-        terminates by expected.length - index
-    {
-        transition actual[actual_offset + index] == expected[index] {
-            false -> false,
-            true -> bytes_equal_at(actual, actual_offset, expected, index + 1u64)
-        }
-    }
+    bufs.ad_ops[2u64] = |support|::admitted_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, u12_type, 3u64, u12_type, 1u64, 2u64);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_riscv64_literals_and_byte_ops_and_refusals(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 1: ADMIT_OP_SCAN_BYTE_SEQUENCE across all 4 predicates.
     seed_single_fn_ops(bufs, 3u32, 3u32, |abstract_ir|::SCALAR_TYPE_BOOL);
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 4096u64, false);
-    bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 8u64, false);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 4096u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 8u64, false);
     bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
         result_value_id: 3u64,
@@ -2560,70 +1233,123 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         immediate_magnitude: |abstract_ir|::SCAN_PRED_NON_EMPTY as u64,
         ..
     };
-    let scan_ne: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let scan_ne_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_ne);
+    let scan_non_empty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let scan_non_empty_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_non_empty);
     // sltu t2 (7), zero (0), t1 (6) = 0x006033b3 (6304691)
-    require_ok(count_matching_word(@bufs.image_output[..], scan_ne.text_file_offset, scan_ne_end, 6304691u32, 0u64) == 1u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_non_empty.text_file_offset,
+        scan_non_empty_end,
+        Rv32WordMatchKind::ExactWord,
+        6304691u32,
+        0u32,
+        0u32
+    ) == 1u64);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_NO_NUL as u64;
-    let scan_nul: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let scan_nul_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_nul);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], scan_nul.text_file_offset, scan_nul_end, 3u32, 4u32, 0u64) == 1u64);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], scan_nul.text_file_offset, scan_nul_end, 99u32, 0u32, 0u64) == 2u64);
-    require_ok(count_backward_jal_zero(@bufs.image_output[..], scan_nul.text_file_offset, scan_nul_end, 0u64) == 1u64);
+    let scan_no_nul: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let scan_no_nul_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_no_nul);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_no_nul.text_file_offset,
+        scan_no_nul_end,
+        Rv32WordMatchKind::OpcodeFunct3,
+        3u32,
+        4u32,
+        0u32
+    ) == 1u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_no_nul.text_file_offset,
+        scan_no_nul_end,
+        Rv32WordMatchKind::OpcodeFunct3,
+        99u32,
+        0u32,
+        0u32
+    ) == 2u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_no_nul.text_file_offset,
+        scan_no_nul_end,
+        Rv32WordMatchKind::BackwardJalZero,
+        0u32,
+        0u32,
+        0u32
+    ) == 1u64);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_ASCII_ONLY as u64;
     let scan_ascii: |driver|::CanonicalNativeResult = run_rv64(bufs);
     let scan_ascii_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_ascii);
     // andi t3 (28), t3 (28), 128 = 0x080e7e13 (135167507)
-    require_ok(count_matching_word(@bufs.image_output[..], scan_ascii.text_file_offset, scan_ascii_end, 135167507u32, 0u64) == 1u64);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], scan_ascii.text_file_offset, scan_ascii_end, 3u32, 4u32, 0u64) == 1u64);
-    require_ok(count_backward_jal_zero(@bufs.image_output[..], scan_ascii.text_file_offset, scan_ascii_end, 0u64) == 1u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_ascii.text_file_offset,
+        scan_ascii_end,
+        Rv32WordMatchKind::ExactWord,
+        135167507u32,
+        0u32,
+        0u32
+    ) == 1u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_ascii.text_file_offset,
+        scan_ascii_end,
+        Rv32WordMatchKind::OpcodeFunct3,
+        3u32,
+        4u32,
+        0u32
+    ) == 1u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_ascii.text_file_offset,
+        scan_ascii_end,
+        Rv32WordMatchKind::BackwardJalZero,
+        0u32,
+        0u32,
+        0u32
+    ) == 1u64);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_VALID_UTF8 as u64;
     let scan_utf8: |driver|::CanonicalNativeResult = run_rv64(bufs);
     let scan_utf8_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_utf8);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 3u32, 4u32, 0u64) == 7u64);
-    require_ok(count_backward_jal_zero(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 0u64) == 3u64);
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 128u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 194u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 224u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 240u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 245u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 160u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, 144u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 31u32, 0u32, 191u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 31u32, 0u32, 159u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 31u32, 0u32, 143u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 28u32, 28u32, 3872u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 28u32, 28u32, 4083u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 28u32, 28u32, 3856u32));
-    require_ok(has_addi_imm(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 28u32, 28u32, 4092u32));
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, Rv32WordMatchKind::OpcodeFunct3, 3u32, 4u32, 0u32) == 7u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        scan_utf8.text_file_offset,
+        scan_utf8_end,
+        Rv32WordMatchKind::BackwardJalZero,
+        0u32,
+        0u32,
+        0u32
+    ) == 3u64);
+    let utf8_t5_imms: [u32; 7] = [128u32, 194u32, 224u32, 240u32, 245u32, 160u32, 144u32];
+    let utf8_t6_imms: [u32; 3] = [191u32, 159u32, 143u32];
+    let utf8_t3_imms: [u32; 4] = [3872u32, 4083u32, 3856u32, 4092u32];
+    require_all_addi_imms(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 30u32, 0u32, @utf8_t5_imms[..], 0u64);
+    require_all_addi_imms(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 31u32, 0u32, @utf8_t6_imms[..], 0u64);
+    require_all_addi_imms(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 28u32, 28u32, @utf8_t3_imms[..], 0u64);
 
     // Negative 1: SCAN_BYTE_SEQUENCE invalid predicate (4), non-bool result, and non-zero obligation.
     bufs.ad_ops[2u64].immediate_magnitude = 4u64;
-    let bad_scan_pred: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_scan_pred.admitted && bad_scan_pred.failed_stage == |driver|::STAGE_SELECT && bad_scan_pred.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_NON_EMPTY as u64;
     bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let bad_scan_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_scan_ty.admitted && bad_scan_ty.failed_stage == |driver|::STAGE_SELECT && bad_scan_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     bufs.ad_ops[2u64].obligation = 1u64;
-    let bad_scan_obl: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_scan_obl.admitted && bad_scan_obl.failed_stage == |driver|::STAGE_SELECT && bad_scan_obl.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Positive 2: ADMIT_OP_BYTE_SEQUENCE_EQUAL emits length check + byte-by-byte lbu loop.
     seed_single_fn_ops(bufs, 5u32, 5u32, |abstract_ir|::SCALAR_TYPE_BOOL);
     bufs.input_program.arguments.count = 2u64;
     bufs.ad_args[0u64] = 3u32;
     bufs.ad_args[1u64] = 4u32;
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 4096u64, false);
-    bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 8192u64, false);
-    bufs.ad_ops[2u64] = make_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 6u64, false);
-    bufs.ad_ops[3u64] = make_const_op(4u64, |abstract_ir|::SCALAR_TYPE_U64, 6u64, false);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 4096u64, false);
+    bufs.ad_ops[1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 8192u64, false);
+    bufs.ad_ops[2u64] = |support|::admitted_const_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 6u64, false);
+    bufs.ad_ops[3u64] = |support|::admitted_const_op(4u64, |abstract_ir|::SCALAR_TYPE_U64, 6u64, false);
     bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
         result_value_id: 5u64,
@@ -2634,47 +1360,39 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
         ..
     };
-    let eq_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let eq_end: u64 = verify_rv64_elf(@bufs.image_output[..], eq_res);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], eq_res.text_file_offset, eq_end, 3u32, 4u32, 0u64) == 2u64);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], eq_res.text_file_offset, eq_end, 99u32, 1u32, 0u64) == 2u64);
-    require_ok(count_opcode_funct3(@bufs.image_output[..], eq_res.text_file_offset, eq_end, 99u32, 0u32, 0u64) == 1u64);
-    require_ok(count_backward_jal_zero(@bufs.image_output[..], eq_res.text_file_offset, eq_end, 0u64) == 1u64);
+    let equal_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let equal_end: u64 = verify_rv64_elf(@bufs.image_output[..], equal_result);
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], equal_result.text_file_offset, equal_end, Rv32WordMatchKind::OpcodeFunct3, 3u32, 4u32, 0u32) == 2u64);
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], equal_result.text_file_offset, equal_end, Rv32WordMatchKind::OpcodeFunct3, 99u32, 1u32, 0u32) == 2u64);
+    |support|::require_ok(count_rv32_words(@bufs.image_output[..], equal_result.text_file_offset, equal_end, Rv32WordMatchKind::OpcodeFunct3, 99u32, 0u32, 0u32) == 1u64);
+    |support|::require_ok(count_rv32_words(
+        @bufs.image_output[..],
+        equal_result.text_file_offset,
+        equal_end,
+        Rv32WordMatchKind::BackwardJalZero,
+        0u32,
+        0u32,
+        0u32
+    ) == 1u64);
 
     // Negative 2: BYTE_SEQUENCE_EQUAL bad argument count, out-of-range span, and non-bool result.
     bufs.ad_ops[4u64].arguments = |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 };
-    let bad_eq_cnt: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_eq_cnt.admitted && bad_eq_cnt.failed_stage == |driver|::STAGE_SELECT && bad_eq_cnt.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[4u64].arguments = |abstract_ir|::CallArgumentSpan { start: 5u32, count: 2u32 };
-    let bad_eq_span: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_eq_span.admitted && bad_eq_span.failed_stage == |driver|::STAGE_ADMIT && bad_eq_span.status_code == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    require_rv64_refusal(bufs, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
 
     bufs.ad_ops[4u64].arguments = |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 };
     bufs.ad_ops[4u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let bad_eq_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_eq_ty.admitted && bad_eq_ty.failed_stage == |driver|::STAGE_SELECT && bad_eq_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Positive 3: ADMIT_OP_LITERAL_ADDRESS emits .rodata and patches auipc + addi to data_address + literal.start.
     seed_single_fn_ops(bufs, 1u32, 1u32, |abstract_ir|::SCALAR_TYPE_U64);
-    let sample_lit: [u8; 14] = [
+    let sample_literal: [u8; 14] = [
         97u8, 98u8, 99u8, 100u8, 111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 114u8, 118u8, 54u8, 52u8
     ];
     bufs.input_program.literals.count = 14u64;
-    bufs.input_program.literals.bytes[0u64] = sample_lit[0u64];
-    bufs.input_program.literals.bytes[1u64] = sample_lit[1u64];
-    bufs.input_program.literals.bytes[2u64] = sample_lit[2u64];
-    bufs.input_program.literals.bytes[3u64] = sample_lit[3u64];
-    bufs.input_program.literals.bytes[4u64] = sample_lit[4u64];
-    bufs.input_program.literals.bytes[5u64] = sample_lit[5u64];
-    bufs.input_program.literals.bytes[6u64] = sample_lit[6u64];
-    bufs.input_program.literals.bytes[7u64] = sample_lit[7u64];
-    bufs.input_program.literals.bytes[8u64] = sample_lit[8u64];
-    bufs.input_program.literals.bytes[9u64] = sample_lit[9u64];
-    bufs.input_program.literals.bytes[10u64] = sample_lit[10u64];
-    bufs.input_program.literals.bytes[11u64] = sample_lit[11u64];
-    bufs.input_program.literals.bytes[12u64] = sample_lit[12u64];
-    bufs.input_program.literals.bytes[13u64] = sample_lit[13u64];
+    |support|::copy_bytes_range(@mutable bufs.input_program.literals.bytes[..], @sample_literal[..], 14u64);
     bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS,
         result_value_id: 1u64,
@@ -2683,47 +1401,77 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         literal: |literals|::Span { start: 4u32, length: 10u32 },
         ..
     };
-    let lit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let lit_end: u64 = verify_rv64_elf(@bufs.image_output[..], lit_res);
+    let literal_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let literal_end: u64 = verify_rv64_elf(@bufs.image_output[..], literal_result);
     let data_offset: u64 = 131072u64;
     let data_vaddr: u64 = 4194304u64 + data_offset;
-    require_ok(lit_res.image_byte_length == data_offset + 14u64 && lit_res.image_byte_length <= bufs.image_output.length);
-    require_ok(read_u32_le(@bufs.image_output[..], 120u64) == 1u32 && read_u32_le(@bufs.image_output[..], 124u64) == 6u32);
-    require_ok(read_u64_le(@bufs.image_output[..], 128u64) == data_offset && read_u64_le(@bufs.image_output[..], 136u64) == data_vaddr);
-    require_ok(read_u64_le(@bufs.image_output[..], 152u64) == 14u64 && read_u64_le(@bufs.image_output[..], 160u64) == 14u64);
-    require_ok(bytes_equal_at(@bufs.image_output[..], data_offset, @sample_lit[..], 0u64));
-    require_ok(verify_auipc_addi_t0_target(@bufs.image_output[..], lit_res.text_file_offset, lit_end, data_vaddr + 4u64));
+    |support|::require_ok(literal_result.image_byte_length == data_offset + 14u64 && literal_result.image_byte_length <= bufs.image_output.length);
+    |support|::require_ok(|support|::read_u32_le(@bufs.image_output[..], 120u64) == 1u32 && |support|::read_u32_le(@bufs.image_output[..], 124u64) == 6u32);
+    |support|::require_ok(|support|::read_u64_le(@bufs.image_output[..], 128u64) == data_offset && |support|::read_u64_le(@bufs.image_output[..], 136u64) == data_vaddr);
+    |support|::require_ok(|support|::read_u64_le(@bufs.image_output[..], 152u64) == 14u64 && |support|::read_u64_le(@bufs.image_output[..], 160u64) == 14u64);
+    |support|::require_ok(|support|::bytes_equal_at(@bufs.image_output[..], data_offset, @sample_literal[..]));
+    |support|::require_ok(verify_auipc_addi_t0_target(@bufs.image_output[..], literal_result.text_file_offset, literal_end, data_vaddr + 4u64));
 
     // Positive 4: empty literal span in empty pool still emits valid ELF and targets aligned data_address.
     bufs.input_program.literals.count = 0u64;
     bufs.ad_ops[0u64].literal = |literals|::Span { start: 0u32, length: 0u32 };
-    let empty_lit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let empty_lit_end: u64 = verify_rv64_elf(@bufs.image_output[..], empty_lit_res);
-    require_ok(empty_lit_res.image_byte_length == empty_lit_end);
-    require_ok(verify_auipc_addi_t0_target(@bufs.image_output[..], empty_lit_res.text_file_offset, empty_lit_end, data_vaddr));
+    let empty_literal_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let empty_literal_end: u64 = verify_rv64_elf(@bufs.image_output[..], empty_literal_result);
+    |support|::require_ok(empty_literal_result.image_byte_length == empty_literal_end);
+    |support|::require_ok(verify_auipc_addi_t0_target(@bufs.image_output[..], empty_literal_result.text_file_offset, empty_literal_end, data_vaddr));
 
     // Negative 3: LITERAL_ADDRESS invalid span, non-u64 result, and non-zero left operand.
     bufs.input_program.literals.count = 14u64;
     bufs.ad_ops[0u64].literal = |literals|::Span { start: 10u32, length: 8u32 };
-    let bad_lit_span: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_lit_span.admitted && bad_lit_span.failed_stage == |driver|::STAGE_SELECT && bad_lit_span.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[0u64].literal = |literals|::Span { start: 4u32, length: 10u32 };
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    let bad_lit_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_lit_ty.admitted && bad_lit_ty.failed_stage == |driver|::STAGE_SELECT && bad_lit_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_ops[0u64].left_value_id = 1u64;
-    let bad_lit_lhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    require_ok(!bad_lit_lhs.admitted && bad_lit_lhs.failed_stage == |driver|::STAGE_SELECT && bad_lit_lhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_rv64_refusal(bufs, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+
+    machine require_all_addi_imms(
+        bytes: @[u8],
+        start_offset: u64,
+        end_offset: u64,
+        target_rd: u32,
+        target_rs1: u32,
+        expected_imms: @[u32],
+        imm_index: u64
+    )
+        requires end_offset <= bytes.length && start_offset <= end_offset && imm_index <= expected_imms.length
+        terminates by expected_imms.length - imm_index
+        crashes? Trap
+    {
+        match imm_index < expected_imms.length {
+            true -> {
+                |support|::require_ok(count_rv32_words(
+                    bytes,
+                    start_offset,
+                    end_offset,
+                    Rv32WordMatchKind::AddiImmediate,
+                    target_rd,
+                    target_rs1,
+                    expected_imms[imm_index]
+                ) > 0u64);
+            },
+            false -> {}
+        };
+        transition imm_index < expected_imms.length {
+            true -> require_all_addi_imms(bytes, start_offset, end_offset, target_rd, target_rs1, expected_imms, imm_index + 1u64),
+            false -> {}
+        }
+    }
 }
 
 public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
     bufs: @mutable Riscv64TestBufs
 )
     satisfies Riscv64PipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Positive twin A: 40-function chain (> 32 legacy MAX_RV_FUNCTIONS) whose
@@ -2731,7 +1479,7 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
     //    PageBuffer grow-retry and page-backed ELF64 `.text` emission.
     let function_total: u64 = 40u64;
     let ops_per_function: u64 = 12u64;
-    seed_constant_add_input(
+    |support|::seed_constant_add_input(
         @mutable bufs.input_program,
         @mutable bufs.ad_fns[..],
         @mutable bufs.ad_blks[..],
@@ -2745,15 +1493,15 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
     bufs.input_program.scalar_types.count = 0u64;
     bufs.input_program.arguments.count = 0u64;
     seed_forty_function_chain(bufs, 0u64);
-    let large_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let _large_end: u64 = verify_rv64_elf(@bufs.image_output[..], large_res);
-    require_ok(large_res.machine_count == function_total);
-    require_ok(large_res.encoded_instruction_count > 1024u64);
-    require_ok(large_res.text_byte_length > 4096u64);
+    let large_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], large_result);
+    |support|::require_ok(large_result.machine_count == function_total);
+    |support|::require_ok(large_result.encoded_instruction_count > 1024u64);
+    |support|::require_ok(large_result.text_byte_length > 4096u64);
 
     // 2. Negative twin: same 40-function / >4,096B text program refuses fail-closed
     //    when caller's `image_output` slice is undersized.
-    let short_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+    let short_result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2764,15 +1512,15 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
         @bufs.ad_blks[..],
         @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_RISCV64,
-        all_opt_selections(),
+        |support|::all_optimization_selections(),
         @mutable bufs.pipeline_workspace,
         @mutable bufs.image_output[..128u64]
     );
-    require_ok(!short_res.admitted && short_res.failed_stage == |driver|::STAGE_EMIT && short_res.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    |support|::require_ok(!short_result.admitted && short_result.failed_stage == |driver|::STAGE_EMIT && short_result.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
     // 3. Positive twin B: single function with 70 chained basic blocks (> 64 legacy
     //    MAX_RV_BLOCKS) emits a valid EM_RISCV ELF64 executable.
-    seed_constant_add_input(
+    |support|::seed_constant_add_input(
         @mutable bufs.input_program,
         @mutable bufs.ad_fns[..],
         @mutable bufs.ad_blks[..],
@@ -2796,134 +1544,120 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
         blocks_len: 70u64,
         ..
     };
-    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64, false);
+    bufs.ad_ops[0u64] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64, false);
     seed_seventy_block_chain(bufs, 0u64);
-    let blk_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
-    let _blk_end: u64 = verify_rv64_elf(@bufs.image_output[..], blk_res);
+    let block_chain_result: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    _ = verify_rv64_elf(@bufs.image_output[..], block_chain_result);
 
     machine seed_forty_function_chain(
-        bufs: @mutable Riscv64TestBufs,
-        fn_idx: u64
+        buffers: @mutable Riscv64TestBufs,
+        function_index: u64
     )
-        requires fn_idx <= 40u64
-        terminates by 40u64 - fn_idx
+        requires function_index <= 40u64
+        terminates by 40u64 - function_index
     {
-        match fn_idx < 40u64 {
+        match function_index < 40u64 {
             true -> {
-                let op_base: u64 = fn_idx * 12u64;
-                bufs.ad_fns[fn_idx] = |abstract_ir|::AdmittedFunctionInput {
-                    machine_id: fn_idx + 1u64,
-                    entry_block_id: fn_idx + 1u64,
-                    assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-                    parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
-                    result_kind: 1u8,
-                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                    blocks_start: fn_idx,
-                    blocks_len: 1u64,
-                    ..
-                };
-                bufs.ad_blks[fn_idx] = |abstract_ir|::AdmittedBlockInput {
-                    block_id: fn_idx + 1u64,
-                    operations_start: op_base as u32,
-                    operations_len: 12u32,
-                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                    terminator_value_id: 12u32,
-                    terminator_return_kind: 1u8,
-                    ..
-                };
-                bufs.ad_ops[op_base] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 300000u64 + fn_idx, false);
-                bufs.ad_ops[op_base + 1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 400000u64 + fn_idx, false);
-                seed_add_chain_ops(bufs, op_base, 2u64);
-                match fn_idx + 1u64 < 40u64 {
+                let operation_base: u64 = function_index * 12u64;
+                buffers.ad_fns[function_index] = rv64_function_input(
+                    function_index + 1u64,
+                    function_index + 1u64,
+                    0u32,
+                    0u32,
+                    |abstract_ir|::SCALAR_TYPE_U64,
+                    function_index
+                );
+                buffers.ad_blks[function_index] = rv64_return_block(function_index + 1u64, operation_base as u32, 12u32, 12u32);
+                buffers.ad_ops[operation_base] = |support|::admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 300000u64 + function_index, false);
+                buffers.ad_ops[operation_base + 1u64] = |support|::admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 400000u64 + function_index, false);
+                seed_add_chain_ops(buffers, operation_base, 2u64);
+                match function_index + 1u64 < 40u64 {
                     true -> {
-                        bufs.ad_ops[op_base + 11u64] = |abstract_ir|::AdmittedOpInput {
-                            operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
-                            result_value_id: 12u64,
-                            call_target_id: fn_idx + 2u64,
-                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                            register_class: |abstract_ir|::REG_CLASS_GPR64,
-                            arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 0u32 },
-                            ..
-                        };
+                        buffers.ad_ops[operation_base + 11u64] = |support|::admitted_call_op(
+                            12u64,
+                            |abstract_ir|::SCALAR_TYPE_U64,
+                            function_index + 2u64,
+                            0u32,
+                            0u32
+                        );
                     },
                     false -> {
-                        bufs.ad_ops[op_base + 11u64] = |abstract_ir|::AdmittedOpInput {
-                            operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-                            result_value_id: 12u64,
-                            left_value_id: 11u64,
-                            right_value_id: 1u64,
-                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                            register_class: |abstract_ir|::REG_CLASS_GPR64,
-                            ..
-                        };
+                        buffers.ad_ops[operation_base + 11u64] = |support|::admitted_binary_op(
+                            |abstract_ir|::ADMIT_OP_ADD,
+                            0u64,
+                            12u64,
+                            |abstract_ir|::SCALAR_TYPE_U64,
+                            11u64,
+                            1u64
+                        );
                     }
                 };
-                seed_forty_function_chain(bufs, fn_idx + 1u64)
             },
             false -> {}
         };
+        transition function_index < 40u64 {
+            true -> seed_forty_function_chain(buffers, function_index + 1u64),
+            false -> {}
+        }
     }
 
     machine seed_add_chain_ops(
-        bufs: @mutable Riscv64TestBufs,
-        op_base: u64,
+        buffers: @mutable Riscv64TestBufs,
+        operation_base: u64,
         offset: u64
     )
-        requires op_base <= 480u64 && offset >= 2u64 && offset <= 11u64
+        requires operation_base <= 480u64 && offset >= 2u64 && offset <= 11u64
         terminates by 11u64 - offset
     {
         match offset < 11u64 {
             true -> {
-                bufs.ad_ops[op_base + offset] = |abstract_ir|::AdmittedOpInput {
-                    operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-                    result_value_id: offset + 1u64,
-                    left_value_id: offset,
-                    right_value_id: 1u64,
-                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                    register_class: |abstract_ir|::REG_CLASS_GPR64,
-                    ..
-                };
-                seed_add_chain_ops(bufs, op_base, offset + 1u64)
+                buffers.ad_ops[operation_base + offset] = |support|::admitted_binary_op(
+                    |abstract_ir|::ADMIT_OP_ADD,
+                    0u64,
+                    offset + 1u64,
+                    |abstract_ir|::SCALAR_TYPE_U64,
+                    offset,
+                    1u64
+                );
             },
             false -> {}
         };
+        transition offset < 11u64 {
+            true -> seed_add_chain_ops(buffers, operation_base, offset + 1u64),
+            false -> {}
+        }
     }
 
     machine seed_seventy_block_chain(
-        bufs: @mutable Riscv64TestBufs,
-        blk_idx: u64
+        buffers: @mutable Riscv64TestBufs,
+        block_index: u64
     )
-        requires blk_idx <= 70u64
-        terminates by 70u64 - blk_idx
+        requires block_index <= 70u64
+        terminates by 70u64 - block_index
     {
-        match blk_idx < 70u64 {
+        match block_index < 70u64 {
             true -> {
-                match blk_idx < 69u64 {
+                match block_index < 69u64 {
                     true -> {
-                        bufs.ad_blks[blk_idx] = |abstract_ir|::AdmittedBlockInput {
-                            block_id: blk_idx + 1u64,
+                        buffers.ad_blks[block_index] = |abstract_ir|::AdmittedBlockInput {
+                            block_id: block_index + 1u64,
                             operations_start: 0u32,
                             operations_len: 0u32,
                             terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
-                            true_target_block: blk_idx + 2u64,
+                            true_target_block: block_index + 2u64,
                             ..
                         };
                     },
                     false -> {
-                        bufs.ad_blks[blk_idx] = |abstract_ir|::AdmittedBlockInput {
-                            block_id: 70u64,
-                            operations_start: 0u32,
-                            operations_len: 1u32,
-                            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                            terminator_value_id: 1u32,
-                            terminator_return_kind: 1u8,
-                            ..
-                        };
+                        buffers.ad_blks[block_index] = rv64_return_block(70u64, 0u32, 1u32, 1u32);
                     }
                 };
-                seed_seventy_block_chain(bufs, blk_idx + 1u64)
             },
             false -> {}
         };
+        transition block_index < 70u64 {
+            true -> seed_seventy_block_chain(buffers, block_index + 1u64),
+            false -> {}
+        }
     }
 }

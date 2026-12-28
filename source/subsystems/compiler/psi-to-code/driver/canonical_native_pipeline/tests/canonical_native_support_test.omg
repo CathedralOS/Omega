@@ -1,0 +1,853 @@
+// Shared package-private fixture builders, binary inspection utilities, and
+// assertions for `canonical_native_pipeline` test suites.
+
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use canonical_native_pipeline.omg as driver;
+use psiart_to_canonical_native.omg as psiart_bridge;
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine all_optimization_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+}
+
+machine without_inlining_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections {
+        mask: |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING)
+    }
+}
+
+machine no_leaf_inline_request(
+    target_profile: u8
+) -> |psiart_bridge|::SavedPsiRequest {
+    |psiart_bridge|::saved_psi_request_with_optimizations(target_profile, without_inlining_selections())
+}
+
+machine filled_package_key(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable package_key: [u8; 32];
+    fill_bytes(@mutable package_key[..], fill_byte, 0u64);
+    package_key
+
+    machine fill_bytes(
+        destination: @mutable [u8],
+        byte_value: u8,
+        byte_index: u64
+    )
+        requires byte_index <= destination.length
+        terminates by destination.length - byte_index
+    {
+        match byte_index < destination.length {
+            true -> {
+                destination[byte_index] = byte_value;
+            },
+            false -> {}
+        };
+        transition byte_index < destination.length {
+            true -> fill_bytes(destination, byte_value, byte_index + 1u64),
+            false -> {}
+        }
+    }
+}
+
+machine leading_package_key(
+    first_byte: u8
+) -> [u8; 32] {
+    mutable package_key: [u8; 32];
+    package_key[0u64] = first_byte;
+    package_key
+}
+
+machine read_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
+{
+    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+{
+    (read_u32_le(bytes, offset) as u64) | ((read_u32_le(bytes, offset + 4u64) as u64) << 32u64)
+}
+
+machine read_little_endian_value(
+    bytes: @[u8]
+) -> u64 {
+    accumulate_bytes(bytes, bytes.length, 0u64)
+
+    machine accumulate_bytes(
+        source: @[u8],
+        remaining: u64,
+        accumulated: u64
+    ) -> u64
+        requires remaining <= source.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> accumulated,
+            true -> accumulate_bytes(source, remaining - 1u64, (accumulated <<% 8u64) | (source[remaining - 1u64] as u64))
+        }
+    }
+}
+
+machine bytes_equal_prefix(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
+    remaining: u64
+) -> bool8
+    requires remaining <= left_bytes.length && remaining <= right_bytes.length
+    terminates by remaining
+{
+    transition remaining > 0u64 && left_bytes[remaining - 1u64] == right_bytes[remaining - 1u64] {
+        true -> bytes_equal_prefix(left_bytes, right_bytes, remaining - 1u64),
+        false -> remaining == 0u64
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool8 {
+    transition left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> bytes_equal_prefix(left_bytes, right_bytes, left_bytes.length)
+    }
+}
+
+machine bytes_equal_at(
+    haystack: @[u8],
+    offset: u64,
+    expected: @[u8]
+) -> bool8 {
+    transition offset > haystack.length || expected.length > haystack.length - offset {
+        true -> false,
+        false -> bytes_equal_prefix(@haystack[offset..offset + expected.length], expected, expected.length)
+    }
+}
+
+machine contains_subsequence(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8 {
+    transition needle.length == 0u64 {
+        true -> true,
+        false -> scan_offset(haystack, needle, 0u64)
+    }
+
+    machine scan_offset(
+        source: @[u8],
+        pattern: @[u8],
+        start_offset: u64
+    ) -> bool8
+        requires start_offset <= source.length
+        terminates by source.length - start_offset
+    {
+        let matched: bool8 = match pattern.length <= source.length - start_offset {
+            true -> bytes_equal_at(source, start_offset, pattern),
+            false -> false
+        };
+        transition pattern.length <= source.length - start_offset && !matched && start_offset < source.length {
+            true -> scan_offset(source, pattern, start_offset + 1u64),
+            false -> matched
+        }
+    }
+}
+
+machine copy_bytes_range(
+    destination: @mutable [u8],
+    source: @[u8],
+    byte_count: u64
+)
+    requires byte_count <= destination.length && byte_count <= source.length
+    reaches none
+{
+    copy_step(destination, source, byte_count, 0u64);
+
+    machine copy_step(
+        target: @mutable [u8],
+        input: @[u8],
+        limit: u64,
+        byte_index: u64
+    )
+        requires byte_index <= limit && limit <= target.length && limit <= input.length
+        terminates by limit - byte_index
+        reaches none
+    {
+        match byte_index < limit {
+            true -> {
+                target [byte_index] = input[byte_index];
+            },
+            false -> {}
+        };
+        transition byte_index < limit {
+            true -> copy_step(target, input, limit, byte_index + 1u64),
+            false -> {}
+        }
+    }
+}
+
+machine text_has_u32(
+    bytes: @[u8],
+    byte_length: u64,
+    target_word: u32
+) -> bool8
+    requires byte_length <= bytes.length
+{
+    scan_word(bytes, byte_length, target_word, 0u64)
+
+    machine scan_word(
+        source: @[u8],
+        limit: u64,
+        word: u32,
+        byte_index: u64
+    ) -> bool8
+        requires limit <= source.length && byte_index <= limit
+        terminates by limit - byte_index
+    {
+        let matched: bool8 = match limit >= 4u64 && byte_index <= limit - 4u64 {
+            true -> read_u32_le(source, byte_index) == word,
+            false -> false
+        };
+        transition limit >= 4u64 && byte_index <= limit - 4u64 && !matched {
+            true -> scan_word(source, limit, word, byte_index + 1u64),
+            false -> matched
+        }
+    }
+}
+
+machine text_has_byte_pair(
+    bytes: @[u8],
+    byte_length: u64,
+    first_byte: u8,
+    second_byte: u8
+) -> bool8
+    requires byte_length <= bytes.length
+{
+    scan_pair(bytes, byte_length, first_byte, second_byte, 0u64)
+
+    machine scan_pair(
+        source: @[u8],
+        limit: u64,
+        first_expected: u8,
+        second_expected: u8,
+        byte_index: u64
+    ) -> bool8
+        requires limit <= source.length && byte_index <= limit
+        terminates by limit - byte_index
+    {
+        let matched: bool8 = match limit >= 2u64 && byte_index <= limit - 2u64 {
+            true -> source[byte_index] == first_expected && source[byte_index + 1u64] == second_expected,
+            false -> false
+        };
+        transition limit >= 2u64 && byte_index <= limit - 2u64 && !matched {
+            true -> scan_pair(source, limit, first_expected, second_expected, byte_index + 1u64),
+            false -> matched
+        }
+    }
+}
+
+machine checked_text_has_u32(
+    image_bytes: @[u8],
+    compilation: |driver|::CanonicalNativeResult,
+    target_word: u32
+) -> bool8 {
+    transition compilation.text_file_offset <= image_bytes.length && compilation.text_byte_length <= image_bytes.length - compilation.text_file_offset {
+        true ->
+            text_has_u32(
+                @image_bytes[compilation.text_file_offset..compilation.text_file_offset + compilation.text_byte_length],
+                compilation.text_byte_length,
+                target_word
+            ),
+        false -> false
+    }
+}
+
+machine checked_text_has_byte_pair(
+    image_bytes: @[u8],
+    compilation: |driver|::CanonicalNativeResult,
+    first_byte: u8,
+    second_byte: u8
+) -> bool8 {
+    transition compilation.text_file_offset <= image_bytes.length && compilation.text_byte_length <= image_bytes.length - compilation.text_file_offset {
+        true ->
+            text_has_byte_pair(
+                @image_bytes[compilation.text_file_offset..compilation.text_file_offset + compilation.text_byte_length],
+                compilation.text_byte_length,
+                first_byte,
+                second_byte
+            ),
+        false -> false
+    }
+}
+
+machine check_elf_header(
+    image: @|driver|::CanonicalNativeResult,
+    image_bytes: @[u8],
+    expected_machine: u64
+)
+    requires 32u64 <= image_bytes.length
+    crashes? Trap
+{
+    require_ok(image.object_format == |target_profile_mod|::FMT_ELF && read_little_endian_value(@image_bytes[..4u64]) == 1179403647u64);
+    require_ok(read_little_endian_value(@image_bytes[16u64..18u64]) == 2u64 && read_little_endian_value(@image_bytes[18u64..20u64]) == expected_machine);
+    require_ok(read_little_endian_value(@image_bytes[24u64..32u64]) == image.entry_address);
+}
+
+machine check_pe_header(
+    image_bytes: @[u8],
+    expected_machine: u64
+)
+    requires 154u64 <= image_bytes.length
+    crashes? Trap
+{
+    require_ok(read_little_endian_value(@image_bytes[..2u64]) == 23117u64 && read_little_endian_value(@image_bytes[60u64..64u64]) == 128u64);
+    require_ok(read_little_endian_value(@image_bytes[128u64..132u64]) == 17744u64 && read_little_endian_value(@image_bytes[132u64..134u64]) == expected_machine);
+    require_ok(read_little_endian_value(@image_bytes[152u64..154u64]) == 523u64);
+}
+
+machine check_macho_header(
+    image_bytes: @[u8],
+    expected_cpu: u64
+)
+    requires 16u64 <= image_bytes.length
+    crashes? Trap
+{
+    require_ok(read_little_endian_value(@image_bytes[..4u64]) == 4277009103u64 && read_little_endian_value(@image_bytes[4u64..8u64]) == expected_cpu);
+    require_ok(read_little_endian_value(@image_bytes[12u64..16u64]) == 2u64);
+}
+
+machine scalar_value(
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType
+) -> |scalar_body|::ScalarValue {
+    |scalar_body|::ScalarValue { id: value_id, scalar_type: scalar_type }
+}
+
+machine unit_scalar_value(
+) -> |scalar_body|::ScalarValue {
+    |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() }
+}
+
+machine immutable_parameter(
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType
+) -> |canonical_publish|::PublishedParameter {
+    |canonical_publish|::PublishedParameter {
+        value: scalar_value(value_id, scalar_type),
+        is_mutable: false
+    }
+}
+
+machine scalar_const_operation(
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    constant_value: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: operation_id,
+        result: scalar_value(value_id, scalar_type),
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: constant_value,
+        ..
+    }
+}
+
+machine scalar_unary_operation(
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    operation_kind: u8,
+    operand_value_id: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: operation_id,
+        result: scalar_value(value_id, scalar_type),
+        kind: operation_kind,
+        left: operand_value_id,
+        ..
+    }
+}
+
+machine scalar_binary_operation(
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    operation_kind: u8,
+    left_value_id: u64,
+    right_value_id: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: operation_id,
+        result: scalar_value(value_id, scalar_type),
+        kind: operation_kind,
+        left: left_value_id,
+        right: right_value_id,
+        ..
+    }
+}
+
+machine scalar_call_operation(
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    callee_machine_id: u64,
+    argument_start: u64,
+    argument_count: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: operation_id,
+        result: scalar_value(value_id, scalar_type),
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: callee_machine_id,
+        argument_start: argument_start,
+        argument_count: argument_count,
+        ..
+    }
+}
+
+machine scalar_dispatch_operation(
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    struct_op_index: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: operation_id,
+        result: scalar_value(value_id, scalar_type),
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: struct_op_index,
+        ..
+    }
+}
+
+machine scalar_structural_operation(
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    operation_kind: u8,
+    left_value_id: u64,
+    right_value_id: u64,
+    constant_low: u64,
+    constant_high: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: operation_id,
+        result: scalar_value(value_id, scalar_type),
+        kind: operation_kind,
+        left: left_value_id,
+        right: right_value_id,
+        constant: constant_low,
+        constant_high: constant_high,
+        ..
+    }
+}
+
+machine scalar_block(
+    block_id: u64,
+    first_operation: u64,
+    operation_count: u64,
+    exit: |scalar_body|::ScalarExit
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: block_id,
+        first_op: first_operation,
+        op_count: operation_count,
+        exit: exit,
+        ..
+    }
+}
+
+machine scalar_block_with_params(
+    block_id: u64,
+    first_param: u64,
+    param_count: u64,
+    first_operation: u64,
+    operation_count: u64,
+    exit: |scalar_body|::ScalarExit
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: block_id,
+        first_param: first_param,
+        param_count: param_count,
+        first_op: first_operation,
+        op_count: operation_count,
+        exit: exit,
+        ..
+    }
+}
+
+machine published_machine_spec(
+    package_key: [u8; 32],
+    machine_id: u64,
+    name_start: u64,
+    name_length: u64,
+    first_param: u64,
+    param_count: u64,
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
+    result_value: |scalar_body|::ScalarValue,
+    crash_mask: u8
+) -> |canonical_publish|::PublishedMachineSpec {
+    |canonical_publish|::PublishedMachineSpec {
+        package_key: package_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, crash_mask: crash_mask, .. },
+        id: machine_id,
+        name_start: name_start,
+        name_len: name_length,
+        first_param: first_param,
+        param_count: param_count,
+        first_block: first_block,
+        block_count: block_count,
+        entry_block: entry_block,
+        result: result_value,
+        ..
+    }
+}
+
+machine publish_required_psiart(
+    publish_input: @|canonical_publish|::CanonicalPublishInput,
+    publish_scratch: @mutable |canonical_publish|::CanonicalPublishScratch,
+    psiart_bytes: @mutable [u8],
+    maximum_length: u64
+) -> u64
+    requires maximum_length <= psiart_bytes.length
+    ensures result > 0u64 && result <= maximum_length
+    crashes? Trap
+{
+    let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(publish_input, publish_scratch, psiart_bytes);
+    require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= maximum_length);
+    artifact.written
+}
+
+machine admitted_const_op(
+    result_value_id: u64,
+    scalar_type: u8,
+    immediate_magnitude: u64,
+    immediate_negative: bool8
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: result_value_id,
+        result_scalar_type: scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_negative: immediate_negative,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine admitted_unary_op(
+    operation_kind: u8,
+    result_value_id: u64,
+    result_scalar_type: u8,
+    source_value_id: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: operation_kind,
+        result_value_id: result_value_id,
+        left_value_id: source_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    }
+}
+
+machine admitted_binary_op(
+    operation_kind: u8,
+    psi_operation: u64,
+    result_value_id: u64,
+    result_scalar_type: u8,
+    left_value_id: u64,
+    right_value_id: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: operation_kind,
+        psi_operation: psi_operation,
+        result_value_id: result_value_id,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    }
+}
+
+machine admitted_float_op(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    left_value_id: u64,
+    right_value_id: u64,
+    float_opcode: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        immediate_magnitude: float_opcode,
+        ..
+    }
+}
+
+machine admitted_frame_address_op(
+    result_value_id: u64,
+    local_storage_bytes: u32
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        local_storage_bytes: local_storage_bytes,
+        ..
+    }
+}
+
+machine admitted_field_store_op(
+    address_value_id: u64,
+    value_id: u64,
+    byte_offset: u32,
+    access_bytes: u8
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        left_value_id: address_value_id,
+        right_value_id: value_id,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: access_bytes,
+        ..
+    }
+}
+
+machine admitted_field_load_op(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    address_value_id: u64,
+    byte_offset: u32,
+    access_bytes: u8
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        result_value_id: result_value_id,
+        left_value_id: address_value_id,
+        result_scalar_type: result_scalar_type,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: access_bytes,
+        ..
+    }
+}
+
+machine admitted_call_op(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    callee_machine_id: u64,
+    argument_start: u32,
+    argument_count: u32
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: callee_machine_id,
+        arguments: |abstract_ir|::CallArgumentSpan { start: argument_start, count: argument_count },
+        ..
+    }
+}
+
+machine admitted_trap_op(
+    psi_operation: u64,
+    primitive: u8,
+    operand_type: u8,
+    result_value_id: u64,
+    result_scalar_type: u8,
+    left_value_id: u64,
+    right_value_id: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+        psi_operation: psi_operation,
+        result_value_id: result_value_id,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        trapping: |abstract_ir|::TrappingInteger { primitive: primitive, operand_type: operand_type },
+        ..
+    }
+}
+
+machine admitted_cast_op(
+    operation_kind: u8,
+    psi_operation: u64,
+    result_value_id: u64,
+    result_scalar_type: u8,
+    source_value_id: u64,
+    source_scalar_type: u8,
+    obligation: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: operation_kind,
+        psi_operation: psi_operation,
+        result_value_id: result_value_id,
+        left_value_id: source_value_id,
+        result_scalar_type: result_scalar_type,
+        conversion_source_type: source_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        obligation: obligation,
+        ..
+    }
+}
+
+machine seed_constant_add_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    target_arch: u8
+)
+    requires admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+{
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |abstract_ir|::AdmittedEntryCustodyInput {
+            custody_kind: 1u32,
+            custody_package_id: 0u32,
+            trait_has_package: false,
+            trait_package_id: 0u32,
+            slot_has_boundary_schema: true,
+            slot_boundary_schema_id: 10u32,
+            trait_name_id: 10u32,
+            boundary_kind: 2u64,
+            execution_kind: 1u64,
+            semantic_declaration_hash: 1001u64,
+            machine_identity_hash: 2002u64,
+            callable_identity_hash: 3003u64
+        },
+        policy: |abstract_ir|::AdmittedCallingPolicyInput {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64,
+            declared_default_eligible: true,
+            abi_identifier: 7u64,
+            declaring_application_identifier: 100u64,
+            owner_application_identifier: 100u64,
+            has_owner_filter: false,
+            binding_kind: 0u8,
+            entry_control: 0u8,
+            syscall_immediate: 0u32,
+            settled_count: 1u64,
+            settled_abi_0: 7u64,
+            settled_target_0: (target_arch as u64) + 1u64,
+            settled_owner_0: 100u64,
+            settled_app_0: 700u64,
+            settled_abi_1: 0u64,
+            settled_target_1: 0u64,
+            settled_owner_1: 0u64,
+            settled_app_1: 0u64,
+            policy_instance_count: 0u64,
+            policy_declaring_app_0: 0u64
+        }
+    };
+    input.scalar_types.count = 0u64;
+    input.arguments.count = 0u64;
+    input.external_imports.count = 0u64;
+    input.literals.count = 0u64;
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 3u64;
+    admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+        ..
+    };
+    // v1 = 19; v2 = 23; v3 = v1 + v2; return v3
+    admitted_operations[0u64] = admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 19u64, false);
+    admitted_operations[1u64] = admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 23u64, false);
+    admitted_operations[2u64] = admitted_binary_op(|abstract_ir|::ADMIT_OP_ADD, 3u64, 3u64, |abstract_ir|::SCALAR_TYPE_U64, 1u64, 2u64);
+}
+
+machine seed_golden_float_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    target_arch: u8
+)
+    requires admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+{
+    seed_constant_add_input(input, admitted_functions, admitted_blocks, admitted_operations, target_arch);
+    input.operation_count = 8u64;
+    admitted_blocks[0u64].operations_len = 8u32;
+    admitted_blocks[0u64].terminator_value_id = 8u32;
+    admitted_functions[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    admitted_operations[0u64] = admitted_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I32, 610u64, false);
+    admitted_operations[1u64] = admitted_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I32, 377u64, false);
+    admitted_operations[2u64] = admitted_float_op(3u64, |abstract_ir|::SCALAR_TYPE_F64, 1u64, 0u64, |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64);
+    admitted_operations[3u64] = admitted_float_op(4u64, |abstract_ir|::SCALAR_TYPE_F64, 2u64, 0u64, |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64);
+    admitted_operations[4u64] = admitted_float_op(5u64, |abstract_ir|::SCALAR_TYPE_F64, 3u64, 4u64, |abstract_ir|::FLOAT_OP_DIV_F64 as u64);
+    admitted_operations[5u64] = admitted_const_op(6u64, |abstract_ir|::SCALAR_TYPE_F64, 0x4059_0000_0000_0000u64, false);
+    admitted_operations[6u64] = admitted_float_op(7u64, |abstract_ir|::SCALAR_TYPE_F64, 5u64, 6u64, |abstract_ir|::FLOAT_OP_MUL_F64 as u64);
+    admitted_operations[7u64] = admitted_float_op(8u64, |abstract_ir|::SCALAR_TYPE_I32, 7u64, 0u64, |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64);
+}

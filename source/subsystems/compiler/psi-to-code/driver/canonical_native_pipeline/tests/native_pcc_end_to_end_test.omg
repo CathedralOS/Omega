@@ -2,31 +2,41 @@ use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storag
 // End-to-end Native PCC verification tests across all 6 hosted x86-64 / AArch64 targets
 // plus fail-closed tamper tests directly over real compiler-emitted `.text` and `PSINWIT\0`.
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/virtual_memory/pages.omg as vm_pages;
+use {omega}/language/core/collections/byte_observation.omg;
+use {system}/virtual_memory/pages.omg as virtual_memory_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
-use {compiler_foundation}/optimization-selections/catalog.omg;
-use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
-use {psi_artifact_codec}/integer_evidence.omg as facts;
-use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/integer_evidence.omg as integer_facts;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
-use {backend_target}/target_profile.omg as profile;
+use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_pcc_witness}/native_pcc_witness.omg as witness;
 use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
 use {native_pcc_verifier}/verify.omg as pcc_verify;
 use canonical_native_pipeline.omg as driver;
-use psiart_to_canonical_native.omg as bridge;
-use tests/canonical_native_pipeline_test.omg as fixtures;
+use psiart_to_canonical_native.omg as psiart_bridge;
+use tests/canonical_native_support_test.omg as support;
+
+data PccFixtureKind [copy] {
+    case Multifunc;
+    case TrappingAdd;
+    case TailFoldedAndInlined;
+}
+
+data PccRunMode [copy] {
+    case AllSixTargets;
+    case TamperFailClosed;
+    case TailFoldedAndInlined;
+}
 
 data PubStoragePair {
     input: |pub_test_storage|::TestPublishInputStorage;
@@ -92,11 +102,34 @@ data PublishScratchBufs<'storage>
     publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
 }
 
+data InspectedProgramScratch {
+    machines: [|scalar_inspection|::MachineSummary; 16];
+    parameters: [|scalar_body|::ScalarValue; 64];
+    operations: [|scalar_body|::ScalarOperation; 64];
+    arguments: [u64; 64];
+    block_rows: [|scalar_body|::ScalarBlock; 32];
+    block_parameters: [|scalar_body|::ScalarValue; 32];
+    block_literals: [u8; 256];
+    record_rows: [|record_inputs|::Input; 16];
+    proof_rows: [[u64; 4]; 16];
+    runtime_index_rows: [|scalar_body|::RuntimeIndex; 16];
+    record_result_rows: [|record_inputs|::RecordResult; 16];
+    declaration_scratch: [u8; 4096];
+    goals: [|evidence|::GoalLink; 64];
+    types: [u32; 64];
+    graph_rows: [|scope|::GraphMachine; 16];
+    retained_places: [|retained|::Place; 64];
+    retained_fields: [|retained|::Field; 64];
+    retained_keys: [u64; 256];
+    retained_domains: [|retained|::DomainRow; 64];
+    retained_clauses: [|conditions|::Comparison; 64];
+}
+
 public data NativePccTestBufs {
     psiart_bytes: [u8; 16384];
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
-    bridge_workspace: |bridge|::PsiartCanonicalNativeWorkspace;
+    bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     image_output: [u8; 131072];
 }
 
@@ -106,50 +139,334 @@ public trait NativePccEndToEndTests {
         crashes? Trap;
 }
 
-machine copy_psiart_bytes(
-    dest: @mutable [u8],
-    src: @[u8],
-    count: u64,
-    index: u64
-) -> bool8
-    requires index <= count && count <= dest.length && count <= src.length
-    terminates by count - index
-    reaches none
+machine fill_multifunc_program(
+    publish_input: @mutable |canonical_publish|::CanonicalPublishInput
+)
+    crashes? Trap
 {
-    let done: bool8 = match index == count {
-        true -> true,
-        false -> {
-            dest[index] = src[index];
-            copy_psiart_bytes(dest, src, count, index + 1u64)
-        }
-    };
-    done
+    |pub_test_storage|::require_test_input(publish_input);
+    |canonical_publish|::reset_publish_input(publish_input);
+    publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::main");
+    let helper_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::helper");
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+
+    // Machine 1 (`root::main`): calls Machine 2 with (20, 22) and adds 3 -> returns 45.
+    publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, word_type, 20u64);
+    publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, word_type, 22u64);
+    publish_input.args[0u64] = 1u64;
+    publish_input.args[1u64] = 2u64;
+    publish_input.ops[2u64] = |support|::scalar_call_operation(3u64, 3u64, word_type, 2u64, 0u64, 2u64);
+    publish_input.ops[3u64] = |support|::scalar_const_operation(4u64, 4u64, word_type, 3u64);
+    publish_input.ops[4u64] = |support|::scalar_binary_operation(5u64, 5u64, word_type, |scalar_body|::WRAPPING_INTEGER_ADD, 3u64, 4u64);
+
+    // Machine 2 (`root::helper`): (a, b) -> wrapping_add(a, b)
+    publish_input.params[0u64] = |support|::immutable_parameter(1u64, word_type);
+    publish_input.params[1u64] = |support|::immutable_parameter(2u64, word_type);
+    publish_input.ops[5u64] = |support|::scalar_binary_operation(1u64, 3u64, word_type, |scalar_body|::WRAPPING_INTEGER_ADD, 1u64, 2u64);
+
+    publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 5u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 5u64 });
+    publish_input.blocks.rows[1u64] = |support|::scalar_block(1u64, 5u64, 1u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 });
+    publish_input.blocks.count = 2u64;
+
+    let package_key: [u8; 32] = |support|::leading_package_key(3u8);
+    publish_input.machines[0u64] = |support|::published_machine_spec(
+        package_key,
+        1u64,
+        main_name,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(5u64, word_type),
+        0u8
+    );
+    publish_input.machines[1u64] = |support|::published_machine_spec(
+        package_key,
+        2u64,
+        helper_name,
+        12u64,
+        0u64,
+        2u64,
+        1u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(3u64, word_type),
+        0u8
+    );
+    publish_input.machine_count = 2u64;
+    publish_input.param_count = 2u64;
+    publish_input.op_count = 6u64;
+    publish_input.arg_count = 2u64;
 }
 
-machine publish_multifunc_program(
-    psiart_out: @mutable [u8]
+machine fill_trapping_add_program(
+    publish_input: @mutable |canonical_publish|::CanonicalPublishInput
+)
+    crashes? Trap
+{
+    |pub_test_storage|::require_test_input(publish_input);
+    |canonical_publish|::reset_publish_input(publish_input);
+    publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::main");
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+
+    publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, word_type, 40u64);
+    publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, word_type, 2u64);
+    publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_TRAPPING_INTEGER,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |structural|::TRAPPING_ADD,
+        id_a: 1u64,
+        id_b: 2u64,
+        ..
+    };
+    publish_input.struct_op_count = 1u64;
+    publish_input.ops[2u64] = |support|::scalar_dispatch_operation(3u64, 3u64, word_type, 0u64);
+    publish_input.op_count = 3u64;
+    publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 3u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 });
+    publish_input.blocks.count = 1u64;
+    publish_input.machines[0u64] = |support|::published_machine_spec(
+        |support|::leading_package_key(3u8),
+        1u64,
+        main_name,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(3u64, word_type),
+        1u8
+    );
+    publish_input.machine_count = 1u64;
+}
+
+// Publishes a 4-machine program exercising BOTH:
+//   1. Mutually-tail-recursive loop machines (`root::loop_entry` <-> `root::loop_step`)
+//      folded by `tail_transfers` into `loop_entry` (dropping `loop_step` from
+//      `admitted_functions` while shifting `loop_entry` vregs by `member.base = 2`
+//      and carrying `OP_EXACT_INTEGER_ADD` obligation 7 owned by `loop_step`), AND
+//   2. A direct acyclic helper (`root::checked_add`) with `OP_EXACT_INTEGER_ADD`
+//      obligation 11 inlined into `root::main` by `emit_inlined_direct_call`.
+machine fill_tail_folded_and_inlined_program(
+    publish_input: @mutable |canonical_publish|::CanonicalPublishInput
+)
+    crashes? Trap
+{
+    |pub_test_storage|::require_test_input(publish_input);
+    |canonical_publish|::reset_publish_input(publish_input);
+    publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::main");
+    let entry_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::loop_entry");
+    let step_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::loop_step");
+    let checked_add_name: u64 = |canonical_publish|::push_name_bytes(publish_input, "root::checked_add");
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let boolean_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+
+    // Machine 1 (`root::main`):
+    //   v1 = 20, v2 = 22, v3 = call checked_add(v1, v2), v4 = 3, v5 = call loop_entry(v4, v3), return v5
+    publish_input.ops[0u64] = |support|::scalar_const_operation(1u64, 1u64, word_type, 20u64);
+    publish_input.ops[1u64] = |support|::scalar_const_operation(2u64, 2u64, word_type, 22u64);
+    publish_input.args[0u64] = 1u64;
+    publish_input.args[1u64] = 2u64;
+    publish_input.ops[2u64] = |support|::scalar_call_operation(3u64, 3u64, word_type, 4u64, 0u64, 2u64);
+    publish_input.ops[3u64] = |support|::scalar_const_operation(4u64, 4u64, word_type, 3u64);
+    publish_input.args[2u64] = 4u64;
+    publish_input.args[3u64] = 3u64;
+    publish_input.ops[4u64] = |support|::scalar_call_operation(5u64, 5u64, word_type, 2u64, 2u64, 2u64);
+
+    // Machine 2 (`root::loop_entry(v1=n, v2=acc)`):
+    //   b1: v3 = 0, v4 = (v1 == v3); cond(v4, b2, b3)
+    //   b2: return v2
+    //   b3: v5 = call loop_step(v1, v2); return v5
+    publish_input.params[0u64] = |support|::immutable_parameter(1u64, word_type);
+    publish_input.params[1u64] = |support|::immutable_parameter(2u64, word_type);
+    publish_input.ops[5u64] = |support|::scalar_const_operation(10u64, 3u64, word_type, 0u64);
+    publish_input.ops[6u64] = |support|::scalar_binary_operation(11u64, 4u64, boolean_type, |scalar_body|::INTEGER_EQUAL, 1u64, 3u64);
+    publish_input.args[4u64] = 1u64;
+    publish_input.args[5u64] = 2u64;
+    publish_input.ops[7u64] = |support|::scalar_call_operation(12u64, 5u64, word_type, 3u64, 4u64, 2u64);
+
+    // Machine 3 (`root::loop_step(v1=n, v2=acc)`):
+    //   v3 = 1, v4 = wrapping_sub(v1, v3), v5 = exact_add(v2, v3) [obligation 7],
+    //   v6 = call loop_entry(v4, v5); return v6
+    publish_input.params[2u64] = |support|::immutable_parameter(1u64, word_type);
+    publish_input.params[3u64] = |support|::immutable_parameter(2u64, word_type);
+    publish_input.ops[8u64] = |support|::scalar_const_operation(20u64, 3u64, word_type, 1u64);
+    publish_input.ops[9u64] = |support|::scalar_binary_operation(21u64, 4u64, word_type, |scalar_body|::WRAPPING_INTEGER_SUBTRACT, 1u64, 3u64);
+    publish_input.ops[10u64] = |support|::scalar_dispatch_operation(22u64, 5u64, word_type, 0u64);
+    publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_EXACT_INTEGER_ADD,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 2u64,
+        id_b: 3u64,
+        id_c: 7u64,
+        ..
+    };
+    publish_input.args[6u64] = 4u64;
+    publish_input.args[7u64] = 5u64;
+    publish_input.ops[11u64] = |support|::scalar_call_operation(23u64, 6u64, word_type, 2u64, 6u64, 2u64);
+
+    // Machine 4 (`root::checked_add(v1=x, v2=y)`):
+    //   v3 = exact_add(v1, v2) [obligation 11]; return v3
+    publish_input.params[4u64] = |support|::immutable_parameter(1u64, word_type);
+    publish_input.params[5u64] = |support|::immutable_parameter(2u64, word_type);
+    publish_input.ops[12u64] = |support|::scalar_dispatch_operation(30u64, 3u64, word_type, 1u64);
+    publish_input.struct_ops[1u64] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_EXACT_INTEGER_ADD,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        id_b: 2u64,
+        id_c: 11u64,
+        ..
+    };
+
+    // Blocks: [0] machine 1; [1..4] machine 2; [4] machine 3; [5] machine 4.
+    publish_input.blocks.rows[0u64] = |support|::scalar_block(1u64, 0u64, 5u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 5u64 });
+    publish_input.blocks.rows[1u64] = |support|::scalar_block(
+        1u64,
+        5u64,
+        2u64,
+        |scalar_body|::ScalarExit::Conditional {
+            condition: 4u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
+    );
+    publish_input.blocks.rows[2u64] = |support|::scalar_block(2u64, 7u64, 0u64, |scalar_body|::ScalarExit::Return { edge: 3u64, value: 2u64 });
+    publish_input.blocks.rows[3u64] = |support|::scalar_block(3u64, 7u64, 1u64, |scalar_body|::ScalarExit::Return { edge: 4u64, value: 5u64 });
+    publish_input.blocks.rows[4u64] = |support|::scalar_block(1u64, 8u64, 4u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 6u64 });
+    publish_input.blocks.rows[5u64] = |support|::scalar_block(1u64, 12u64, 1u64, |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 });
+    publish_input.blocks.count = 6u64;
+
+    let package_key: [u8; 32] = |support|::leading_package_key(5u8);
+    publish_input.machines[0u64] = |support|::published_machine_spec(
+        package_key,
+        1u64,
+        main_name,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(5u64, word_type),
+        0u8
+    );
+    publish_input.machines[0u64].promises.termination = false;
+    publish_input.machines[1u64] = |support|::published_machine_spec(
+        package_key,
+        2u64,
+        entry_name,
+        16u64,
+        0u64,
+        2u64,
+        1u64,
+        3u64,
+        1u64,
+        |support|::scalar_value(2u64, word_type),
+        0u8
+    );
+    publish_input.machines[1u64].promises.termination = false;
+    publish_input.machines[2u64] = |support|::published_machine_spec(
+        package_key,
+        3u64,
+        step_name,
+        15u64,
+        2u64,
+        2u64,
+        4u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(6u64, word_type),
+        0u8
+    );
+    publish_input.machines[2u64].promises.termination = false;
+    publish_input.machines[3u64] = |support|::published_machine_spec(
+        package_key,
+        4u64,
+        checked_add_name,
+        17u64,
+        4u64,
+        2u64,
+        5u64,
+        1u64,
+        1u64,
+        |support|::scalar_value(3u64, word_type),
+        0u8
+    );
+    publish_input.machine_count = 4u64;
+    publish_input.param_count = 6u64;
+    publish_input.op_count = 13u64;
+    publish_input.arg_count = 8u64;
+    publish_input.struct_op_count = 2u64;
+
+    let bounded_accumulator: |integer_facts|::OperandFact = |integer_facts|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 100u64, .. };
+    let constant_one: |integer_facts|::OperandFact = |integer_facts|::OperandFact { is_const: true, lo_mag: 1u64, hi_mag: 1u64, .. };
+    |support|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
+        publish_input,
+        3u64,
+        7u64,
+        |structural|::OP_EXACT_INTEGER_ADD,
+        2u64,
+        3u64,
+        word_type,
+        word_type,
+        bounded_accumulator,
+        constant_one
+    ));
+    |support|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
+        publish_input,
+        4u64,
+        11u64,
+        |structural|::OP_EXACT_INTEGER_ADD,
+        1u64,
+        2u64,
+        word_type,
+        word_type,
+        bounded_accumulator,
+        bounded_accumulator
+    ));
+}
+
+machine publish_fixture_program(
+    fixture_kind: PccFixtureKind,
+    psiart_output: @mutable [u8]
 ) -> u64
-    requires psiart_out.length == 16384
-    ensures result > 0 && result <= 16384
+    requires psiart_output.length == 16384u64
+    ensures result > 0u64 && result <= 16384u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let written: u64 = match |vm_pages|::allocate_zeroed::<PubStoragePair>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
+    let written: u64 = match |virtual_memory_pages|::allocate_zeroed::<PubStoragePair>(1u64) {
+        |virtual_memory_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
-            mutable pub_page: |vm_pages|::PageBuffer<PubStoragePair> = move raw_pub;
-            let pub_slice: @mutable [PubStoragePair] = |vm_pages|::as_mut_slice::<PubStoragePair>(@mutable pub_page);
+        |virtual_memory_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
+            mutable pub_page: |virtual_memory_pages|::PageBuffer<PubStoragePair> = move raw_pub;
+            let pub_slice: @mutable [PubStoragePair] = |virtual_memory_pages|::as_mut_slice::<PubStoragePair>(@mutable pub_page);
             match pub_slice.length >= 1u64 {
                 false -> {
-                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
+                    |virtual_memory_pages|::release_plain::<PubStoragePair>(move pub_page);
                     crash Trap;
                 },
                 true -> {
-                    let written_inner: u64 = publish_from_pair(@mutable pub_slice[0u64], psiart_out);
-                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
-                    written_inner
+                    let published_length: u64 = publish_from_pair(@mutable pub_slice[0u64], fixture_kind, psiart_output);
+                    |virtual_memory_pages|::release_plain::<PubStoragePair>(move pub_page);
+                    published_length
                 }
             }
         }
@@ -158,333 +475,82 @@ machine publish_multifunc_program(
 
     machine publish_from_pair(
         pair: @mutable PubStoragePair,
-        psiart_out: @mutable [u8]
+        selected_fixture: PccFixtureKind,
+        output: @mutable [u8]
     ) -> u64
-        requires psiart_out.length == 16384
-        ensures result > 0 && result <= 16384
+        requires output.length == 16384u64
+        ensures result > 0u64 && result <= 16384u64
         crashes? Trap
     {
-        mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
+        mutable scratch_buffers: PublishScratchBufs = PublishScratchBufs {
             publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
             publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch)
         };
-        fill_and_publish(@mutable pub_bufs, psiart_out)
+        fill_and_publish(@mutable scratch_buffers, selected_fixture, output)
     }
 
     machine fill_and_publish(
-        pub_bufs: @mutable PublishScratchBufs,
-        psiart_out: @mutable [u8]
+        scratch_buffers: @mutable PublishScratchBufs,
+        selected_fixture: PccFixtureKind,
+        output: @mutable [u8]
     ) -> u64
-        requires psiart_out.length == 16384
-        ensures result > 0 && result <= 16384
+        requires output.length == 16384u64
+        ensures result > 0u64 && result <= 16384u64
         crashes? Trap
     {
-        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
-        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
-        let helper_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::helper");
-        let word_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-
-        // Machine 1 (`root::main`): calls Machine 2 with (20, 22) and adds 3 -> returns 45.
-        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
-            id: 1u64,
-            result: |scalar|::ScalarValue { id: 1u64, scalar_type: word_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 20u64,
-            ..
+        match selected_fixture {
+            PccFixtureKind::Multifunc -> fill_multifunc_program(@mutable scratch_buffers.publish_input),
+            PccFixtureKind::TrappingAdd -> fill_trapping_add_program(@mutable scratch_buffers.publish_input),
+            PccFixtureKind::TailFoldedAndInlined -> fill_tail_folded_and_inlined_program(@mutable scratch_buffers.publish_input)
         };
-        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
-            id: 2u64,
-            result: |scalar|::ScalarValue { id: 2u64, scalar_type: word_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 22u64,
-            ..
-        };
-        pub_bufs.publish_input.args[0u64] = 1u64;
-        pub_bufs.publish_input.args[1u64] = 2u64;
-        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
-            id: 3u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-            kind: |scalar|::SCALAR_CALL,
-            callee: 2u64,
-            argument_start: 0u64,
-            argument_count: 2u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[3u64] = |scalar|::ScalarOperation {
-            id: 4u64,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: word_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 3u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[4u64] = |scalar|::ScalarOperation {
-            id: 5u64,
-            result: |scalar|::ScalarValue { id: 5u64, scalar_type: word_ty },
-            kind: |scalar|::WRAPPING_INTEGER_ADD,
-            left: 3u64,
-            right: 4u64,
-            ..
-        };
-
-        // Machine 2 (`root::helper`): (a, b) -> wrapping_add(a, b)
-        pub_bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 1u64, scalar_type: word_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 2u64, scalar_type: word_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.ops[5u64] = |scalar|::ScalarOperation {
-            id: 1u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-            kind: |scalar|::WRAPPING_INTEGER_ADD,
-            left: 1u64,
-            right: 2u64,
-            ..
-        };
-
-        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            first_op: 0u64,
-            op_count: 5u64,
-            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            first_op: 5u64,
-            op_count: 1u64,
-            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.count = 2u64;
-
-        mutable pkg_key: [u8; 32];
-        pkg_key[0u64] = 3u8;
-        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-            id: 1u64,
-            name_start: main_name,
-            name_len: 10u64,
-            first_block: 0u64,
-            block_count: 1u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 5u64, scalar_type: word_ty },
-            ..
-        };
-        pub_bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-            id: 2u64,
-            name_start: helper_name,
-            name_len: 12u64,
-            first_param: 0u64,
-            param_count: 2u64,
-            first_block: 1u64,
-            block_count: 1u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-            ..
-        };
-        pub_bufs.publish_input.machine_count = 2u64;
-        pub_bufs.publish_input.param_count = 2u64;
-        pub_bufs.publish_input.op_count = 6u64;
-        pub_bufs.publish_input.arg_count = 2u64;
-
-        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-            @pub_bufs.publish_input,
-            @mutable pub_bufs.publish_scratch,
-            psiart_out
-        );
-        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
-        artifact.written
-    }
-}
-
-machine publish_trapping_add_program(
-    psiart_out: @mutable [u8]
-) -> u64
-    requires psiart_out.length == 16384
-    ensures result > 0 && result <= 16384
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    let written: u64 = match |vm_pages|::allocate_zeroed::<PubStoragePair>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            crash Trap;
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
-            mutable pub_page: |vm_pages|::PageBuffer<PubStoragePair> = move raw_pub;
-            let pub_slice: @mutable [PubStoragePair] = |vm_pages|::as_mut_slice::<PubStoragePair>(@mutable pub_page);
-            match pub_slice.length >= 1u64 {
-                false -> {
-                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
-                    crash Trap;
-                },
-                true -> {
-                    let written_inner: u64 = publish_from_pair(@mutable pub_slice[0u64], psiart_out);
-                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
-                    written_inner
-                }
-            }
-        }
-    };
-    written
-
-    machine publish_from_pair(
-        pair: @mutable PubStoragePair,
-        psiart_out: @mutable [u8]
-    ) -> u64
-        requires psiart_out.length == 16384
-        ensures result > 0 && result <= 16384
-        crashes? Trap
-    {
-        mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
-            publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch)
-        };
-        fill_and_publish(@mutable pub_bufs, psiart_out)
-    }
-
-    machine fill_and_publish(
-        pub_bufs: @mutable PublishScratchBufs,
-        psiart_out: @mutable [u8]
-    ) -> u64
-        requires psiart_out.length == 16384
-        ensures result > 0 && result <= 16384
-        crashes? Trap
-    {
-        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
-        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
-        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-
-        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
-            id: 1u64,
-            result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 40u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
-            id: 2u64,
-            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 2u64,
-            ..
-        };
-        pub_bufs.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
-            op_tag: |structural|::OP_TRAPPING_INTEGER,
-            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-            sub_tag: |structural|::TRAPPING_ADD,
-            id_a: 1u64,
-            id_b: 2u64,
-            ..
-        };
-        pub_bufs.publish_input.struct_op_count = 1u64;
-        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
-            id: 3u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-            constant: 0u64,
-            ..
-        };
-        pub_bufs.publish_input.op_count = 3u64;
-        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            op_count: 3u64,
-            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.count = 1u64;
-        mutable pkg_key: [u8; 32];
-        pkg_key[0u64] = 3u8;
-        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: true, crash_mask: 1u8, .. },
-            id: 1u64,
-            name_start: main_name,
-            name_len: 10u64,
-            block_count: 1u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            ..
-        };
-        pub_bufs.publish_input.machine_count = 1u64;
-
-        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-            @pub_bufs.publish_input,
-            @mutable pub_bufs.publish_scratch,
-            psiart_out
-        );
-        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
-        artifact.written
+        |support|::publish_required_psiart(@scratch_buffers.publish_input, @mutable scratch_buffers.publish_scratch, output, 16384u64)
     }
 }
 
 machine verify_profile_all_green(
     buffers: @mutable NativePccTestBufs,
-    psi_len: u64,
-    target: u8,
-    min_functions: u64
+    artifact_length: u64,
+    target_profile: u8,
+    minimum_functions: u64
 )
-    requires psi_len <= 16384u64
+    requires artifact_length <= 16384u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable req: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(target);
-    req.optimizations = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
-    let res: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
-        @buffers.psiart_bytes[..psi_len],
-        req,
+    let request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(
+        target_profile,
+        |support|::all_optimization_selections()
+    );
+    let compilation: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @buffers.psiart_bytes[..artifact_length],
+        request,
         @mutable buffers.bridge_workspace,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
         @mutable buffers.inspection
     );
-    |fixtures|::require_ok(res.admitted);
-    |fixtures|::require_ok(res.failed_stage == |driver|::STAGE_NONE);
-    |fixtures|::require_ok(res.status_code == |driver|::EMIT_OK);
-    |fixtures|::require_ok(res.pcc_text_byte_length > 0u64);
-    |fixtures|::require_ok(res.pcc_witness_byte_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES);
-    |fixtures|::require_ok(res.pcc_verified_functions >= min_functions);
-    |fixtures|::require_ok(res.pcc_verified_instructions > 0u64);
+    |support|::require_ok(compilation.admitted);
+    |support|::require_ok(compilation.failed_stage == |driver|::STAGE_NONE);
+    |support|::require_ok(compilation.status_code == |driver|::EMIT_OK);
+    |support|::require_ok(compilation.pcc_text_byte_length > 0u64);
+    |support|::require_ok(compilation.pcc_witness_byte_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES);
+    |support|::require_ok(compilation.pcc_verified_functions >= minimum_functions);
+    |support|::require_ok(compilation.pcc_verified_instructions > 0u64);
 }
 
 machine rehash_witness_outer_seals(
-    witness_buf: @mutable [u8],
-    wit_len: u64,
+    witness_bytes: @mutable [u8],
+    witness_length: u64,
     text_slice: @[u8]
 )
-    requires wit_len >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && wit_len <= witness_buf.length
+    requires witness_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && witness_length <= witness_bytes.length
     reaches none
 {
-    let new_digest: [u8; 32] = |witness|::compute_text_digest(text_slice);
-    copy_digest(@new_digest[..], @mutable witness_buf[|witness|::TEXT_DIGEST_OFFSET..|witness|::TEXT_DIGEST_END], 0u64);
-    let body_len: u64 = wit_len - 32u64;
-    let new_commit: [u8; 32] = |witness|::compute_witness_commitment(@witness_buf[..body_len]);
-    copy_digest(@new_commit[..], @mutable witness_buf[body_len..wit_len], 0u64);
-
-    machine copy_digest(
-        src: @[u8],
-        dst: @mutable [u8],
-        idx: u64
-    )
-        requires src.length == 32u64 && dst.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-        reaches none
-    {
-        match idx < 32u64 {
-            true -> {
-                dst[idx] = src[idx];
-                copy_digest(src, dst, idx + 1u64)
-            },
-            false -> {}
-        };
-    }
+    let updated_digest: [u8; 32] = |witness|::compute_text_digest(text_slice);
+    |support|::copy_bytes_range(@mutable witness_bytes[|witness|::TEXT_DIGEST_OFFSET..|witness|::TEXT_DIGEST_END], @updated_digest[..], 32u64);
+    let body_length: u64 = witness_length - 32u64;
+    let updated_commitment: [u8; 32] = |witness|::compute_witness_commitment(@witness_bytes[..body_length]);
+    |support|::copy_bytes_range(@mutable witness_bytes[body_length..witness_length], @updated_commitment[..], 32u64);
 }
 
 machine find_x86_ud2(
@@ -495,19 +561,18 @@ machine find_x86_ud2(
     terminates by text.length - cursor
     reaches none
 {
-    let outcome: u64 = match text.length < 2u64 {
-        true -> text.length,
-        false ->
-            match cursor > text.length - 2u64 {
-                true -> text.length,
-                false ->
-                    match text[cursor] == 0x0fu8 && text[cursor + 1u64] == 0x0bu8 {
-                        true -> cursor,
-                        false -> find_x86_ud2(text, cursor + 1u64)
-                    }
-            }
+    let matched: bool8 = match text.length >= 2u64 && cursor <= text.length - 2u64 {
+        true -> text[cursor] == 0x0fu8 && text[cursor + 1u64] == 0x0bu8,
+        false -> false
     };
-    outcome
+    let result_offset: u64 = match matched {
+        true -> cursor,
+        false -> text.length
+    };
+    transition text.length >= 2u64 && cursor <= text.length - 2u64 && !matched {
+        true -> find_x86_ud2(text, cursor + 1u64),
+        false -> result_offset
+    }
 }
 
 machine find_a64_brk(
@@ -518,164 +583,483 @@ machine find_a64_brk(
     terminates by text.length - cursor
     reaches none
 {
-    let outcome: u64 = match text.length < 4u64 {
-        true -> text.length,
-        false ->
-            match cursor > text.length - 4u64 {
-                true -> text.length,
-                false -> {
-                    let word: u32 = |byte_obs|::load_u32_le(text, cursor);
-                    match (word & 0xffe0_001fu32) == 0xd420_0000u32 {
-                        true -> cursor,
-                        false -> find_a64_brk(text, cursor + 4u64)
-                    }
-                }
-            }
+    let matched: bool8 = match text.length >= 4u64 && cursor <= text.length - 4u64 {
+        true -> (|byte_observation|::load_u32_le(text, cursor) & 0xffe0_001fu32) == 0xd420_0000u32,
+        false -> false
     };
-    outcome
+    let result_offset: u64 = match matched {
+        true -> cursor,
+        false -> text.length
+    };
+    transition text.length >= 4u64 && cursor <= text.length - 4u64 && !matched {
+        true -> find_a64_brk(text, cursor + 4u64),
+        false -> result_offset
+    }
+}
+
+machine inspect_verified_program(
+    buffers: @mutable NativePccTestBufs,
+    artifact_length: u64,
+    selected_profile: u8,
+    scratch: @mutable InspectedProgramScratch
+)
+    requires artifact_length <= 16384u64
+    crashes? Trap
+{
+    let inspected_status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+        @buffers.psiart_bytes[..artifact_length],
+        |closed_module|::default_load_limits(),
+        |target_profile_mod|::profile_target_name(selected_profile),
+        @mutable scratch.machines[..],
+        @mutable scratch.parameters[..],
+        @mutable scratch.operations[..],
+        @mutable scratch.arguments[..],
+        @mutable scratch.block_rows[..],
+        @mutable scratch.block_parameters[..],
+        @mutable scratch.block_literals[..],
+        @mutable scratch.record_rows[..],
+        @mutable scratch.proof_rows[..],
+        @mutable scratch.runtime_index_rows[..],
+        @mutable scratch.record_result_rows[..],
+        true,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        @mutable scratch.declaration_scratch[..],
+        @mutable scratch.goals[..],
+        @mutable scratch.types[..],
+        @mutable scratch.graph_rows[..],
+        @mutable scratch.retained_places[..],
+        @mutable scratch.retained_fields[..],
+        @mutable scratch.retained_keys[..],
+        @mutable scratch.retained_domains[..],
+        @mutable scratch.retained_clauses[..]
+    );
+    |support|::require_ok(inspected_status in |scalar_inspection|::InspectionStatus::Program);
 }
 
 machine run_end_to_end_tamper_on_profile(
     buffers: @mutable NativePccTestBufs,
-    psi_len: u64,
-    target: u8,
+    artifact_length: u64,
+    target_profile: u8,
     is_x86: bool8
 )
-    requires psi_len <= 16384u64
+    requires artifact_length <= 16384u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable captured_text: [u8; 4096];
-    mutable captured_wit: [u8; 8192];
-    mutable req: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(target);
-    req.optimizations = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
-    let res: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi_capture_pcc(
-        @buffers.psiart_bytes[..psi_len],
-        req,
+    mutable captured_witness: [u8; 8192];
+    let request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(
+        target_profile,
+        |support|::all_optimization_selections()
+    );
+    let compilation: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_capture_pcc(
+        @buffers.psiart_bytes[..artifact_length],
+        request,
         @mutable buffers.bridge_workspace,
         @mutable buffers.image_output[..],
         @mutable buffers.ids[..],
         @mutable buffers.inspection,
         @mutable captured_text[..],
-        @mutable captured_wit[..]
+        @mutable captured_witness[..]
     );
-    |fixtures|::require_ok(res.admitted && res.status_code == |driver|::EMIT_OK);
-    |fixtures|::require_ok(res.pcc_text_byte_length > 0u64 && res.pcc_text_byte_length <= 4096u64);
-    |fixtures|::require_ok(res.pcc_witness_byte_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && res.pcc_witness_byte_length <= 8192u64);
-    let tlen: u64 = res.pcc_text_byte_length;
-    let wlen: u64 = res.pcc_witness_byte_length;
+    |support|::require_ok(compilation.admitted && compilation.status_code == |driver|::EMIT_OK);
+    |support|::require_ok(compilation.pcc_text_byte_length > 0u64 && compilation.pcc_text_byte_length <= 4096u64);
+    |support|::require_ok(compilation.pcc_witness_byte_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && compilation.pcc_witness_byte_length <= 8192u64);
+    let text_length: u64 = compilation.pcc_text_byte_length;
+    let witness_length: u64 = compilation.pcc_witness_byte_length;
 
     // 1. Standalone raw `.psi` without Section 6 proof ledger MUST fail closed with MissingProofLedger (PR #29646).
     let target_name: @[u8] = match is_x86 {
         true -> "linux_x86_64",
         false -> "linux_arm64"
     };
-    let standalone_out: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_from_psi_bytes(
-        @buffers.psiart_bytes[..psi_len],
+    let standalone_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_from_psi_bytes(
+        @buffers.psiart_bytes[..artifact_length],
         target_name,
-        @captured_text[..tlen],
-        @captured_wit[..wlen]
+        @captured_text[..text_length],
+        @captured_witness[..witness_length]
     );
-    let rejected_missing_ledger: bool8 = match standalone_out {
+    let rejected_missing_ledger: bool8 = match standalone_outcome {
         |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::MissingProofLedger,
         _ -> false
     };
-    |fixtures|::require_ok(rejected_missing_ledger);
+    |support|::require_ok(rejected_missing_ledger);
 
     // Build checked PsiVerificationIndex matching the trapping-add fixture.
-    let fp: [u8; 32] = res.program_fingerprint;
-    let idx_out: |pcc_psi|::PsiExtractOutcome = |pcc_psi|::psi_index_new(143u16, fp);
-    match idx_out {
+    let extract_outcome: |pcc_psi|::PsiExtractOutcome = |pcc_psi|::psi_index_new(143u16, compilation.program_fingerprint);
+    match extract_outcome {
         |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
-            |fixtures|::require_ok(false);
+            |support|::require_ok(false);
         },
-        |pcc_psi|::PsiExtractOutcome::Ok { index as raw_idx } -> {
-            mutable idx: |pcc_psi|::PsiVerificationIndex = move raw_idx;
-            let vals: [u32; 3] = [1u32, 2u32, 3u32];
-            let obls: [u32; 0] = [];
-            let op_ids: [u64; 3] = [1u64, 2u64, 3u64];
-            let op_callees: [u64; 3] = [0u64, 0u64, 0u64];
-            let op_traps: [bool8; 3] = [false, false, true];
-            let op_starts: [u32; 3] = [0u32, 0u32, 0u32];
-            let op_lens: [u32; 3] = [0u32, 0u32, 0u32];
-            let op_obls: [u64; 0] = [];
+        |pcc_psi|::PsiExtractOutcome::Ok { index as raw_index } -> {
+            mutable verification_index: |pcc_psi|::PsiVerificationIndex = move raw_index;
+            let value_ids: [u32; 3] = [1u32, 2u32, 3u32];
+            let obligations: [u32; 0] = [];
+            let operation_ids: [u64; 3] = [1u64, 2u64, 3u64];
+            let operation_callees: [u64; 3] = [0u64, 0u64, 0u64];
+            let operation_traps: [bool8; 3] = [false, false, true];
+            let operation_starts: [u32; 3] = [0u32, 0u32, 0u32];
+            let operation_lengths: [u32; 3] = [0u32, 0u32, 0u32];
+            let operation_obligations: [u64; 0] = [];
             let pushed: bool8 = |pcc_psi|::psi_index_push_machine(
-                @mutable idx,
+                @mutable verification_index,
                 1u64,
                 false,
-                @vals[..],
-                @obls[..],
-                @op_ids[..],
-                @op_callees[..],
-                @op_traps[..],
-                @op_starts[..],
-                @op_lens[..],
-                @op_obls[..]
+                @value_ids[..],
+                @obligations[..],
+                @operation_ids[..],
+                @operation_callees[..],
+                @operation_traps[..],
+                @operation_starts[..],
+                @operation_lengths[..],
+                @operation_obligations[..]
             );
-            |fixtures|::require_ok(pushed);
-            |pcc_psi|::psi_index_finalize(@mutable idx);
+            |support|::require_ok(pushed);
+            |pcc_psi|::psi_index_finalize(@mutable verification_index);
 
             // 2. Positive check on real compiler-emitted `.text` + `PSINWIT\0`.
-            let pos: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(@idx, @captured_text[..tlen], @captured_wit[..wlen]);
-            let pos_ok: bool8 = match pos {
+            let positive_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @verification_index,
+                @captured_text[..text_length],
+                @captured_witness[..witness_length]
+            );
+            let positive_ok: bool8 = match positive_outcome {
                 |pcc_verify|::VerificationOutcome::Ok { report } -> report.verified_functions == 1u64 && report.verified_traps >= 1u64,
                 _ -> false
             };
-            |fixtures|::require_ok(pos_ok);
+            |support|::require_ok(positive_ok);
 
             // 3. Tamper A: flip 1 byte of emitted `.text` without rehash -> TextDigestMismatch.
-            let orig_byte: u8 = captured_text[0u64];
-            captured_text[0u64] = orig_byte ^ 0x01u8;
-            let tamp_text: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(@idx, @captured_text[..tlen], @captured_wit[..wlen]);
-            let tamp_text_ok: bool8 = match tamp_text {
+            let original_text_byte: u8 = captured_text[0u64];
+            captured_text[0u64] = original_text_byte ^ 0x01u8;
+            let tampered_text_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @verification_index,
+                @captured_text[..text_length],
+                @captured_witness[..witness_length]
+            );
+            let tampered_text_rejected: bool8 = match tampered_text_outcome {
                 |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::TextDigestMismatch,
                 _ -> false
             };
-            |fixtures|::require_ok(tamp_text_ok);
-            captured_text[0u64] = orig_byte;
+            |support|::require_ok(tampered_text_rejected);
+            captured_text[0u64] = original_text_byte;
 
             // 4. Tamper B: flip 1 byte of trailing witness commitment -> WitnessCodec(CommitmentMismatch).
-            let last_w: u64 = wlen - 1u64;
-            let orig_w: u8 = captured_wit[last_w];
-            captured_wit[last_w] = orig_w ^ 0x80u8;
-            let tamp_wit: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(@idx, @captured_text[..tlen], @captured_wit[..wlen]);
-            let tamp_wit_ok: bool8 = match tamp_wit {
+            let last_witness_byte: u64 = witness_length - 1u64;
+            let original_witness_byte: u8 = captured_witness[last_witness_byte];
+            captured_witness[last_witness_byte] = original_witness_byte ^ 0x80u8;
+            let tampered_witness_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @verification_index,
+                @captured_text[..text_length],
+                @captured_witness[..witness_length]
+            );
+            let tampered_witness_rejected: bool8 = match tampered_witness_outcome {
                 |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::WitnessCodec,
                 _ -> false
             };
-            |fixtures|::require_ok(tamp_wit_ok);
-            captured_wit[last_w] = orig_w;
+            |support|::require_ok(tampered_witness_rejected);
+            captured_witness[last_witness_byte] = original_witness_byte;
 
             // 5. Tamper C: NOP out the hardware trap (`ud2` / `brk`) AND recompute both outer BLAKE3 hashes!
             // Verifier MUST still reject semantically with ObligationTrapMissingOrMisaligned!
             match is_x86 {
                 true -> {
-                    let trap_off: u64 = find_x86_ud2(@captured_text[..tlen], 0u64);
-                    |fixtures|::require_ok(tlen >= 2u64 && trap_off <= tlen - 2u64);
-                    captured_text[trap_off] = 0x90u8;
-                    captured_text[trap_off + 1u64] = 0x90u8;
+                    let trap_offset: u64 = find_x86_ud2(@captured_text[..text_length], 0u64);
+                    |support|::require_ok(text_length >= 2u64 && trap_offset <= text_length - 2u64);
+                    captured_text[trap_offset] = 0x90u8;
+                    captured_text[trap_offset + 1u64] = 0x90u8;
                 },
                 false -> {
-                    let trap_off: u64 = find_a64_brk(@captured_text[..tlen], 0u64);
-                    |fixtures|::require_ok(tlen >= 4u64 && trap_off <= tlen - 4u64);
+                    let trap_offset: u64 = find_a64_brk(@captured_text[..text_length], 0u64);
+                    |support|::require_ok(text_length >= 4u64 && trap_offset <= text_length - 4u64);
                     // AArch64 NOP = 0xD503201F
-                    captured_text[trap_off] = 0x1fu8;
-                    captured_text[trap_off + 1u64] = 0x20u8;
-                    captured_text[trap_off + 2u64] = 0x03u8;
-                    captured_text[trap_off + 3u64] = 0xd5u8;
+                    captured_text[trap_offset] = 0x1fu8;
+                    captured_text[trap_offset + 1u64] = 0x20u8;
+                    captured_text[trap_offset + 2u64] = 0x03u8;
+                    captured_text[trap_offset + 3u64] = 0xd5u8;
                 }
             };
-            rehash_witness_outer_seals(@mutable captured_wit[..], wlen, @captured_text[..tlen]);
-            let tamp_trap: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(@idx, @captured_text[..tlen], @captured_wit[..wlen]);
-            let tamp_trap_ok: bool8 = match tamp_trap {
+            rehash_witness_outer_seals(@mutable captured_witness[..], witness_length, @captured_text[..text_length]);
+            let tampered_trap_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @verification_index,
+                @captured_text[..text_length],
+                @captured_witness[..witness_length]
+            );
+            let tampered_trap_rejected: bool8 = match tampered_trap_outcome {
                 |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::ObligationTrapMissingOrMisaligned,
                 _ -> false
             };
-            |fixtures|::require_ok(tamp_trap_ok);
+            |support|::require_ok(tampered_trap_rejected);
 
-            |pcc_psi|::psi_index_release(move idx);
+            |pcc_psi|::psi_index_release(move verification_index);
         }
     };
+}
+
+// Finds the byte offset of the `owner_machine_id` field (bytes 8..12) of the
+// first `OBLIGATION_FLAG_INLINED` entry matching `wanted_owner` and `wanted_obligation`.
+machine find_inlined_obligation_owner_offset(
+    witness_view: |witness|::WitnessView,
+    witness_bytes: @[u8],
+    wanted_owner: u32,
+    wanted_obligation: u32
+) -> u64
+    reaches none
+{
+    let total_entries: u64 = witness_view.header.total_obligation_entries as u64;
+    scan_entries(witness_view, witness_bytes, wanted_owner, wanted_obligation, 0u64, total_entries)
+
+    machine scan_entries(
+        parsed_view: |witness|::WitnessView,
+        bytes: @[u8],
+        owner_id: u32,
+        obligation_id: u32,
+        entry_index: u64,
+        entry_count: u64
+    ) -> u64
+        requires entry_index <= entry_count
+        terminates by entry_count - entry_index
+        reaches none
+    {
+        let entry_offset: u64 = parsed_view.obligations_offset +| (entry_index *| |witness|::OBLIGATION_ENTRY_BYTES);
+        let matched: bool8 = match entry_index < entry_count && entry_offset <= bytes.length && bytes.length - entry_offset >= 20u64 {
+            false -> false,
+            true -> {
+                let tail: @[u8] = @bytes[entry_offset..bytes.length];
+                let entry_obligation: u32 = |byte_observation|::load_u32_le(tail, 0u64);
+                let entry_flags: u8 = tail[5u64];
+                let entry_owner: u32 = |byte_observation|::load_u32_le(tail, 8u64);
+                entry_obligation == obligation_id && entry_owner == owner_id && (entry_flags & |witness|::OBLIGATION_FLAG_INLINED) != 0u8
+            }
+        };
+        let result_offset: u64 = match matched {
+            true -> entry_offset +| 8u64,
+            false -> bytes.length
+        };
+        transition entry_index < entry_count && entry_offset <= bytes.length && bytes.length - entry_offset >= 20u64 && !matched {
+            true -> scan_entries(parsed_view, bytes, owner_id, obligation_id, entry_index + 1u64, entry_count),
+            false -> result_offset
+        }
+    }
+}
+
+machine verify_inspected_compile_program_green(
+    buffers: @mutable NativePccTestBufs,
+    artifact_length: u64,
+    selected_profile: u8
+)
+    requires artifact_length <= 16384u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable scratch: InspectedProgramScratch;
+    inspect_verified_program(buffers, artifact_length, selected_profile, @mutable scratch);
+    let compilation: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
+        selected_profile,
+        @mutable buffers.inspection.summary,
+        @scratch.retained_places[..],
+        @scratch.retained_fields[..],
+        @scratch.retained_keys[..],
+        @scratch.retained_domains[..],
+        @scratch.retained_clauses[..],
+        @scratch.machines[..],
+        @mutable scratch.parameters[..],
+        @mutable scratch.operations[..],
+        @mutable scratch.arguments[..],
+        @mutable scratch.block_rows[..],
+        @mutable scratch.block_parameters[..],
+        @scratch.block_literals[..],
+        @scratch.record_rows[..],
+        @scratch.proof_rows[..],
+        @mutable scratch.runtime_index_rows[..],
+        @scratch.record_result_rows[..],
+        @mutable buffers.bridge_workspace,
+        @mutable buffers.image_output[..]
+    );
+    |support|::require_ok(compilation.admitted);
+    |support|::require_ok(compilation.failed_stage == |driver|::STAGE_NONE);
+    |support|::require_ok(compilation.status_code == |driver|::EMIT_OK);
+    |support|::require_ok(compilation.pcc_verified_functions >= 2u64);
+    |support|::require_ok(compilation.pcc_verified_instructions > 0u64);
+}
+
+machine verify_folded_and_inlined_tamper_on_profile(
+    buffers: @mutable NativePccTestBufs,
+    artifact_length: u64,
+    selected_profile: u8
+)
+    requires artifact_length <= 16384u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable captured_text: [u8; 8192];
+    mutable captured_witness: [u8; 16384];
+    let request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(
+        selected_profile,
+        |support|::all_optimization_selections()
+    );
+    let compilation: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_capture_pcc(
+        @buffers.psiart_bytes[..artifact_length],
+        request,
+        @mutable buffers.bridge_workspace,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        @mutable captured_text[..],
+        @mutable captured_witness[..]
+    );
+    |support|::require_ok(compilation.admitted && compilation.status_code == |driver|::EMIT_OK);
+    |support|::require_ok(compilation.pcc_text_byte_length > 0u64 && compilation.pcc_text_byte_length <= 8192u64);
+    |support|::require_ok(compilation.pcc_witness_byte_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && compilation.pcc_witness_byte_length <= 16384u64);
+    let text_length: u64 = compilation.pcc_text_byte_length;
+    let witness_length: u64 = compilation.pcc_witness_byte_length;
+
+    // Parse emitted witness and verify BOTH folded member machine 3 (obligation 7)
+    // and direct-inlined callee machine 4 (obligation 11) are attributed with
+    // `OBLIGATION_FLAG_INLINED` and their exact owning machine IDs.
+    let parsed_witness: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(@captured_witness[..witness_length]);
+    let folded_owner_offset: u64 = match parsed_witness {
+        |witness|::WitnessParseOutcome::Ok { view } -> {
+            let folded_offset: u64 = find_inlined_obligation_owner_offset(view, @captured_witness[..witness_length], 3u32, 7u32);
+            let inlined_offset: u64 = find_inlined_obligation_owner_offset(view, @captured_witness[..witness_length], 4u32, 11u32);
+            |support|::require_ok(folded_offset +| 4u64 <= witness_length);
+            |support|::require_ok(inlined_offset +| 4u64 <= witness_length);
+            folded_offset
+        },
+        |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+            |support|::require_ok(false);
+            witness_length
+        }
+    };
+
+    mutable scratch: InspectedProgramScratch;
+    inspect_verified_program(buffers, artifact_length, selected_profile, @mutable scratch);
+    let extract_outcome: |pcc_psi|::PsiExtractOutcome = |pcc_psi|::extract_psi_index_from_verified_tables(
+        @buffers.inspection.summary,
+        @scratch.machines[..],
+        @scratch.parameters[..],
+        @scratch.operations[..],
+        @scratch.block_rows[..],
+        @scratch.block_parameters[..]
+    );
+    match extract_outcome {
+        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> |support|::require_ok(false),
+        |pcc_psi|::PsiExtractOutcome::Ok { index as verification_index } -> {
+            // Baseline verifies cleanly.
+            let baseline_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @verification_index,
+                @captured_text[..text_length],
+                @captured_witness[..witness_length]
+            );
+            let baseline_ok: bool8 = match baseline_outcome {
+                |pcc_verify|::VerificationOutcome::Ok { report } -> report.verified_functions >= 2u64 && report.verified_obligations >= 2u64,
+                _ -> false
+            };
+            |support|::require_ok(baseline_ok);
+
+            // Fail-closed tamper: rewrite folded obligation owner from 3 -> unknown 999
+            // and rehash witness outer seals. Verifier must reject with ObligationUnknownInPsi.
+            |support|::require_ok(witness_length >= 4u64 && witness_length <= 16384u64 && folded_owner_offset <= witness_length - 4u64);
+            captured_witness[folded_owner_offset] = 0xe7u8;
+            captured_witness[folded_owner_offset + 1u64] = 0x03u8;
+            captured_witness[folded_owner_offset + 2u64] = 0x00u8;
+            captured_witness[folded_owner_offset + 3u64] = 0x00u8;
+            rehash_witness_outer_seals(@mutable captured_witness[..], witness_length, @captured_text[..text_length]);
+            let tampered_owner_outcome: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                @verification_index,
+                @captured_text[..text_length],
+                @captured_witness[..witness_length]
+            );
+            let tampered_owner_rejected: bool8 = match tampered_owner_outcome {
+                |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::ObligationUnknownInPsi,
+                _ -> false
+            };
+            |support|::require_ok(tampered_owner_rejected);
+            |pcc_psi|::psi_index_release(move verification_index);
+        }
+    };
+}
+
+machine run_with_pcc_buffers(
+    run_mode: PccRunMode,
+    primary_psiart: @[u8],
+    primary_length: u64,
+    secondary_psiart: @[u8],
+    secondary_length: u64
+)
+    requires primary_length > 0u64
+        && primary_length <= 16384u64
+        && primary_length <= primary_psiart.length
+        && secondary_length <= 16384u64
+        && secondary_length <= secondary_psiart.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |virtual_memory_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
+        |virtual_memory_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |virtual_memory_pages|::ZeroedAllocation::Ready { storage as raw_buffers } -> {
+            mutable buffers_page: |virtual_memory_pages|::PageBuffer<NativePccTestBufs> = move raw_buffers;
+            let buffers_slice: @mutable [NativePccTestBufs] = |virtual_memory_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    dispatch_run(@mutable buffers_slice[0u64], run_mode, primary_psiart, primary_length, secondary_psiart, secondary_length);
+                    |virtual_memory_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |virtual_memory_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine dispatch_run(
+        buffers: @mutable NativePccTestBufs,
+        mode: PccRunMode,
+        first_psiart: @[u8],
+        first_length: u64,
+        second_psiart: @[u8],
+        second_length: u64
+    )
+        requires first_length > 0u64
+            && first_length <= 16384u64
+            && first_length <= first_psiart.length
+            && second_length <= 16384u64
+            && second_length <= second_psiart.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |support|::copy_bytes_range(@mutable buffers.psiart_bytes[..], first_psiart, first_length);
+        match mode {
+            PccRunMode::AllSixTargets -> {
+                verify_profile_all_green(buffers, first_length, |target_profile_mod|::PROFILE_LINUX_X64, 2u64);
+                verify_profile_all_green(buffers, first_length, |target_profile_mod|::PROFILE_MACOS_X64, 2u64);
+                verify_profile_all_green(buffers, first_length, |target_profile_mod|::PROFILE_WINDOWS_X64, 2u64);
+                verify_profile_all_green(buffers, first_length, |target_profile_mod|::PROFILE_LINUX_ARM64, 2u64);
+                verify_profile_all_green(buffers, first_length, |target_profile_mod|::PROFILE_MACOS_ARM64, 2u64);
+                verify_profile_all_green(buffers, first_length, |target_profile_mod|::PROFILE_WINDOWS_ARM64, 2u64);
+
+                |support|::copy_bytes_range(@mutable buffers.psiart_bytes[..], second_psiart, second_length);
+                verify_profile_all_green(buffers, second_length, |target_profile_mod|::PROFILE_LINUX_X64, 1u64);
+                verify_profile_all_green(buffers, second_length, |target_profile_mod|::PROFILE_WINDOWS_X64, 1u64);
+                verify_profile_all_green(buffers, second_length, |target_profile_mod|::PROFILE_LINUX_ARM64, 1u64);
+                verify_profile_all_green(buffers, second_length, |target_profile_mod|::PROFILE_MACOS_ARM64, 1u64);
+            },
+            PccRunMode::TamperFailClosed -> {
+                run_end_to_end_tamper_on_profile(buffers, first_length, |target_profile_mod|::PROFILE_LINUX_X64, true);
+                run_end_to_end_tamper_on_profile(buffers, first_length, |target_profile_mod|::PROFILE_LINUX_ARM64, false);
+            },
+            PccRunMode::TailFoldedAndInlined -> {
+                verify_inspected_compile_program_green(buffers, first_length, |target_profile_mod|::PROFILE_MACOS_ARM64);
+                verify_inspected_compile_program_green(buffers, first_length, |target_profile_mod|::PROFILE_LINUX_X64);
+                verify_folded_and_inlined_tamper_on_profile(buffers, first_length, |target_profile_mod|::PROFILE_MACOS_ARM64);
+                verify_folded_and_inlined_tamper_on_profile(buffers, first_length, |target_profile_mod|::PROFILE_LINUX_X64);
+            }
+        };
+    }
 }
 
 public machine test_native_pcc_all_six_hosted_targets_zero_rejections()
@@ -683,56 +1067,11 @@ public machine test_native_pcc_all_six_hosted_targets_zero_rejections()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable multi_psi: [u8; 16384];
-    let multi_len: u64 = publish_multifunc_program(@mutable multi_psi[..]);
-    mutable trap_psi: [u8; 16384];
-    let trap_len: u64 = publish_trapping_add_program(@mutable trap_psi[..]);
-
-    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            crash Trap;
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
-            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
-            match buffers_slice.length >= 1u64 {
-                true -> {
-                    run_all_six(@mutable buffers_slice[0u64], @multi_psi[..], multi_len, @trap_psi[..], trap_len);
-                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
-                },
-                false -> {
-                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
-                    crash Trap;
-                }
-            }
-        }
-    };
-
-    machine run_all_six(
-        bufs: @mutable NativePccTestBufs,
-        multi_psi: @[u8],
-        multi_len: u64,
-        trap_psi: @[u8],
-        trap_len: u64
-    )
-        requires multi_len > 0 && multi_len <= 16384 && multi_len <= multi_psi.length && trap_len > 0 && trap_len <= 16384 && trap_len <= trap_psi.length
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], multi_psi, multi_len, 0u64);
-        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_LINUX_X64, 2u64);
-        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_MACOS_X64, 2u64);
-        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_WINDOWS_X64, 2u64);
-        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_LINUX_ARM64, 2u64);
-        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_MACOS_ARM64, 2u64);
-        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_WINDOWS_ARM64, 2u64);
-
-        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], trap_psi, trap_len, 0u64);
-        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_LINUX_X64, 1u64);
-        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_WINDOWS_X64, 1u64);
-        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_LINUX_ARM64, 1u64);
-        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_MACOS_ARM64, 1u64);
-    }
+    mutable multifunc_psiart: [u8; 16384];
+    let multifunc_length: u64 = publish_fixture_program(PccFixtureKind::Multifunc, @mutable multifunc_psiart[..]);
+    mutable trapping_psiart: [u8; 16384];
+    let trapping_length: u64 = publish_fixture_program(PccFixtureKind::TrappingAdd, @mutable trapping_psiart[..]);
+    run_with_pcc_buffers(PccRunMode::AllSixTargets, @multifunc_psiart[..], multifunc_length, @trapping_psiart[..], trapping_length);
 }
 
 public machine test_native_pcc_end_to_end_tamper_fail_closed()
@@ -740,733 +1079,9 @@ public machine test_native_pcc_end_to_end_tamper_fail_closed()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable trap_psi: [u8; 16384];
-    let trap_len: u64 = publish_trapping_add_program(@mutable trap_psi[..]);
-
-    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            crash Trap;
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
-            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
-            match buffers_slice.length >= 1u64 {
-                true -> {
-                    run_tamper(@mutable buffers_slice[0u64], @trap_psi[..], trap_len);
-                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
-                },
-                false -> {
-                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
-                    crash Trap;
-                }
-            }
-        }
-    };
-
-    machine run_tamper(
-        bufs: @mutable NativePccTestBufs,
-        trap_psi: @[u8],
-        trap_len: u64
-    )
-        requires trap_len > 0 && trap_len <= 16384 && trap_len <= trap_psi.length
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], trap_psi, trap_len, 0u64);
-        run_end_to_end_tamper_on_profile(bufs, trap_len, |profile|::PROFILE_LINUX_X64, true);
-        run_end_to_end_tamper_on_profile(bufs, trap_len, |profile|::PROFILE_LINUX_ARM64, false);
-    }
-}
-
-// Publishes a 4-machine program exercising BOTH:
-//   1. Mutually-tail-recursive loop machines (`root::loop_entry` <-> `root::loop_step`)
-//      folded by `tail_transfers` into `loop_entry` (dropping `loop_step` from
-//      `admitted_functions` while shifting `loop_entry` vregs by `member.base = 2`
-//      and carrying `OP_EXACT_INTEGER_ADD` obligation 7 owned by `loop_step`), AND
-//   2. A direct acyclic helper (`root::checked_add`) with `OP_EXACT_INTEGER_ADD`
-//      obligation 11 inlined into `root::main` by `emit_inlined_direct_call`.
-machine publish_tail_folded_and_inlined_program(
-    psiart_out: @mutable [u8]
-) -> u64
-    requires psiart_out.length == 16384
-    ensures result > 0 && result <= 16384
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    let written: u64 = match |vm_pages|::allocate_zeroed::<PubStoragePair>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            crash Trap;
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
-            mutable pub_page: |vm_pages|::PageBuffer<PubStoragePair> = move raw_pub;
-            let pub_slice: @mutable [PubStoragePair] = |vm_pages|::as_mut_slice::<PubStoragePair>(@mutable pub_page);
-            match pub_slice.length >= 1u64 {
-                false -> {
-                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
-                    crash Trap;
-                },
-                true -> {
-                    let written_inner: u64 = publish_from_pair(@mutable pub_slice[0u64], psiart_out);
-                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
-                    written_inner
-                }
-            }
-        }
-    };
-    written
-
-    machine publish_from_pair(
-        pair: @mutable PubStoragePair,
-        psiart_out: @mutable [u8]
-    ) -> u64
-        requires psiart_out.length == 16384
-        ensures result > 0 && result <= 16384
-        crashes? Trap
-    {
-        mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
-            publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch)
-        };
-        fill_and_publish(@mutable pub_bufs, psiart_out)
-    }
-
-    machine fill_and_publish(
-        pub_bufs: @mutable PublishScratchBufs,
-        psiart_out: @mutable [u8]
-    ) -> u64
-        requires psiart_out.length == 16384
-        ensures result > 0 && result <= 16384
-        crashes? Trap
-    {
-        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
-        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
-        let entry_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::loop_entry");
-        let step_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::loop_step");
-        let add_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::checked_add");
-        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
-
-        // Machine 1 (`root::main`):
-        //   v1 = 20, v2 = 22, v3 = call checked_add(v1, v2), v4 = 3, v5 = call loop_entry(v4, v3), return v5
-        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
-            id: 1u64,
-            result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 20u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
-            id: 2u64,
-            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 22u64,
-            ..
-        };
-        pub_bufs.publish_input.args[0u64] = 1u64;
-        pub_bufs.publish_input.args[1u64] = 2u64;
-        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
-            id: 3u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
-            callee: 4u64,
-            argument_start: 0u64,
-            argument_count: 2u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[3u64] = |scalar|::ScalarOperation {
-            id: 4u64,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 3u64,
-            ..
-        };
-        pub_bufs.publish_input.args[2u64] = 4u64;
-        pub_bufs.publish_input.args[3u64] = 3u64;
-        pub_bufs.publish_input.ops[4u64] = |scalar|::ScalarOperation {
-            id: 5u64,
-            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
-            callee: 2u64,
-            argument_start: 2u64,
-            argument_count: 2u64,
-            ..
-        };
-
-        // Machine 2 (`root::loop_entry(v1=n, v2=acc)`):
-        //   b1: v3 = 0, v4 = (v1 == v3); cond(v4, b2, b3)
-        //   b2: return v2
-        //   b3: v5 = call loop_step(v1, v2); return v5
-        pub_bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.ops[5u64] = |scalar|::ScalarOperation {
-            id: 10u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 0u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[6u64] = |scalar|::ScalarOperation {
-            id: 11u64,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: bool_ty },
-            kind: |scalar|::INTEGER_EQUAL,
-            left: 1u64,
-            right: 3u64,
-            ..
-        };
-        pub_bufs.publish_input.args[4u64] = 1u64;
-        pub_bufs.publish_input.args[5u64] = 2u64;
-        pub_bufs.publish_input.ops[7u64] = |scalar|::ScalarOperation {
-            id: 12u64,
-            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
-            callee: 3u64,
-            argument_start: 4u64,
-            argument_count: 2u64,
-            ..
-        };
-
-        // Machine 3 (`root::loop_step(v1=n, v2=acc)`):
-        //   v3 = 1, v4 = wrapping_sub(v1, v3), v5 = exact_add(v2, v3) [obligation 7],
-        //   v6 = call loop_entry(v4, v5); return v6
-        pub_bufs.publish_input.params[2u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.params[3u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.ops[8u64] = |scalar|::ScalarOperation {
-            id: 20u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |scalar|::INTEGER_CONSTANT,
-            constant: 1u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[9u64] = |scalar|::ScalarOperation {
-            id: 21u64,
-            result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
-            kind: |scalar|::WRAPPING_INTEGER_SUBTRACT,
-            left: 1u64,
-            right: 3u64,
-            ..
-        };
-        pub_bufs.publish_input.ops[10u64] = |scalar|::ScalarOperation {
-            id: 22u64,
-            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-            constant: 0u64,
-            ..
-        };
-        pub_bufs.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
-            op_tag: |structural|::OP_EXACT_INTEGER_ADD,
-            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-            id_a: 2u64,
-            id_b: 3u64,
-            id_c: 7u64,
-            ..
-        };
-        pub_bufs.publish_input.args[6u64] = 4u64;
-        pub_bufs.publish_input.args[7u64] = 5u64;
-        pub_bufs.publish_input.ops[11u64] = |scalar|::ScalarOperation {
-            id: 23u64,
-            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
-            kind: |scalar|::SCALAR_CALL,
-            callee: 2u64,
-            argument_start: 6u64,
-            argument_count: 2u64,
-            ..
-        };
-
-        // Machine 4 (`root::checked_add(v1=x, v2=y)`):
-        //   v3 = exact_add(v1, v2) [obligation 11]; return v3
-        pub_bufs.publish_input.params[4u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.params[5u64] = |canonical_publish|::PublishedParameter {
-            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-            is_mutable: false
-        };
-        pub_bufs.publish_input.ops[12u64] = |scalar|::ScalarOperation {
-            id: 30u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-            constant: 1u64,
-            ..
-        };
-        pub_bufs.publish_input.struct_ops[1u64] = |canonical_publish|::PublishedStructOp {
-            op_tag: |structural|::OP_EXACT_INTEGER_ADD,
-            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-            id_a: 1u64,
-            id_b: 2u64,
-            id_c: 11u64,
-            ..
-        };
-
-        // Blocks:
-        //   [0]: machine 1 block 1
-        //   [1..4]: machine 2 blocks 1, 2, 3
-        //   [4]: machine 3 block 1
-        //   [5]: machine 4 block 1
-        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_op: 0u64,
-            op_count: 5u64,
-            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_op: 5u64,
-            op_count: 2u64,
-            exit: |scalar|::ScalarExit::Conditional {
-                condition: 4u64,
-                when_true: |scalar|::ScalarSuccessor {
-                    edge: 1u64,
-                    target: 2u64,
-                    argument_start: 0u64,
-                    argument_count: 0u64
-                },
-                when_false: |scalar|::ScalarSuccessor {
-                    edge: 2u64,
-                    target: 3u64,
-                    argument_start: 0u64,
-                    argument_count: 0u64
-                }
-            },
-            ..
-        };
-        pub_bufs.publish_input.blocks.rows[2u64] = |scalar|::ScalarBlock {
-            id: 2u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_op: 7u64,
-            op_count: 0u64,
-            exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 2u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.rows[3u64] = |scalar|::ScalarBlock {
-            id: 3u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_op: 7u64,
-            op_count: 1u64,
-            exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 5u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.rows[4u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_op: 8u64,
-            op_count: 4u64,
-            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 6u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.rows[5u64] = |scalar|::ScalarBlock {
-            id: 1u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_op: 12u64,
-            op_count: 1u64,
-            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-            ..
-        };
-        pub_bufs.publish_input.blocks.count = 6u64;
-
-        mutable pkg_key: [u8; 32];
-        pkg_key[0u64] = 5u8;
-        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: false, .. },
-            id: 1u64,
-            name_start: main_name,
-            name_len: 10u64,
-            first_param: 0u64,
-            param_count: 0u64,
-            first_block: 0u64,
-            block_count: 1u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-            ..
-        };
-        pub_bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: false, .. },
-            id: 2u64,
-            name_start: entry_name,
-            name_len: 16u64,
-            first_param: 0u64,
-            param_count: 2u64,
-            first_block: 1u64,
-            block_count: 3u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-            ..
-        };
-        pub_bufs.publish_input.machines[2u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: false, .. },
-            id: 3u64,
-            name_start: step_name,
-            name_len: 15u64,
-            first_param: 2u64,
-            param_count: 2u64,
-            first_block: 4u64,
-            block_count: 1u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
-            ..
-        };
-        pub_bufs.publish_input.machines[3u64] = |canonical_publish|::PublishedMachineSpec {
-            package_key: pkg_key,
-            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-            id: 4u64,
-            name_start: add_name,
-            name_len: 17u64,
-            first_param: 4u64,
-            param_count: 2u64,
-            first_block: 5u64,
-            block_count: 1u64,
-            entry_block: 1u64,
-            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-            ..
-        };
-        pub_bufs.publish_input.machine_count = 4u64;
-        pub_bufs.publish_input.param_count = 6u64;
-        pub_bufs.publish_input.op_count = 13u64;
-        pub_bufs.publish_input.arg_count = 8u64;
-        pub_bufs.publish_input.struct_op_count = 2u64;
-
-        let bounded_acc: |facts|::OperandFact = |facts|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 100u64, .. };
-        let const_one: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 1u64, hi_mag: 1u64, .. };
-        |fixtures|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
-            @mutable pub_bufs.publish_input,
-            3u64,
-            7u64,
-            |structural|::OP_EXACT_INTEGER_ADD,
-            2u64,
-            3u64,
-            u64_ty,
-            u64_ty,
-            bounded_acc,
-            const_one
-        ));
-        |fixtures|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
-            @mutable pub_bufs.publish_input,
-            4u64,
-            11u64,
-            |structural|::OP_EXACT_INTEGER_ADD,
-            1u64,
-            2u64,
-            u64_ty,
-            u64_ty,
-            bounded_acc,
-            bounded_acc
-        ));
-
-        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-            @pub_bufs.publish_input,
-            @mutable pub_bufs.publish_scratch,
-            psiart_out
-        );
-        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
-        artifact.written
-    }
-}
-
-// Finds the byte offset of the `owner_machine_id` field (bytes 8..12) of the
-// first `OBLIGATION_FLAG_INLINED` entry matching `wanted_owner` and `wanted_obl`.
-machine find_inlined_obligation_owner_offset(
-    view: |witness|::WitnessView,
-    wit_bytes: @[u8],
-    wanted_owner: u32,
-    wanted_obl: u32
-) -> u64
-    reaches none
-{
-    let total: u64 = view.header.total_obligation_entries as u64;
-    scan_loop(view, wit_bytes, wanted_owner, wanted_obl, 0u64, total)
-
-    machine scan_loop(
-        v: |witness|::WitnessView,
-        bytes: @[u8],
-        owner: u32,
-        obl: u32,
-        idx: u64,
-        count: u64
-    ) -> u64
-        requires idx <= count
-        terminates by count - idx
-        reaches none
-    {
-        let outcome: u64 = match idx == count {
-            true -> bytes.length,
-            false -> {
-                let entry_off: u64 = v.obligations_offset +| (idx *| |witness|::OBLIGATION_ENTRY_BYTES);
-                match entry_off > bytes.length {
-                    true -> bytes.length,
-                    false -> {
-                        let tail: @[u8] = @bytes[entry_off..bytes.length];
-                        match tail.length < 20u64 {
-                            true -> bytes.length,
-                            false -> {
-                                let e_obl: u32 = |byte_obs|::load_u32_le(tail, 0u64);
-                                let e_flags: u8 = tail[5u64];
-                                let e_owner: u32 = |byte_obs|::load_u32_le(tail, 8u64);
-                                match e_obl == obl && e_owner == owner && (e_flags & |witness|::OBLIGATION_FLAG_INLINED) != 0u8 {
-                                    true -> entry_off +| 8u64,
-                                    false -> scan_loop(v, bytes, owner, obl, idx + 1u64, count)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
-machine verify_inspected_compile_program_green(
-    bufs: @mutable NativePccTestBufs,
-    psi_len: u64,
-    selected_profile: u8
-)
-    requires psi_len <= 16384u64
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable machines: [|scalar_inspection|::MachineSummary; 16];
-    mutable parameters: [|scalar|::ScalarValue; 64];
-    mutable operations: [|scalar|::ScalarOperation; 64];
-    mutable arguments: [u64; 64];
-    mutable block_rows: [|scalar|::ScalarBlock; 32];
-    mutable block_parameters: [|scalar|::ScalarValue; 32];
-    mutable block_literals: [u8; 256];
-    mutable record_rows: [|rec_inputs|::Input; 16];
-    mutable proof_rows: [[u64; 4]; 16];
-    mutable rt_rows: [|scalar|::RuntimeIndex; 16];
-    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
-    mutable declaration_scratch: [u8; 4096];
-    mutable goals: [|evidence|::GoalLink; 64];
-    mutable types: [u32; 64];
-    mutable graph_rows: [|scope|::GraphMachine; 16];
-    mutable rl_places: [|retained|::Place; 64];
-    mutable rl_fields: [|retained|::Field; 64];
-    mutable rl_keys: [u64; 256];
-    mutable rl_domains: [|retained|::DomainRow; 64];
-    mutable rl_clauses: [|conditions|::Comparison; 64];
-    |fixtures|::require_ok(
-        match |scalar_inspection|::inspect_program(
-                @bufs.psiart_bytes[..psi_len],
-                |closed_module|::default_load_limits(),
-                |profile|::profile_target_name(selected_profile),
-                @mutable machines[..],
-                @mutable parameters[..],
-                @mutable operations[..],
-                @mutable arguments[..],
-                @mutable block_rows[..],
-                @mutable block_parameters[..],
-                @mutable block_literals[..],
-                @mutable record_rows[..],
-                @mutable proof_rows[..],
-                @mutable rt_rows[..],
-                @mutable rr_rows[..],
-                true,
-                @mutable bufs.ids[..],
-                @mutable bufs.inspection,
-                @mutable declaration_scratch[..],
-                @mutable goals[..],
-                @mutable types[..],
-                @mutable graph_rows[..],
-                @mutable rl_places[..],
-                @mutable rl_fields[..],
-                @mutable rl_keys[..],
-                @mutable rl_domains[..],
-                @mutable rl_clauses[..]
-            ) {
-            |scalar_inspection|::InspectionStatus::Program -> true,
-            _ -> false
-        }
-    );
-    let res: |driver|::CanonicalNativeResult = |bridge|::compile_program(
-        selected_profile,
-        @mutable bufs.inspection.summary,
-        @rl_places[..],
-        @rl_fields[..],
-        @rl_keys[..],
-        @rl_domains[..],
-        @rl_clauses[..],
-        @machines[..],
-        @mutable parameters[..],
-        @mutable operations[..],
-        @mutable arguments[..],
-        @mutable block_rows[..],
-        @mutable block_parameters[..],
-        @block_literals[..],
-        @record_rows[..],
-        @proof_rows[..],
-        @mutable rt_rows[..],
-        @rr_rows[..],
-        @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
-    );
-    |fixtures|::require_ok(res.admitted);
-    |fixtures|::require_ok(res.failed_stage == |driver|::STAGE_NONE);
-    |fixtures|::require_ok(res.status_code == |driver|::EMIT_OK);
-    |fixtures|::require_ok(res.pcc_verified_functions >= 2u64);
-    |fixtures|::require_ok(res.pcc_verified_instructions > 0u64);
-}
-
-machine verify_folded_and_inlined_tamper_on_profile(
-    bufs: @mutable NativePccTestBufs,
-    psi_len: u64,
-    selected_profile: u8
-)
-    requires psi_len <= 16384u64
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable captured_text: [u8; 8192];
-    mutable captured_wit: [u8; 16384];
-    mutable req: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(selected_profile);
-    req.optimizations = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
-    let res: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi_capture_pcc(
-        @bufs.psiart_bytes[..psi_len],
-        req,
-        @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..],
-        @mutable bufs.ids[..],
-        @mutable bufs.inspection,
-        @mutable captured_text[..],
-        @mutable captured_wit[..]
-    );
-    |fixtures|::require_ok(res.admitted && res.status_code == |driver|::EMIT_OK);
-    |fixtures|::require_ok(res.pcc_text_byte_length > 0u64 && res.pcc_text_byte_length <= 8192u64);
-    |fixtures|::require_ok(res.pcc_witness_byte_length >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && res.pcc_witness_byte_length <= 16384u64);
-    let tlen: u64 = res.pcc_text_byte_length;
-    let wlen: u64 = res.pcc_witness_byte_length;
-
-    // Parse emitted witness and verify BOTH folded member machine 3 (obligation 7)
-    // and direct-inlined callee machine 4 (obligation 11) are attributed with
-    // `OBLIGATION_FLAG_INLINED` and their exact owning machine IDs.
-    let parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(@captured_wit[..wlen]);
-    let folded_owner_off: u64 = match parsed {
-        |witness|::WitnessParseOutcome::Ok { view } -> {
-            let off_folded: u64 = find_inlined_obligation_owner_offset(view, @captured_wit[..wlen], 3u32, 7u32);
-            let off_inlined: u64 = find_inlined_obligation_owner_offset(view, @captured_wit[..wlen], 4u32, 11u32);
-            |fixtures|::require_ok(off_folded +| 4u64 <= wlen);
-            |fixtures|::require_ok(off_inlined +| 4u64 <= wlen);
-            off_folded
-        },
-        |witness|::WitnessParseOutcome::Failed { error as _ } -> {
-            |fixtures|::require_ok(false);
-            wlen
-        }
-    };
-
-    mutable machines: [|scalar_inspection|::MachineSummary; 16];
-    mutable parameters: [|scalar|::ScalarValue; 64];
-    mutable operations: [|scalar|::ScalarOperation; 64];
-    mutable arguments: [u64; 64];
-    mutable block_rows: [|scalar|::ScalarBlock; 32];
-    mutable block_parameters: [|scalar|::ScalarValue; 32];
-    mutable block_literals: [u8; 256];
-    mutable record_rows: [|rec_inputs|::Input; 16];
-    mutable proof_rows: [[u64; 4]; 16];
-    mutable rt_rows: [|scalar|::RuntimeIndex; 16];
-    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
-    mutable declaration_scratch: [u8; 4096];
-    mutable goals: [|evidence|::GoalLink; 64];
-    mutable types: [u32; 64];
-    mutable graph_rows: [|scope|::GraphMachine; 16];
-    mutable rl_places: [|retained|::Place; 64];
-    mutable rl_fields: [|retained|::Field; 64];
-    mutable rl_keys: [u64; 256];
-    mutable rl_domains: [|retained|::DomainRow; 64];
-    mutable rl_clauses: [|conditions|::Comparison; 64];
-    |fixtures|::require_ok(
-        match |scalar_inspection|::inspect_program(
-                @bufs.psiart_bytes[..psi_len],
-                |closed_module|::default_load_limits(),
-                |profile|::profile_target_name(selected_profile),
-                @mutable machines[..],
-                @mutable parameters[..],
-                @mutable operations[..],
-                @mutable arguments[..],
-                @mutable block_rows[..],
-                @mutable block_parameters[..],
-                @mutable block_literals[..],
-                @mutable record_rows[..],
-                @mutable proof_rows[..],
-                @mutable rt_rows[..],
-                @mutable rr_rows[..],
-                true,
-                @mutable bufs.ids[..],
-                @mutable bufs.inspection,
-                @mutable declaration_scratch[..],
-                @mutable goals[..],
-                @mutable types[..],
-                @mutable graph_rows[..],
-                @mutable rl_places[..],
-                @mutable rl_fields[..],
-                @mutable rl_keys[..],
-                @mutable rl_domains[..],
-                @mutable rl_clauses[..]
-            ) {
-            |scalar_inspection|::InspectionStatus::Program -> true,
-            _ -> false
-        }
-    );
-    let idx_out: |pcc_psi|::PsiExtractOutcome = |pcc_psi|::extract_psi_index_from_verified_tables(
-        @bufs.inspection.summary,
-        @machines[..],
-        @parameters[..],
-        @operations[..],
-        @block_rows[..],
-        @block_parameters[..]
-    );
-    match idx_out {
-        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> |fixtures|::require_ok(false),
-        |pcc_psi|::PsiExtractOutcome::Ok { index as idx } -> {
-            // Baseline verifies cleanly.
-            let ok_ver: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(@idx, @captured_text[..tlen], @captured_wit[..wlen]);
-            let pos_ok: bool8 = match ok_ver {
-                |pcc_verify|::VerificationOutcome::Ok { report } -> report.verified_functions >= 2u64 && report.verified_obligations >= 2u64,
-                _ -> false
-            };
-            |fixtures|::require_ok(pos_ok);
-
-            // Fail-closed tamper: rewrite folded obligation owner from 3 -> unknown 999
-            // and rehash witness outer seals. Verifier must reject with ObligationUnknownInPsi.
-            |fixtures|::require_ok(wlen >= 4u64 && wlen <= 16384u64 && folded_owner_off <= wlen - 4u64);
-            captured_wit[folded_owner_off] = 0xe7u8;
-            captured_wit[folded_owner_off + 1u64] = 0x03u8;
-            captured_wit[folded_owner_off + 2u64] = 0x00u8;
-            captured_wit[folded_owner_off + 3u64] = 0x00u8;
-            rehash_witness_outer_seals(@mutable captured_wit[..], wlen, @captured_text[..tlen]);
-            let tamp_owner: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(@idx, @captured_text[..tlen], @captured_wit[..wlen]);
-            let tamp_owner_ok: bool8 = match tamp_owner {
-                |pcc_verify|::VerificationOutcome::Failed { error } -> error in |pcc_verify|::NativePccError::ObligationUnknownInPsi,
-                _ -> false
-            };
-            |fixtures|::require_ok(tamp_owner_ok);
-            |pcc_psi|::psi_index_release(move idx);
-        }
-    };
+    mutable trapping_psiart: [u8; 16384];
+    let trapping_length: u64 = publish_fixture_program(PccFixtureKind::TrappingAdd, @mutable trapping_psiart[..]);
+    run_with_pcc_buffers(PccRunMode::TamperFailClosed, @trapping_psiart[..], trapping_length, @trapping_psiart[..], 0u64);
 }
 
 public machine test_native_pcc_tail_folded_and_inlined_obligations()
@@ -1474,42 +1089,7 @@ public machine test_native_pcc_tail_folded_and_inlined_obligations()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable tail_psi: [u8; 16384];
-    let psi_len: u64 = publish_tail_folded_and_inlined_program(@mutable tail_psi[..]);
-
-    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            crash Trap;
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
-            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
-            match buffers_slice.length >= 1u64 {
-                true -> {
-                    run_tail(@mutable buffers_slice[0u64], @tail_psi[..], psi_len);
-                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
-                },
-                false -> {
-                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
-                    crash Trap;
-                }
-            }
-        }
-    };
-
-    machine run_tail(
-        bufs: @mutable NativePccTestBufs,
-        tail_psi: @[u8],
-        psi_len: u64
-    )
-        requires psi_len > 0 && psi_len <= 16384 && psi_len <= tail_psi.length
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], tail_psi, psi_len, 0u64);
-        verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
-        verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
-        verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
-        verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
-    }
+    mutable tail_psiart: [u8; 16384];
+    let tail_length: u64 = publish_fixture_program(PccFixtureKind::TailFoldedAndInlined, @mutable tail_psiart[..]);
+    run_with_pcc_buffers(PccRunMode::TailFoldedAndInlined, @tail_psiart[..], tail_length, @tail_psiart[..], 0u64);
 }
