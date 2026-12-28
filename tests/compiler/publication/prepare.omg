@@ -4,7 +4,7 @@ use {prepared_typed_trees_to_lowered_program}/lower/freeze_types.omg as lowering
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_types.omg as lowered;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {checked_program_to_psi}/cleanup.omg;
 use {checked_program_to_psi}/production/build_requests.omg as requests;
@@ -37,6 +37,13 @@ public data SemanticDecodeScratch {
     machines: [|catalog|::MachineEntryRow; 64];
     descriptor_edges: [u64; 128];
     native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
+}
+
+public data PublicationFixture [linear] {
+    resolved: |symbols|::ResolvedSyntaxSideTable;
+    typed: |types|::TypedSyntaxSideTable;
+    program: |lowered_ir|::LoweredProgram;
+    verdict: |checks|::CheckedProgramVerdict;
 }
 
 public machine decode_semantic_module_simple(
@@ -131,25 +138,25 @@ public machine set_type_arg(
 }
 
 public machine make_program(
-) -> |ir|::LoweredProgram
+) -> |lowered_ir|::LoweredProgram
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-        |ir|::LoweredProgramCreateOutcome::Failed -> {
+    let outcome: |lowered_ir|::LoweredProgram = match |lowered_ir|::lowered_program_create() {
+        |lowered_ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
-        |ir|::LoweredProgramCreateOutcome::Ok { program as owned } -> move owned
+        |lowered_ir|::LoweredProgramCreateOutcome::Ok { program as owned } -> move owned
     };
     outcome
 }
 
 public machine release_program(
-    program: |ir|::LoweredProgram
+    program: |lowered_ir|::LoweredProgram
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    |ir|::lowered_program_release(move program);
+    |lowered_ir|::lowered_program_release(move program);
 }
 
 public machine make_verdict(
@@ -172,6 +179,49 @@ public machine release_verdict(
     reaches |virtual_memory|::OsPageMemory
 {
     |checks|::verdict_release(move verdict);
+}
+
+public machine open_empty_fixture(
+) -> PublicationFixture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = make_typed();
+    mutable program: |lowered_ir|::LoweredProgram = make_program();
+    mutable verdict: |checks|::CheckedProgramVerdict = make_verdict();
+    initialize(@mutable resolved);
+    |types|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+    |checks|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    PublicationFixture {
+        resolved: move resolved,
+        typed: move typed,
+        program: move program,
+        verdict: move verdict
+    }
+}
+
+public machine release_publication_fixture(
+    fixture: PublicationFixture
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { resolved, typed, program, verdict } = move fixture;
+    release_verdict(move verdict);
+    release_program(move program);
+    release_typed(move typed);
+    release_resolved(move resolved);
+}
+
+public machine freeze_fixture(
+    fixture: @mutable PublicationFixture
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
 }
 
 public machine make_lowered_types(
@@ -197,16 +247,23 @@ public machine release_lowered_types(
 }
 
 public machine make_arenas(
-    inst_cap: u64,
-    local_cap: u64,
-    type_cap: u64,
-    machine_cap: u64,
-    block_cap: u64
+    instruction_capacity: u64,
+    local_capacity: u64,
+    type_capacity: u64,
+    machine_capacity: u64,
+    block_capacity: u64
 ) -> |arenas_mod|::Stage07TranslationArenas
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(inst_cap, local_cap, type_cap, machine_cap, block_cap, 64u64) {
+    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(
+            instruction_capacity,
+            local_capacity,
+            type_capacity,
+            machine_capacity,
+            block_capacity,
+            64u64
+        ) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -294,14 +351,14 @@ public machine release_parameter_flow(
 public machine enter_flow(
     flow: @mutable |cleanup|::ParameterFlow,
     index: u64,
-    first_param: u64,
-    end_param: u64,
-    first_arg: u64
+    first_parameter: u64,
+    end_parameter: u64,
+    first_argument: u64
 ) -> |cleanup|::BlockRoots
     crashes? Trap
 {
     transition index < flow.blocks.length {
-        true -> |cleanup|::enter(flow, index, first_param, end_param, first_arg),
+        true -> |cleanup|::enter(flow, index, first_parameter, end_parameter, first_argument),
         false -> {
             crash Trap;
         }

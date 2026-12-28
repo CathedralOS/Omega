@@ -1,20 +1,19 @@
 use prepare.omg as handoff;
+use publication_helpers.omg as helpers;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_codec}/publication/declaration_tags.omg;
 use {checked_program_to_psi}/production/boundary_identity.omg as identities;
 use {checked_program_to_psi}/production/stored_views.omg;
 use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {checked_program_to_psi}/production/native_selections.omg as native;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
-use {psi_wire_structural_field_wire}/structural_field_wire.omg as field;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {system}/virtual_memory/virtual_memory.omg;
-use publish_canonical_psiart_test.omg as fixtures;
 
 public trait BoundaryIdentityTests {
     machine run()
@@ -41,7 +40,11 @@ machine locator(
             input.structural_type_count = id;
             input.boundary_scalar_param_count = 2;
             input.boundary_struct_param_count = 1;
-            input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam { structural_type: id, access: |tags|::ACCESS_OWNED, .. };
+            input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam {
+                structural_type: id,
+                access: |declaration_tags|::ACCESS_OWNED,
+                ..
+            };
             let owner: u64 = |codec|::push_name_bytes(input, "BuildBindingOperations");
             let member: u64 = |codec|::push_name_bytes(input, "::bind_native");
             |identities|::append_application(input, owner, member, 0, 0)
@@ -58,31 +61,28 @@ public machine test_distinguish_same_member_with_different_locator_applications(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
+    mutable buffers: |helpers|::PublicationBuffers;
     let get: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
     let register: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(17),integer(0))";
-    |codec|::reset_publish_input(@mutable bufs.workspace.input);
-    let first_get_start: u64 = locator(@mutable bufs.workspace.input, get, 1);
-    let first_get_end: u64 = bufs.workspace.input.name_len;
-    let register_start: u64 = locator(@mutable bufs.workspace.input, register, 2);
-    let register_end: u64 = bufs.workspace.input.name_len;
-    let second_get_start: u64 = locator(@mutable bufs.workspace.input, get, 3);
-    let second_get_end: u64 = bufs.workspace.input.name_len;
-    |fixtures|::require_ok(first_get_start < first_get_end);
-    |fixtures|::require_ok(first_get_end <= bufs.workspace.input.name_pool.length);
-    |fixtures|::require_ok(register_start < register_end);
-    |fixtures|::require_ok(register_end <= bufs.workspace.input.name_pool.length);
-    |fixtures|::require_ok(second_get_start < second_get_end);
-    |fixtures|::require_ok(second_get_end <= bufs.workspace.input.name_pool.length);
-    |fixtures|::require_ok(|fixtures|::slices_equal(
-        @bufs.workspace.input.name_pool[first_get_start..first_get_end],
-        @bufs.workspace.input.name_pool[second_get_start..second_get_end]
+    |codec|::reset_publish_input(@mutable buffers.workspace.input);
+    let first_get_start: u64 = locator(@mutable buffers.workspace.input, get, 1);
+    let first_get_end: u64 = buffers.workspace.input.name_len;
+    let register_start: u64 = locator(@mutable buffers.workspace.input, register, 2);
+    let register_end: u64 = buffers.workspace.input.name_len;
+    let second_get_start: u64 = locator(@mutable buffers.workspace.input, get, 3);
+    let second_get_end: u64 = buffers.workspace.input.name_len;
+    |helpers|::require_all_2(first_get_start < first_get_end, first_get_end <= buffers.workspace.input.name_pool.length);
+    |helpers|::require_all_2(register_start < register_end, register_end <= buffers.workspace.input.name_pool.length);
+    |helpers|::require_all_2(second_get_start < second_get_end, second_get_end <= buffers.workspace.input.name_pool.length);
+    |helpers|::require_ok(|helpers|::slices_equal(
+        @buffers.workspace.input.name_pool[first_get_start..first_get_end],
+        @buffers.workspace.input.name_pool[second_get_start..second_get_end]
     ));
-    |fixtures|::require_ok(!|fixtures|::slices_equal(
-        @bufs.workspace.input.name_pool[first_get_start..first_get_end],
-        @bufs.workspace.input.name_pool[register_start..register_end]
+    |helpers|::require_ok(!|helpers|::slices_equal(
+        @buffers.workspace.input.name_pool[first_get_start..first_get_end],
+        @buffers.workspace.input.name_pool[register_start..register_end]
     ));
-    verify_identity(@bufs.workspace.input.name_pool[first_get_start..first_get_end])
+    verify_identity(@buffers.workspace.input.name_pool[first_get_start..first_get_end])
 
     machine verify_identity(
         value: @[u8]
@@ -90,20 +90,18 @@ public machine test_distinguish_same_member_with_different_locator_applications(
         crashes? Trap
     {
         match value.length >= 1518 {
-            false -> {
-                crash Trap;
-            },
+            false -> |helpers|::require_ok(false),
             true -> {
-                |fixtures|::require_ok(value.length == 1518);
-                |fixtures|::require_ok(|fixtures|::slices_equal(
+                |helpers|::require_ok(value.length == 1518);
+                |helpers|::require_ok(|helpers|::slices_equal(
                     @value[..134],
                     "named-callable(path(nominal\\(toolchain-owner\\,path\\(BuildBindingOperations::bind_native\\)\\)),parameters(closed-requirement\\(template\\("
                 ));
-                |fixtures|::require_ok(|fixtures|::slices_equal(
+                |helpers|::require_ok(|helpers|::slices_equal(
                     @value[934..1078],
                     "local-arguments\\(generic\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(ForeignBinding\\\\\\)\\\\\\)\\)\\,integer\\(24\\)\\,integer\\(14\\)\\,integer\\(0\\)\\)\\)\\,"
                 ));
-                |fixtures|::require_ok(|fixtures|::slices_equal(
+                |helpers|::require_ok(|helpers|::slices_equal(
                     @value[1422..],
                     "\\)\\\\\\,integer\\\\\\(24\\\\\\)\\\\\\,integer\\\\\\(14\\\\\\)\\\\\\,integer\\\\\\(0\\\\\\)\\\\\\)\\\\\\)\\)\\)),result-dispatch())"
                 ))
@@ -117,26 +115,26 @@ public machine test_reject_missing_or_borrowed_argument_identity()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    |codec|::reset_publish_input(@mutable bufs.workspace.input);
+    mutable buffers: |helpers|::PublicationBuffers;
+    |codec|::reset_publish_input(@mutable buffers.workspace.input);
     let coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
-    let end: u64 = locator(@mutable bufs.workspace.input, coordinate, 1);
-    |fixtures|::require_ok(end < bufs.workspace.input.name_len);
-    let owner: u64 = |codec|::push_name_bytes(@mutable bufs.workspace.input, "BuildBindingOperations");
-    let member: u64 = |codec|::push_name_bytes(@mutable bufs.workspace.input, "::bind_native");
-    let before: u64 = bufs.workspace.input.name_len;
+    let end: u64 = locator(@mutable buffers.workspace.input, coordinate, 1);
+    |helpers|::require_ok(end < buffers.workspace.input.name_len);
+    let owner: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, "BuildBindingOperations");
+    let member: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, "::bind_native");
+    let before: u64 = buffers.workspace.input.name_len;
     let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
-    bufs.workspace.input.structural_types[0].has_type_coordinate = false;
-    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
-    bufs.workspace.input.structural_types[0].has_type_coordinate = true;
-    bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
-    bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 1, 0) == invalid);
-    bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_OWNED;
-    bufs.workspace.input.structural_types[0].id = 2;
-    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
-    |fixtures|::require_ok(bufs.workspace.input.name_len == before)
+    buffers.workspace.input.structural_types[0].has_type_coordinate = false;
+    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 0, 0) == invalid);
+    buffers.workspace.input.structural_types[0].has_type_coordinate = true;
+    buffers.workspace.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_SHARED_BORROW;
+    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 0, 0) == invalid);
+    buffers.workspace.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_MUTABLE_BORROW;
+    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 1, 0) == invalid);
+    buffers.workspace.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_OWNED;
+    buffers.workspace.input.structural_types[0].id = 2;
+    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 0, 0) == invalid);
+    |helpers|::require_ok(buffers.workspace.input.name_len == before)
 }
 
 public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
@@ -144,60 +142,47 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
-    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
-    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
-    mutable verdict: |checked|::CheckedProgramVerdict = |handoff|::make_verdict();
-    mutable buffers: |fixtures|::CanonicalPsiartTestBufs;
-    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
-    let domain: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_DOMAIN, scope, "[u8]::Text");
-    |fixtures|::require_ok(domain > 0);
-    |fixtures|::require_ok((domain as u64) <= typed.domain_predicates.length);
-    let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
-    let bytes: u32 = |fixtures|::shared(@mutable typed, slice);
-    |types|::sym_types_set(@mutable typed, (domain - 1) as u64, slice);
-    mutable pred: |types|::DomainPredicate = |types|::domain_predicates_get(@typed, (domain - 1) as u64);
-    pred.byte_mask = 1;
-    |types|::domain_predicates_set(@mutable typed, (domain - 1) as u64, pred);
-    program.literal_count = 1;
-    |fixtures|::require_ok(|ir|::set_literal_bytes_at(@mutable program, 0, 65));
-    let literal: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CONST_BYTES, bytes, 0, 1, 0);
-    let cast: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CAST, bytes, literal, 0, domain as u64);
-    |fixtures|::require_ok(literal == 4);
-    |fixtures|::require_ok(cast == 5);
-    |checked|::init_checked_verdict(@mutable verdict);
-    verdict.admitted = true;
-    |checked|::set_exact_arithmetic_proved(@mutable verdict, 2, true);
-    |checked|::set_literal_domain(@mutable verdict, 4, domain);
-    let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "text.omg");
+    mutable fixture: |handoff|::PublicationFixture = |helpers|::open_constant_add_fixture();
+    mutable buffers: |helpers|::PublicationBuffers;
+    let scope: u32 = |symbols|::insert_symbol_raw(@mutable fixture.resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let slice: u32 = |helpers|::slice_type(@mutable fixture.typed, |types|::TYPE_U8);
+    let bytes: u32 = |helpers|::shared_ref(@mutable fixture.typed, slice);
+    let domain: u32 = |helpers|::declare_typed_symbol(@mutable fixture, |symbols|::KIND_DOMAIN, scope, "[u8]::Text", slice);
+    |helpers|::require_ok((domain as u64) <= fixture.typed.domain_predicates.length);
+    mutable predicate: |types|::DomainPredicate = |types|::domain_predicates_get(@fixture.typed, (domain - 1) as u64);
+    predicate.byte_mask = 1;
+    |types|::domain_predicates_set(@mutable fixture.typed, (domain - 1) as u64, predicate);
+    fixture.program.literal_count = 1;
+    |helpers|::require_ok(|lowered_ir|::set_literal_bytes_at(@mutable fixture.program, 0, 65));
+    let literal: u32 = |lowered_ir|::append_inst(@mutable fixture.program, 1, |lowered_ir|::OP_CONST_BYTES, bytes, 0, 1, 0);
+    let cast: u32 = |lowered_ir|::append_inst(@mutable fixture.program, 1, |lowered_ir|::OP_CAST, bytes, literal, 0, domain as u64);
+    |helpers|::require_all_2(literal == 4, cast == 5);
+    |checked|::set_exact_arithmetic_proved(@mutable fixture.verdict, 2, true);
+    |checked|::set_literal_domain(@mutable fixture.verdict, 4, domain);
+    let filename: u32 = |symbols|::intern_name(@mutable fixture.resolved.names, "text.omg");
     mutable key: |provenance|::PackageKeyIdentity;
-    |fixtures|::require_ok(|symbols|::retain_file(
-        @mutable resolved,
+    |helpers|::require_ok(|symbols|::retain_file(
+        @mutable fixture.resolved,
         |symbols|::ModuleFile {
             scope: scope,
             filename: filename,
             owner: |symbols|::FileOwner::Package { key: key }
         }
     ));
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    |fixtures|::require_ok(!|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!|stored_views|::qualified_literal(@fixture.program.types.publication, @fixture.program.types, @fixture.program, 4));
     key.digest[0] = 2;
-    mutable imported: |symbols|::ModuleFile = |symbols|::imported_files_get(@resolved, 0);
+    mutable imported: |symbols|::ModuleFile = |symbols|::imported_files_get(@fixture.resolved, 0);
     imported.owner = |symbols|::FileOwner::Package { key: key };
-    |symbols|::imported_files_set(@mutable resolved, 0, imported);
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    |fixtures|::require_ok(|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
-    |fixtures|::require_ok(|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
-    |fixtures|::require_ok(|ir|::set_literal_bytes_at(@mutable program, 0, 255));
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    |fixtures|::require_ok(!|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
-    |checked|::set_literal_domain(@mutable verdict, 4, 0u32);
-    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
-    |handoff|::release_verdict(move verdict);
-    |handoff|::release_program(move program);
-    |handoff|::release_typed(move typed);
-    |handoff|::release_resolved(move resolved);
+    |symbols|::imported_files_set(@mutable fixture.resolved, 0, imported);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(|stored_views|::qualified_literal(@fixture.program.types.publication, @fixture.program.types, @fixture.program, 4));
+    |helpers|::require_ok(|helpers|::publish_fixture(@fixture, @mutable buffers).ok);
+    |helpers|::require_ok(|lowered_ir|::set_literal_bytes_at(@mutable fixture.program, 0, 255));
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!|stored_views|::qualified_literal(@fixture.program.types.publication, @fixture.program.types, @fixture.program, 4));
+    |checked|::set_literal_domain(@mutable fixture.verdict, 4, 0u32);
+    |helpers|::reject_and_release(move fixture, @mutable buffers);
 }
 
 // The one locator parameter contains a wide record sharing a deep array.
@@ -214,52 +199,52 @@ public machine test_native_commit_admits_only_host_readable_children()
     input.boundary_machine_count = 1;
     input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec { id: 1, struct_param_count: 1, .. };
     input.boundary_struct_param_count = 1;
-    input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam { structural_type: 69, access: |tags|::ACCESS_OWNED, .. };
+    input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam {
+        structural_type: 69,
+        access: |declaration_tags|::ACCESS_OWNED,
+        ..
+    };
     input.structural_type_count = 69;
-    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, shape_tag: |wire|::TAG_PRIMITIVE_SCALAR, .. };
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, shape_tag: |type_wire|::TAG_PRIMITIVE_SCALAR, .. };
     fill(@mutable input, 66);
     input.structural_types[67] = |codec|::PublishedStructuralTypeSpec {
         id: 68,
-        shape_tag: |wire|::TAG_RECORD_PACKED,
+        shape_tag: |type_wire|::TAG_RECORD_PACKED,
         field_count: 66,
         ..
     };
-    input.structural_types[68] = |codec|::PublishedStructuralTypeSpec { id: 69, shape_tag: |wire|::TAG_SUM, case_count: 1, .. };
+    input.structural_types[68] = |codec|::PublishedStructuralTypeSpec { id: 69, shape_tag: |type_wire|::TAG_SUM, case_count: 1, .. };
     input.structural_case_count = 1;
     input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1, first_field: 66, field_count: 1, .. };
     input.structural_field_count = 67;
     input.structural_fields[66] = |codec|::PublishedStructuralField {
         id: 67,
-        relevance: |field|::TAG_RELEVANCE_RELEVANT,
-        field_type: |field|::FieldType::Structural { type_id: 68 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        field_type: |field_wire|::FieldType::Structural { type_id: 68 },
         ..
     };
-    |fixtures|::require_ok(|storage|::independent_structural(@input, 69));
-    |fixtures|::require_ok(commit(@input, @map) == 69);
+    |helpers|::require_all_2(|storage|::independent_structural(@input, 69), commit(@input, @map) == 69);
     input.structural_types[1].target_type = 68;
-    |fixtures|::require_ok(!|storage|::independent_structural(@input, 69));
-    |fixtures|::require_ok(commit(@input, @map) == 0);
+    |helpers|::require_all_2(!|storage|::independent_structural(@input, 69), commit(@input, @map) == 0);
     input.structural_types[1].target_type = 1;
     input.structural_types[0].owns_linear_claim = true;
-    |fixtures|::require_ok(commit(@input, @map) == 0);
+    |helpers|::require_ok(commit(@input, @map) == 0);
     input.structural_types[0].owns_linear_claim = false;
-    input.structural_types[0].shape_tag = |wire|::TAG_OPAQUE;
-    |fixtures|::require_ok(commit(@input, @map) == 0);
-    |fixtures|::require_ok(|storage|::independent_structural(@input, 69));
-    input.structural_types[0].shape_tag = |wire|::TAG_BYTE_SEQUENCE;
+    input.structural_types[0].shape_tag = |type_wire|::TAG_OPAQUE;
+    |helpers|::require_all_2(commit(@input, @map) == 0, |storage|::independent_structural(@input, 69));
+    input.structural_types[0].shape_tag = |type_wire|::TAG_BYTE_SEQUENCE;
     input.structural_types[0].has_target_access = true;
-    input.structural_types[0].target_access = |field|::TAG_ACCESS_SHARED_BORROW;
-    |fixtures|::require_ok(commit(@input, @map) == 69);
-    |fixtures|::require_ok(!|storage|::independent_structural(@input, 69));
-    input.structural_types[0].target_access = |field|::TAG_ACCESS_MUTABLE_BORROW;
-    |fixtures|::require_ok(commit(@input, @map) == 0);
-    input.structural_types[0].shape_tag = |wire|::TAG_PRIMITIVE_SCALAR;
+    input.structural_types[0].target_access = |field_wire|::TAG_ACCESS_SHARED_BORROW;
+    |helpers|::require_all_2(commit(@input, @map) == 69, !|storage|::independent_structural(@input, 69));
+    input.structural_types[0].target_access = |field_wire|::TAG_ACCESS_MUTABLE_BORROW;
+    |helpers|::require_ok(commit(@input, @map) == 0);
+    input.structural_types[0].shape_tag = |type_wire|::TAG_PRIMITIVE_SCALAR;
     input.structural_types[0].has_target_access = false;
-    input.structural_fields[65].relevance = |field|::TAG_RELEVANCE_ERASED;
-    |fixtures|::require_ok(commit(@input, @map) == 0);
-    input.structural_fields[65].relevance = |field|::TAG_RELEVANCE_RELEVANT;
+    input.structural_fields[65].relevance = |field_wire|::TAG_RELEVANCE_ERASED;
+    |helpers|::require_ok(commit(@input, @map) == 0);
+    input.structural_fields[65].relevance = |field_wire|::TAG_RELEVANCE_RELEVANT;
     input.structural_field_count = 66;
-    |fixtures|::require_ok(commit(@input, @map) == 0);
+    |helpers|::require_ok(commit(@input, @map) == 0);
     |handoff|::release_type_map(move map);
 
     machine commit(
@@ -291,15 +276,15 @@ public machine test_native_commit_admits_only_host_readable_children()
         {
             input.structural_types[count] = |codec|::PublishedStructuralTypeSpec {
                 id: count + 1,
-                shape_tag: |wire|::TAG_FIXED_ARRAY,
+                shape_tag: |type_wire|::TAG_FIXED_ARRAY,
                 target_type: count,
                 array_length: 1,
                 ..
             };
             input.structural_fields[count - 1] = |codec|::PublishedStructuralField {
                 id: count,
-                relevance: |field|::TAG_RELEVANCE_RELEVANT,
-                field_type: |field|::FieldType::Structural { type_id: 67 },
+                relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+                field_type: |field_wire|::FieldType::Structural { type_id: 67 },
                 ..
             };
             fill(input, count - 1)
