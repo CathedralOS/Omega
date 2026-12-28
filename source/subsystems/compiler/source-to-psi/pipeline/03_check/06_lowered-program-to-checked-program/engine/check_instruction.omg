@@ -7284,6 +7284,7 @@ machine check_instruction(
             |ssa|::check_ssa_use(instruction.arg_b, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             |borrow_checks|::check_projected_write(program, instruction, machine_idx, block_idx, instruction_id, workspace, verdict);
             |field_restoration|::write(
+                machine_idx,
                 block_idx,
                 program,
                 facts,

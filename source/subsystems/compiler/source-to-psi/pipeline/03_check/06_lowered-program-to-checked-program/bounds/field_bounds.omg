@@ -237,11 +237,46 @@ machine param_owner_is_product_record(
         true -> false,
         false -> {
             let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, |lowered_program|::locals_at(program, parameter_slot).type_id as u32);
-            let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
-            let record_symbol: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
-            let record_slot: u64 = (record_symbol as u64) -| 1u64;
-            (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_symbol != 0u32 && record_slot < |lowered_program|::MAX_RECORD_SYMBOLS
-                && (|lowered_program|::record_at(program, record_slot) in |lowered_program|::SourceRecord::Fields)
+            product_record(program, facts, carrier)
+        }
+    };
+    outcome
+}
+
+machine product_record(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    carrier: u32
+) -> bool8 {
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
+    let record_symbol: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
+    let record_slot: u64 = (record_symbol as u64) -| 1u64;
+    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_symbol != 0u32 && record_slot < |lowered_program|::MAX_RECORD_SYMBOLS
+        && (|lowered_program|::record_at(program, record_slot) in |lowered_program|::SourceRecord::Fields)
+}
+
+// One-based path components. A zero component protects the whole parent.
+data ProtectedField [copy] {
+    outer: u64;
+    child: u32;
+}
+
+machine writes_sibling_child(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    store: |lowered_program|::LoweredInst,
+    param_local: u32,
+    protected: ProtectedField
+) -> bool8 {
+    let receiver: u64 = store.arg_a as u64;
+    let outcome: bool8 = match protected.child == 0u32 || receiver == 0u64 || receiver > program.insts.length || store.imm_u64 == (protected.child as u64) -| 1u64 {
+        true -> false,
+        false -> {
+            let parent: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, receiver - 1u64);
+            parent.op == |lowered_program|::OP_FIELD_READ && parent.imm_u64 == 0u64 && (parent.arg_b as u64) + 1u64 == protected.outer && |branch_bounds|::loaded_local(
+                program,
+                parent.arg_a
+            ) == param_local && product_record(program, facts, parent.type_id)
         }
     };
     outcome
@@ -252,20 +287,18 @@ machine is_disjoint_param_field_write(
     facts: @|lowered_types|::LoweredTypes,
     cand: |lowered_program|::LoweredInst,
     param_local: u32,
-    protected_field: u64
+    protected: ProtectedField
 ) -> bool8 {
-    let outcome: bool8 = match !param_owner_is_product_record(program, facts, param_local) {
+    let protected_field: u64 = protected.outer -| 1u64;
+    let outcome: bool8 = match protected.outer == 0u64 || !param_owner_is_product_record(program, facts, param_local) {
         true -> false,
         false ->
             match {
                 cand.op == |lowered_program|::OP_FIELD_WRITE ->
-                    (cand.imm_u64 != protected_field && |branch_bounds|::loaded_local(program, cand.arg_a) == param_local) || is_disjoint_param_field_target(
+                    writes_sibling_child(program, facts, cand, param_local, protected) || (cand.imm_u64 != protected_field && |branch_bounds|::loaded_local(
                         program,
-                        cand.arg_a,
-                        param_local,
-                        protected_field,
-                        8u32
-                    ),
+                        cand.arg_a
+                    ) == param_local) || is_disjoint_param_field_target(program, cand.arg_a, param_local, protected_field, 8u32),
                 cand.op == |lowered_program|::OP_INDEX_WRITE -> is_disjoint_param_field_target(program, cand.arg_a, param_local, protected_field, 8u32),
                 _ -> false
             }
@@ -287,6 +320,20 @@ machine ref_param_unmodified_in_entry_block(
     param_local: u32,
     field_offset_plus_one: u64
 ) -> bool8 {
+    ref_param_path_unmodified(program, facts, machine_idx, block_idx, before_inst, param_local, field_offset_plus_one, 0u32)
+}
+
+machine ref_param_path_unmodified(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    before_inst: u32,
+    param_local: u32,
+    outer_field: u64,
+    child_field: u32
+) -> bool8 {
+    let protected: ProtectedField = ProtectedField { outer: outer_field, child: child_field };
     let m_slot: u64 = (machine_idx as u64) -| 1u64;
     let block_slot: u64 = (block_idx as u64) -| 1u64;
     let before_slot: u64 = (before_inst as u64) -| 1u64;
@@ -301,7 +348,7 @@ machine ref_param_unmodified_in_entry_block(
                     let cursor: u64 = before_slot -| 1u64;
                     match cursor >= |lowered_program|::MAX_LOWERED_INSTS || start > cursor {
                         true -> false,
-                        false -> scan_clean(program, facts, start, cursor, param_local, field_offset_plus_one)
+                        false -> scan_clean(program, facts, start, cursor, param_local, protected)
                     }
                 }
             };
@@ -329,7 +376,7 @@ machine ref_param_unmodified_in_entry_block(
                                         block_count,
                                         block_idx,
                                         param_local,
-                                        field_offset_plus_one,
+                                        protected,
                                         @mutable visited[..],
                                         @mutable queue[..],
                                         0u64,
@@ -337,7 +384,7 @@ machine ref_param_unmodified_in_entry_block(
                                         block_count
                                     )
                                 },
-                                false -> walk_predecessors_large(program, facts, block_start, block_count, block_idx, param_local, field_offset_plus_one, 0u8)
+                                false -> walk_predecessors_large(program, facts, block_start, block_count, block_idx, param_local, protected, 0u8)
                             }
                     }
                 }
@@ -353,7 +400,7 @@ machine ref_param_unmodified_in_entry_block(
         b_count: u64,
         block_idx: u32,
         param_local: u32,
-        field_offset_plus_one: u64,
+        protected: ProtectedField,
         enter: u8
     ) -> bool8
         requires b_count > 0u64
@@ -367,7 +414,7 @@ machine ref_param_unmodified_in_entry_block(
         terminates by 1u8 - enter
     {
         let outcome: bool8 = match enter == 0u8 {
-            true -> walk_predecessors_large(program, facts, b_start, b_count, block_idx, param_local, field_offset_plus_one, 1u8),
+            true -> walk_predecessors_large(program, facts, b_start, b_count, block_idx, param_local, protected, 1u8),
             false ->
                 match |dynamic_buffer|::allocate_zeroed::<bool8>(b_count) {
                     |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -390,7 +437,7 @@ machine ref_param_unmodified_in_entry_block(
                                     b_count,
                                     block_idx,
                                     param_local,
-                                    field_offset_plus_one,
+                                    protected,
                                     visited,
                                     queue,
                                     0u64,
@@ -413,7 +460,7 @@ machine ref_param_unmodified_in_entry_block(
         facts: @|lowered_types|::LoweredTypes,
         blk_slot: u64,
         param_local: u32,
-        field_offset_plus_one: u64
+        protected: ProtectedField
     ) -> bool8
         requires blk_slot < program.
         blocks.length
@@ -426,7 +473,7 @@ machine ref_param_unmodified_in_entry_block(
             false -> {
                 let last: u64 = start +| (count - 1u64);
                 match last < |lowered_program|::MAX_LOWERED_INSTS && start <= last {
-                    true -> scan_clean(program, facts, start, last, param_local, field_offset_plus_one),
+                    true -> scan_clean(program, facts, start, last, param_local, protected),
                     false -> false
                 }
             }
@@ -454,7 +501,7 @@ machine ref_param_unmodified_in_entry_block(
         origin_block: u32,
         target_block: u32,
         param_local: u32,
-        field_offset_plus_one: u64,
+        protected: ProtectedField,
         visited: @mutable [bool8],
         queue: @mutable [u32],
         tail: u64
@@ -491,13 +538,13 @@ machine ref_param_unmodified_in_entry_block(
                             origin_block,
                             target_block,
                             param_local,
-                            field_offset_plus_one,
+                            protected,
                             visited,
                             queue,
                             tail
                         ),
                     false -> {
-                        let clean: bool8 = block_all_clean(program, facts, candidate_slot, param_local, field_offset_plus_one);
+                        let clean: bool8 = block_all_clean(program, facts, candidate_slot, param_local, protected);
                         match !clean || tail >= queue.length {
                             true -> 0u64,
                             false -> {
@@ -514,7 +561,7 @@ machine ref_param_unmodified_in_entry_block(
                                             origin_block,
                                             target_block,
                                             param_local,
-                                            field_offset_plus_one,
+                                            protected,
                                             visited,
                                             queue,
                                             tail + 1u64
@@ -530,7 +577,7 @@ machine ref_param_unmodified_in_entry_block(
                                             origin_block,
                                             target_block,
                                             param_local,
-                                            field_offset_plus_one,
+                                            protected,
                                             visited,
                                             queue,
                                             tail
@@ -552,7 +599,7 @@ machine ref_param_unmodified_in_entry_block(
         b_count: u64,
         origin_block: u32,
         param_local: u32,
-        field_offset_plus_one: u64,
+        protected: ProtectedField,
         visited: @mutable [bool8],
         queue: @mutable [u32],
         head: u64,
@@ -587,7 +634,7 @@ machine ref_param_unmodified_in_entry_block(
                     origin_block,
                     target_block,
                     param_local,
-                    field_offset_plus_one,
+                    protected,
                     visited,
                     queue,
                     tail
@@ -602,7 +649,7 @@ machine ref_param_unmodified_in_entry_block(
                             b_count,
                             origin_block,
                             param_local,
-                            field_offset_plus_one,
+                            protected,
                             visited,
                             queue,
                             head + 1u64,
@@ -637,7 +684,7 @@ machine ref_param_unmodified_in_entry_block(
         start: u64,
         cursor: u64,
         param_local: u32,
-        field_offset_plus_one: u64
+        protected: ProtectedField
     ) -> bool8
         requires cursor < |lowered_program|::MAX_LOWERED_INSTS && start <= cursor
         terminates by cursor - start
@@ -645,18 +692,12 @@ machine ref_param_unmodified_in_entry_block(
         let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
         let safe_local_write: bool8 = (candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
             && |projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local);
-        let safe_field_write: bool8 = field_offset_plus_one > 0u64 && is_disjoint_param_field_write(
-            program,
-            facts,
-            candidate_instruction,
-            param_local,
-            field_offset_plus_one - 1u64
-        );
+        let safe_field_write: bool8 = protected.outer > 0u64 && is_disjoint_param_field_write(program, facts, candidate_instruction, param_local, protected);
         let safe_call: bool8 = (candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
-            && |projection_bounds|::call_preserves_field(program, facts, candidate_instruction, param_local, field_offset_plus_one);
+            && |projection_bounds|::call_preserves_field(program, facts, candidate_instruction, param_local, protected.outer);
         let safe_borrow: bool8 = candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
-            && (|projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local) || (field_offset_plus_one > 0u64
-            && is_disjoint_param_field_borrow(program, facts, candidate_instruction, param_local, field_offset_plus_one - 1u64)));
+            && (|projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local) || (protected.outer > 0u64
+            && is_disjoint_param_field_borrow(program, facts, candidate_instruction, param_local, protected.outer - 1u64)));
         let mutating: bool8 = ((candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
             && !safe_local_write && !safe_field_write) || ((candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
             && !safe_call) || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_AUTHORED_ASSEMBLY
@@ -667,7 +708,7 @@ machine ref_param_unmodified_in_entry_block(
             true -> false,
             false -> {
                 match (cursor > start) {
-                    true -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),
+                    true -> scan_clean(program, facts, start, cursor - 1u64, param_local, protected),
                     false -> true
                 }
             }
@@ -742,7 +783,13 @@ machine mutable_copy_of_param_unmodified(
             false -> {
                 let safe_local_write: bool8 = (candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
                     && |projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, local_id);
-                let safe_field_write: bool8 = is_disjoint_param_field_write(program, facts, candidate_instruction, local_id, protected_field);
+                let safe_field_write: bool8 = is_disjoint_param_field_write(
+                    program,
+                    facts,
+                    candidate_instruction,
+                    local_id,
+                    ProtectedField { outer: protected_field +| 1u64, .. }
+                );
                 let safe_call: bool8 = (candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
                     && |projection_bounds|::call_preserves_parameter(program, facts, candidate_instruction, local_id);
                 let safe_borrow: bool8 = candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED

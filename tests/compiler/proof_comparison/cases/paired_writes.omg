@@ -1,0 +1,19 @@
+data Buffer [copy]
+    requires self.length <= self.high_water
+{
+    length: u64;
+    high_water: u64;
+}
+
+machine set_extent(
+    slot: @mutable Buffer,
+    new_length: u64,
+    next_high_water: u64
+) -> bool8
+    requires new_length <= next_high_water
+    reaches none
+{
+    slot.high_water = next_high_water;
+    slot.length = new_length;
+    true
+}
