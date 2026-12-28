@@ -3,6 +3,12 @@ use {omega}/language/core/collections/byte_observation.omg;
 // Mirrors `source-rust/foundation/wire/src/codec_bytes.rs` 1:1 in the self-host
 // Omega subset without heap allocation.
 
+// Byte coordinates into a caller-owned table, shared by codecs and their inputs.
+public data ByteSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
 public data WriteResult [copy] {
     ok: bool8;
     next_pos: u64;

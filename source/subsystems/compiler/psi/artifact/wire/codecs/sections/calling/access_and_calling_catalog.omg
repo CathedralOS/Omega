@@ -12,7 +12,7 @@
 // Access view and placement wire tags (`declaration-encoding/src/access/views.rs`).
 // Submodules (`access_and_calling/`): `access_plans.omg`, `boundary_machines.omg`, `calling_signatures.omg`, `wire_helpers_and_encoder.omg`.
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;

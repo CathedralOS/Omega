@@ -13,7 +13,7 @@ use features/aarch64_features.omg;
 use features/x86_features.omg;
 use image/elf_loader.omg;
 use target_semantics.omg;
-use image/foreign_locator.omg;
+use {compiler_foundation}/native_bindings/foreign_locator.omg;
 use image/component_locator.omg;
 use features/float_realization.omg;
 use features/simd_features.omg;
@@ -607,9 +607,10 @@ public machine test_aarch64_features(
     require_true(!|aarch64_features|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @tampered));
 
     // Undefined high bits must neither imply Neon, mark a set non-empty, nor bypass canonical-identity tamper detection.
-    let bogus_high: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::Aarch64FeatureSet { bits: 32u32 };
+    let first_undefined_bit: u32 = 1u32 << (|aarch64_features|::AARCH64_FEATURE_COUNT as u32);
+    let bogus_high: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::Aarch64FeatureSet { bits: first_undefined_bit };
     require_true(|aarch64_features|::aarch64_set_is_empty(bogus_high));
-    require_true(!|aarch64_features|::aarch64_set_is_empty(|aarch64_features|::Aarch64FeatureSet { bits: 33u32 }));
+    require_true(!|aarch64_features|::aarch64_set_is_empty(|aarch64_features|::Aarch64FeatureSet { bits: first_undefined_bit | base.bits }));
     require_true(|aarch64_features|::aarch64_set_with_implied(bogus_high).bits == 0u32);
     require_true(!|aarch64_features|::aarch64_set_satisfies(bogus_high, base));
     let supports_neon: |cpu_feature_policies|::OptBool = |cpu_feature_policies|::cpu_feature_set_supports(
@@ -619,7 +620,7 @@ public machine test_aarch64_features(
     require_true(supports_neon.some && !supports_neon.value);
 
     mutable tampered_bits: |aarch64_features|::Aarch64FeatureRequirement = req_lin;
-    tampered_bits.features = |aarch64_features|::Aarch64FeatureSet { bits: req_lin.features.bits | 32u32 };
+    tampered_bits.features = |aarch64_features|::Aarch64FeatureSet { bits: req_lin.features.bits | first_undefined_bit };
     require_true(!|aarch64_features|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @tampered_bits));
 }
 
@@ -735,9 +736,10 @@ public machine test_x86_features(
     require_true(arm_claim.error == |x86_features|::X86_FMA_ERR_UNSUPPORTED_PROFILE);
 
     // Undefined high bits above the catalog must be masked off by x86_set_is_empty and x86_set_with_implied.
-    let x86_high_only: |x86_features|::X86FeatureSet = |x86_features|::X86FeatureSet { bits: 2097152u32 };
+    let first_undefined_bit: u32 = 1u32 << (|x86_features|::X86_FEATURE_COUNT as u32);
+    let x86_high_only: |x86_features|::X86FeatureSet = |x86_features|::X86FeatureSet { bits: first_undefined_bit };
     require_true(|x86_features|::x86_set_is_empty(x86_high_only));
-    require_true(!|x86_features|::x86_set_is_empty(|x86_features|::X86FeatureSet { bits: 2097153u32 }));
+    require_true(!|x86_features|::x86_set_is_empty(|x86_features|::X86FeatureSet { bits: first_undefined_bit | |x86_features|::X86_SET_BASELINE_BITS }));
     require_true(|x86_features|::x86_set_with_implied(x86_high_only).bits == 0u32);
 
     // Tampered error_slot on an otherwise-valid provider must fail canonical-identity and admission checks.

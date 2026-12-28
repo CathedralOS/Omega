@@ -5,6 +5,7 @@
 // coordinate, never the type-pool slot or declaration order.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_application_identity}/encoding.omg;
+use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -162,6 +163,21 @@ public machine encode_service(
     key: @[u8; 32]
 ) -> bool8 {
     package_application(input, first, key, true)
+}
+
+// Native service requirements start with a package-qualified declaration.
+// The caller appends member names and signatures to this same byte pool.
+public machine write_service_path(
+    output: @mutable [u8],
+    key: @[u8; 32],
+    path: @[u8]
+) -> |bytes|::WriteResult {
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    |encoding|::append(output, @mutable writer, "package:");
+    |encoding|::hex(output, @mutable writer, @key[..]);
+    |encoding|::append(output, @mutable writer, "::");
+    |encoding|::append(output, @mutable writer, path);
+    |bytes|::WriteResult { ok: writer.ok, next_pos: writer.length }
 }
 
 public machine format_service_identity(

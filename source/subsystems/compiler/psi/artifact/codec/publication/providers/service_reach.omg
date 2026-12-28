@@ -1,4 +1,4 @@
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;

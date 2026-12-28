@@ -1,4 +1,5 @@
-use {compiler_build_model}/native_bindings.omg as native;
+use providers.omg;
+use {compiler_foundation}/native_bindings.omg as native;
 use {omega_record_storage}/reader.omg;
 use {package_manager_subject_text_framing}/source_closure_wire.omg;
 use {pm_lockfile_compilation_text}/compilation_text.omg;
@@ -157,7 +158,7 @@ public machine project(
     ));
     mutable present: |pages|::ZeroedAllocation<bool8> = |pages|::allocate_zeroed::<bool8>(packages);
 
-    let result: |lockfile|::HostLockProviderProjectionResult = fill(
+    let result: |providers|::HostLockProviderProjectionResult = fill(
         content,
         target,
         occurrences,
@@ -243,12 +244,12 @@ machine fill(
     slots: @mutable |pages|::ZeroedAllocation<|reader|::SharedSlot>,
     decisions: @mutable |pages|::ZeroedAllocation<|text_codec|::CanonicalDecisionRecord>,
     present: @mutable |pages|::ZeroedAllocation<bool8>
-) -> |lockfile|::HostLockProviderProjectionResult {
-    let failed: |lockfile|::HostLockProviderProjectionResult = |lockfile|::HostLockProviderProjectionResult {
+) -> |providers|::HostLockProviderProjectionResult {
+    let failed: |providers|::HostLockProviderProjectionResult = |providers|::HostLockProviderProjectionResult {
         status: |lockfile|::HOST_LOCK_PROJ_ERR_CAPACITY,
         ..
     };
-    let outcome: |lockfile|::HostLockProviderProjectionResult = match {
+    let outcome: |providers|::HostLockProviderProjectionResult = match {
         digests in |pages|::ZeroedAllocation::Failed -> failed,
         entries in |pages|::ZeroedAllocation::Failed -> failed,
         authored in |pages|::ZeroedAllocation::Failed -> failed,
@@ -266,7 +267,7 @@ machine fill(
         decisions in |pages|::ZeroedAllocation::Failed -> failed,
         present in |pages|::ZeroedAllocation::Failed -> failed,
         _ ->
-            |lockfile|::lockfile_project_host_target_providers(
+            |providers|::project_host_target_providers(
                 content,
                 target,
                 occurrences,

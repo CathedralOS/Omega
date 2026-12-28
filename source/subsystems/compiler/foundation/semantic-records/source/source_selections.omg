@@ -274,25 +274,126 @@ public machine selection_purpose_for_declaring_package(
 public machine profile_target_name(
     profile: u8
 ) -> @[u8] {
-    transition profile {
-        1u8 -> "linux_arm64",
-        2u8 -> "linux_x86_64",
-        3u8 -> "macos_arm64",
-        9u8 -> "macos_x86_64",
-        4u8 -> "windows_x86_64",
-        10u8 -> "windows_arm64",
-        5u8 -> "uefi_x86_64",
-        6u8 -> "cross_platform_cli",
-        7u8 -> "local_unchecked",
-        8u8 -> "alpha_bootstrap",
-        11u8 -> "wasm32_wasi",
-        12u8 -> "wasm32_freestanding",
-        13u8 -> "wasm32_wasi_p2",
-        14u8 -> "wasm64_wasi",
-        15u8 -> "wasm64_freestanding",
-        16u8 -> "linux_riscv64",
-        17u8 -> "ios_arm64",
-        18u8 -> "ios_arm64_simulator",
+    transition {
+        profile == PROFILE_LINUX_ARM64 -> "linux_arm64",
+        profile == PROFILE_LINUX_X64 -> "linux_x86_64",
+        profile == PROFILE_MACOS_ARM64 -> "macos_arm64",
+        profile == PROFILE_MACOS_X64 -> "macos_x86_64",
+        profile == PROFILE_WINDOWS_X64 -> "windows_x86_64",
+        profile == PROFILE_WINDOWS_ARM64 -> "windows_arm64",
+        profile == PROFILE_UEFI_X64 -> "uefi_x86_64",
+        profile == PROFILE_CROSS_PLATFORM_CLI -> "cross_platform_cli",
+        profile == PROFILE_LOCAL_UNCHECKED -> "local_unchecked",
+        profile == PROFILE_ALPHA_BOOTSTRAP -> "alpha_bootstrap",
+        profile == PROFILE_WASM32_WASI -> "wasm32_wasi",
+        profile == PROFILE_WASM32_FREESTANDING -> "wasm32_freestanding",
+        profile == PROFILE_WASM32_WASI_P2 -> "wasm32_wasi_p2",
+        profile == PROFILE_WASM64_WASI -> "wasm64_wasi",
+        profile == PROFILE_WASM64_FREESTANDING -> "wasm64_freestanding",
+        profile == PROFILE_LINUX_RISCV64 -> "linux_riscv64",
+        profile == PROFILE_IOS_ARM64 -> "ios_arm64",
+        profile == PROFILE_IOS_ARM64_SIMULATOR -> "ios_arm64_simulator",
         _ -> ""
+    }
+}
+
+// TargetPlatformFamily tags.
+public const FAMILY_LINUX: u8 = 0u8;
+public const FAMILY_MACOS: u8 = 1u8;
+public const FAMILY_WINDOWS: u8 = 2u8;
+public const FAMILY_UEFI: u8 = 3u8;
+public const FAMILY_WASM: u8 = 4u8;
+public const FAMILY_COMPILER_ABSTRACT: u8 = 5u8;
+public const FAMILY_ALPHA: u8 = 6u8;
+public const FAMILY_IOS: u8 = 7u8;
+
+// TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=18; 0 = invalid).
+public const PROFILE_NONE: u8 = 0u8;
+public const PROFILE_LINUX_ARM64: u8 = 1u8;
+public const PROFILE_LINUX_X64: u8 = 2u8;
+public const PROFILE_MACOS_ARM64: u8 = 3u8;
+public const PROFILE_WINDOWS_X64: u8 = 4u8;
+public const PROFILE_UEFI_X64: u8 = 5u8;
+public const PROFILE_CROSS_PLATFORM_CLI: u8 = 6u8;
+public const PROFILE_LOCAL_UNCHECKED: u8 = 7u8;
+public const PROFILE_ALPHA_BOOTSTRAP: u8 = 8u8;
+public const PROFILE_MACOS_X64: u8 = 9u8;
+public const PROFILE_WINDOWS_ARM64: u8 = 10u8;
+public const PROFILE_WASM32_WASI: u8 = 11u8;
+public const PROFILE_WASM32_FREESTANDING: u8 = 12u8;
+public const PROFILE_WASM32_WASI_P2: u8 = 13u8;
+public const PROFILE_WASM64_WASI: u8 = 14u8;
+public const PROFILE_WASM64_FREESTANDING: u8 = 15u8;
+public const PROFILE_LINUX_RISCV64: u8 = 16u8;
+public const PROFILE_IOS_ARM64: u8 = 17u8;
+public const PROFILE_IOS_ARM64_SIMULATOR: u8 = 18u8;
+
+public machine profile_platform_family(
+    profile: u8
+) -> u8 {
+    transition {
+        profile == PROFILE_LINUX_ARM64 -> FAMILY_LINUX,
+        profile == PROFILE_LINUX_X64 -> FAMILY_LINUX,
+        profile == PROFILE_LINUX_RISCV64 -> FAMILY_LINUX,
+        profile == PROFILE_MACOS_ARM64 -> FAMILY_MACOS,
+        profile == PROFILE_MACOS_X64 -> FAMILY_MACOS,
+        profile == PROFILE_IOS_ARM64 -> FAMILY_IOS,
+        profile == PROFILE_IOS_ARM64_SIMULATOR -> FAMILY_IOS,
+        profile == PROFILE_WINDOWS_X64 -> FAMILY_WINDOWS,
+        profile == PROFILE_WINDOWS_ARM64 -> FAMILY_WINDOWS,
+        profile == PROFILE_UEFI_X64 -> FAMILY_UEFI,
+        profile == PROFILE_ALPHA_BOOTSTRAP -> FAMILY_ALPHA,
+        profile == PROFILE_WASM32_WASI -> FAMILY_WASM,
+        profile == PROFILE_WASM32_FREESTANDING -> FAMILY_WASM,
+        profile == PROFILE_WASM32_WASI_P2 -> FAMILY_WASM,
+        profile == PROFILE_WASM64_WASI -> FAMILY_WASM,
+        profile == PROFILE_WASM64_FREESTANDING -> FAMILY_WASM,
+        _ -> FAMILY_COMPILER_ABSTRACT
+    }
+}
+
+public machine profile_is_wasm(
+    profile: u8
+) -> bool8 {
+    profile_platform_family(profile) == FAMILY_WASM
+}
+
+public machine profile_is_ios(
+    profile: u8
+) -> bool8 {
+    profile == PROFILE_IOS_ARM64 || profile == PROFILE_IOS_ARM64_SIMULATOR
+}
+
+public machine profile_imports_through_pe(
+    profile: u8
+) -> bool8 {
+    profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
+}
+
+public machine profile_is_valid(
+    profile: u8
+) -> bool8 {
+    profile >= PROFILE_LINUX_ARM64 && profile <= PROFILE_IOS_ARM64_SIMULATOR
+}
+
+public machine profile_from_target_name(
+    name: @[u8]
+) -> u8 {
+    lookup(name, PROFILE_LINUX_ARM64)
+
+    machine lookup(
+        name: @[u8],
+        profile: u8
+    ) -> u8
+        terminates by 255u64 - (profile as u64)
+    {
+        let candidate: @[u8] = profile_target_name(profile);
+        let matches: bool8 = pool_eq(candidate, 0, candidate.length, name);
+        transition {
+            candidate.length == 0 -> PROFILE_NONE,
+            matches -> profile,
+            profile >= PROFILE_IOS_ARM64_SIMULATOR -> PROFILE_NONE,
+            _ -> lookup(name, profile + 1)
+        }
     }
 }

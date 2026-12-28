@@ -1,7 +1,7 @@
 // Unit tests mirroring Rust tests in `interpreter/numeric-imports/numeric_imports.rs`
 // plus classification, comparison, and runtime vs compile-time NaN negation coverage.
 
-use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
 use numeric_imports.omg;
 
 public data NumericImportsTestBufs {

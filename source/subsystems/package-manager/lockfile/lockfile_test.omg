@@ -1,7 +1,3 @@
-use {omega_record_storage}/limits.omg;
-use {compiler_build_model}/native_bindings.omg;
-use {omega_record_storage}/reader.omg;
-use {pm_subject_encoding}/subject_encoding.omg;
 use {package_manager_subject_text_framing}/source_closure_wire.omg;
 use {pm_lockfile_compilation_text}/compilation_text.omg;
 use {pm_lockfile_compilation_text}/compilation_wire.omg;
@@ -23,7 +19,7 @@ public trait LockfilePrimitivesTests {
         crashes? Trap;
 }
 
-machine require_true(
+public machine require_true(
     condition: bool8
 )
     crashes? Trap
@@ -37,7 +33,7 @@ machine require_true(
     }
 }
 
-machine make_digest(
+public machine make_digest(
     first_byte: u8
 ) -> [u8; 32] {
     mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
@@ -45,14 +41,14 @@ machine make_digest(
     digest
 }
 
-machine wire_span(
+public machine wire_span(
     offset: u64,
     length: u64
 ) -> |source_closure_wire|::WireSpan {
     |source_closure_wire|::WireSpan { offset: offset, length: length }
 }
 
-machine default_wire_limits(
+public machine default_wire_limits(
 ) -> |lockfile_wire|::LockWireLimits {
     |lockfile_wire|::LockWireLimits {
         maximum_bytes: 16384u64,
@@ -61,7 +57,7 @@ machine default_wire_limits(
     }
 }
 
-machine default_source_limits(
+public machine default_source_limits(
 ) -> |source_closure_wire|::WireLimits {
     |source_closure_wire|::WireLimits {
         maximum_record_bytes: 4096u64,
@@ -72,7 +68,7 @@ machine default_source_limits(
     }
 }
 
-machine default_policy_limits(
+public machine default_policy_limits(
 ) -> |historical_decisions|::PolicyLimits {
     |historical_decisions|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 }
 }
@@ -82,7 +78,7 @@ machine default_compilation_budget(
     |compilation_text|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 }
 }
 
-machine copy_into_pool_loop(
+public machine copy_into_pool_loop(
     pool: @mutable [u8],
     offset: u64,
     source: @[u8],
@@ -102,7 +98,7 @@ machine copy_into_pool_loop(
     };
 }
 
-machine append_pool(
+public machine append_pool(
     pool: @mutable [u8],
     cursor: @mutable u64,
     bytes: @[u8]
@@ -116,7 +112,7 @@ machine append_pool(
     start_offset
 }
 
-machine encode_sample_acceptance(
+public machine encode_sample_acceptance(
     output: @mutable [u8]
 ) -> u64
     crashes? Trap
@@ -134,7 +130,7 @@ machine encode_sample_acceptance(
     encoded.written
 }
 
-machine encode_sample_decisions(
+public machine encode_sample_decisions(
     source_subject: @[u8; 32],
     comparison_digest: @[u8; 32],
     output: @mutable [u8]
@@ -159,7 +155,7 @@ machine encode_sample_decisions(
     encoded.written
 }
 
-machine encode_sample_compilation(
+public machine encode_sample_compilation(
     compiler_identity: @[u8; 32],
     package_identity: @[u8; 32],
     execution_profile: @[u8],
@@ -267,7 +263,7 @@ machine verify_source_with_catalog_default(
     )
 }
 
-machine make_resolved_source(
+public machine make_resolved_source(
     name: |source_closure_wire|::WireSpan,
     lineage: |source_closure_wire|::WireLineage,
     resolution_kind: u64,
@@ -279,7 +275,7 @@ machine make_resolved_source(
     }
 }
 
-machine make_root_package_entry(
+public machine make_root_package_entry(
     source: |source_closure_wire|::WireResolvedSource,
     product_count: u64
 ) -> |source_closure_wire|::WirePackageEntry {
@@ -2324,565 +2320,6 @@ public machine test_select_host_lock_target_and_refusals()
     require_true(bad_version.status == |lockfile|::HOST_LOCK_PROJ_ERR_WIRE && bad_version.detail_code == |lockfile_wire|::LOCK_WIRE_ERR_UNSUPPORTED_VERSION);
 }
 
-// Record v1 fixture with two materializations sharing the same BER3
-// evaluation. The first 335 bytes alone form a single-binding frame when
-// the count is one. Rust's record reader accepts both representations.
-machine native_frame(
-    supplier: @[u8; 32],
-    shared: bool8
-) -> [u8; 475] {
-    mutable bytes: [u8; 475] = zero_value::<[u8; 475]>();
-    bytes[0u64] = 1u8;
-    bytes[1u64] = 4u8;
-    copy_into_pool_loop(@mutable bytes[..], 2u64, "call", 0u64);
-    bytes[6u64] = 32u8;
-    bytes[39u64] = 12u8;
-    copy_into_pool_loop(@mutable bytes[..], 40u64, "linux_x86_64", 0u64);
-    bytes[52u64] = 1u8;
-    bytes[53u64] = 1u8;
-    bytes[61u64] = 4u8;
-    copy_into_pool_loop(@mutable bytes[..], 62u64, "make", 0u64);
-    bytes[66u64] = 32u8;
-    copy_into_pool_loop(@mutable bytes[..], 67u64, @supplier[..], 0u64);
-    bytes[99u64] = 32u8;
-    bytes[132u64] = 1u8;
-    bytes[140u64] = 1u8;
-    bytes[141u64] = 32u8;
-    copy_into_pool_loop(@mutable bytes[..], 174u64, "BER3", 0u64);
-    bytes[179u64] = 1u8;
-    bytes[183u64] = 1u8;
-    bytes[187u64] = 8u8;
-    bytes[191u64] = 1u8;
-    bytes[195u64] = 1u8;
-    bytes[292u64] = 32u8;
-    bytes[325u64] = 2u8;
-    bytes[333u64] = 1u8;
-    match shared {
-        true -> {
-            bytes[0u64] = 2u8;
-            let prefix: [u8; 475] = bytes;
-            copy_into_pool_loop(@mutable bytes[..], 335u64, @prefix[1u64..132u64], 0u64);
-            bytes[466u64] = 1u8;
-        },
-        false -> {}
-    };
-    bytes
-}
-
-machine check_frame(
-    bytes: @[u8],
-    supplier: @[u8; 32],
-    target: @[u8],
-    allocation: u64,
-    elements: u64
-) -> u8
-    crashes? Trap
-{
-    mutable rows: [|native_bindings|::Binding; 2];
-    mutable slots: [|reader|::SharedSlot; 2];
-    mutable budget: |limits|::RecordLimits = |limits|::record_limits_default();
-    budget.allocation = allocation;
-    budget.elements = elements;
-    let result: |native_bindings|::Recovery = |native_bindings|::recover(bytes, 11u64, supplier, target, @mutable budget, @mutable slots[..], @mutable rows[..]);
-    match result.status.code == |limits|::REC_OK {
-        true -> {
-            require_true(result.binding_count == 2u64 && rows[0u64].frame_offset == 11u64 && rows[1u64].frame_length == bytes.length);
-            require_true(rows[0u64].evaluation_offset == 141u64 && rows[1u64].evaluation_offset == 141u64);
-            require_true(budget.allocation == 0u64 && budget.elements == 0u64);
-        },
-        false -> {
-            require_true(result.binding_count == 0u64 && budget.allocation == allocation && budget.elements == elements);
-        }
-    };
-    result.status.code
-}
-
-public machine test_native_receipt_shared_identity_and_record_budget()
-    satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
-    mutable supplier: [u8; 32] = make_digest(9u8);
-    let bytes: [u8; 475] = native_frame(@supplier, true);
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_OK);
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1159u64, 300u64) == |limits|::REC_ERR_ALLOC_LIMIT);
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 299u64) == |limits|::REC_ERR_ELEM_LIMIT);
-    require_true(check_frame(@bytes[..], @supplier, "linux_arm64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
-    supplier[0u64] = 8u8;
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
-}
-
-public machine test_native_receipt_depth_and_shared_capacity()
-    satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
-    let supplier: [u8; 32] = make_digest(9u8);
-    let bytes: [u8; 475] = native_frame(@supplier, true);
-    mutable rows: [|native_bindings|::Binding; 2];
-    mutable slots: [|reader|::SharedSlot; 2];
-    mutable budget: |limits|::RecordLimits = |limits|::record_limits_default();
-    budget.depth = 6u64;
-    let shallow: |native_bindings|::Recovery = |native_bindings|::recover(
-        @bytes[..],
-        0u64,
-        @supplier,
-        "linux_x86_64",
-        @mutable budget,
-        @mutable slots[..],
-        @mutable rows[..]
-    );
-    require_true(shallow.status.code == |limits|::REC_ERR_DEPTH_LIMIT && shallow.binding_count == 0u64);
-    budget.depth = 7u64;
-    let short_slots: |native_bindings|::Recovery = |native_bindings|::recover(
-        @bytes[..],
-        0u64,
-        @supplier,
-        "linux_x86_64",
-        @mutable budget,
-        @mutable slots[..1u64],
-        @mutable rows[..]
-    );
-    require_true(short_slots.status.code == |limits|::REC_ERR_BUFFER_CAP && short_slots.binding_count == 0u64);
-    let exact: |native_bindings|::Recovery = |native_bindings|::recover(
-        @bytes[..],
-        0u64,
-        @supplier,
-        "linux_x86_64",
-        @mutable budget,
-        @mutable slots[..],
-        @mutable rows[..]
-    );
-    require_true(exact.status.code == |limits|::REC_OK && exact.binding_count == 2u64);
-}
-
-public machine test_native_receipt_refuses_wrong_type_usage_and_trailing_data()
-    satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
-    let supplier: [u8; 32] = make_digest(9u8);
-    mutable bytes: [u8; 475] = native_frame(@supplier, true);
-    bytes[466u64] = 2u8;
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_SHARED_MISSING);
-    bytes[466u64] = 3u8;
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_SHARED_MISSING);
-    bytes[466u64] = 1u8;
-    bytes[195u64] = 0u8;
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
-    bytes[195u64] = 1u8;
-    bytes[0u64] = 1u8;
-    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_TRAILING);
-    bytes[0u64] = 0u8;
-    require_true(check_frame(@bytes[..1u64], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
-}
-
-data ProviderFixtureOptions [copy] {
-    root_role: u64;
-    include_root_product: bool8;
-    duplicate_root_product: bool8;
-    include_build_occurrence: bool8;
-    include_dependency_edge: bool8;
-    include_native_frames: bool8;
-    foreign_owner: bool8;
-    wrong_subject: bool8;
-    bundled_digest_tag: u8;
-    first_binding_role: u64;
-    second_binding_role: u64;
-    binding_count: u64;
-    execution_target_id: u64;
-    dependency_execution_target_id: u64;
-    compilation_execution_target_id: u64;
-}
-
-machine run_provider_fixture(
-    options: ProviderFixtureOptions
-) -> |lockfile|::HostLockProviderProjectionResult
-    crashes? Trap
-{
-    let compiler_id: [u8; 32] = make_digest(0x71u8);
-    let workspace_id: [u8; 32] = make_digest(0x30u8);
-    let comparison_digest: [u8; 32] = make_digest(0x40u8);
-    let schema_id: [u8; 32] = make_digest(0x50u8);
-    let bundled_digest: [u8; 32] = make_digest(options.bundled_digest_tag);
-    let foreign_package_id: [u8; 32] = make_digest(0x99u8);
-    let source_text_pool: @[u8] = "appdep";
-    let app_span: |source_closure_wire|::WireSpan = wire_span(0u64, 3u64);
-    let dep_span: |source_closure_wire|::WireSpan = wire_span(3u64, 3u64);
-
-    let app_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
-        kind: |source_closure_wire|::LINEAGE_WORKSPACE,
-        digest: workspace_id,
-        ..
-    };
-    let dep_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
-        kind: |source_closure_wire|::LINEAGE_BUNDLED,
-        digest: bundled_digest,
-        field_b: dep_span,
-        ..
-    };
-    let app_key: |source_closure_wire|::WirePackageKey = |source_closure_wire|::WirePackageKey { name: app_span, lineage: app_lineage };
-    let dep_key: |source_closure_wire|::WirePackageKey = |source_closure_wire|::WirePackageKey { name: dep_span, lineage: dep_lineage };
-
-    mutable app_package_id: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable dep_package_id: [u8; 32] = zero_value::<[u8; 32]>();
-    require_true(|lockfile|::lockfile_derive_package_key_identity(source_text_pool, @app_key, @mutable app_package_id));
-    require_true(|lockfile|::lockfile_derive_package_key_identity(source_text_pool, @dep_key, @mutable dep_package_id));
-
-    let app_source: |source_closure_wire|::WireResolvedSource = make_resolved_source(
-        app_span,
-        app_lineage,
-        |source_closure_wire|::RES_WORKSPACE,
-        app_package_id
-    );
-    let dep_source: |source_closure_wire|::WireResolvedSource = make_resolved_source(dep_span, dep_lineage, |source_closure_wire|::RES_BUNDLED, dep_package_id);
-    let dep_request: |source_closure_wire|::WireDepRequest = |source_closure_wire|::WireDepRequest {
-        kind: |source_closure_wire|::DEP_REQ_BUNDLED,
-        field_a: dep_span,
-        selection_kind: |source_closure_wire|::SEL_ROOT,
-        ..
-    };
-    let edge_count: u64 = match options.include_dependency_edge {
-        true -> 1u64,
-        false -> 0u64
-    };
-    let closure_packages: [|source_closure_wire|::WirePackageEntry; 2] = [
-        make_root_package_entry(app_source, edge_count),
-        make_root_package_entry(dep_source, 0u64)
-    ];
-    let closure_authored: [|source_closure_wire|::WireAuthoredUse; 1] = [|source_closure_wire|::WireAuthoredUse { request: dep_request,.. }];
-    let empty_services: [|source_closure_wire|::WireSpan; 0] = [];
-    let closure_edges: [|source_closure_wire|::WireEdgeEntry; 1] = [|source_closure_wire|::WireEdgeEntry { requester: app_key, purpose: |source_closure_wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: dep_request, resolved_alias: dep_span, selected: dep_source }];
-    let closure_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
-        target_id: |source_closure_wire|::TARGET_LINUX_X86_64,
-        root: |source_closure_wire|::WireRootSelection {
-            role: options.root_role,
-            request_kind: |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER,
-            selection_kind: |source_closure_wire|::SEL_ROOT,
-            workspace_lineage: app_lineage,
-            source_context: comparison_digest,
-            selected: app_source,
-            ..
-        },
-        package_count: 2u64,
-        authored_count: edge_count,
-        service_count: 0u64,
-        edge_count: edge_count
-    };
-    let empty_catalogs: [|source_closure_wire|::WireCatalogDependency; 0] = [];
-    mutable source_subject: [u8; 32];
-    require_true(|subject_encoding|::fingerprint(
-        source_text_pool,
-        @closure_header,
-        @closure_packages[..],
-        @closure_authored[0u64..edge_count],
-        @empty_services[..],
-        @closure_edges[0u64..edge_count],
-        @empty_catalogs[..],
-        4096u64,
-        @mutable source_subject
-    ));
-    match options.wrong_subject {
-        true -> {
-            source_subject[0u64] = source_subject[0u64] ^ 1u8;
-        },
-        false -> {}
-    };
-
-    mutable source_buffer: [u8; 3072] = zero_value::<[u8; 3072]>();
-    let source_encoded: |source_closure_wire|::SourceClosureEncodeResult = |lockfile|::lockfile_encode_source_closure_v8(
-        @closure_header,
-        @closure_packages[..],
-        @closure_authored[0u64..edge_count],
-        @empty_services[..],
-        @closure_edges[0u64..edge_count],
-        source_text_pool,
-        3072u64,
-        @mutable source_buffer[..]
-    );
-    require_true(source_encoded.status == |source_closure_wire|::SCW_OK && source_encoded.written > 0u64 && source_encoded.written <= 3072u64);
-
-    mutable acceptance_buffer: [u8; 512] = zero_value::<[u8; 512]>();
-    let acceptance_length: u64 = encode_sample_acceptance(@mutable acceptance_buffer[..]);
-
-    let binding_owner: [u8; 32] = match options.foreign_owner {
-        true -> foreign_package_id,
-        false -> dep_package_id
-    };
-    let root_bindings_in: [|compilation_wire|::CanonicalBindingRecord; 2] = [
-        |compilation_wire|::CanonicalBindingRecord {
-            role_tag: options.first_binding_role,
-            owner: binding_owner,
-            declaration_offset: 0u64,
-            declaration_length: 12u64,
-            schema: schema_id,
-            ..
-        },
-        |compilation_wire|::CanonicalBindingRecord {
-            role_tag: options.second_binding_role,
-            owner: dep_package_id,
-            declaration_offset: 0u64,
-            declaration_length: 12u64,
-            schema: schema_id,
-            ..
-        }
-    ];
-    let root_native_frame: [u8; 475] = native_frame(@app_package_id, false);
-    let dep_native_frame: [u8; 475] = native_frame(@dep_package_id, false);
-    let native_slice_length: u64 = match options.include_native_frames {
-        true -> 335u64,
-        false -> 0u64
-    };
-    let compilation_execution_text: @[u8] = |lockfile_wire|::execution_profile_bytes(options.compilation_execution_target_id);
-    let empty_bindings: [|compilation_wire|::CanonicalBindingRecord; 0] = [];
-    mutable root_compilation_buffer: [u8; 1536] = zero_value::<[u8; 1536]>();
-    let root_compilation_length: u64 = encode_sample_compilation(
-        @compiler_id,
-        @app_package_id,
-        compilation_execution_text,
-        @root_bindings_in[..],
-        options.binding_count,
-        "std::Console",
-        @root_native_frame[0u64..native_slice_length],
-        @mutable root_compilation_buffer[..]
-    );
-    mutable dep_compilation_buffer: [u8; 1536] = zero_value::<[u8; 1536]>();
-    let dep_compilation_length: u64 = encode_sample_compilation(
-        @compiler_id,
-        @dep_package_id,
-        compilation_execution_text,
-        @empty_bindings[..],
-        0u64,
-        "",
-        @dep_native_frame[0u64..native_slice_length],
-        @mutable dep_compilation_buffer[..]
-    );
-    mutable decisions_buffer: [u8; 512] = zero_value::<[u8; 512]>();
-    let decisions_length: u64 = encode_sample_decisions(@source_subject, @comparison_digest, @mutable decisions_buffer[..]);
-
-    mutable pool: [u8; 8192] = zero_value::<[u8; 8192]>();
-    mutable pool_cursor: u64 = 0u64;
-    let source_offset: u64 = append_pool(@mutable pool[..], @mutable pool_cursor, @source_buffer[0u64..source_encoded.written]);
-    let acceptance_offset: u64 = append_pool(@mutable pool[..], @mutable pool_cursor, @acceptance_buffer[0u64..acceptance_length]);
-    let root_comp_offset: u64 = append_pool(@mutable pool[..], @mutable pool_cursor, @root_compilation_buffer[0u64..root_compilation_length]);
-    let dep_comp_offset: u64 = append_pool(@mutable pool[..], @mutable pool_cursor, @dep_compilation_buffer[0u64..dep_compilation_length]);
-    let decisions_offset: u64 = append_pool(@mutable pool[..], @mutable pool_cursor, @decisions_buffer[0u64..decisions_length]);
-
-    let root_occurrence: |lockfile_wire|::LockOccurrenceWireRecord = |lockfile_wire|::LockOccurrenceWireRecord {
-        package_index: 0u64,
-        purpose: |lockfile_wire|::PURPOSE_PRODUCT,
-        execution_target_id: options.execution_target_id,
-        checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
-        acceptance_offset: acceptance_offset,
-        acceptance_length: acceptance_length,
-        compilation_offset: root_comp_offset,
-        compilation_length: root_compilation_length
-    };
-    let dep_occurrence: |lockfile_wire|::LockOccurrenceWireRecord = |lockfile_wire|::LockOccurrenceWireRecord {
-        package_index: 1u64,
-        purpose: |lockfile_wire|::PURPOSE_PRODUCT,
-        execution_target_id: options.dependency_execution_target_id,
-        checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
-        acceptance_offset: acceptance_offset,
-        acceptance_length: acceptance_length,
-        compilation_offset: dep_comp_offset,
-        compilation_length: dep_compilation_length
-    };
-    let build_occurrence: |lockfile_wire|::LockOccurrenceWireRecord = |lockfile_wire|::LockOccurrenceWireRecord {
-        package_index: 1u64,
-        purpose: |lockfile_wire|::PURPOSE_BUILD,
-        execution_target_id: options.execution_target_id,
-        checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
-        ..
-    };
-
-    mutable occurrences_in: [|lockfile_wire|::LockOccurrenceWireRecord; 4] = zero_value::<[|lockfile_wire|::LockOccurrenceWireRecord; 4]>();
-    let count_after_root: u64 = match options.include_root_product {
-        true -> {
-            occurrences_in[0u64] = root_occurrence;
-            1u64
-        },
-        false -> 0u64
-    };
-    let count_after_duplicate: u64 = match options.duplicate_root_product {
-        true -> {
-            occurrences_in[count_after_root] = root_occurrence;
-            count_after_root + 1u64
-        },
-        false -> count_after_root
-    };
-    occurrences_in[count_after_duplicate] = dep_occurrence;
-    let count_after_dependency: u64 = count_after_duplicate + 1u64;
-    let occurrence_count: u64 = match options.include_build_occurrence {
-        true -> {
-            occurrences_in[count_after_dependency] = build_occurrence;
-            count_after_dependency + 1u64
-        },
-        false -> count_after_dependency
-    };
-
-    let targets_in: [|lockfile_wire|::LockTargetWireRecord; 1] = [|lockfile_wire|::LockTargetWireRecord { target_id: |lockfile_wire|::TARGET_LINUX_X86_64, source_offset: source_offset, source_length: source_encoded.written, occurrence_offset: 0u64, occurrence_count: occurrence_count, decisions_offset: decisions_offset, decisions_length: decisions_length }];
-    let wire_limits: |lockfile_wire|::LockWireLimits = default_wire_limits();
-    mutable lock_buffer: [u8; 8192] = zero_value::<[u8; 8192]>();
-    let lock_encoded: |lockfile_wire|::LockWireEncodeResult = |lockfile|::lockfile_encode_omega_lock_v4(
-        @targets_in[..],
-        1u64,
-        @occurrences_in[0u64..occurrence_count],
-        @pool[..],
-        wire_limits,
-        @mutable lock_buffer[..]
-    );
-    require_true(lock_encoded.status == |lockfile_wire|::LOCK_WIRE_OK && lock_encoded.written > 0u64);
-
-    mutable recovered_targets: [|lockfile_wire|::LockTargetWireRecord; 2] = zero_value::<[|lockfile_wire|::LockTargetWireRecord; 2]>();
-    mutable recovered_occurrences: [|lockfile_wire|::LockOccurrenceWireRecord; 4] = zero_value::<[|lockfile_wire|::LockOccurrenceWireRecord; 4]>();
-    let lock_recovered: |lockfile_wire|::LockWireRecoveryResult = |lockfile|::lockfile_recover_omega_lock_v4(
-        @lock_buffer[0u64..lock_encoded.written],
-        wire_limits,
-        @mutable recovered_targets[..],
-        @mutable recovered_occurrences[..]
-    );
-    require_true(lock_recovered.status == |lockfile_wire|::LOCK_WIRE_OK && lock_recovered.target_count == 1u64);
-
-    mutable digests_scratch: [[u8; 32]; 2] = zero_value::<[[u8; 32]; 2]>();
-    mutable compilation_budget: |compilation_text|::CompBudget = |compilation_text|::CompBudget { remaining_owned_bytes: 16384u64, remaining_elements: 1024u64 };
-    mutable out_packages: [|source_closure_wire|::WirePackageEntry; 4] = zero_value::<[|source_closure_wire|::WirePackageEntry; 4]>();
-    mutable out_authored: [|source_closure_wire|::WireAuthoredUse; 4] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 4]>();
-    mutable out_services: [|source_closure_wire|::WireSpan; 4] = zero_value::<[|source_closure_wire|::WireSpan; 4]>();
-    mutable out_edges: [|source_closure_wire|::WireEdgeEntry; 4] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 4]>();
-    mutable out_catalogs: [|source_closure_wire|::WireCatalogDependency; 2] = zero_value::<[|source_closure_wire|::WireCatalogDependency; 2]>();
-    mutable out_pool: [u8; 512] = zero_value::<[u8; 512]>();
-    mutable output_acceptance_rows: [|acceptance_wire|::CanonicalAcceptanceRow; 4] = zero_value::<[|acceptance_wire|::CanonicalAcceptanceRow; 4]>();
-    mutable scratch_bindings: [|compilation_wire|::CanonicalBindingRecord; 4] = zero_value::<[|compilation_wire|::CanonicalBindingRecord; 4]>();
-    mutable root_bindings: [|compilation_wire|::CanonicalBindingRecord; 4] = zero_value::<[|compilation_wire|::CanonicalBindingRecord; 4]>();
-    mutable out_permissions: [|compilation_wire|::CanonicalPermissionRecord; 4] = zero_value::<[|compilation_wire|::CanonicalPermissionRecord; 4]>();
-    mutable native_rows: [|native_bindings|::Binding; 2];
-    mutable slots: [|reader|::SharedSlot; 4];
-    mutable out_native: [u8; 670];
-    mutable out_decisions: [|text_codec|::CanonicalDecisionRecord; 4] = zero_value::<[|text_codec|::CanonicalDecisionRecord; 4]>();
-    mutable product_present: [bool8; 4] = zero_value::<[bool8; 4]>();
-
-    let result: |lockfile|::HostLockProviderProjectionResult = |lockfile|::lockfile_project_host_target_providers(
-        @lock_buffer[0u64..lock_encoded.written],
-        @recovered_targets[0u64],
-        @recovered_occurrences[0u64..lock_recovered.occurrence_count],
-        default_source_limits(),
-        @mutable digests_scratch[..],
-        16u64,
-        4096u64,
-        @mutable compilation_budget,
-        default_policy_limits(),
-        4096u64,
-        @mutable out_packages[..],
-        @mutable out_authored[..],
-        @mutable out_services[..],
-        @mutable out_edges[..],
-        @mutable out_catalogs[..],
-        @mutable out_pool[..],
-        @mutable output_acceptance_rows[..],
-        @mutable scratch_bindings[..],
-        @mutable root_bindings[..],
-        @mutable out_permissions[..],
-        @mutable out_native[..],
-        @mutable native_rows[..],
-        @mutable slots[..],
-        @mutable out_decisions[..],
-        @mutable product_present[..]
-    );
-    match result.status == |lockfile|::HOST_LOCK_PROJ_OK {
-        true ->
-            require_true(|compilation_wire|::digests_equal(@digests_scratch[0u64], @app_package_id) && |compilation_wire|::digests_equal(
-                @digests_scratch[1u64],
-                @dep_package_id
-            )),
-        false -> {}
-    };
-    result
-}
-
-machine projection_fixture_options(
-    root_role: u64,
-    include_root_product: bool8,
-    duplicate_root_product: bool8,
-    foreign_owner: bool8,
-    second_binding_role: u64,
-    binding_count: u64
-) -> ProviderFixtureOptions {
-    ProviderFixtureOptions {
-        root_role: root_role,
-        include_root_product: include_root_product,
-        duplicate_root_product: duplicate_root_product,
-        include_build_occurrence: true,
-        include_dependency_edge: true,
-        include_native_frames: true,
-        foreign_owner: foreign_owner,
-        wrong_subject: false,
-        bundled_digest_tag: 0u8,
-        first_binding_role: |compilation_wire|::ROLE_CONSOLE_IO,
-        second_binding_role: second_binding_role,
-        binding_count: binding_count,
-        execution_target_id: |lockfile_wire|::TARGET_NONE,
-        dependency_execution_target_id: |lockfile_wire|::TARGET_NONE,
-        compilation_execution_target_id: |lockfile_wire|::TARGET_NONE
-    }
-}
-
-public machine test_project_host_target_providers_and_refusals()
-    satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
-    let ok_result: |lockfile|::HostLockProviderProjectionResult = run_provider_fixture(projection_fixture_options(
-        |source_closure_wire|::ROLE_APPLICATION,
-        true,
-        false,
-        false,
-        |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        1u64
-    ));
-    require_true(ok_result.status == |lockfile|::HOST_LOCK_PROJ_OK);
-    require_true(ok_result.product_occurrence_count == 2u64 && ok_result.skipped_build_occurrence_count == 1u64);
-    require_true(ok_result.total_acceptance_rows == 2u64 && ok_result.root_binding_count == 1u64);
-    require_true(ok_result.total_native_bytes == 670u64 && ok_result.native_binding_count == 2u64 && ok_result.decision_count == 1u64);
-
-    require_true(run_provider_fixture(projection_fixture_options(
-        |source_closure_wire|::ROLE_PACKAGE,
-        true,
-        false,
-        false,
-        |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        1u64
-    )).status == |lockfile|::HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE);
-    require_true(run_provider_fixture(projection_fixture_options(
-        |source_closure_wire|::ROLE_APPLICATION,
-        false,
-        false,
-        false,
-        |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        1u64
-    )).status == |lockfile|::HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE);
-    require_true(run_provider_fixture(projection_fixture_options(
-        |source_closure_wire|::ROLE_APPLICATION,
-        true,
-        true,
-        false,
-        |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        1u64
-    )).status == |lockfile|::HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE);
-    require_true(run_provider_fixture(projection_fixture_options(
-        |source_closure_wire|::ROLE_APPLICATION,
-        true,
-        false,
-        true,
-        |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        1u64
-    )).status == |lockfile|::HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE);
-    require_true(run_provider_fixture(projection_fixture_options(
-        |source_closure_wire|::ROLE_APPLICATION,
-        true,
-        false,
-        false,
-        |compilation_wire|::ROLE_CONSOLE_IO,
-        2u64
-    )).status == |lockfile|::HOST_LOCK_PROJ_ERR_DUPLICATE_ROLE);
-}
-
 machine test_slices_equal_loop(
     left: @[u8],
     right: @[u8],
@@ -3057,48 +2494,4 @@ public machine test_derive_package_key_identity_matches_rust_vectors()
         lineage: github_lineage
     };
     require_true(!|lockfile|::lockfile_derive_package_key_identity(pool, @out_of_bounds_name, @mutable bad_output));
-}
-
-machine profile_fixture_options(
-    use_derived_owner: bool8,
-    wrong_subject: bool8,
-    execution: u64,
-    dependency_execution: u64
-) -> ProviderFixtureOptions {
-    ProviderFixtureOptions {
-        root_role: |source_closure_wire|::ROLE_APPLICATION,
-        include_root_product: true,
-        duplicate_root_product: false,
-        include_build_occurrence: false,
-        include_dependency_edge: false,
-        include_native_frames: false,
-        foreign_owner: !use_derived_owner,
-        wrong_subject: wrong_subject,
-        bundled_digest_tag: 0x55u8,
-        first_binding_role: |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        second_binding_role: |compilation_wire|::ROLE_TIME_HOST_SERVICE,
-        binding_count: 1u64,
-        execution_target_id: execution,
-        dependency_execution_target_id: dependency_execution,
-        compilation_execution_target_id: |lockfile_wire|::TARGET_LINUX_ARM64
-    }
-}
-
-public machine test_project_host_target_providers_checks_source_and_execution()
-    satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
-    let ok_result: |lockfile|::HostLockProviderProjectionResult = run_provider_fixture(profile_fixture_options(
-        true,
-        false,
-        |lockfile_wire|::TARGET_LINUX_ARM64,
-        |lockfile_wire|::TARGET_LINUX_ARM64
-    ));
-    require_true(ok_result.status == |lockfile|::HOST_LOCK_PROJ_OK && ok_result.product_occurrence_count == 2u64 && ok_result.root_binding_count == 1u64
-        && ok_result.decision_count == 1u64);
-
-    require_true(run_provider_fixture(profile_fixture_options(true, true, |lockfile_wire|::TARGET_LINUX_ARM64, |lockfile_wire|::TARGET_LINUX_ARM64)).status == |lockfile|::HOST_LOCK_PROJ_ERR_CHILD_DECISIONS);
-    require_true(run_provider_fixture(profile_fixture_options(true, false, |lockfile_wire|::TARGET_LINUX_ARM64, |lockfile_wire|::TARGET_NONE)).status == |lockfile|::HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH);
-    require_true(run_provider_fixture(profile_fixture_options(true, false, |lockfile_wire|::TARGET_LINUX_X86_64, |lockfile_wire|::TARGET_LINUX_X86_64)).status == |lockfile|::HOST_LOCK_PROJ_ERR_CHILD_COMPILATION);
-    require_true(run_provider_fixture(profile_fixture_options(false, false, |lockfile_wire|::TARGET_LINUX_ARM64, |lockfile_wire|::TARGET_LINUX_ARM64)).status == |lockfile|::HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE);
 }

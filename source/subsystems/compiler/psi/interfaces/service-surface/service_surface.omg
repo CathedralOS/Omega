@@ -7,6 +7,9 @@
 // - `closed_service.omg`: v9 contract and signature trailer for a closed receiver
 
 use identities.omg;
+use closed_service.omg as closed;
+use commitment.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
 
 // ServiceMembershipProjection canonical wire tags (Field=1 < Case=2 < FixedIndex=3).
 public const SERVICE_SEG_FIELD: u8 = 1u8;
@@ -1129,4 +1132,27 @@ public machine validate_receiver_applications(
         };
         outcome
     }
+}
+
+// A closed receiver holds all methods, including the uncalled ones. Its
+// declaration uses a single span pool for parameters and reach entries.
+public data NativeMethod = |closed|::Method;
+
+public machine closed_declaration(
+    owner: |commitment|::TextSpan,
+    methods: @mutable [NativeMethod],
+    spans: @[|commitment|::TextSpan],
+    pool: @[u8]
+) -> |commitment|::DeclaredTypeSignatureResult {
+    let receiver: |closed|::Receiver = |closed|::Receiver { owner: owner, application: owner, .. };
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |closed|::declaration_commitment(receiver, methods, spans, spans, pool, @mutable encoder)
+}
+
+public machine canonical_reach(
+    pool: @[u8],
+    spans: @mutable [|commitment|::TextSpan],
+    first: u64
+) -> u64 {
+    |closed|::canonical_reach(pool, spans, first)
 }

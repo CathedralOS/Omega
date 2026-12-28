@@ -20,10 +20,8 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/codec_bytes.omg as codec;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/epoch_marks.omg as epochs;
-use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
-use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_wire}/delta_admission.omg as delta;
-use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {wire}/proof_ledger_fields.omg as fields;
+use {compiler_psi}/proof_reuse.omg as reuse;
 use {stage06_proof_search}/translation.omg as graph;
 use goals.omg;
 use knowledge_index.omg as knowledge;
@@ -71,7 +69,7 @@ public const VERIFY_HIT_PASS2_FROM_PASS1: u8 = 3u8;
 public const VERIFY_HIT_PASS2_FROM_SECTION4: u8 = 4u8;
 public const VERIFY_HIT_PASS2_GRAFTED: u8 = 5u8;
 
-public data MachineKey = |codec_ledger|::MachineKey;
+public data MachineKey = |fields|::MachineKey;
 
 public data LedgerHeader [copy] {
     status: u8;
@@ -1058,7 +1056,7 @@ public machine extract_section4_psioevd_v3(
     check_program_fingerprint: bool8
 ) -> Section4EvidenceView {
     let zeros: [u8; 32] = zero_digest();
-    let pub_span: |codec_ledger|::PublicationEvidenceSpan = |codec_ledger|::extract_publication_evidence(publication_payload);
+    let pub_span: |fields|::PublicationEvidenceSpan = |fields|::extract_publication_evidence(publication_payload);
     let outcome: Section4EvidenceView = match !pub_span.valid || pub_span.start > pub_span.end || pub_span.end > publication_payload.length {
         true ->
             Section4EvidenceView {
@@ -2455,7 +2453,7 @@ public machine verify_pass_two_candidate(
 }
 
 // Plans a Tier 6A Pass 1 modular proof reuse session directly from a saved `.psi`
-// artifact's Section 6 (`PSIALN\0\0` rev 4) via `{psi_artifact_codec}/proof_ledger.omg`.
+// artifact. Portable Psi validates the saved artifact and classifies the machines.
 // Floor-only / fresh-verify modes unconditionally mark all machines dirty and
 // disable reuse without trusting prior proof artifacts.
 public machine plan_pass_one_from_psi_artifact(
@@ -2470,7 +2468,7 @@ public machine plan_pass_one_from_psi_artifact(
     stdlib_count: u32,
     verdicts_out: @mutable [u8],
     out_dirty: @mutable [bool8],
-    account: @mutable |closed|::LoadAccount
+    account: @mutable |reuse|::LoadAccount
 ) -> PassOneSession {
     let count_u64: u64 = next_machines.length;
     let count_u32: u32 = match count_u64 <= 4294967295u64 {
@@ -2493,7 +2491,7 @@ public machine plan_pass_one_from_psi_artifact(
             prepare_pass_one_session(check_mode, count_u32, full_dirty_outcome, 0u32, stdlib_count)
         },
         false -> {
-            let plan: |codec_ledger|::ModularReusePlanResult = |codec_ledger|::plan_modular_proof_reuse(
+            let plan: |reuse|::AdmittedReuse = |reuse|::admit_prior_artifact(
                 prior_artifact,
                 prior_prefix,
                 prior_semantic,
@@ -2501,15 +2499,15 @@ public machine plan_pass_one_from_psi_artifact(
                 next_declarations_digest,
                 next_machines,
                 verdicts_out,
+                out_dirty,
                 account
             );
-            match !plan.valid || plan.machine_count != count_u64 || plan.reused_count > count_u64 {
+            match !plan.valid || plan.reused_count > count_u64 {
                 true -> {
                     mark_dirty_slice(out_dirty, count_u64, 0u64);
                     prepare_pass_one_session(check_mode, count_u32, full_dirty_outcome, 0u32, stdlib_count)
                 },
                 false -> {
-                    translate_verdicts_to_dirty(@verdicts_out[..], out_dirty, count_u64, 0u64);
                     let clean_u32: u32 = match plan.reused_count <= 4294967295u64 {
                         true -> plan.reused_count as u32,
                         false -> count_u32
@@ -2543,66 +2541,5 @@ public machine plan_pass_one_from_psi_artifact(
                 mark_dirty_slice(out_dirty, limit, cursor + 1u64)
             }
         };
-    }
-
-    machine translate_verdicts_to_dirty(
-        verdicts: @[u8],
-        out_dirty: @mutable [bool8],
-        limit: u64,
-        cursor: u64
-    )
-        requires limit <= verdicts.length && limit <= out_dirty.length && cursor <= limit
-        terminates by limit - cursor
-    {
-        match cursor < limit {
-            false -> {},
-            true -> {
-                out_dirty[cursor] = verdicts[cursor] != |delta|::DELTA_ADMIT_REUSE;
-                translate_verdicts_to_dirty(verdicts, out_dirty, limit, cursor + 1u64)
-            }
-        };
-    }
-}
-
-// Verifies Section 4 (`PSIOEVD\0` v3) publication evidence through `{psi_artifact_codec}/proof_ledger.omg`.
-public machine verify_section4_via_codec(
-    publication: @[u8],
-    semantic: @[u8],
-    machine_count: u64,
-    account: @mutable |closed|::LoadAccount
-) -> bool8 {
-    let status: |codec_ledger|::Status = |codec_ledger|::verify_publication_evidence(publication, semantic, machine_count, account);
-    transition status {
-        |codec_ledger|::Status::Valid -> true,
-        |codec_ledger|::Status::Invalid -> false,
-        |codec_ledger|::Status::ResourceLimit -> false
-    }
-}
-
-// Zero-copy Mode B stdlib Section 6 rev 4 ledger opening via `{psi_artifact_codec}/proof_ledger.omg`.
-public machine open_stdlib_ledger_via_codec(
-    artifact: @[u8],
-    prefix: u64,
-    module: |wire_loading|::TerminalPsiIdentity,
-    expected_compiler: [u8; 32],
-    expected_source_digest: [u8; 32],
-    out_spans: @mutable [|codec_ledger|::MappedMachineSealSpan]
-) -> |codec_ledger|::MappedStdlibLedgerHeader {
-    |codec_ledger|::open_mapped_stdlib_ledger(artifact, prefix, module, expected_compiler, expected_source_digest, out_spans)
-}
-
-// Lazy per-machine Mode B stdlib `PSIOEVD\0` v3 verification via `{psi_artifact_codec}/proof_ledger.omg`.
-public machine verify_stdlib_machine_seals_via_codec(
-    artifact: @[u8],
-    header: @|codec_ledger|::MappedStdlibLedgerHeader,
-    span: |codec_ledger|::MappedMachineSealSpan,
-    slot: u64,
-    work: @mutable |wire_loading|::LoadAccount
-) -> bool8 {
-    let status: |codec_ledger|::Status = |codec_ledger|::verify_mapped_stdlib_machine_seals(artifact, header, span, slot, work);
-    transition status {
-        |codec_ledger|::Status::Valid -> true,
-        |codec_ledger|::Status::Invalid -> false,
-        |codec_ledger|::Status::ResourceLimit -> false
     }
 }

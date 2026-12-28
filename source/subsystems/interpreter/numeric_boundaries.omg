@@ -1,6 +1,6 @@
 // Only a checked numeric declaration can select the built-in evaluator.
 // A numeric call has no candidate body and requires no host authority.
-use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
 use {compiler_foundation}/numerics/arithmetic.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg as integer;
 use instructions/values.omg;
@@ -54,7 +54,7 @@ machine operand(
             };
             |numeric_intrinsics|::OptNumericType {
                 some: true,
-                value: |numeric_intrinsics|::numeric_type_integer(|integer|::FixedInteger { sign: sign, width: scalar_type.width_bits as u64 })
+                value: |numeric_intrinsics|::numeric_type_integer(sign, scalar_type.width_bits as u64)
             }
         },
         scalar_type.tag != |places|::SCALAR_IEEE_FLOAT -> |numeric_intrinsics|::OptNumericType { .. },
@@ -218,13 +218,13 @@ machine conversion(
                     ..
                 }
             },
-        other.kind != |numeric_intrinsics|::NUMERIC_TYPE_INTEGER || other.carrier.width > 64 -> Binding::Invalid,
+        other.kind != |numeric_intrinsics|::NUMERIC_TYPE_INTEGER || other.width > 64 -> Binding::Invalid,
         _ -> {
-            let sign: u8 = match other.carrier.sign == |integer|::SIGN_SIGNED {
+            let sign: u8 = match other.sign == |integer|::SIGN_SIGNED {
                 true -> |places|::INT_WIRE_SIGNED,
                 false -> |places|::INT_WIRE_UNSIGNED
             };
-            let carrier: u8 = |values|::numeric_int_carrier(sign, other.carrier.width as u16);
+            let carrier: u8 = |values|::numeric_int_carrier(sign, other.width as u16);
             let domain: u8 = match intrinsic.op_tag {
                 |arithmetic|::ARITH_EXACT -> |numeric_imports|::TO_INT_EXACT,
                 |arithmetic|::ARITH_TRAPPING -> |numeric_imports|::TO_INT_TRAPPING,

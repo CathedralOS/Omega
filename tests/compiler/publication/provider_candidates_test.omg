@@ -1,7 +1,7 @@
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
 use {checked_program_to_psi}/production/publication/values/native_bindings.omg as native_imports;
-use {compiler_build_model}/native_bindings.omg as build_bindings;
+use {compiler_foundation}/native_bindings.omg as build_bindings;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
@@ -406,33 +406,39 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     |helpers|::require_ok(application == 1);
     let applications: [u32; 1] = [application];
     mutable buffers: |helpers|::PublicationBuffers;
-    buffers.workspace.input.boundary_machine_count = 1;
+    let service_name: @[u8] = "HostIo";
+    let requirement: @[u8] = "HostIo::WriteFile";
+    let service_start: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, service_name);
+    let requirement_start: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, requirement);
+    buffers.workspace.input.services[0] = |codec|::PublishedServiceSpec {
+        id: 1,
+        name_start: service_start,
+        name_len: service_name.length,
+        ..
+    };
     buffers.workspace.input.service_count = 1;
-    buffers.workspace.input.boundary_machines[0].id = 1;
-    buffers.workspace.input.boundary_machines[0].has_owning_service = true;
-    buffers.workspace.input.boundary_machines[0].owning_service = 1;
+    buffers.workspace.input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
+        id: 1,
+        name_start: requirement_start,
+        name_len: requirement.length,
+        owner_start: service_start,
+        owner_len: service_name.length,
+        has_owning_service: true,
+        owning_service: 1,
+        ..
+    };
     buffers.workspace.input.boundary_machines[0].source.service = |codec|::ServiceDeclaration::Native { .. };
+    buffers.workspace.input.boundary_machine_count = 1;
+    |helpers|::require_ok(|codec|::retain_direct_boundary_sources(@mutable buffers.workspace.input));
     mutable imports: [|build_bindings|::Published; 1];
     mutable bytes: [u8; 21];
-    mutable count: u64 = 0;
-    mutable used: u64 = 0;
+    mutable count: u64 = 1;
+    mutable used: u64 = bytes.length;
     |handoff|::carriers(@typed, @mutable program.types);
-    |helpers|::require_ok(|native_imports|::collect_published_native_bindings(
-        @program,
-        @program.types,
-        @program.types.publication,
-        @mutable buffers.workspace.input,
-        @mutable buffers.workspace.providers.encoded[..],
-        @applications[..],
-        @mutable imports[..],
-        @mutable count,
-        @mutable bytes[..],
-        @mutable used
-    ));
-    |helpers|::require_all_4(count == 1, used == 21, imports[0].parameter_count == 4, imports[0].parameter_kinds[0] == 1);
-    |helpers|::require_all_3(imports[0].parameter_kinds[1] == 2, imports[0].parameter_kinds[2] == 3, imports[0].parameter_kinds[3] == 3);
 
-    // Spare allocation cannot make an out-of-range symbol available.
+    // Reject the truncated symbol before any signature has been published.
+    let full_length: u64 = program.native_binding_bytes_used;
+    |helpers|::require_ok(full_length == bytes.length);
     program.native_binding_bytes_used = 20;
     |helpers|::require_ok(!|native_imports|::collect_published_native_bindings(
         @program,
@@ -447,6 +453,25 @@ public machine test_native_names_and_instantiated_parameter_carriers()
         @mutable used
     ));
     |helpers|::require_all_2(count == 0, used == 0);
+    |helpers|::require_ok(buffers.workspace.input.interfaces.calling.binding_count == 0);
+
+    program.native_binding_bytes_used = full_length;
+    |helpers|::require_ok(|native_imports|::collect_published_native_bindings(
+        @program,
+        @program.types,
+        @program.types.publication,
+        @mutable buffers.workspace.input,
+        @mutable buffers.workspace.providers.encoded[..],
+        @applications[..],
+        @mutable imports[..],
+        @mutable count,
+        @mutable bytes[..],
+        @mutable used
+    ));
+    |helpers|::require_all_4(count == 1, used == 21, imports[0].parameter_count == 4, imports[0].parameter_kinds[0] == 1);
+    |helpers|::require_all_3(imports[0].parameter_kinds[1] == 2, imports[0].parameter_kinds[2] == 3, imports[0].parameter_kinds[3] == 3);
+    |helpers|::require_ok(buffers.workspace.input.interfaces.calling.binding_count == 1);
+    |helpers|::require_ok(|helpers|::slices_equal(@bytes[..], "kernel32.dllWriteFile"));
     |handoff|::release_program(move program);
     |handoff|::release_typed(move typed);
 }

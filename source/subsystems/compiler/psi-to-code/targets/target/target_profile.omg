@@ -38,14 +38,14 @@ public const MACHINE_MODEL_REGISTER: u8 = 1u8;
 public const MACHINE_MODEL_STACK: u8 = 2u8;
 
 // TargetPlatformFamily tags.
-public const FAMILY_LINUX: u8 = 0u8;
-public const FAMILY_MACOS: u8 = 1u8;
-public const FAMILY_WINDOWS: u8 = 2u8;
-public const FAMILY_UEFI: u8 = 3u8;
-public const FAMILY_WASM: u8 = 4u8;
-public const FAMILY_COMPILER_ABSTRACT: u8 = 5u8;
-public const FAMILY_ALPHA: u8 = 6u8;
-public const FAMILY_IOS: u8 = 7u8;
+public const FAMILY_LINUX: u8 = |selections|::FAMILY_LINUX;
+public const FAMILY_MACOS: u8 = |selections|::FAMILY_MACOS;
+public const FAMILY_WINDOWS: u8 = |selections|::FAMILY_WINDOWS;
+public const FAMILY_UEFI: u8 = |selections|::FAMILY_UEFI;
+public const FAMILY_WASM: u8 = |selections|::FAMILY_WASM;
+public const FAMILY_COMPILER_ABSTRACT: u8 = |selections|::FAMILY_COMPILER_ABSTRACT;
+public const FAMILY_ALPHA: u8 = |selections|::FAMILY_ALPHA;
+public const FAMILY_IOS: u8 = |selections|::FAMILY_IOS;
 
 // MachoPlatform tags matching `target_profile.rs::MachoPlatform`.
 public const MACHO_PLATFORM_NONE: u8 = 0u8;
@@ -54,25 +54,25 @@ public const MACHO_PLATFORM_IOS: u8 = 2u8;
 public const MACHO_PLATFORM_IOS_SIMULATOR: u8 = 3u8;
 
 // TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=18; 0 = invalid).
-public const PROFILE_NONE: u8 = 0u8;
-public const PROFILE_LINUX_ARM64: u8 = 1u8;
-public const PROFILE_LINUX_X64: u8 = 2u8;
-public const PROFILE_MACOS_ARM64: u8 = 3u8;
-public const PROFILE_WINDOWS_X64: u8 = 4u8;
-public const PROFILE_UEFI_X64: u8 = 5u8;
-public const PROFILE_CROSS_PLATFORM_CLI: u8 = 6u8;
-public const PROFILE_LOCAL_UNCHECKED: u8 = 7u8;
-public const PROFILE_ALPHA_BOOTSTRAP: u8 = 8u8;
-public const PROFILE_MACOS_X64: u8 = 9u8;
-public const PROFILE_WINDOWS_ARM64: u8 = 10u8;
-public const PROFILE_WASM32_WASI: u8 = 11u8;
-public const PROFILE_WASM32_FREESTANDING: u8 = 12u8;
-public const PROFILE_WASM32_WASI_P2: u8 = 13u8;
-public const PROFILE_WASM64_WASI: u8 = 14u8;
-public const PROFILE_WASM64_FREESTANDING: u8 = 15u8;
-public const PROFILE_LINUX_RISCV64: u8 = 16u8;
-public const PROFILE_IOS_ARM64: u8 = 17u8;
-public const PROFILE_IOS_ARM64_SIMULATOR: u8 = 18u8;
+public const PROFILE_NONE: u8 = |selections|::PROFILE_NONE;
+public const PROFILE_LINUX_ARM64: u8 = |selections|::PROFILE_LINUX_ARM64;
+public const PROFILE_LINUX_X64: u8 = |selections|::PROFILE_LINUX_X64;
+public const PROFILE_MACOS_ARM64: u8 = |selections|::PROFILE_MACOS_ARM64;
+public const PROFILE_WINDOWS_X64: u8 = |selections|::PROFILE_WINDOWS_X64;
+public const PROFILE_UEFI_X64: u8 = |selections|::PROFILE_UEFI_X64;
+public const PROFILE_CROSS_PLATFORM_CLI: u8 = |selections|::PROFILE_CROSS_PLATFORM_CLI;
+public const PROFILE_LOCAL_UNCHECKED: u8 = |selections|::PROFILE_LOCAL_UNCHECKED;
+public const PROFILE_ALPHA_BOOTSTRAP: u8 = |selections|::PROFILE_ALPHA_BOOTSTRAP;
+public const PROFILE_MACOS_X64: u8 = |selections|::PROFILE_MACOS_X64;
+public const PROFILE_WINDOWS_ARM64: u8 = |selections|::PROFILE_WINDOWS_ARM64;
+public const PROFILE_WASM32_WASI: u8 = |selections|::PROFILE_WASM32_WASI;
+public const PROFILE_WASM32_FREESTANDING: u8 = |selections|::PROFILE_WASM32_FREESTANDING;
+public const PROFILE_WASM32_WASI_P2: u8 = |selections|::PROFILE_WASM32_WASI_P2;
+public const PROFILE_WASM64_WASI: u8 = |selections|::PROFILE_WASM64_WASI;
+public const PROFILE_WASM64_FREESTANDING: u8 = |selections|::PROFILE_WASM64_FREESTANDING;
+public const PROFILE_LINUX_RISCV64: u8 = |selections|::PROFILE_LINUX_RISCV64;
+public const PROFILE_IOS_ARM64: u8 = |selections|::PROFILE_IOS_ARM64;
+public const PROFILE_IOS_ARM64_SIMULATOR: u8 = |selections|::PROFILE_IOS_ARM64_SIMULATOR;
 
 // Canonical catalog order matching `TargetProfile::ALL`.
 public const PROFILE_ALL_ORDER: [u8; 18] = [
@@ -251,7 +251,7 @@ public machine bytes_eq(
 public machine profile_is_valid(
     profile: u8
 ) -> bool8 {
-    profile >= 1u8 && profile <= 18u8
+    |selections|::profile_is_valid(profile)
 }
 
 public machine profile_identity_tag(
@@ -263,37 +263,19 @@ public machine profile_identity_tag(
 public machine profile_platform_family(
     profile: u8
 ) -> u8 {
-    transition profile {
-        1u8 -> FAMILY_LINUX,
-        2u8 -> FAMILY_LINUX,
-        16u8 -> FAMILY_LINUX,
-        3u8 -> FAMILY_MACOS,
-        9u8 -> FAMILY_MACOS,
-        17u8 -> FAMILY_IOS,
-        18u8 -> FAMILY_IOS,
-        4u8 -> FAMILY_WINDOWS,
-        10u8 -> FAMILY_WINDOWS,
-        5u8 -> FAMILY_UEFI,
-        8u8 -> FAMILY_ALPHA,
-        11u8 -> FAMILY_WASM,
-        12u8 -> FAMILY_WASM,
-        13u8 -> FAMILY_WASM,
-        14u8 -> FAMILY_WASM,
-        15u8 -> FAMILY_WASM,
-        _ -> FAMILY_COMPILER_ABSTRACT
-    }
+    |selections|::profile_platform_family(profile)
 }
 
 public machine profile_is_wasm(
     profile: u8
 ) -> bool8 {
-    profile_platform_family(profile) == FAMILY_WASM
+    |selections|::profile_is_wasm(profile)
 }
 
 public machine profile_is_ios(
     profile: u8
 ) -> bool8 {
-    profile == PROFILE_IOS_ARM64 || profile == PROFILE_IOS_ARM64_SIMULATOR
+    |selections|::profile_is_ios(profile)
 }
 
 public machine macho_platform_is_ios(
@@ -357,7 +339,7 @@ public machine profile_is_64bit_wasm(
 public machine profile_imports_through_pe(
     profile: u8
 ) -> bool8 {
-    profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
+    |selections|::profile_imports_through_pe(profile)
 }
 
 public machine profile_address_bits(
@@ -459,90 +441,7 @@ public machine profile_build_case_name(
 public machine profile_from_target_name(
     name: @[u8]
 ) -> u8 {
-    let outcome: u8 = match name.length {
-        9u64 ->
-            match bytes_eq(name, "ios_arm64") {
-                true -> PROFILE_IOS_ARM64,
-                false -> PROFILE_NONE
-            },
-        11u64 ->
-            match bytes_eq(name, "linux_arm64") {
-                true -> PROFILE_LINUX_ARM64,
-                false ->
-                    match bytes_eq(name, "macos_arm64") {
-                        true -> PROFILE_MACOS_ARM64,
-                        false ->
-                            match bytes_eq(name, "uefi_x86_64") {
-                                true -> PROFILE_UEFI_X64,
-                                false ->
-                                    match bytes_eq(name, "wasm32_wasi") {
-                                        true -> PROFILE_WASM32_WASI,
-                                        false ->
-                                            match bytes_eq(name, "wasm64_wasi") {
-                                                true -> PROFILE_WASM64_WASI,
-                                                false -> PROFILE_NONE
-                                            }
-                                    }
-                            }
-                    }
-            },
-        12u64 ->
-            match bytes_eq(name, "linux_x86_64") {
-                true -> PROFILE_LINUX_X64,
-                false ->
-                    match bytes_eq(name, "macos_x86_64") {
-                        true -> PROFILE_MACOS_X64,
-                        false -> PROFILE_NONE
-                    }
-            },
-        13u64 ->
-            match bytes_eq(name, "windows_arm64") {
-                true -> PROFILE_WINDOWS_ARM64,
-                false ->
-                    match bytes_eq(name, "linux_riscv64") {
-                        true -> PROFILE_LINUX_RISCV64,
-                        false -> PROFILE_NONE
-                    }
-            },
-        14u64 ->
-            match bytes_eq(name, "windows_x86_64") {
-                true -> PROFILE_WINDOWS_X64,
-                false ->
-                    match bytes_eq(name, "wasm32_wasi_p2") {
-                        true -> PROFILE_WASM32_WASI_P2,
-                        false -> PROFILE_NONE
-                    }
-            },
-        15u64 ->
-            match bytes_eq(name, "local_unchecked") {
-                true -> PROFILE_LOCAL_UNCHECKED,
-                false ->
-                    match bytes_eq(name, "alpha_bootstrap") {
-                        true -> PROFILE_ALPHA_BOOTSTRAP,
-                        false -> PROFILE_NONE
-                    }
-            },
-        18u64 ->
-            match bytes_eq(name, "cross_platform_cli") {
-                true -> PROFILE_CROSS_PLATFORM_CLI,
-                false -> PROFILE_NONE
-            },
-        19u64 ->
-            match bytes_eq(name, "wasm32_freestanding") {
-                true -> PROFILE_WASM32_FREESTANDING,
-                false ->
-                    match bytes_eq(name, "wasm64_freestanding") {
-                        true -> PROFILE_WASM64_FREESTANDING,
-                        false ->
-                            match bytes_eq(name, "ios_arm64_simulator") {
-                                true -> PROFILE_IOS_ARM64_SIMULATOR,
-                                false -> PROFILE_NONE
-                            }
-                    }
-            },
-        _ -> PROFILE_NONE
-    };
-    outcome
+    |selections|::profile_from_target_name(name)
 }
 
 public machine profile_from_build_case_name(

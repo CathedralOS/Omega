@@ -403,7 +403,14 @@ public machine test_block_bindings_unbounded_slices_and_scratch_72()
         3u64
     );
     assert_true(miss.ok && !miss.cast_applied && miss.membership_mask == 5u64);
-    changes[70u64].argument_ordinal = 69u32;
+    changes[70u64] = |arrival_memberships|::QualificationChangeRow {
+        machine_id: 10u64,
+        edge_id: 2u64,
+        argument_ordinal: 69u32,
+        source_id: 570u64,
+        destination_id: 670u64,
+        ..
+    };
     let dup: |arrival_memberships|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(
         @changes[..],
         10u64,

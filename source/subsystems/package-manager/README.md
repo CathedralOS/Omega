@@ -14,7 +14,8 @@ For dependency requests, Git pins and compiler visibility, follow the
 | Prepare a project | [Workspace paths](dependencies/workspace-path-and-acceptance) | [Build resolution](dependencies/compiler-input-and-build-resolution) |
 | Change a dependency | [Read declarations](dependencies/declarations-projection) and [edit](dependencies/declarations-edit) | [Graph reconciliation](dependencies/graph-reconcile) |
 | Acquire sources | [Select an input](source-acquisition/selection.omg) | [Local capture](source-acquisition/local), [Git resolution](source-acquisition/git/resolution) or [storage](source-acquisition/storage) |
-| Read a lockfile | [Roster](lockfile/occurrence_roster.omg) | [Decisions](lockfile/decisions) and [acceptance](lockfile/target-and-acceptance) |
+| Read a lockfile | [Roster](lockfile/roster/occurrence_roster.omg) | [Decisions](lockfile/decisions) and [acceptance](lockfile/target-and-acceptance) |
+| Select reviewed host packages | [Recover and select a lock target](lockfile/lockfile.omg) | [Check its providers and native receipts](../../application/saved_program/host_packages/providers.omg) |
 | Review a proposed change | [Compare](review/compare) and [validate evidence](review/evidence/validation) | [Decision](review/decision) |
 | Publish a change | [Plan a transaction](transaction/planning_selection.omg) | [Validate the proposal](transaction/proposal_validation.omg) and [publish](lockfile/publication-transaction) |
 

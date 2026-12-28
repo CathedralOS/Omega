@@ -5,7 +5,7 @@ use memory/storage.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as buffers;
 use {system}/virtual_memory/virtual_memory.omg as memory;
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/native_bindings.omg as native;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;

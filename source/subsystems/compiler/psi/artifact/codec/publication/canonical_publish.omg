@@ -8,7 +8,7 @@ and `PSIOEVD\0` evidence header, then wraps them in a `PSIART\0\0` v4 envelope
 using the existing Omega wire and codec encoders.
 */
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;

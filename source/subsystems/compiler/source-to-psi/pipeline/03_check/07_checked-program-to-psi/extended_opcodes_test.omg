@@ -14,7 +14,7 @@ use production/publication/structure/machines.omg;
 use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
 use production/values/field_projection.omg as projection;
@@ -24,7 +24,6 @@ use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encodi
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
-use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use {wire}/cpu_feature_tags.omg as cpu_tags;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -218,7 +217,7 @@ public machine cpu_pause_publishes_one_service_free_unit_event()
     let operation: |scalar_body|::ScalarOperation = workspace.input.ops[0];
     check(operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant == 0 && operation.id == 1 && operation.result.id == 0);
     let event: |codec|::PublishedStructOp = workspace.input.struct_ops[0];
-    check(event.op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && event.first_a == |call_ops|::TAG_CPU_PAUSE as u32
+    check(event.op_tag == |extended_operation_encoding|::OP_REGISTER_ACCESS_UNPRIVILEGED && event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && event.first_a == |extended_operation_encoding|::TAG_CPU_PAUSE as u32
         && event.id_a == 0 && validate_ext_ok(@workspace.input, event));
     pause.selection = 1;
     check(|scalar_operations|::emit_cpu_pause(pause, result, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);

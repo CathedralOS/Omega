@@ -361,6 +361,8 @@ public machine semantic_row(
     builtin: u8
 ) -> u8 {
     transition {
+        // Arithmetic binary operation tags match their fixed semantic rows.
+        kind == 1 && builtin <= 3 -> builtin,
         kind == 3 && builtin <= 1 -> 4,
         kind != 0 -> 255,
         builtin == 0 -> 9,

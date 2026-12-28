@@ -1,7 +1,7 @@
 use {build_entry}/activation/decode_storage.omg as decode;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {system}/time/time_host.omg;
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/native_bindings.omg as native;
 use project_build/inputs/hosted_sources.omg;
 use project_build/testing/test_selection.omg as filters;
 use arguments/invocation.omg;
@@ -24,7 +24,7 @@ use project_build/inputs/page_slabs.omg;
 // default 8 MiB stack limit (`ulimit -s 8192`).
 
 use saved_program/host_packages.omg;
-use saved_program/host_packages/installation.omg;
+use {application_host_packages}/installation.omg;
 use commands/run/streams.omg;
 use commands/run/directories.omg as mounts;
 use arguments/directory_inputs.omg as inputs;

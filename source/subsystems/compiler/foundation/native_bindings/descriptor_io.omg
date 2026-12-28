@@ -3,7 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/descriptor_io.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg;
-use runtime_abi.omg;
+use semantic-records/source/source_selections.omg as profile;
+use native_bindings/foreign_locator.omg;
 
 // DescriptorOperation tags.
 public const DESC_OP_NONE: u8 = 0u8;
@@ -50,14 +51,11 @@ machine invalid_digest(
 machine profile_target_name(
     target: u8
 ) -> @[u8] {
-    transition target {
-        1u8 -> "linux_arm64",
-        2u8 -> "linux_x86_64",
-        3u8 -> "macos_arm64",
-        4u8 -> "windows_x86_64",
-        9u8 -> "macos_x86_64",
-        10u8 -> "windows_arm64",
-        16u8 -> "linux_riscv64",
+    let family: u8 = |profile|::profile_platform_family(target);
+    transition {
+        family == |profile|::FAMILY_LINUX -> |profile|::profile_target_name(target),
+        family == |profile|::FAMILY_WINDOWS -> |profile|::profile_target_name(target),
+        family == |profile|::FAMILY_MACOS -> |profile|::profile_target_name(target),
         _ -> ""
     }
 }
@@ -75,7 +73,7 @@ public machine digest_pe_by_name(
             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
             |digest_encoder|::dde_init(enc, @domain[..]);
             |digest_encoder|::dde_bytes(enc, tname);
-            |digest_encoder|::dde_byte(enc, |runtime_abi|::FOREIGN_LOC_PE_BY_NAME);
+            |digest_encoder|::dde_byte(enc, |foreign_locator|::FOREIGN_LOC_PE_BY_NAME);
             |digest_encoder|::dde_bytes(enc, library);
             |digest_encoder|::dde_bytes(enc, export_name);
             ForeignLocatorDigest {
@@ -102,7 +100,7 @@ public machine digest_elf_versioned(
             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
             |digest_encoder|::dde_init(enc, @domain[..]);
             |digest_encoder|::dde_bytes(enc, tname);
-            |digest_encoder|::dde_byte(enc, |runtime_abi|::FOREIGN_LOC_ELF_VERSIONED);
+            |digest_encoder|::dde_byte(enc, |foreign_locator|::FOREIGN_LOC_ELF_VERSIONED);
             |digest_encoder|::dde_bytes(enc, object);
             |digest_encoder|::dde_bytes(enc, symbol);
             |digest_encoder|::dde_bytes(enc, version);
@@ -129,7 +127,7 @@ public machine digest_macho_dylib_symbol(
             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
             |digest_encoder|::dde_init(enc, @domain[..]);
             |digest_encoder|::dde_bytes(enc, tname);
-            |digest_encoder|::dde_byte(enc, |runtime_abi|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL);
+            |digest_encoder|::dde_byte(enc, |foreign_locator|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL);
             |digest_encoder|::dde_bytes(enc, install_name);
             |digest_encoder|::dde_bytes(enc, symbol);
             ForeignLocatorDigest {
@@ -191,13 +189,13 @@ public machine descriptor_import_by_digest(
     target: u8,
     locator_digest: [u8; 32]
 ) -> DescriptorMatch {
-    let abi: u8 = match target == |runtime_abi|::PROFILE_MACOS_ARM64 || target == |runtime_abi|::PROFILE_MACOS_X64 {
+    let abi: u8 = match target == |profile|::PROFILE_MACOS_ARM64 || target == |profile|::PROFILE_MACOS_X64 {
         true -> DESC_ABI_DARWIN_LIBSYSTEM,
         false ->
-            match target == |runtime_abi|::PROFILE_WINDOWS_X64 || target == |runtime_abi|::PROFILE_WINDOWS_ARM64 {
+            match target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 {
                 true -> DESC_ABI_WINDOWS_CRT,
                 false ->
-                    match target == |runtime_abi|::PROFILE_LINUX_X64 || target == |runtime_abi|::PROFILE_LINUX_ARM64 {
+                    match target == |profile|::PROFILE_LINUX_X64 || target == |profile|::PROFILE_LINUX_ARM64 {
                         true -> DESC_ABI_LINUX_LIBC,
                         false -> DESC_ABI_NONE
                     }
@@ -252,7 +250,7 @@ public machine descriptor_import_by_digest(
                         let s_write: [u8; 5] = "write";
                         let v_x64: [u8; 11] = "GLIBC_2.2.5";
                         let v_arm64: [u8; 10] = "GLIBC_2.17";
-                        match target == |runtime_abi|::PROFILE_LINUX_X64 {
+                        match target == |profile|::PROFILE_LINUX_X64 {
                             true -> {
                                 match operation == DESC_OP_READ {
                                     true -> digest_elf_versioned(digest_encoder, target, @libc[..], @s_read[..], @v_x64[..]),
@@ -289,7 +287,7 @@ public machine descriptor_mode_import_by_digest(
     target: u8,
     locator_digest: [u8; 32]
 ) -> bool8 {
-    let outcome: bool8 = match !(target == |runtime_abi|::PROFILE_WINDOWS_X64 || target == |runtime_abi|::PROFILE_WINDOWS_ARM64) {
+    let outcome: bool8 = match !(target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64) {
         true -> false,
         false -> {
             let msvcrt: [u8; 10] = "msvcrt.dll";
@@ -305,15 +303,15 @@ public machine descriptor_system_call(
     target: u8,
     number: i64
 ) -> DescriptorMatch {
-    let is_generic_linux: bool8 = target == |runtime_abi|::PROFILE_LINUX_ARM64 || target == |runtime_abi|::PROFILE_LINUX_RISCV64;
-    let outcome: DescriptorMatch = match (target == |runtime_abi|::PROFILE_LINUX_X64 && number == 0i64) || (is_generic_linux && number == 63i64) {
+    let is_generic_linux: bool8 = target == |profile|::PROFILE_LINUX_ARM64 || target == |profile|::PROFILE_LINUX_RISCV64;
+    let outcome: DescriptorMatch = match (target == |profile|::PROFILE_LINUX_X64 && number == 0i64) || (is_generic_linux && number == 63i64) {
         true -> DescriptorMatch {
                 some: true,
                 abi: DESC_ABI_LINUX_KERNEL,
                 operation: DESC_OP_READ
             },
         false ->
-            match (target == |runtime_abi|::PROFILE_LINUX_X64 && number == 1i64) || (is_generic_linux && number == 64i64) {
+            match (target == |profile|::PROFILE_LINUX_X64 && number == 1i64) || (is_generic_linux && number == 64i64) {
                 true -> DescriptorMatch {
                         some: true,
                         abi: DESC_ABI_LINUX_KERNEL,

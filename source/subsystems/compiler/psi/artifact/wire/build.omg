@@ -46,7 +46,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_artifact_wire" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/packed" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/scalars/proof-bearing-scalar" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/execution/control-graph" }));

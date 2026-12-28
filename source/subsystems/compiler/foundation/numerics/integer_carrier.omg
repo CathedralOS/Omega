@@ -2,9 +2,10 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/integer_carrier.rs` 1:1.
 
 use {wire}/codec_bytes.omg;
+use {wire}/numerics/carrier.omg as contracts;
 
-public const SIGN_SIGNED: u8 = 0u8;
-public const SIGN_UNSIGNED: u8 = 1u8;
+public const SIGN_SIGNED: u8 = |contracts|::SIGN_SIGNED;
+public const SIGN_UNSIGNED: u8 = |contracts|::SIGN_UNSIGNED;
 
 public data FixedInteger [copy] {
     sign: u8;
@@ -35,7 +36,8 @@ public machine fixed_int_new(
     sign: u8,
     width: u64
 ) -> OptFixedInteger {
-    transition (sign == SIGN_SIGNED || sign == SIGN_UNSIGNED) && width > 0u64 {
+    let valid: bool8 = |contracts|::valid_integer(sign, width);
+    transition valid {
         true -> OptFixedInteger {
                 some: true,
                 carrier: FixedInteger { sign: sign, width: width }

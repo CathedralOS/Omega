@@ -77,7 +77,7 @@ use language-core/machine/inline_assembly.omg as iasm;
 use language-core/source_semantics.omg as ssem;
 use numeric-literals/numeric_literals.omg as numlit;
 use numerics/integer_policy.omg as ipol;
-use numerics/intrinsics.omg as nintr;
+use {wire}/numerics/intrinsics.omg as nintr;
 use optimization-selections/selections.omg as osels;
 use semantic-records/proofs/declaration_contracts.omg as dcon;
 use semantic-records/proofs/fact_transport.omg as ftrans;
@@ -687,7 +687,7 @@ public machine fe_integer_policy_bridge(
     |ipol|::integer_policy_bridge(primitive, policy)
 }
 
-// 49. numerics/intrinsics.omg
+// 49. {wire}/numerics/intrinsics.omg
 public machine fe_numeric_type_f32(
 ) -> |nintr|::NumericType {
     |nintr|::numeric_type_f32()

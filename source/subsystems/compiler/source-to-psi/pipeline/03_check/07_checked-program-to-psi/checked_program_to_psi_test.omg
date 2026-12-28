@@ -14,7 +14,7 @@ use production/storage_types.omg;
 use production/boundary_calls.omg;
 use production/providers/provider_candidates.omg as providers;
 use production/providers/native_services.omg;
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/native_bindings.omg as native;
 use production/providers/selected_providers.omg as selected;
 use production/machines/machine_order.omg as order;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;

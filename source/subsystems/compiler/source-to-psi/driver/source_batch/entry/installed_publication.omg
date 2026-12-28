@@ -8,8 +8,7 @@ use driver/source_batch/entry/entry_candidates.omg as candidates;
 use driver/source_batch/entry/entry_projection.omg as projection;
 use driver/source_batch/entry/entry_plan.omg as plans;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
-use {compiler_build_model}/native_bindings.omg as build_bindings;
-use {compiler_build_model}/native_bindings/fields.omg;
+use {compiler_foundation}/native_bindings.omg as build_bindings;
 
 public data Workspace = |frontend|::CanonicalPsiartWorkspace;
 public data Candidates = |candidates|::Workspace;
@@ -196,8 +195,8 @@ public machine native_import(
 
     machine named_import(
         row: |build_bindings|::Published,
-        library: |fields|::Span,
-        symbol: |fields|::Span
+        library: |build_bindings|::Span,
+        symbol: |build_bindings|::Span
     ) -> NativeImport {
         NativeImport::Library {
             boundary: row.boundary_id,

@@ -4,7 +4,6 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use service_schema_wire.omg as schema_wire;
-use {psi_service_surface}/commitment.omg;
 use methods/service_method.omg as method;
 
 public data ListView [copy] {
@@ -627,7 +626,7 @@ public machine reencode(
                         true -> {
                             mutable writer: |wire|::WireWriter = |wire|::writer_new();
                             writer.offset = header.offset;
-                            let none: [|commitment|::TextSpan; 0] = [];
+                            let none: [|schema_wire|::ByteSpan; 0] = [];
                             let body: u8 = write_fields(@mutable writer, output, input, @row, "", @none[..]);
                             match body == |codec|::CODEC_OK {
                                 true -> Written { status: body, offset: writer.offset, source_end: row.offset },
@@ -709,7 +708,7 @@ machine write_fields(
     input: @[u8],
     row: @Decoded,
     text: @[u8],
-    reach: @[|commitment|::TextSpan]
+    reach: @[|schema_wire|::ByteSpan]
 ) -> u8 {
     let outcome: u8 = match {
         write_list(writer, output, input, row.entry_claims) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -735,7 +734,7 @@ machine write_reach(
     writer: @mutable |wire|::WireWriter,
     output: @mutable [u8],
     text: @[u8],
-    reach: @[|commitment|::TextSpan],
+    reach: @[|schema_wire|::ByteSpan],
     index: u64
 ) -> bool8
     requires index <= reach.length
@@ -769,7 +768,7 @@ public machine encode_closed_fields(
     admitted_same_stack_bytes: u64,
     terminates_guarantee: bool8
 ) -> |schema_wire|::WireCursor {
-    let none: [|commitment|::TextSpan; 0] = [];
+    let none: [|schema_wire|::ByteSpan; 0] = [];
     encode_declared_fields(output, offset, result_type, may_suspend, may_block, admitted_same_stack_bytes, terminates_guarantee, "", @none[..])
 }
 
@@ -782,7 +781,7 @@ public machine encode_declared_fields(
     admitted_same_stack_bytes: u64,
     terminates_guarantee: bool8,
     text: @[u8],
-    reach: @[|commitment|::TextSpan]
+    reach: @[|schema_wire|::ByteSpan]
 ) -> |schema_wire|::WireCursor {
     let count: [u8; 4] = [0, 0, 0, 0];
     let empty: ListView = ListView { start: 0, end: count.length };

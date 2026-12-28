@@ -3,7 +3,6 @@
 // The method list stays in declaration order. The receiver's requirement
 // list is a separate ordering of the very same surface-local identities.
 use {psi_service_surface}/commitment.omg;
-use {psi_service_surface}/closed_service.omg as closed;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_service_surface}/service_surface.omg as service;
 use {psi_service_surface}/identities.omg;
@@ -35,6 +34,90 @@ public data Method [copy] {
 public const MAX_TEXT_BYTES: u64 = |identities|::MAX_PROVIDER_POOL_BYTES;
 public const MAX_METHODS: u64 = |identities|::MAX_PROVIDER_IDENTITIES;
 public data TextSpan = |commitment|::TextSpan;
+public data NativeMethod = |service|::NativeMethod;
+
+public data NativeDeclaration [copy] {
+    case Invalid;
+    case Ready(method: NativeMethod, span_count: u64);
+}
+
+public data NativePublication [copy] {
+    case Invalid;
+    case Published(commitment: [u8; 32]);
+}
+
+// Parameters stay in declaration order. The reach set occupies the rest
+// of the span pool until the next method is appended.
+public machine declare_native_method(
+    name: TextSpan,
+    contract: Method,
+    text: @[u8],
+    spans: @mutable [TextSpan]
+) -> NativeDeclaration {
+    let first: u64 = contract.first;
+    let count: u64 = contract.count;
+    let outcome: NativeDeclaration = match {
+        first > spans.length || count > spans.length - first -> NativeDeclaration::Invalid,
+        _ -> {
+            let reach: u64 = first + count;
+            let length: u64 = |service|::canonical_reach(text, spans, reach);
+            let signature: |commitment|::DeclaredTypeSignatureResult = declared_type_signature(@spans[first..reach], text, contract.result);
+            match signature.ok && reach <= length && length <= spans.length {
+                false -> NativeDeclaration::Invalid,
+                true -> {
+                    let row: NativeMethod = NativeMethod {
+                        name: name,
+                        requirement: contract.requirement,
+                        first_parameter: first,
+                        parameter_count: count,
+                        result: contract.result,
+                        first_reach: reach,
+                        reach_count: length - reach,
+                        may_suspend: contract.may_suspend,
+                        may_block: contract.may_block,
+                        admitted_same_stack_bytes: contract.admitted_same_stack_bytes,
+                        terminates_guarantee: contract.terminates_guarantee,
+                        signature: signature
+                    };
+                    NativeDeclaration::Ready { method: row, span_count: length }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine declared_type_signature(
+    parameters: @[TextSpan],
+    text: @[u8],
+    result: TextSpan
+) -> |commitment|::DeclaredTypeSignatureResult {
+    let spelling: @[u8] = match result.len == 0 {
+        true -> "unit",
+        false -> view(text, result)
+    };
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |commitment|::declared_type_signature(@mutable encoder, parameters, text, spelling)
+}
+
+// Seal and publish the same canonical method roster. Expose its digest only
+// after all schema rows and receiver text have been successfully retained.
+public machine publish_native(
+    input: @mutable |canon|::CanonicalPublishInput,
+    boundary: u64,
+    service: u64,
+    owner: TextSpan,
+    text: @[u8],
+    spans: @[TextSpan],
+    roster: @mutable [NativeMethod]
+) -> NativePublication {
+    let result: |commitment|::DeclaredTypeSignatureResult = |service|::closed_declaration(owner, roster, spans, text);
+    let published: bool8 = result.ok && write_native_schema(input, boundary, service, view(text, owner), text, spans, @roster[..]);
+    transition published {
+        true -> NativePublication::Published { commitment: result.digest },
+        false -> NativePublication::Invalid
+    }
+}
 
 // A provider declaration tracks its spelling, method, and parameter cursors
 // over caller-owned slices until the schema is emitted.
@@ -506,17 +589,7 @@ machine write_method(
                 true -> 0,
                 false -> |identities|::provider_slices_find(starts, lens, cursors.count, pool, cursors.pool_len, value).raw
             };
-            let name: @[u8] = match value.length == 0 {
-                true -> "unit",
-                false -> value
-            };
-            mutable encoder: |digest|::DomainDigestEncoder;
-            let signature: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
-                @mutable encoder,
-                @parameters[start..start + count],
-                text,
-                name
-            );
+            let signature: |commitment|::DeclaredTypeSignatureResult = declared_type_signature(@parameters[start..start + count], text, row.result);
             let header: |method|::Header = |method|::Header {
                 completion: |method|::COMPLETION_NORMAL_RETURN,
                 has_owner_package: root.has_trait_package,
@@ -657,14 +730,14 @@ machine fill(
 // A direct native binding requires a schema, but no fused provider selection.
 // The boundary names the nominal declaration. Its qualified application
 // carries the package in the name itself.
-public machine publish_native(
+machine write_native_schema(
     input: @mutable |canon|::CanonicalPublishInput,
     boundary: u64,
     service: u64,
     owner: @[u8],
     text: @[u8],
     spans: @[TextSpan],
-    roster: @[|closed|::Method]
+    roster: @[NativeMethod]
 ) -> bool8 {
     let index: u64 = input.interfaces.schema_count;
     let start: u64 = input.name_len;
@@ -716,7 +789,7 @@ public machine publish_native(
     outcome
 
     machine collect_native(
-        rows: @[|closed|::Method],
+        rows: @[NativeMethod],
         methods: @mutable [Method],
         index: u64
     )
@@ -734,7 +807,7 @@ public machine publish_native(
 }
 
 machine native_method(
-    row: |closed|::Method,
+    row: NativeMethod,
     boundary: u64
 ) -> Method {
     Method {
@@ -758,7 +831,7 @@ public machine retain_native_source(
     input: @mutable |canon|::CanonicalPublishInput,
     text: @[u8],
     parameters: @[TextSpan],
-    method: |closed|::Method,
+    method: NativeMethod,
     boundary: u64
 ) -> bool8 {
     let method_row: Method = native_method(method, boundary);

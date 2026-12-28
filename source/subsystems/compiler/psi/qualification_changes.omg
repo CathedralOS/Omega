@@ -1,0 +1,108 @@
+// A published qualification change belongs to a single edge argument.
+// Resolve its receipt directly so every execution consumer checks the same
+// source, destination and duplicate keys without copying the catalog.
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as reach;
+
+public data QualificationChangeRow = |reach|::StructuralQualificationChangeRow;
+
+public data Arrival [copy] {
+    ok: bool8;
+    destination: u64;
+}
+
+machine key_less(
+    row: @QualificationChangeRow,
+    machine_id: u64,
+    edge_id: u64,
+    argument_ordinal: u64
+) -> bool8 {
+    transition {
+        row.machine_id != machine_id -> row.machine_id < machine_id,
+        row.edge_id != edge_id -> row.edge_id < edge_id,
+        _ -> (row.argument_ordinal as u64) < argument_ordinal
+    }
+}
+
+machine key_eq(
+    row: @QualificationChangeRow,
+    machine_id: u64,
+    edge_id: u64,
+    argument_ordinal: u64
+) -> bool8 {
+    row.machine_id == machine_id && row.edge_id == edge_id && (row.argument_ordinal as u64) == argument_ordinal
+}
+
+machine partition_point_changes(
+    rows: @[QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    argument_ordinal: u64,
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= rows.length
+    terminates by end - start
+{
+    let outcome: u64 = match start == end {
+        true -> start,
+        false -> {
+            let middle: u64 = start + (end - start) / 2u64;
+            match {
+                middle < start || middle >= end -> start,
+                end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
+                key_less(@rows[middle], machine_id, edge_id, argument_ordinal) ->
+                    partition_point_changes(rows, machine_id, edge_id, argument_ordinal, middle + 1u64, end),
+                _ -> partition_point_changes(rows, machine_id, edge_id, argument_ordinal, start, middle)
+            }
+        }
+    };
+    outcome
+}
+
+// As in the Rust lookup, check the endpoints before searching the interior.
+machine arrival_change_index(
+    rows: @[QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    argument_ordinal: u64
+) -> u64 {
+    let outcome: u64 = match {
+        rows.length == 0u64 -> rows.length,
+        key_eq(@rows[0u64], machine_id, edge_id, argument_ordinal) -> 0u64,
+        !key_less(@rows[0u64], machine_id, edge_id, argument_ordinal) -> rows.length,
+        rows.length == 1u64 -> rows.length,
+        _ -> {
+            let last: u64 = rows.length - 1u64;
+            match {
+                key_eq(@rows[last], machine_id, edge_id, argument_ordinal) -> last,
+                key_less(@rows[last], machine_id, edge_id, argument_ordinal) -> rows.length,
+                _ -> partition_point_changes(rows, machine_id, edge_id, argument_ordinal, 1u64, last)
+            }
+        }
+    };
+    outcome
+}
+
+public machine arrival(
+    rows: @[QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64,
+    arg_place: u64,
+    arg_path_len: u64
+) -> Arrival {
+    let index: u64 = arrival_change_index(rows, machine_id, edge_id, arg_ordinal);
+    let outcome: Arrival = match {
+        index >= rows.length || !key_eq(@rows[index], machine_id, edge_id, arg_ordinal) -> Arrival { ok: true, destination: 0 },
+        _ -> {
+            let previous: bool8 = index > 0u64 && key_eq(@rows[index - 1u64], machine_id, edge_id, arg_ordinal);
+            let next: bool8 = index + 1u64 < rows.length && key_eq(@rows[index + 1u64], machine_id, edge_id, arg_ordinal);
+            let row: QualificationChangeRow = rows[index];
+            Arrival {
+                ok: !previous && !next && row.source_id == arg_place && arg_path_len == 0 && row.destination_id != 0,
+                destination: row.destination_id
+            }
+        }
+    };
+    outcome
+}

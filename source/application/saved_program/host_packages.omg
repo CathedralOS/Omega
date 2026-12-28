@@ -5,7 +5,7 @@
 // invalid UTF-8, invalid `omega_lock 4` wire framing, cross-target source-graph mismatch, or
 // a missing target installation fails closed.
 
-use saved_program/host_packages/installation.omg;
+use {application_host_packages}/installation.omg;
 use {backend_target}/target_profile.omg as profile;
 use {package_manager_lockfile_primitives}/lockfile.omg;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lockwire;

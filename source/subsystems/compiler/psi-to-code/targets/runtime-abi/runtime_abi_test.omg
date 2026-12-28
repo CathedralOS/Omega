@@ -6,7 +6,7 @@ use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 
-use host/descriptor_io.omg;
+use {compiler_foundation}/native_bindings/descriptor_io.omg;
 use {backend_target}/target_profile.omg as targets;
 use {backend_target}/features/x86_features.omg as x86;
 use {backend_target}/features/aarch64_features.omg as arm;

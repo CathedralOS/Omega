@@ -10,8 +10,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_discharge_knowledge_index" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/artifact/codec" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../proofs/search" }));
     _ = builder.tests.group::<|verification|::VerificationTests::run>();
     _ = builder.tests.group::<|test_mod|::KnowledgeIndexTests::run>();

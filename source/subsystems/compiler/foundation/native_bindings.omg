@@ -1,0 +1,63 @@
+// Native binding values shared by Build recovery, Psi publication and execution.
+// Span offsets refer to the owning compilation frame or publication byte pool.
+// The Build model owns record decoding, budget accounting and receipt validation.
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Locator [copy] {
+    case PeByName(library: Span, symbol: Span);
+    case PeByOrdinal(library: Span, ordinal: u16);
+    case ElfVersioned(object: Span, symbol: Span, version: Span);
+    case MachODylibSymbol(install_name: Span, symbol: Span);
+    case WasmImport(module_name: Span, symbol: Span);
+    case Syscall(number: u64);
+    case FunctionField(table: Span, field: Span);
+    case Invalid;
+}
+
+// The publisher has already resolved a concrete boundary application.
+// Like recovered bindings, these rows borrow the owner's locator bytes.
+public data Published [copy] {
+    boundary_id: u64;
+    target: u8;
+    provider: Provider;
+    parameter_count: u8;
+    parameter_kinds: [u8; 8];
+}
+
+public data Provider [copy] {
+    case Intrinsic;
+    case Native(locator: Locator);
+}
+
+public data Binding [copy] {
+    frame_offset: u64;
+    frame_length: u64;
+    requirement: Span;
+    service: Span;
+    target: Span;
+    locator: Locator;
+    producer: Span;
+    supplier: Span;
+    occurrence: Span;
+    evaluation_offset: u64;
+}
+
+public machine imported(
+    kind: u8,
+    name: Span,
+    symbol: Span,
+    version: Span,
+    ordinal: u16
+) -> Locator {
+    transition kind {
+        0u8 -> Locator::PeByName { library: name, symbol: symbol },
+        1u8 -> Locator::PeByOrdinal { library: name, ordinal: ordinal },
+        2u8 -> Locator::ElfVersioned { object: name, symbol: symbol, version: version },
+        3u8 -> Locator::MachODylibSymbol { install_name: name, symbol: symbol },
+        4u8 -> Locator::WasmImport { module_name: name, symbol: symbol },
+        _ -> Locator::Invalid
+    }
+}

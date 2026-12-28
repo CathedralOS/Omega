@@ -1,6 +1,6 @@
 // Shared primitive wire helpers and minimal wire encoder for Section 5 (boundary_machines).
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use codecs/sections/calling/access_and_calling/float_equation.omg;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;

@@ -47,6 +47,17 @@ different declarations with that path are ambiguous. For complexity,
 If the names or their row spans cannot fit, analysis stops before
 [helper selection](../subsystems/source/complexity/helper_selection.omg).
 
+For a reviewed host lock, [target selection](saved_program/host_packages.omg)
+first checks the pin and selects a target from the recovered lock.
+[Installation](saved_program/host_packages/installation.omg) allocates the
+buffers for [provider projection](saved_program/host_packages/providers.omg).
+Projection checks the source subject and native receipts before handing
+the retained frames and binding rows to the interpreter.
+
+The standalone [Psi inspection package](inspection/psi/README.md) lets host
+programs enumerate exports and actions. The reader stays in the portable Psi
+codec. The host package owns the page buffers for the returned description.
+
 For source inputs, `psi inspect`, `source analyze` and `source complexity`
 check the [published length](inspection/inspection.omg) before using a Psi
 artifact. In [complexity](commands/complexity/complexity.omg),
