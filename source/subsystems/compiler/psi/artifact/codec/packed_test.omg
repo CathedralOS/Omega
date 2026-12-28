@@ -1,4 +1,6 @@
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use publication/canonical_publish.omg as canon;
 use publication/machines/graph/operation_evidence.omg as seals;
@@ -346,7 +348,11 @@ machine verify_companion(
     let outcome: bool8 = match length > buffers.artifact.length {
         true -> false,
         false -> {
-            let receipt: |evidence|::Receipt = |evidence|::read_packed(
+            mutable dict_epoch: |evidence|::PackedDictEpoch;
+            mutable read_core: |prop_pool|::EvidenceReadCore;
+            mutable pool_handles: [u32; 128];
+            mutable pool_spans: [|oracle|::ByteSpan; 128];
+            let receipt: |evidence|::Receipt = |evidence|::read_packed_in_slices(
                 @buffers.artifact[..length],
                 module,
                 @mutable buffers.scratch.identity_slots[..],
@@ -355,7 +361,15 @@ machine verify_companion(
                 @mutable buffers.scratch.meta_bytes[..],
                 @mutable buffers.scratch.machine_id_idx[..],
                 @mutable buffers.scratch.identity_heads[..],
-                @mutable buffers.scratch.identity_text[..]
+                @mutable buffers.scratch.identity_text[..],
+                @mutable dict_epoch,
+                @mutable read_core,
+                @mutable pool_handles[..],
+                @mutable pool_spans[..],
+                0u64,
+                false,
+                false,
+                0u64
             );
             match receipt {
                 |evidence|::Receipt::Intact { seal_count } -> seal_count == expected,

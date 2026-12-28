@@ -20,7 +20,10 @@ use proof_ledger.omg as ledger;
 use publication/closed_module.omg as closed;
 use {omega_arena}/flat_slab.omg as slab;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 
@@ -560,7 +563,15 @@ public machine open_streamed_publication_and_ledger(
     ledger_offset: u64,
     ledger_frame: @[u8],
     semantic: @[u8],
-    account: @mutable |closed|::LoadAccount
+    scratch: @mutable [|prefix|::IdentitySlot],
+    account: @mutable |closed|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> u8 {
     let pub_view: SectionFrameView = open_section_frame(enc, publication_offset, PSI_SECTION_ID_PUBLICATION, publication_frame);
     let outcome: u8 = match pub_view.status != STREAM_OK {
@@ -572,12 +583,20 @@ public machine open_streamed_publication_and_ledger(
                 pub_view.payload_start > pub_view.payload_end || pub_view.payload_end > publication_frame.length -> STREAM_ERR_TRUNCATED,
                 ledger_view.payload_start > ledger_view.payload_end || ledger_view.payload_end > ledger_frame.length -> STREAM_ERR_TRUNCATED,
                 _ -> {
-                    let status: |ledger|::Status = |ledger|::verify_with_publication(
+                    let status: |ledger|::Status = |ledger|::verify_with_publication_in_slices(
                         @ledger_frame[ledger_view.payload_start..ledger_view.payload_end],
                         0u64,
                         semantic,
                         @publication_frame[pub_view.payload_start..pub_view.payload_end],
-                        account
+                        scratch,
+                        account,
+                        rows,
+                        dictionary,
+                        model,
+                        stream,
+                        read_core,
+                        pool_handles,
+                        pool_spans
                     );
                     match status {
                         |ledger|::Status::Valid -> STREAM_OK,

@@ -265,10 +265,25 @@ machine check_proof_ledger()
     let empty_bytes: [u8; 0] = [];
     let empty_seals: [|oevd|::RawSealRecord; 0] = [];
 
+    mutable scratch_rows: [u8; 4096];
+    mutable dict_buf: [u32; 16384];
+    mutable model_buf: [u32; 256];
+    mutable stream_buf: [u8; 4096];
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 8];
+    mutable hyp_indices: [u32; 16];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 16];
+    mutable pool_lens: [u32; 16];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 32];
+    mutable pool_handles: [u32; 16];
+    mutable pool_spans: [|oracle|::ByteSpan; 16];
+
     // 1. Mode B aligned stdlib mapped Section 6 rev 4:
     // 47-byte envelope + 146-byte rev-4 header = 193 -> 63-byte alignment pad -> rows at 256..512,
     // abi_rev (20 bytes) at 512..532, body_rev (12 bytes) at 532..544, comp_len (4 bytes) at 544..548, MAC (32 bytes) at 548..580.
-    let enc_stdlib: |ledger|::LedgerEncodeResult = |ledger|::encode_stdlib_mapped(
+    let enc_stdlib: |ledger|::LedgerEncodeResult = |ledger|::encode_stdlib_mapped_in_slices(
         @artifact[..47u64],
         module,
         zero32,
@@ -282,7 +297,18 @@ machine check_proof_ledger()
         @empty_bytes[..],
         @empty_seals[..],
         @empty_bytes[..],
-        @mutable artifact[47u64..]
+        @mutable artifact[47u64..],
+        @mutable scratch_rows[..],
+        @mutable dict_buf[..],
+        @mutable model_buf[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
     );
     require_ok(enc_stdlib.ok && enc_stdlib.written == 533u64);
     let total_len: u64 = 47u64 + enc_stdlib.written;
@@ -322,8 +348,8 @@ machine check_proof_ledger()
     // Change the semantic bytes alone, leaving the header's module fingerprint stale.
     reject_edit(@mutable artifact, total_len, 35u64, 0u8);
 
-    // 2. Mode A modular columnar Section 6 rev 4 also verifies cleanly inside envelope_decode_within.
-    let enc_mod: |ledger|::LedgerEncodeResult = |ledger|::encode_modular_columnar(
+    // 2. Mode A modular columnar Section 6 rev 4 also verifies cleanly inside envelope_decode_within_in_slices.
+    let enc_mod: |ledger|::ModularEncodeOutcome = |ledger|::encode_modular_columnar_in_slices(
         @artifact[..47u64],
         module,
         sample_digest(10u8),
@@ -336,11 +362,31 @@ machine check_proof_ledger()
         @empty_bytes[..],
         @empty_seals[..],
         @empty_bytes[..],
-        @mutable artifact[47u64..]
+        @mutable artifact[47u64..],
+        @mutable scratch_rows[..],
+        @mutable dict_buf[..],
+        @mutable model_buf[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
     );
-    require_ok(enc_mod.ok && enc_mod.written >= 178u64 && enc_mod.written <= 2048u64 - 47u64);
+    require_ok(enc_mod.status == |ledger|::MODULAR_ENCODE_OK && enc_mod.written >= 178u64 && enc_mod.written <= 2048u64 - 47u64);
     let mod_total: u64 = 47u64 + enc_mod.written;
-    let good_mod: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..mod_total], |closed_module|::default_load_limits());
+    let good_mod: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within_in_slices(
+        @artifact[..mod_total],
+        |closed_module|::default_load_limits(),
+        @mutable scratch_rows[..],
+        @mutable dict_buf[..],
+        @mutable model_buf[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    );
     require_ok(good_mod.status == |env|::ENV_OK && good_mod.slices.semantic_len == 12u64 && good_mod.slices.proof_ledger_len == enc_mod.written);
     require_ok(|env|::portable_output_length(mod_total, good_mod.slices.proof_ledger_len, false) == mod_total);
     require_ok(|env|::portable_output_length(mod_total, good_mod.slices.proof_ledger_len, true) == bare.written);
@@ -1173,7 +1219,15 @@ public machine test_inspection_reads_independent_records(
     mutable page: |prefix|::PageScratch;
     let empty_seals: [|oevd|::RawSealRecord; 0] = [];
     let empty_bytes: [u8; 0] = [];
-    let ev_len: u64 = |oevd|::encode_psioevd_v3(
+    mutable dict_epoch: |oevd|::PackedDictEpoch;
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable empty_summaries: [|prop_pool|::ParsedSealSummary; 0] = [];
+    mutable empty_hyps: [u32; 0] = [];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable empty_u32: [u32; 0] = [];
+    mutable empty_lens: [u32; 0] = [];
+    mutable empty_buckets: [|prop_pool|::PropPoolBucket; 0] = [];
+    let ev_out: |oevd|::EncodeV3Outcome = |oevd|::encode_psioevd_v3_in_slices(
         identity,
         @empty_seals[..],
         @empty_bytes[..],
@@ -1182,8 +1236,20 @@ public machine test_inspection_reads_independent_records(
         @mutable scratch_rows[..],
         @mutable page.dictionary[..],
         @mutable page.model[..],
-        @mutable page.stream[..]
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable enc_core,
+        @mutable empty_summaries[..],
+        @mutable empty_hyps[..],
+        @mutable pool_header,
+        @mutable empty_u32[..],
+        @mutable empty_lens[..],
+        @mutable empty_buckets[..]
     );
+    let ev_len: u64 = match ev_out.status == |oevd|::ENCODE_V3_OK {
+        true -> ev_out.written,
+        false -> 0u64
+    };
     require_ok(ev_len >= 48u64 && ev_len <= evidence.length);
     let publication: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@declaration[..], true, @evidence[0..ev_len], @mutable buffers.pub_buf[..]);
     let pub_written: u64 = publication.written;
@@ -8968,12 +9034,32 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     };
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1000000u64, used: 0u64 };
     mutable links: [|oevd|::GoalLink; 32];
-    let receipt: |oevd|::Receipt = |oevd|::read(
+    mutable ev_rows: [u8; 65536];
+    mutable ev_dict: [u32; 65536];
+    mutable ev_model: [u32; 77568];
+    mutable ev_stream: [u8; 4096];
+    mutable ev_epoch: |oevd|::PackedDictEpoch;
+    mutable ev_core: |prop_pool|::EvidenceReadCore;
+    mutable ev_handles: [u32; 256];
+    mutable ev_spans: [|oracle|::ByteSpan; 256];
+    let receipt: |oevd|::Receipt = |oevd|::read_packed_in_slices(
         @buffers.artifact[ev_start..ev_start + ev_len],
         identity,
         @mutable buffers.scratch.identity_slots[..],
         @mutable links[..],
-        @mutable work
+        @mutable work,
+        @mutable ev_rows[..],
+        @mutable ev_dict[..],
+        @mutable ev_model[..],
+        @mutable ev_stream[..],
+        @mutable ev_epoch,
+        @mutable ev_core,
+        @mutable ev_handles[..],
+        @mutable ev_spans[..],
+        0u64,
+        false,
+        false,
+        0u64
     );
     require_ok(
         match receipt {
@@ -9018,12 +9104,24 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
                 true -> {
                     buffers.artifact[tamper_index] = buffers.artifact[tamper_index] ^ 1u8;
                     mutable work2: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100000u64, used: 0u64 };
-                    let bad_receipt: |oevd|::Receipt = |oevd|::read(
+                    let bad_receipt: |oevd|::Receipt = |oevd|::read_packed_in_slices(
                         @buffers.artifact[ev_start..ev_start + ev_len],
                         identity,
                         @mutable buffers.scratch.identity_slots[..],
                         @mutable links[..],
-                        @mutable work2
+                        @mutable work2,
+                        @mutable ev_rows[..],
+                        @mutable ev_dict[..],
+                        @mutable ev_model[..],
+                        @mutable ev_stream[..],
+                        @mutable ev_epoch,
+                        @mutable ev_core,
+                        @mutable ev_handles[..],
+                        @mutable ev_spans[..],
+                        0u64,
+                        false,
+                        false,
+                        0u64
                     );
                     buffers.artifact[tamper_index] = buffers.artifact[tamper_index] ^ 1u8;
                     require_ok(

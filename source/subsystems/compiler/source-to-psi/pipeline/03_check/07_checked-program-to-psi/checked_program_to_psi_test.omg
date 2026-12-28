@@ -27,6 +27,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/root_bindings.omg as roots;
 use production/build_requests.omg as requests;
 use production/product_queries.omg as queries;
+use ledger_dynamic.omg as ledger_dyn;
 use publish_canonical_psiart.omg as publisher;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/proof_ledger.omg;
@@ -1975,7 +1976,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     );
     require_ok(suffix_res.ok && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - 47u64);
     let total_len: u64 = 47u64 + suffix_res.written;
-    let reopened: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(
+    let reopened: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_dynamic(
         @artifact[..total_len],
         |closed_module|::default_load_limits()
     );
@@ -2002,7 +2003,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
         @mutable omitted_suffix[..]
     );
     require_ok(omitted_res.ok && omitted_res.written == 0u64);
-    let omitted_env: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(
+    let omitted_env: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_dynamic(
         @artifact[..47u64],
         |closed_module|::default_load_limits()
     );
@@ -2090,7 +2091,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     |digest_enc|::dde_raw(@mutable enc, @artifact[..body_end]);
     let forged_mac: [u8; 32] = |digest_enc|::dde_finish(@enc);
     copy_mac(@mutable artifact[body_end..total_len], @forged_mac, 0u64);
-    require_ok(|artifact_envelope|::envelope_decode_within(@artifact[..total_len], |closed_module|::default_load_limits()).status == |artifact_envelope|::ENV_TRAILING_BYTES);
+    require_ok(|ledger_dyn|::envelope_decode_within_dynamic(@artifact[..total_len], |closed_module|::default_load_limits()).status == |artifact_envelope|::ENV_TRAILING_BYTES);
 
     // 6. Optional rev-4 emission with `omit_proof_certificates == false` reproduces the full Section 6 ledger.
     let opt_full_res: |proof_ledger|::LedgerEncodeResult = |publisher|::append_optional_canonical_proof_ledger_v4(
@@ -2110,6 +2111,119 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
         @mutable artifact[47u64..]
     );
     require_ok(opt_full_res.ok && opt_full_res.written == suffix_res.written);
+
+    // 7. Reusable grow-only `DynamicLedgerWorkspace` doubles pool tables in place
+    //    via `prop_pool_rehash_slices` without restarting Pass 1 across 100 unique
+    //    propositions (growing past initial 64-bucket seed) and verifies cleanly!
+    match |ledger_dyn|::dynamic_ledger_workspace_new() {
+        |ledger_dyn|::DynamicLedgerWorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |ledger_dyn|::DynamicLedgerWorkspaceOutcome::Ok { workspace as owned_ws } -> {
+            mutable ws: |ledger_dyn|::DynamicLedgerWorkspace = move owned_ws;
+            mutable big_payloads: [u8; 4096];
+            mutable big_seals: [|oevd|::RawSealRecord; 100];
+            let p_end: u64 = build_unique_seals(@mutable arena, @mutable proofs, @mutable big_payloads[..], @mutable big_seals[..], 0u64, 0u64);
+            require_ok(p_end > 0u64 && p_end <= 4096u64);
+            mutable ws_art: [u8; 16384];
+            let bare_ws: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+                @semantic[..],
+                "",
+                false,
+                "",
+                false,
+                "",
+                @mutable ws_art[..]
+            );
+            require_ok(bare_ws.status == |artifact_envelope|::ENV_OK && bare_ws.written == 47u64);
+            let ws_enc: |proof_ledger|::LedgerEncodeResult = |ledger_dyn|::encode_modular_columnar_with_workspace(
+                @mutable ws,
+                @ws_art[..47u64],
+                mod_id,
+                compiler_id,
+                decl_digest,
+                @machines[..],
+                @abi_offsets[..],
+                @abi_callers[..],
+                @empty_offsets[..],
+                @empty_callers[..],
+                @empty_comp[..],
+                @big_seals[..],
+                @big_payloads[..p_end],
+                @mutable ws_art[47u64..]
+            );
+            require_ok(ws_enc.ok && ws_enc.written >= 178u64 && ws_enc.written <= 16384u64 - 47u64 && ws.pool_buckets.length >= 256u64);
+            let ws_total: u64 = 47u64 + ws_enc.written;
+            let ws_env: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_with_workspace(
+                @mutable ws,
+                @ws_art[..ws_total],
+                |closed_module|::default_load_limits()
+            );
+            require_ok(ws_env.status == |artifact_envelope|::ENV_OK && ws_env.slices.proof_ledger_len == ws_enc.written);
+            mutable ws_verdicts: [u8; 2];
+            mutable ws_acct: |closed_module|::LoadAccount = |closed_module|::LoadAccount { limit: 1000000u64, used: 0u64 };
+            let ws_reuse: |proof_ledger|::ModularReusePlanResult = |ledger_dyn|::plan_modular_proof_reuse_with_workspace(
+                @mutable ws,
+                @ws_art[..ws_total],
+                47u64,
+                @semantic[..],
+                compiler_id,
+                decl_digest,
+                @machines[..],
+                @mutable ws_verdicts[..],
+                @mutable ws_acct
+            );
+            require_ok(ws_reuse.valid && ws_reuse.reused_count == 2u64);
+            |ledger_dyn|::dynamic_ledger_workspace_release(move ws);
+        }
+    };
+
+    machine build_unique_seals(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @mutable |oracle|::OracleProofArena,
+        payload_buf: @mutable [u8],
+        seals_out: @mutable [|oevd|::RawSealRecord],
+        idx: u64,
+        pos: u64
+    ) -> u64
+        requires idx <= seals_out.length && pos <= payload_buf.length
+        terminates by seals_out.length - idx
+        crashes? Trap
+    {
+        let outcome: u64 = match idx == seals_out.length {
+            true -> pos,
+            false -> {
+                |terms|::arena_reset(arena);
+                |oracle|::proof_arena_reset(proofs);
+                let u64_t: |terms|::CompactIntType = |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, 64u16);
+                let val_h: u32 = |terms|::make_scalar_value_int(arena, u64_t, idx + 1u64);
+                let eq_h: u32 = |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, val_h, val_h);
+                let node_h: u32 = |oracle|::proof_make_primitive(proofs, eq_h, |synth|::PRIM_REFLEXIVE_EQUALITY);
+                let empty_u: [u32; 0] = [];
+                let wr_s: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+                    arena,
+                    proofs,
+                    eq_h,
+                    @empty_u[..],
+                    @empty_u[..],
+                    node_h,
+                    idx + 1u64,
+                    |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+                    payload_buf,
+                    pos
+                );
+                require_ok(wr_s.ok && wr_s.total_len > 0u64 && wr_s.total_len <= payload_buf.length - pos);
+                seals_out[idx] = |oevd|::RawSealRecord {
+                    machine_id: 1u64,
+                    obligation_id: idx + 1u64,
+                    payload_offset: pos,
+                    payload_len: wr_s.total_len
+                };
+                build_unique_seals(arena, proofs, payload_buf, seals_out, idx + 1u64, pos + wr_s.total_len)
+            }
+        };
+        outcome
+    }
 
     machine digest_byte(
         tag: u8

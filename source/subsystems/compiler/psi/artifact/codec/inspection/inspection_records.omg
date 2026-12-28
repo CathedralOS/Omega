@@ -3,6 +3,8 @@ use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expande
 // closing the semantic module and attaching publication declarations and seals.
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {omega_record_storage}/limits.omg;
 use {omega_record_storage}/reader.omg;
@@ -117,9 +119,10 @@ public machine identity_slots(
 
 // The metadata output holds declaration attachments. Machine names and
 // callers are checked in place and remain in the publication record slice.
-// Accepts caller-owned expanded output bytes, layout, evidence rows, and
-// `PageScratch` with zero 6.3 MiB stack allocation and no 128 MiB ceiling.
-public machine read_with_slices_and_page(
+// Accepts caller-owned expanded output bytes, layout, evidence rows,
+// `PageScratch`, and unbounded proposition-pool slices with zero 6.3 MiB
+// stack allocation and no fixed proposition-pool or 128 MiB ceiling.
+public machine read_with_slices_and_page_in_slices(
     bytes: @[u8],
     budget: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
@@ -129,7 +132,10 @@ public machine read_with_slices_and_page(
     output_bytes: @mutable [u8],
     expanded_layout: @mutable |expanded|::Layout,
     evidence_rows: @mutable [u8],
-    page: @mutable |prefix|::PageScratch
+    page: @mutable |prefix|::PageScratch,
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> InspectionRecords {
     let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
@@ -183,7 +189,10 @@ public machine read_with_slices_and_page(
                                         @mutable identities[identity_count..],
                                         goals,
                                         evidence_rows,
-                                        page
+                                        page,
+                                        read_core,
+                                        pool_handles,
+                                        pool_spans
                                     )
                             }
                         },
@@ -193,6 +202,41 @@ public machine read_with_slices_and_page(
         }
     };
     outcome
+}
+
+// Convenience wrapper reusing caller-owned `PageScratch` with a small inline
+// proposition-pool fast path. Large modules should pass grow-only slices to
+// `read_with_slices_and_page_in_slices`.
+public machine read_with_slices_and_page(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    goals: @mutable [|evidence|::GoalLink],
+    output_bytes: @mutable [u8],
+    expanded_layout: @mutable |expanded|::Layout,
+    evidence_rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch
+) -> InspectionRecords {
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 0] = [];
+    mutable pool_spans: [|oracle|::ByteSpan; 8192];
+    read_with_slices_and_page_in_slices(
+        bytes,
+        budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        output_bytes,
+        expanded_layout,
+        evidence_rows,
+        page,
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
 }
 
 // Reuses caller-owned `PageScratch` (e.g. `tables.page`) so both semantic
@@ -220,6 +264,37 @@ public machine read_with_declarations_and_page(
         @mutable storage.layout,
         evidence_rows,
         page
+    )
+}
+
+public machine read_with_declarations_in_slices(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    goals: @mutable [|evidence|::GoalLink],
+    storage: @mutable |expanded|::Storage,
+    evidence_rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch,
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
+) -> InspectionRecords {
+    read_with_slices_and_page_in_slices(
+        bytes,
+        budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable storage.bytes[..],
+        @mutable storage.layout,
+        evidence_rows,
+        page,
+        read_core,
+        pool_handles,
+        pool_spans
     )
 }
 
@@ -269,7 +344,10 @@ machine read_publication_with_page(
     keys: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [|evidence|::GoalLink],
     evidence_rows: @mutable [u8],
-    page: @mutable |prefix|::PageScratch
+    page: @mutable |prefix|::PageScratch,
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     let outcome: InspectionRecords = match {
@@ -285,7 +363,8 @@ machine read_publication_with_page(
                         at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> invalid_sections(),
                         _ -> {
                             mutable read: RecordLayout = layout;
-                            match |evidence|::read_packed(
+                            mutable dict_epoch: |evidence|::PackedDictEpoch;
+                            match |evidence|::read_packed_in_slices(
                                     @bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len],
                                     layout.semantic_identity,
                                     keys,
@@ -294,7 +373,15 @@ machine read_publication_with_page(
                                     evidence_rows,
                                     @mutable page.dictionary[..],
                                     @mutable page.model[..],
-                                    @mutable page.stream[..]
+                                    @mutable page.stream[..],
+                                    @mutable dict_epoch,
+                                    read_core,
+                                    pool_handles,
+                                    pool_spans,
+                                    0u64,
+                                    false,
+                                    false,
+                                    0u64
                                 ) {
                                 |evidence|::Receipt::Invalid -> InspectionRecords::InvalidEvidence,
                                 |evidence|::Receipt::ResourceLimit -> InspectionRecords::ResourceLimit,

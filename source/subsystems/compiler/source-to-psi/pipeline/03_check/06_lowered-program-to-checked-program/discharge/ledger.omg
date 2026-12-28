@@ -3467,6 +3467,19 @@ public machine plan_pass_one_from_psi_artifact(
     stdlib_count: u32,
     verdicts_out: @mutable [u8],
     out_dirty: @mutable [bool8],
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    read_core: @mutable |reuse|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|reuse|::PoolByteSpan],
+    rev_offsets: @mutable [u32],
+    rev_callers: @mutable [u32],
+    prev_abi_tok: @mutable [u64],
+    next_abi_tok: @mutable [u64],
+    prev_content: @mutable [[u8; 32]],
+    next_content: @mutable [[u8; 32]],
+    dirty_marks: @mutable [u32],
     account: @mutable |reuse|::LoadAccount
 ) -> PassOneSession {
     let count_u64: u64 = next_machines.length;
@@ -3499,6 +3512,19 @@ public machine plan_pass_one_from_psi_artifact(
                 next_machines,
                 verdicts_out,
                 out_dirty,
+                rows,
+                dictionary,
+                model,
+                read_core,
+                pool_handles,
+                pool_spans,
+                rev_offsets,
+                rev_callers,
+                prev_abi_tok,
+                next_abi_tok,
+                prev_content,
+                next_content,
+                dirty_marks,
                 account
             );
             match !plan.valid || plan.reused_count > count_u64 {

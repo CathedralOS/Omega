@@ -11,6 +11,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as oracle_synthesis;
@@ -468,7 +469,15 @@ public machine encode_psioevd_v3_section(
     let module_identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint };
     mutable scratch_rows: [u8; 4096];
     mutable page_scratch: |semantic_prefix|::PageScratch;
-    let written: u64 = |operation_evidence|::encode_psioevd_v3(
+    mutable dict_epoch: |operation_evidence|::PackedDictEpoch;
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 8];
+    mutable hyp_indices: [u32; 32];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 32];
+    mutable pool_lens: [u32; 32];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 64];
+    let encoded: |operation_evidence|::EncodeV3Outcome = |operation_evidence|::encode_psioevd_v3_in_slices(
         module_identity,
         seals,
         payload_bytes,
@@ -477,10 +486,18 @@ public machine encode_psioevd_v3_section(
         @mutable scratch_rows[..],
         @mutable page_scratch.dictionary[..],
         @mutable page_scratch.model[..],
-        @mutable page_scratch.stream[..]
+        @mutable page_scratch.stream[..],
+        @mutable dict_epoch,
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
     );
-    require_ok(written > 0u64 && written <= output_buffer.length);
-    written
+    require_ok(encoded.status == |operation_evidence|::ENCODE_V3_OK && encoded.written > 0u64 && encoded.written <= output_buffer.length);
+    encoded.written
 }
 
 public machine compute_semantic_fingerprint(

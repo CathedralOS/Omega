@@ -22,8 +22,9 @@ use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as 
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 
 public const NO_INDEX: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
@@ -778,6 +779,205 @@ machine extract_envelope_seals(
     }
 }
 
+machine next_pow2_slots(
+    seal_count: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match seal_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match seal_count > 1073741824u64 {
+                true -> 0u64,
+                false -> grow_pow2(seal_count * 2u64, 16u64, 64u64)
+            }
+    };
+    outcome
+
+    machine grow_pow2(
+        target: u64,
+        cur: u64,
+        steps: u64
+    ) -> u64
+        requires cur > 0u64
+        terminates by steps
+        reaches none
+    {
+        transition {
+            cur >= target -> cur,
+            steps == 0u64 || cur > 2147483648u64 -> 0u64,
+            _ -> grow_pow2(target, cur * 2u64, steps - 1u64)
+        }
+    }
+}
+
+machine decode_envelope_dynamic(
+    psi_bytes: @[u8],
+    limits: |closed|::PsiLoadLimits
+) -> |envelope|::EnvelopeDecodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let insp: |envelope|::EnvelopeLedgerInspect = |envelope|::envelope_inspect_ledger(psi_bytes, limits);
+    let outcome: |envelope|::EnvelopeDecodeResult = match !insp.has_ledger || insp.ledger_sizes.status != |ledger|::LEDGER_INSPECT_OK {
+        true -> |envelope|::envelope_decode_within(psi_bytes, limits),
+        false -> {
+            let sizes: |ledger|::LedgerVerifySizes = insp.ledger_sizes;
+            match |dynamic_buffer|::allocate_zeroed::<u8>(sizes.rows_needed) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |envelope|::envelope_decode_within(psi_bytes, limits),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_raw } -> {
+                    mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move rows_raw;
+                    let res: |envelope|::EnvelopeDecodeResult = match |dynamic_buffer|::allocate_zeroed::<u32>(sizes.dictionary_slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> |envelope|::envelope_decode_within(psi_bytes, limits),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as dict_raw } -> {
+                            mutable dict: |dynamic_buffer|::DynamicBuffer<u32> = move dict_raw;
+                            let r2: |envelope|::EnvelopeDecodeResult = match |dynamic_buffer|::allocate_zeroed::<u32>(sizes.model_slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> |envelope|::envelope_decode_within(psi_bytes, limits),
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as model_raw } -> {
+                                    mutable model: |dynamic_buffer|::DynamicBuffer<u32> = move model_raw;
+                                    let r3: |envelope|::EnvelopeDecodeResult = decode_with_unpack_bufs(
+                                        psi_bytes,
+                                        limits,
+                                        insp,
+                                        @mutable rows,
+                                        @mutable dict,
+                                        @mutable model
+                                    );
+                                    |dynamic_buffer|::release::<u32>(move model);
+                                    r3
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move dict);
+                            r2
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move rows);
+                    res
+                }
+            }
+        }
+    };
+    outcome
+
+    machine probe_pool_count(
+        psi_bytes: @[u8],
+        limits: |closed|::PsiLoadLimits,
+        insp: |envelope|::EnvelopeLedgerInspect,
+        rows: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        dict: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        model: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> u64
+        reaches none
+    {
+        let outcome: u64 = match insp.ledger_sizes.is_stdlib {
+            true -> insp.ledger_sizes.rows_needed,
+            false ->
+                match insp.semantic_start > psi_bytes.length || insp.semantic_len > psi_bytes.length - insp.semantic_start {
+                    true -> 0u64,
+                    false -> {
+                        let opened: |closed|::LoadOpenResult = |closed|::load_account_open(limits, psi_bytes.length);
+                        mutable probe_acct: |closed|::LoadAccount = opened.account;
+                        let info: |ledger|::UnpackedModularLedger = |ledger|::unpack_modular_ledger(
+                            psi_bytes,
+                            insp.prefix_offset,
+                            @psi_bytes[insp.semantic_start..insp.semantic_start + insp.semantic_len],
+                            @mutable probe_acct,
+                            |dynamic_buffer|::as_mut_slice::<u8>(rows),
+                            |dynamic_buffer|::as_mut_slice::<u32>(dict),
+                            |dynamic_buffer|::as_mut_slice::<u32>(model)
+                        );
+                        match info.status == |ledger|::LEDGER_INSPECT_OK {
+                            true -> info.pool_count,
+                            false -> 0u64
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine run_decode_slices(
+        psi_bytes: @[u8],
+        limits: |closed|::PsiLoadLimits,
+        rows: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        dict: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        model: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        core_buf: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        handles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        spans: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>
+    ) -> |envelope|::EnvelopeDecodeResult
+        reaches none
+    {
+        let core_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(core_buf);
+        let outcome: |envelope|::EnvelopeDecodeResult = match core_sl.length == 0u64 {
+            true -> |envelope|::envelope_decode_within(psi_bytes, limits),
+            false ->
+                |envelope|::envelope_decode_within_in_slices(
+                    psi_bytes,
+                    limits,
+                    |dynamic_buffer|::as_mut_slice::<u8>(rows),
+                    |dynamic_buffer|::as_mut_slice::<u32>(dict),
+                    |dynamic_buffer|::as_mut_slice::<u32>(model),
+                    @mutable core_sl[0u64],
+                    |dynamic_buffer|::as_mut_slice::<u32>(handles),
+                    |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(spans)
+                )
+        };
+        outcome
+    }
+
+    machine decode_with_unpack_bufs(
+        psi_bytes: @[u8],
+        limits: |closed|::PsiLoadLimits,
+        insp: |envelope|::EnvelopeLedgerInspect,
+        rows: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        dict: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        model: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> |envelope|::EnvelopeDecodeResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let pool_count: u64 = probe_pool_count(psi_bytes, limits, insp, rows, dict, model);
+        let want_handles: u64 = match pool_count <= 4096u64 {
+            true -> pool_count,
+            false -> 0u64
+        };
+        let outcome: |envelope|::EnvelopeDecodeResult = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
+            |pages|::ZeroedAllocation::Failed -> |envelope|::envelope_decode_within(psi_bytes, limits),
+            |pages|::ZeroedAllocation::Ready { storage as core_raw } -> {
+                mutable core_buf: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move core_raw;
+                let r1: |envelope|::EnvelopeDecodeResult = match |dynamic_buffer|::allocate_zeroed::<|oracle|::ByteSpan>(pool_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> |envelope|::envelope_decode_within(psi_bytes, limits),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_raw } -> {
+                        mutable spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move spans_raw;
+                        let r2: |envelope|::EnvelopeDecodeResult = match |dynamic_buffer|::allocate_zeroed::<u32>(want_handles) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> |envelope|::envelope_decode_within(psi_bytes, limits),
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as handles_raw } -> {
+                                mutable handles: |dynamic_buffer|::DynamicBuffer<u32> = move handles_raw;
+                                let r3: |envelope|::EnvelopeDecodeResult = run_decode_slices(
+                                    psi_bytes,
+                                    limits,
+                                    rows,
+                                    dict,
+                                    model,
+                                    @mutable core_buf,
+                                    @mutable handles,
+                                    @mutable spans
+                                );
+                                |dynamic_buffer|::release::<u32>(move handles);
+                                r3
+                            }
+                        };
+                        |dynamic_buffer|::release::<|oracle|::ByteSpan>(move spans);
+                        r2
+                    }
+                };
+                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move core_buf);
+                r1
+            }
+        };
+        outcome
+    }
+}
+
 machine extract_psioevd_seals(
     ev_bytes: @[u8],
     identity: |loading|::TerminalPsiIdentity,
@@ -787,126 +987,205 @@ machine extract_psioevd_seals(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(4096u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_raw } -> {
-            mutable slots: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move slots_raw;
-            match |pages|::allocate_zeroed::<|prefix|::PageScratch>(1u64) {
-                |pages|::ZeroedAllocation::Failed -> {
+    let info: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v3_sizes(ev_bytes);
+    let slot_cap: u64 = next_pow2_slots(info.seal_count);
+    let outcome: bool8 = match !info.ok || (info.seal_count > 0u64 && slot_cap == 0u64) {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(slot_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_raw } -> {
+                    mutable slots: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move slots_raw;
+                    let ok: bool8 = extract_with_slots(ev_bytes, identity, machine_count, is_publication, info, @mutable slots, index);
                     |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
-                    false
-                },
-                |pages|::ZeroedAllocation::Ready { storage as page_raw } -> {
-                    mutable page_buf: |pages|::PageBuffer<|prefix|::PageScratch> = move page_raw;
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(|expanded|::CAPACITY) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |pages|::release_plain::<|prefix|::PageScratch>(move page_buf);
-                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
-                            false
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_raw } -> {
-                            mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move rows_raw;
-                            let read_ok: bool8 = run_read_psioevd(
-                                ev_bytes,
-                                identity,
-                                machine_count,
-                                is_publication,
-                                @mutable slots,
-                                @mutable page_buf,
-                                @mutable rows,
-                                index
-                            );
-                            |dynamic_buffer|::release::<u8>(move rows);
-                            |pages|::release_plain::<|prefix|::PageScratch>(move page_buf);
-                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
-                            read_ok
-                        }
-                    }
+                    ok
                 }
             }
-        }
     };
     outcome
 
-    machine run_read_psioevd(
-        ev: @[u8],
-        id: |loading|::TerminalPsiIdentity,
-        m_count: u64,
-        is_pub: bool8,
+    machine extract_with_slots(
+        ev_bytes: @[u8],
+        identity: |loading|::TerminalPsiIdentity,
+        machine_count: u64,
+        is_publication: bool8,
+        info: |evidence|::PsioevdSizeInfo,
         slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
-        page_buf: @mutable |pages|::PageBuffer<|prefix|::PageScratch>,
-        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         idx: @mutable PsiVerificationIndex
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let intact: bool8 = read_psioevd_into_slots(ev, id, m_count, is_pub, slots_buf, page_buf, rows_buf);
-        let outcome: bool8 = match intact {
-            false -> false,
-            true -> collect_slots(|dynamic_buffer|::as_slice::<|prefix|::IdentitySlot>(slots_buf), is_pub, idx, 0u64)
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(info.needed_rows) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_raw } -> {
+                mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move rows_raw;
+                let r1: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(info.dictionary_slots) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as dict_raw } -> {
+                        mutable dict: |dynamic_buffer|::DynamicBuffer<u32> = move dict_raw;
+                        let r2: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(info.model_slots) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as model_raw } -> {
+                                mutable model: |dynamic_buffer|::DynamicBuffer<u32> = move model_raw;
+                                let r3: bool8 = unpack_and_receive(
+                                    ev_bytes,
+                                    identity,
+                                    machine_count,
+                                    is_publication,
+                                    slots_buf,
+                                    @mutable rows,
+                                    @mutable dict,
+                                    @mutable model,
+                                    idx
+                                );
+                                |dynamic_buffer|::release::<u32>(move model);
+                                r3
+                            }
+                        };
+                        |dynamic_buffer|::release::<u32>(move dict);
+                        r2
+                    }
+                };
+                |dynamic_buffer|::release::<u8>(move rows);
+                r1
+            }
         };
         outcome
     }
 
-    machine read_psioevd_into_slots(
+    machine run_unpack(
+        ev: @[u8],
+        id: |loading|::TerminalPsiIdentity,
+        work: @mutable |loading|::LoadAccount,
+        rows: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        dict: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        model: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> |evidence|::UnpackedPsioevd
+        reaches none
+    {
+        mutable empty_stream: [u8; 0] = [];
+        mutable dict_epoch: |evidence|::PackedDictEpoch;
+        |evidence|::unpack_psioevd_v3(
+            ev,
+            id,
+            work,
+            |dynamic_buffer|::as_mut_slice::<u8>(rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(dict),
+            |dynamic_buffer|::as_mut_slice::<u32>(model),
+            @mutable empty_stream[..],
+            @mutable dict_epoch
+        )
+    }
+
+    machine run_receive(
+        unpacked: |evidence|::UnpackedPsioevd,
+        m_count: u64,
+        is_pub: bool8,
+        slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
+        rows_buf: @|dynamic_buffer|::DynamicBuffer<u8>,
+        core_buf: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        handles_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
+        work: @mutable |loading|::LoadAccount
+    ) -> bool8
+        reaches none
+    {
+        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(rows_buf);
+        let core_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(core_buf);
+        let outcome: bool8 = match core_sl.length == 0u64 || unpacked.unpacked_end > rows_sl.length || unpacked.fp_end > rows_sl.length || unpacked.unpacked_end > unpacked.fp_end {
+            true -> false,
+            false -> {
+                mutable empty_goals: [|evidence|::GoalLink; 0] = [];
+                let receipt: |evidence|::Receipt = |evidence|::receive_unpacked_psioevd_v3(
+                    @rows_sl[..unpacked.unpacked_end],
+                    @rows_sl[unpacked.unpacked_end..unpacked.fp_end],
+                    0u64,
+                    @mutable core_sl[0u64],
+                    |dynamic_buffer|::as_mut_slice::<u32>(handles_buf),
+                    |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(spans_buf),
+                    0u64,
+                    false,
+                    is_pub,
+                    match is_pub {
+                        true -> m_count,
+                        false -> 0u64
+                    },
+                    unpacked.seal_count,
+                    |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(slots_buf),
+                    @mutable empty_goals[..],
+                    work
+                );
+                match receipt {
+                    |evidence|::Receipt::Intact { seal_count as _ } -> true,
+                    |evidence|::Receipt::Invalid -> false,
+                    |evidence|::Receipt::ResourceLimit -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine unpack_and_receive(
         ev: @[u8],
         id: |loading|::TerminalPsiIdentity,
         m_count: u64,
         is_pub: bool8,
         slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
-        page_buf: @mutable |pages|::PageBuffer<|prefix|::PageScratch>,
-        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        dict_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        model_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        idx: @mutable PsiVerificationIndex
     ) -> bool8
-        reaches none
+        reaches |virtual_memory|::OsPageMemory
     {
-        let page_sl: @mutable [|prefix|::PageScratch] = |pages|::as_mut_slice::<|prefix|::PageScratch>(page_buf);
-        let outcome: bool8 = match page_sl.length == 0u64 {
-            true -> false,
-            false ->
-                run_read_with_page(
-                    ev,
-                    id,
-                    m_count,
-                    is_pub,
-                    |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(slots_buf),
-                    @mutable page_sl[0u64],
-                    |dynamic_buffer|::as_mut_slice::<u8>(rows_buf)
-                )
-        };
-        outcome
-    }
-
-    machine run_read_with_page(
-        ev: @[u8],
-        id: |loading|::TerminalPsiIdentity,
-        m_count: u64,
-        is_pub: bool8,
-        slots_mut: @mutable [|prefix|::IdentitySlot],
-        page: @mutable |prefix|::PageScratch,
-        rows_mut: @mutable [u8]
-    ) -> bool8
-        reaches none
-    {
-        mutable empty_goals: [|evidence|::GoalLink; 0] = [];
         mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: |closed|::DEFAULT_LOAD_WORK_UNITS, used: 0u64 };
-        let receipt: |evidence|::Receipt = match is_pub {
-            true -> |evidence|::read_publication_evidence(ev, id, m_count, slots_mut, @mutable empty_goals[..], @mutable work),
-            false ->
-                |evidence|::read_packed(
-                    ev,
-                    id,
-                    slots_mut,
-                    @mutable empty_goals[..],
-                    @mutable work,
-                    rows_mut,
-                    @mutable page.dictionary[..],
-                    @mutable page.model[..],
-                    @mutable page.stream[..]
-                )
-        };
-        let outcome: bool8 = match receipt {
-            |evidence|::Receipt::Intact { seal_count as _ } -> true,
-            _ -> false
+        let unpacked: |evidence|::UnpackedPsioevd = run_unpack(ev, id, @mutable work, rows_buf, dict_buf, model_buf);
+        let outcome: bool8 = match unpacked.status != |evidence|::UNPACK_OK {
+            true -> false,
+            false -> {
+                let want_handles: u64 = match unpacked.pool_count <= 4096u64 {
+                    true -> unpacked.pool_count,
+                    false -> 0u64
+                };
+                match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
+                    |pages|::ZeroedAllocation::Failed -> false,
+                    |pages|::ZeroedAllocation::Ready { storage as core_raw } -> {
+                        mutable core_buf: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move core_raw;
+                        let intact: bool8 = match |dynamic_buffer|::allocate_zeroed::<|oracle|::ByteSpan>(unpacked.pool_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_raw } -> {
+                                mutable spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move spans_raw;
+                                let r2: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(want_handles) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as handles_raw } -> {
+                                        mutable handles: |dynamic_buffer|::DynamicBuffer<u32> = move handles_raw;
+                                        let r3: bool8 = run_receive(
+                                            unpacked,
+                                            m_count,
+                                            is_pub,
+                                            slots_buf,
+                                            rows_buf,
+                                            @mutable core_buf,
+                                            @mutable handles,
+                                            @mutable spans,
+                                            @mutable work
+                                        );
+                                        |dynamic_buffer|::release::<u32>(move handles);
+                                        r3
+                                    }
+                                };
+                                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move spans);
+                                r2
+                            }
+                        };
+                        |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move core_buf);
+                        match intact {
+                            false -> false,
+                            true -> collect_slots(|dynamic_buffer|::as_slice::<|prefix|::IdentitySlot>(slots_buf), is_pub, idx, 0u64)
+                        }
+                    }
+                }
+            }
         };
         outcome
     }
@@ -1005,7 +1284,7 @@ public machine extract_psi_index_from_inspected_psi_with_policy(
 ) -> PsiExtractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let env: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(psi_bytes, |closed|::default_load_limits());
+    let env: |envelope|::EnvelopeDecodeResult = decode_envelope_dynamic(psi_bytes, |closed|::default_load_limits());
     let outcome: PsiExtractOutcome = match env.status != |envelope|::ENV_OK {
         true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
         false ->

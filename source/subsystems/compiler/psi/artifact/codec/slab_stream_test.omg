@@ -9,6 +9,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as synth;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg;
@@ -333,7 +334,15 @@ machine build_v3_psioevd(
     let module: |loading|::TerminalPsiIdentity = semantic_identity(enc, semantic);
     mutable scratch_rows: [u8; 4096];
     mutable page: |prefix|::PageScratch;
-    let written: u64 = |oevd|::encode_psioevd_v3(
+    mutable dict_epoch: |oevd|::PackedDictEpoch;
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 8];
+    mutable hyp_indices: [u32; 32];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 32];
+    mutable pool_lens: [u32; 32];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 64];
+    let enc_res: |oevd|::EncodeV3Outcome = |oevd|::encode_psioevd_v3_in_slices(
         module,
         @seals[..],
         @raw_payload[..raw_len],
@@ -342,9 +351,18 @@ machine build_v3_psioevd(
         @mutable scratch_rows[..],
         @mutable page.dictionary[..],
         @mutable page.model[..],
-        @mutable page.stream[..]
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
     );
-    require_ok(written >= 112u64 && written <= 512u64);
+    let written: u64 = enc_res.written;
+    require_ok(enc_res.status == |oevd|::ENCODE_V3_OK && written >= 112u64 && written <= 512u64);
     match corrupt_first_digest {
         true -> {
             // Clear fingerprint 0 lives at bytes 48..80 in PSIOEVD\0 v3.
@@ -382,6 +400,378 @@ machine sign_ledger_payload(
     |digest_encoder|::dde_raw(enc, @payload[..body_end]);
     let commitment: [u8; 32] = |digest_encoder|::dde_finish(enc);
     require_ok(|bytes|::write_bytes(payload, body_end, @commitment[..]).ok);
+}
+
+machine small_verify_ledger(
+    artifact: @[u8],
+    prefix: u64,
+    semantic: @[u8],
+    account: @mutable |closed|::LoadAccount
+) -> |ledger|::Status {
+    mutable rows: [u8; 8192];
+    mutable dict: [u32; 16384];
+    mutable model: [u32; 256];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    |ledger|::verify_in_slices(
+        artifact,
+        prefix,
+        semantic,
+        account,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
+}
+
+machine small_verify_pub_evd_with_scratch(
+    publication: @[u8],
+    semantic: @[u8],
+    machine_count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    account: @mutable |closed|::LoadAccount
+) -> |ledger|::Status {
+    mutable rows: [u8; 8192];
+    mutable dict: [u32; 16384];
+    mutable model: [u32; 256];
+    mutable stream_buf: [u8; 4096];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    |ledger|::verify_publication_evidence_in_slices(
+        publication,
+        semantic,
+        machine_count,
+        scratch,
+        account,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable stream_buf[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
+}
+
+machine small_verify_pub_evd(
+    publication: @[u8],
+    semantic: @[u8],
+    machine_count: u64,
+    account: @mutable |closed|::LoadAccount
+) -> |ledger|::Status {
+    mutable scratch: [|prefix|::IdentitySlot; 32];
+    small_verify_pub_evd_with_scratch(publication, semantic, machine_count, @mutable scratch[..], account)
+}
+
+machine small_verify_with_pub(
+    artifact: @[u8],
+    prefix: u64,
+    semantic: @[u8],
+    publication: @[u8],
+    account: @mutable |closed|::LoadAccount
+) -> |ledger|::Status {
+    mutable scratch: [|prefix|::IdentitySlot; 32];
+    mutable rows: [u8; 8192];
+    mutable dict: [u32; 16384];
+    mutable model: [u32; 256];
+    mutable stream_buf: [u8; 4096];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    |ledger|::verify_with_publication_in_slices(
+        artifact,
+        prefix,
+        semantic,
+        publication,
+        @mutable scratch[..],
+        account,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable stream_buf[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
+}
+
+machine small_open_streamed(
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    pub_off: u64,
+    pub_frame: @[u8],
+    ledger_off: u64,
+    ledger_frame: @[u8],
+    semantic: @[u8],
+    account: @mutable |closed|::LoadAccount
+) -> u8 {
+    mutable scratch: [|prefix|::IdentitySlot; 32];
+    mutable rows: [u8; 8192];
+    mutable dict: [u32; 16384];
+    mutable model: [u32; 256];
+    mutable stream_buf: [u8; 4096];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    |stream|::open_streamed_publication_and_ledger(
+        enc,
+        pub_off,
+        pub_frame,
+        ledger_off,
+        ledger_frame,
+        semantic,
+        @mutable scratch[..],
+        account,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable stream_buf[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
+}
+
+machine small_verify_stdlib_seals(
+    artifact: @[u8],
+    header: @|ledger|::MappedStdlibLedgerHeader,
+    span: |ledger|::MappedMachineSealSpan,
+    slot: u64,
+    work: @mutable |loading|::LoadAccount
+) -> |ledger|::Status {
+    mutable rows: [u8; 8192];
+    mutable dict: [u32; 16384];
+    mutable model: [u32; 256];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    |ledger|::verify_mapped_stdlib_machine_seals_in_slices(
+        artifact,
+        header,
+        span,
+        slot,
+        work,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
+}
+
+machine small_encode_modular(
+    preceding_bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    compiler_id: [u8; 32],
+    decl_digest: [u8; 32],
+    machines: @[|ledger|::MachineKey],
+    abi_offsets: @[u32],
+    abi_callers: @[u32],
+    body_offsets: @[u32],
+    body_callers: @[u32],
+    companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload: @[u8],
+    out_suffix: @mutable [u8]
+) -> |ledger|::LedgerEncodeResult {
+    mutable rows: [u8; 131072];
+    mutable dict: [u32; 131072];
+    mutable model: [u32; 77568];
+    mutable stream_buf: [u8; 65536];
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 16];
+    mutable hyp_indices: [u32; 64];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 64];
+    mutable pool_lens: [u32; 64];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 128];
+    let res: |ledger|::ModularEncodeOutcome = |ledger|::encode_modular_columnar_in_slices(
+        preceding_bytes,
+        module,
+        compiler_id,
+        decl_digest,
+        machines,
+        abi_offsets,
+        abi_callers,
+        body_offsets,
+        body_callers,
+        companion,
+        seals,
+        payload,
+        out_suffix,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
+    );
+    |ledger|::LedgerEncodeResult {
+        ok: res.status == |ledger|::MODULAR_ENCODE_OK,
+        written: res.written
+    }
+}
+
+machine small_encode_stdlib(
+    preceding_bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    compiler_id: [u8; 32],
+    decl_digest: [u8; 32],
+    source_digest: [u8; 32],
+    machines: @[|ledger|::MachineKey],
+    abi_offsets: @[u32],
+    abi_callers: @[u32],
+    body_offsets: @[u32],
+    body_callers: @[u32],
+    companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload: @[u8],
+    out_suffix: @mutable [u8]
+) -> |ledger|::LedgerEncodeResult {
+    mutable rows: [u8; 8192];
+    mutable dict: [u32; 16384];
+    mutable model: [u32; 256];
+    mutable stream_buf: [u8; 16384];
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 16];
+    mutable hyp_indices: [u32; 64];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 64];
+    mutable pool_lens: [u32; 64];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 128];
+    |ledger|::encode_stdlib_mapped_in_slices(
+        preceding_bytes,
+        module,
+        compiler_id,
+        decl_digest,
+        source_digest,
+        machines,
+        abi_offsets,
+        abi_callers,
+        body_offsets,
+        body_callers,
+        companion,
+        seals,
+        payload,
+        out_suffix,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
+    )
+}
+
+machine small_plan_reuse(
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_decl: [u8; 32],
+    next_machines: @[|ledger|::MachineKey],
+    verdicts_out: @mutable [u8],
+    account: @mutable |closed|::LoadAccount
+) -> |ledger|::ModularReusePlanResult {
+    mutable rows: [u8; 65536];
+    mutable dict: [u32; 131072];
+    mutable model: [u32; 77568];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    mutable rev_offsets: [u32; 4101];
+    mutable rev_callers: [u32; 16];
+    mutable prev_abi: [u64; 4100];
+    mutable next_abi: [u64; 4100];
+    mutable prev_cnt: [[u8; 32]; 4100];
+    mutable next_cnt: [[u8; 32]; 4100];
+    mutable dirty: [u32; 4100];
+    |ledger|::plan_modular_proof_reuse_in_slices(
+        prior_artifact,
+        prior_prefix,
+        prior_semantic,
+        expected_compiler,
+        next_decl,
+        next_machines,
+        verdicts_out,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..],
+        @mutable rev_offsets[..],
+        @mutable rev_callers[..],
+        @mutable prev_abi[..],
+        @mutable next_abi[..],
+        @mutable prev_cnt[..],
+        @mutable next_cnt[..],
+        @mutable dirty[..],
+        account
+    )
+}
+
+machine buffered_plan_reuse(
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_decl: [u8; 32],
+    next_machines: @[|ledger|::MachineKey],
+    verdicts_out: @mutable [u8],
+    rev_offsets: @mutable [u32],
+    rev_callers: @mutable [u32],
+    prev_abi: @mutable [u64],
+    next_abi: @mutable [u64],
+    prev_cnt: @mutable [[u8; 32]],
+    next_cnt: @mutable [[u8; 32]],
+    dirty: @mutable [u32],
+    account: @mutable |closed|::LoadAccount
+) -> |ledger|::ModularReusePlanResult {
+    mutable rows: [u8; 65536];
+    mutable dict: [u32; 131072];
+    mutable model: [u32; 77568];
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 64];
+    mutable pool_spans: [|oracle|::ByteSpan; 64];
+    |ledger|::plan_modular_proof_reuse_in_slices(
+        prior_artifact,
+        prior_prefix,
+        prior_semantic,
+        expected_compiler,
+        next_decl,
+        next_machines,
+        verdicts_out,
+        @mutable rows[..],
+        @mutable dict[..],
+        @mutable model[..],
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..],
+        rev_offsets,
+        rev_callers,
+        prev_abi,
+        next_abi,
+        prev_cnt,
+        next_cnt,
+        dirty,
+        account
+    )
 }
 
 machine build_section6_rev4_modular_ledger(
@@ -427,7 +817,7 @@ machine build_section6_rev4_modular_ledger(
     ];
     let empty_prefix: [u8; 0] = [];
     let empty_companion: [u8; 0] = [];
-    let res: |ledger|::LedgerEncodeResult = |ledger|::encode_modular_columnar(
+    let res: |ledger|::LedgerEncodeResult = small_encode_modular(
         @empty_prefix[..],
         module,
         digest_tag(1u8),
@@ -487,15 +877,7 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
     require_ok(evd_span.status == |stream|::STREAM_OK);
     require_ok(evd_span.payload_start == 76u64 && evd_span.payload_end == 76u64 + valid_evd_len);
     mutable account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|stream|::open_streamed_publication_and_ledger(
-        @mutable enc,
-        64u64,
-        @pub_frame[..pub_frame_len],
-        768u64,
-        @ledger_frame[..ledger_frame_len],
-        @semantic[..],
-        @mutable account
-    ) == |stream|::STREAM_OK);
+    require_ok(small_open_streamed(@mutable enc, 64u64, @pub_frame[..pub_frame_len], 768u64, @ledger_frame[..ledger_frame_len], @semantic[..], @mutable account) == |stream|::STREAM_OK);
 
     // Negative twin: tampered byte inside Section 4 PSIOEVD\0 v3 seal digest with
     // recomputed Section 4 PSISECT\0 digest AND recomputed Section 6 outer BLAKE3 commitment.
@@ -522,11 +904,11 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
         @mutable ledger_frame[..]
     );
     mutable fresh_account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Valid);
+    require_ok(small_verify_ledger(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Valid);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_with_publication(@ledger_payload[..ledger_len], 0u64, @semantic[..], @tampered_pub[..tampered_pub_len], @mutable fresh_account) in |ledger|::Status::Invalid);
+    require_ok(small_verify_with_pub(@ledger_payload[..ledger_len], 0u64, @semantic[..], @tampered_pub[..tampered_pub_len], @mutable fresh_account) in |ledger|::Status::Invalid);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|stream|::open_streamed_publication_and_ledger(
+    require_ok(small_open_streamed(
         @mutable enc,
         64u64,
         @pub_frame[..tampered_pub_frame_len],
@@ -540,11 +922,11 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
     ledger_payload[8u64] = 3u8;
     sign_ledger_payload(@mutable enc, @mutable ledger_payload[..], ledger_len);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Invalid);
+    require_ok(small_verify_ledger(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Invalid);
     ledger_payload[8u64] = 2u8;
     sign_ledger_payload(@mutable enc, @mutable ledger_payload[..], ledger_len);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Invalid);
+    require_ok(small_verify_ledger(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Invalid);
     ledger_payload[8u64] = 4u8;
     sign_ledger_payload(@mutable enc, @mutable ledger_payload[..], ledger_len);
 
@@ -562,7 +944,7 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
         @mutable pub_frame[..]
     );
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|stream|::open_streamed_publication_and_ledger(
+    require_ok(small_open_streamed(
         @mutable enc,
         64u64,
         @pub_frame[..wrong_id_frame_len],
@@ -578,7 +960,7 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
     mutable high_owner_pub: [u8; 524];
     let high_owner_pub_len: u64 = wrap_publication_payload(@high_owner_evd[..high_owner_len], @mutable high_owner_pub[..]);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_publication_evidence(@high_owner_pub[..high_owner_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
+    require_ok(small_verify_pub_evd(@high_owner_pub[..high_owner_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
 
     // Negative twin: duplicate obligation seal, plus unsorted unique seals
     // accepted when indexed and ResourceLimit when unindexed.
@@ -587,23 +969,17 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
     mutable dup_pub: [u8; 524];
     let dup_pub_len: u64 = wrap_publication_payload(@dup_evd[..dup_len], @mutable dup_pub[..]);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_publication_evidence(@dup_pub[..dup_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
+    require_ok(small_verify_pub_evd(@dup_pub[..dup_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
 
     mutable unsorted_evd: [u8; 512];
     let unsorted_len: u64 = build_v3_psioevd(@mutable enc, @semantic[..], 2u64, 1u64, 1u64, 4u64, false, @mutable unsorted_evd[..]);
     mutable unsorted_pub: [u8; 524];
     let unsorted_pub_len: u64 = wrap_publication_payload(@unsorted_evd[..unsorted_len], @mutable unsorted_pub[..]);
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_publication_evidence(@unsorted_pub[..unsorted_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Valid);
+    require_ok(small_verify_pub_evd(@unsorted_pub[..unsorted_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Valid);
     mutable empty_scratch: [|prefix|::IdentitySlot; 0] = [];
     fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_publication_evidence_with_scratch(
-        @unsorted_pub[..unsorted_pub_len],
-        @semantic[..],
-        2u64,
-        @mutable empty_scratch[..],
-        @mutable fresh_account
-    ) in |ledger|::Status::ResourceLimit);
+    require_ok(small_verify_pub_evd_with_scratch(@unsorted_pub[..unsorted_pub_len], @semantic[..], 2u64, @mutable empty_scratch[..], @mutable fresh_account) in |ledger|::Status::ResourceLimit);
 
     // Negative twins: truncated metadata_len, out-of-bounds metadata_len, empty trailing PSIOEVD\0.
     let truncated_pub: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -656,9 +1032,9 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
         @mutable pub_frame[..]
     );
     mutable tiny_account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 10u64, used: 0u64 };
-    require_ok(|ledger|::verify_publication_evidence(@valid_pub[..valid_pub_len], @semantic[..], 2u64, @mutable tiny_account) in |ledger|::Status::ResourceLimit);
+    require_ok(small_verify_pub_evd(@valid_pub[..valid_pub_len], @semantic[..], 2u64, @mutable tiny_account) in |ledger|::Status::ResourceLimit);
     tiny_account = |closed|::LoadAccount { limit: 10u64, used: 0u64 };
-    require_ok(|stream|::open_streamed_publication_and_ledger(
+    require_ok(small_open_streamed(
         @mutable enc,
         64u64,
         @pub_frame[..restore_pub_frame_len],
@@ -717,7 +1093,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
 
     // 1. Mode B: Aligned stdlib mapped encode -> full verify -> zero-copy open -> lazy per-machine seal verify.
     mutable stdlib_buf: [u8; 4096];
-    let stdlib_enc: |ledger|::LedgerEncodeResult = |ledger|::encode_stdlib_mapped(
+    let stdlib_enc: |ledger|::LedgerEncodeResult = small_encode_stdlib(
         @empty_bytes[..],
         module,
         compiler_id,
@@ -736,7 +1112,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
     require_ok(stdlib_enc.ok && stdlib_enc.written > 0u64 && stdlib_enc.written <= 4096u64);
     let stdlib_len: u64 = stdlib_enc.written;
     mutable account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify(@stdlib_buf[..stdlib_len], 0u64, @semantic[..], @mutable account) in |ledger|::Status::Valid);
+    require_ok(small_verify_ledger(@stdlib_buf[..stdlib_len], 0u64, @semantic[..], @mutable account) in |ledger|::Status::Valid);
 
     mutable mapped_spans: [|ledger|::MappedMachineSealSpan; 2];
     let mapped_hdr: |ledger|::MappedStdlibLedgerHeader = |ledger|::open_mapped_stdlib_ledger(
@@ -751,14 +1127,14 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
     require_ok(|loading|::bytes32_eq(mapped_spans[0u64].identity_hash, digest_tag(81u8)) && mapped_spans[0u64].seal_count == 1u32);
     require_ok(|loading|::bytes32_eq(mapped_spans[1u64].identity_hash, digest_tag(82u8)) && mapped_spans[1u64].seal_count == 1u32);
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_mapped_stdlib_machine_seals(@stdlib_buf[..stdlib_len], @mapped_hdr, mapped_spans[0u64], 0u64, @mutable work) in |ledger|::Status::Valid);
-    require_ok(|ledger|::verify_mapped_stdlib_machine_seals(@stdlib_buf[..stdlib_len], @mapped_hdr, mapped_spans[1u64], 1u64, @mutable work) in |ledger|::Status::Valid);
+    require_ok(small_verify_stdlib_seals(@stdlib_buf[..stdlib_len], @mapped_hdr, mapped_spans[0u64], 0u64, @mutable work) in |ledger|::Status::Valid);
+    require_ok(small_verify_stdlib_seals(@stdlib_buf[..stdlib_len], @mapped_hdr, mapped_spans[1u64], 1u64, @mutable work) in |ledger|::Status::Valid);
     // Negative twin: wrong compiler identity refuses zero-copy open.
     require_ok(!|ledger|::open_mapped_stdlib_ledger(@stdlib_buf[..stdlib_len], 0u64, module, digest_tag(99u8), source_digest, @mutable mapped_spans[..]).valid);
 
     // 2. Mode A + Tier 6A `.psi`-native modular proof reuse (ZERO caches!).
     mutable mod_buf: [u8; 4096];
-    let mod_enc: |ledger|::LedgerEncodeResult = |ledger|::encode_modular_columnar(
+    let mod_enc: |ledger|::LedgerEncodeResult = small_encode_modular(
         @empty_bytes[..],
         module,
         compiler_id,
@@ -779,7 +1155,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
     // 2a. Unchanged -> both machines REUSE.
     mutable verdicts: [u8; 2];
     account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    let p_same: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse(
+    let p_same: |ledger|::ModularReusePlanResult = small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -795,7 +1171,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
     mutable body_edited: [|ledger|::MachineKey; 2] = machines;
     body_edited[0u64].content_sha256 = digest_tag(171u8);
     account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    let p_body: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse(
+    let p_body: |ledger|::ModularReusePlanResult = small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -812,7 +1188,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
     mutable abi_edited: [|ledger|::MachineKey; 2] = machines;
     abi_edited[0u64].abi_hash = digest_tag(161u8);
     account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    let p_abi: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse(
+    let p_abi: |ledger|::ModularReusePlanResult = small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -826,7 +1202,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
 
     // 2d. Changed declarations digest -> all RECHECK_ABI; stale compiler identity -> refused.
     account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    let p_decl: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse(
+    let p_decl: |ledger|::ModularReusePlanResult = small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -838,7 +1214,7 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
     );
     require_ok(p_decl.valid && p_decl.recheck_abi_count == 2u64);
     account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(!|ledger|::plan_modular_proof_reuse(
+    require_ok(!small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -946,7 +1322,7 @@ public machine test_large_ledger_exceeds_4096_machines_modular_and_reuse()
     ];
 
     mutable mod_buf: [u8; 327680];
-    let mod_enc: |ledger|::LedgerEncodeResult = |ledger|::encode_modular_columnar(
+    let mod_enc: |ledger|::LedgerEncodeResult = small_encode_modular(
         @empty_bytes[..],
         module,
         compiler_id,
@@ -971,7 +1347,7 @@ public machine test_large_ledger_exceeds_4096_machines_modular_and_reuse()
     mutable abi_edited: [|ledger|::MachineKey; 4100] = machines;
     abi_edited[0u64].abi_hash = digest_tag(253u8);
     mutable account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
-    let p_abi: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse(
+    let p_abi: |ledger|::ModularReusePlanResult = small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -996,7 +1372,7 @@ public machine test_large_ledger_exceeds_4096_machines_modular_and_reuse()
     mutable buf_next_cnt: [[u8; 32]; 4100];
     mutable buf_dirty: [u32; 4100];
     account = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
-    let p_buf: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse_with_buffers(
+    let p_buf: |ledger|::ModularReusePlanResult = buffered_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -1019,7 +1395,7 @@ public machine test_large_ledger_exceeds_4096_machines_modular_and_reuse()
     // 3. Negative twins: undersized caller `rev_offsets` slice fails closed
     //    before decompression, and stale compiler identity fails closed.
     account = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
-    require_ok(!|ledger|::plan_modular_proof_reuse_with_buffers(
+    require_ok(!buffered_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -1037,7 +1413,7 @@ public machine test_large_ledger_exceeds_4096_machines_modular_and_reuse()
         @mutable account
     ).valid);
     account = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
-    require_ok(!|ledger|::plan_modular_proof_reuse(
+    require_ok(!small_plan_reuse(
         @mod_buf[..mod_len],
         0u64,
         @semantic[..],
@@ -1100,7 +1476,7 @@ public machine test_large_ledger_exceeds_4096_machines_stdlib_mapped()
     ];
 
     mutable stdlib_buf: [u8; 655360];
-    let std_enc: |ledger|::LedgerEncodeResult = |ledger|::encode_stdlib_mapped(
+    let std_enc: |ledger|::LedgerEncodeResult = small_encode_stdlib(
         @empty_bytes[..],
         module,
         compiler_id,
@@ -1130,8 +1506,8 @@ public machine test_large_ledger_exceeds_4096_machines_stdlib_mapped()
     );
     require_ok(mapped_hdr.valid && mapped_hdr.machine_count == machine_count && mapped_spans[0u64].seal_count == 1u32 && mapped_spans[4099u64].seal_count == 1u32);
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100000u64, used: 0u64 };
-    require_ok(|ledger|::verify_mapped_stdlib_machine_seals(@stdlib_buf[..std_len], @mapped_hdr, mapped_spans[0u64], 0u64, @mutable work) in |ledger|::Status::Valid);
-    require_ok(|ledger|::verify_mapped_stdlib_machine_seals(@stdlib_buf[..std_len], @mapped_hdr, mapped_spans[4099u64], 4099u64, @mutable work) in |ledger|::Status::Valid);
+    require_ok(small_verify_stdlib_seals(@stdlib_buf[..std_len], @mapped_hdr, mapped_spans[0u64], 0u64, @mutable work) in |ledger|::Status::Valid);
+    require_ok(small_verify_stdlib_seals(@stdlib_buf[..std_len], @mapped_hdr, mapped_spans[4099u64], 4099u64, @mutable work) in |ledger|::Status::Valid);
 
     // Negative twin: zero source digest refuses stdlib zero-copy open.
     require_ok(!|ledger|::open_mapped_stdlib_ledger(@stdlib_buf[..std_len], 0u64, module, compiler_id, |loading|::bytes32_zero(), @mutable mapped_spans[..]).valid);

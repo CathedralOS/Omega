@@ -1,5 +1,4 @@
 use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
-use {psi_packed_tables}/packed.omg;
 use verification/oracle_bitstream/bitstream.omg as bits;
 use verification/oracle_bitstream/prop_pool.omg;
 use verification/proof_system.omg;
@@ -90,8 +89,16 @@ machine encode_v3_bundle(
     ensures result > 0u64 && result <= output.length
 {
     mutable page: |prefix|::PageScratch;
-    mutable rows: [u8; |expanded|::CAPACITY];
-    let written: u64 = |evidence|::encode_psioevd_v3(
+    mutable rows: [u8; 65536];
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 64];
+    mutable hyp_indices: [u32; 256];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 128];
+    mutable pool_lens: [u32; 128];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 256];
+    let res: |evidence|::EncodeV3Outcome = |evidence|::encode_psioevd_v3_in_slices(
         module,
         seals,
         payload_bytes,
@@ -100,10 +107,150 @@ machine encode_v3_bundle(
         @mutable rows[..],
         @mutable page.dictionary[..],
         @mutable page.model[..],
-        @mutable page.stream[..]
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
     );
-    require_true(written > 0u64 && written <= output.length);
-    written
+    require_true(res.status == |evidence|::ENCODE_V3_OK && res.written > 0u64 && res.written <= output.length);
+    res.written
+}
+
+machine read_packed_helper(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> |evidence|::Receipt {
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 256];
+    mutable pool_spans: [|oracle|::ByteSpan; 256];
+    |evidence|::read_packed_in_slices(
+        bytes,
+        module,
+        scratch,
+        goals,
+        work,
+        rows,
+        dictionary,
+        model,
+        stream,
+        @mutable dict_epoch,
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..],
+        0u64,
+        false,
+        false,
+        0u64
+    )
+}
+
+machine read_pub_helper(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    machine_count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount
+) -> |evidence|::Receipt {
+    mutable rows: [u8; 65536];
+    mutable page: |prefix|::PageScratch;
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 256];
+    mutable pool_spans: [|oracle|::ByteSpan; 256];
+    |evidence|::read_packed_in_slices(
+        bytes,
+        module,
+        scratch,
+        goals,
+        work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..],
+        0u64,
+        false,
+        true,
+        machine_count
+    )
+}
+
+machine read_default_helper(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount
+) -> |evidence|::Receipt {
+    mutable rows: [u8; 65536];
+    mutable page: |prefix|::PageScratch;
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 256];
+    mutable pool_spans: [|oracle|::ByteSpan; 256];
+    |evidence|::read_packed_in_slices(
+        bytes,
+        module,
+        scratch,
+        goals,
+        work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..],
+        0u64,
+        false,
+        false,
+        0u64
+    )
+}
+
+machine read_cand_helper(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    expected_machine_id: u64,
+    work: @mutable |loading|::LoadAccount
+) -> |evidence|::Receipt {
+    mutable rows: [u8; 65536];
+    mutable page: |prefix|::PageScratch;
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 256];
+    mutable pool_spans: [|oracle|::ByteSpan; 256];
+    |evidence|::read_machine_candidates_in_slices(
+        bytes,
+        module,
+        expected_machine_id,
+        work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable dict_epoch,
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
+    )
 }
 
 // Encodes two canonical v3 seals on machine 1 (obligations 2 and 4).
@@ -146,7 +293,7 @@ machine read_limited(
 ) -> |evidence|::Receipt {
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: budget };
     mutable goals: [|evidence|::GoalLink; 1];
-    |evidence|::read(data, zero_module_identity(), slots, @mutable goals[..], @mutable work)
+    read_default_helper(data, zero_module_identity(), slots, @mutable goals[..], @mutable work)
 }
 
 machine is_invalid(
@@ -357,7 +504,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     goals[2] = stale;
     goals[3] = stale;
 
-    let receipt: |evidence|::Receipt = |evidence|::read_packed(
+    let receipt: |evidence|::Receipt = read_packed_helper(
         @bundle[..bundle_len],
         zero_module_identity(),
         @mutable slots[..],
@@ -429,7 +576,7 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     mutable page: |prefix|::PageScratch;
     mutable rows: [u8; |expanded|::CAPACITY];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
-    require_true(|evidence|::read_packed(
+    require_true(read_packed_helper(
         @bundle[..bundle_len],
         zero_module_identity(),
         @mutable keys[..],
@@ -1271,22 +1418,22 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
     // Ordered seals owned by machine 1 succeed for machine 1 and fail for machine 2 or 0.
     let ordered_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
     require_true(
-        match |evidence|::read_machine_candidates(@bundle[..ordered_len], zero_module_identity(), 1u64, @mutable work) {
+        match read_cand_helper(@bundle[..ordered_len], zero_module_identity(), 1u64, @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
     work.used = 0u64;
-    require_true(|evidence|::read_machine_candidates(@bundle[..ordered_len], zero_module_identity(), 2u64, @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_cand_helper(@bundle[..ordered_len], zero_module_identity(), 2u64, @mutable work) in |evidence|::Receipt::Invalid);
     work.used = 0u64;
-    require_true(|evidence|::read_machine_candidates(@bundle[..ordered_len], zero_module_identity(), 0u64, @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_cand_helper(@bundle[..ordered_len], zero_module_identity(), 0u64, @mutable work) in |evidence|::Receipt::Invalid);
 
     // Zero seals are intact for any nonzero machine ID.
     let empty_seals: [|evidence|::RawSealRecord; 0] = [];
     let empty_len: u64 = encode_v3_bundle(zero_module_identity(), @empty_seals[..], "", @mutable bundle[..]);
     work.used = 0u64;
     require_true(
-        match |evidence|::read_machine_candidates(@bundle[..empty_len], zero_module_identity(), 1u64, @mutable work) {
+        match read_cand_helper(@bundle[..empty_len], zero_module_identity(), 1u64, @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 0u64,
             _ -> false
         }
@@ -1309,7 +1456,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
     ];
     let rev_len: u64 = encode_v3_bundle(zero_module_identity(), @reversed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     work.used = 0u64;
-    require_true(|evidence|::read_machine_candidates(@bundle[..rev_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_cand_helper(@bundle[..rev_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 
     // Mixed machines (1, 2), (2, 1) fail Invalid for machine 1.
     let mixed_seals: [|evidence|::RawSealRecord; 2] = [
@@ -1328,7 +1475,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
     ];
     let mix_len: u64 = encode_v3_bundle(zero_module_identity(), @mixed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     work.used = 0u64;
-    require_true(|evidence|::read_machine_candidates(@bundle[..mix_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_cand_helper(@bundle[..mix_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 
     // Duplicate (1, 2), (1, 2) fails Invalid.
     let dup_seals: [|evidence|::RawSealRecord; 2] = [
@@ -1347,7 +1494,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
     ];
     let dup_len: u64 = encode_v3_bundle(zero_module_identity(), @dup_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     work.used = 0u64;
-    require_true(|evidence|::read_machine_candidates(@bundle[..dup_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_cand_helper(@bundle[..dup_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 }
 
 public machine test_goal_lookup_enforces_mutually_exclusive_kinds()
@@ -1361,7 +1508,7 @@ public machine test_goal_lookup_enforces_mutually_exclusive_kinds()
     mutable page: |prefix|::PageScratch;
     mutable rows: [u8; |expanded|::CAPACITY];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
-    require_true(|evidence|::read_packed(
+    require_true(read_packed_helper(
         @bundle[..bundle_len],
         zero_module_identity(),
         @mutable keys[..],
@@ -1414,14 +1561,14 @@ public machine test_read_publication_evidence_bounds_and_order()
 
     // Valid ordered seals within machine_count == 1 (indexed and unindexed).
     require_true(
-        match |evidence|::read_publication_evidence(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
+        match read_pub_helper(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
     work.used = 0u64;
     require_true(
-        match |evidence|::read_publication_evidence(@ordered[..ordered_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) {
+        match read_pub_helper(@ordered[..ordered_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
@@ -1433,15 +1580,15 @@ public machine test_read_publication_evidence_bounds_and_order()
     let empty_len: u64 = encode_v3_bundle(module, @empty_seals[..], "", @mutable empty_bundle[..]);
     work.used = 0u64;
     require_true(
-        match |evidence|::read_publication_evidence(@empty_bundle[..empty_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) {
+        match read_pub_helper(@empty_bundle[..empty_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 0u64,
             _ -> false
         }
     );
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@ordered[..ordered_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], module, 0u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@ordered[..ordered_len], module, 0u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 
     // Unsorted unique seals (1, 4), (1, 2): accepted when indexed, ResourceLimit when unindexed.
     let reversed_seals: [|evidence|::RawSealRecord; 2] = [
@@ -1462,13 +1609,13 @@ public machine test_read_publication_evidence_bounds_and_order()
     let rev_len: u64 = encode_v3_bundle(module, @reversed_seals[..], @payload_buf[..payload_len], @mutable reversed[..]);
     work.used = 0u64;
     require_true(
-        match |evidence|::read_publication_evidence(@reversed[..rev_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
+        match read_pub_helper(@reversed[..rev_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@reversed[..rev_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::ResourceLimit);
+    require_true(read_pub_helper(@reversed[..rev_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::ResourceLimit);
 
     // Duplicate (1, 2), (1, 2) fails Invalid whether indexed or unindexed.
     let dup_seals: [|evidence|::RawSealRecord; 2] = [
@@ -1488,9 +1635,9 @@ public machine test_read_publication_evidence_bounds_and_order()
     mutable dup_bundle: [u8; 2048];
     let dup_len: u64 = encode_v3_bundle(module, @dup_seals[..], @payload_buf[..payload_len], @mutable dup_bundle[..]);
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@dup_bundle[..dup_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@dup_bundle[..dup_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@dup_bundle[..dup_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@dup_bundle[..dup_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 
     // Cross-machine bounds: machine_id == 2 requires machine_count >= 2.
     let cross_seals: [|evidence|::RawSealRecord; 2] = [
@@ -1511,22 +1658,22 @@ public machine test_read_publication_evidence_bounds_and_order()
     let cross_len: u64 = encode_v3_bundle(module, @cross_seals[..], @payload_buf[..payload_len], @mutable cross_bundle[..]);
     work.used = 0u64;
     require_true(
-        match |evidence|::read_publication_evidence(@cross_bundle[..cross_len], module, 2u64, @mutable slots[..], @mutable goals[..], @mutable work) {
+        match read_pub_helper(@cross_bundle[..cross_len], module, 2u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@cross_bundle[..cross_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@cross_bundle[..cross_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@cross_bundle[..cross_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@cross_bundle[..cross_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 
     // Wrong TerminalPsiIdentity fingerprint and corrupted seal digest fail Invalid.
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], wrong_module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@ordered[..ordered_len], wrong_module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     ordered[48] = ordered[48] ^ 1u8;
     work.used = 0u64;
-    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_pub_helper(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 }
 
 // Byte-for-byte wire compatibility proof against real `source-rust/` Format 330
@@ -1618,7 +1765,7 @@ public machine test_rust_psioevd_v3_parity_and_tamper_refusal()
     mutable rows: [u8; |expanded|::CAPACITY];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 65536u64 };
 
-    let receipt: |evidence|::Receipt = |evidence|::read_packed(
+    let receipt: |evidence|::Receipt = read_packed_helper(
         @rust_evd[..],
         rust_module,
         @mutable slots[..],
@@ -1645,27 +1792,27 @@ public machine test_rust_psioevd_v3_parity_and_tamper_refusal()
     // columnar body tamper must all fail closed.
     rust_evd[8] = 2u8;
     work.used = 0u64;
-    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     rust_evd[8] = 3u8;
 
     rust_evd[48] = rust_evd[48] ^ 1u8;
     work.used = 0u64;
-    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     rust_evd[48] = rust_evd[48] ^ 1u8;
 
     rust_evd[303] = rust_evd[303] ^ 1u8;
     work.used = 0u64;
-    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     rust_evd[303] = rust_evd[303] ^ 1u8;
 
     rust_evd[400] = rust_evd[400] ^ 1u8;
     work.used = 0u64;
-    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     rust_evd[400] = rust_evd[400] ^ 1u8;
 
     work.used = 0u64;
     require_true(
-        match |evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) {
+        match read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 8u64,
             _ -> false
         }
@@ -1743,7 +1890,7 @@ machine intern_prop_range_into_slices(
     header: @mutable |prop_pool|::PropositionPoolHeader,
     starts: @mutable [u32],
     lens: @mutable [u32],
-    buckets: @mutable [u32],
+    buckets: @mutable [|prop_pool|::PropPoolBucket],
     backing: @[u8],
     src_starts: @[u32],
     src_lens: @[u32],
@@ -1800,14 +1947,16 @@ public machine test_decode_proposition_pool_auto_switches_to_streaming_on_arena_
     );
     require_true(raw_len > 0u64 && raw_len <= 32768u64);
 
-    mutable pool: |prop_pool|::PropositionBytePool;
+    mutable pool_starts: [u32; 4096];
+    mutable pool_lens: [u32; 4096];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 8192];
     mutable hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
-    |prop_pool|::prop_pool_reset_slices(@mutable hdr, @mutable pool.buckets[..]);
+    |prop_pool|::prop_pool_reset_slices(@mutable hdr, @mutable pool_buckets[..]);
     let intern_res: |prop_pool|::PropPoolSliceInternResult = intern_prop_range_into_slices(
         @mutable hdr,
-        @mutable pool.starts[..],
-        @mutable pool.lens[..],
-        @mutable pool.buckets[..],
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..],
         @raw_props[..raw_len],
         @src_starts[..],
         @src_lens[..],
@@ -1819,21 +1968,23 @@ public machine test_decode_proposition_pool_auto_switches_to_streaming_on_arena_
     mutable encoded_pool: [u8; 36864];
     let written: |bits|::UlebWriteResult = |prop_pool|::prop_pool_write_entries_slices(
         hdr.count as u64,
-        @pool.starts[..],
-        @pool.lens[..],
+        @pool_starts[..],
+        @pool_lens[..],
         @raw_props[..raw_len],
         @mutable encoded_pool[..],
         0u64
     );
     require_true(written.ok && written.next > 0u64 && written.next <= 36864u64);
 
-    mutable decoded: |prop_pool|::DecodedPropPool;
-    let dec_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool(
+    mutable dec_handles: [u32; 4096];
+    mutable dec_spans: [|oracle|::ByteSpan; 4096];
+    let dec_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool_slices(
         @encoded_pool[..written.next],
         0u64,
         @mutable arena,
         @mutable prop_scratch,
-        @mutable decoded
+        @mutable dec_handles[..],
+        @mutable dec_spans[..]
     );
     require_true(dec_res.ok && dec_res.count == prop_count && dec_res.next == written.next && !dec_res.handles_cached);
 
@@ -1846,8 +1997,8 @@ public machine test_decode_proposition_pool_auto_switches_to_streaming_on_arena_
         @encoded_pool[..written.next],
         @mutable arena,
         @mutable prop_scratch,
-        @decoded.handles[..],
-        @decoded.spans[..],
+        @dec_handles[..],
+        @dec_spans[..],
         dec_res.count,
         dec_res.handles_cached,
         1050u64,
@@ -1886,31 +2037,29 @@ public machine test_prop_pool_slices_exceeds_8192_and_streams_compact_arena()
     );
     require_true(raw_len > 0u64 && raw_len <= 98304u64);
 
-    // 1. Tier 1 (8,192 capacity) reports `ok == false && full == true` when
-    //    entry #8,192 arrives, enabling clean tier escalation.
-    mutable small_pool: |prop_pool|::PropositionBytePool;
-    mutable small_hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
-    |prop_pool|::prop_pool_reset_slices(@mutable small_hdr, @mutable small_pool.buckets[..]);
+    // 1. Caller bucket slice of 16,384 buckets (8,192 @ 50% load) reports
+    //    `ok == false && full == true` on entry #8,192, then rehashes in place
+    //    into 32,768 buckets via `prop_pool_rehash_slices` without restarting!
+    mutable big_hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
+    mutable big_starts: [u32; 16384];
+    mutable big_lens: [u32; 16384];
+    mutable big_buckets: [|prop_pool|::PropPoolBucket; 32768];
+    |prop_pool|::prop_pool_reset_slices(@mutable big_hdr, @mutable big_buckets[..16384u64]);
     let overflow_res: |prop_pool|::PropPoolSliceInternResult = intern_prop_range_into_slices(
-        @mutable small_hdr,
-        @mutable small_pool.starts[..],
-        @mutable small_pool.lens[..],
-        @mutable small_pool.buckets[..],
+        @mutable big_hdr,
+        @mutable big_starts[..8192u64],
+        @mutable big_lens[..8192u64],
+        @mutable big_buckets[..16384u64],
         @raw_props[..raw_len],
         @src_starts[..],
         @src_lens[..],
         prop_count,
         0u64
     );
-    require_true(!overflow_res.ok && overflow_res.full && (small_hdr.count as u64) == |prop_pool|::PROP_POOL_CAP);
+    require_true(!overflow_res.ok && overflow_res.full && (big_hdr.count as u64) == 8192u64);
 
-    // 2. Escalated slice pool (16,384 capacity / 32,768 buckets) interns all
-    //    8,250 unique propositions and deduplicates repeats to exact indices.
-    mutable big_hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
-    mutable big_starts: [u32; 16384];
-    mutable big_lens: [u32; 16384];
-    mutable big_buckets: [u32; 32768];
-    |prop_pool|::prop_pool_reset_slices(@mutable big_hdr, @mutable big_buckets[..]);
+    // 2. Rehash existing 8,192 entries into 32,768 buckets and resume directly at 8,192!
+    require_true(|prop_pool|::prop_pool_rehash_slices(@mutable big_hdr, @big_starts[..], @big_lens[..], @mutable big_buckets[..], @raw_props[..raw_len]));
     let big_res: |prop_pool|::PropPoolSliceInternResult = intern_prop_range_into_slices(
         @mutable big_hdr,
         @mutable big_starts[..],
@@ -1920,7 +2069,7 @@ public machine test_prop_pool_slices_exceeds_8192_and_streams_compact_arena()
         @src_starts[..],
         @src_lens[..],
         prop_count,
-        0u64
+        8192u64
     );
     require_true(big_res.ok && !big_res.full && (big_hdr.count as u64) == prop_count);
     let dup_res: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
@@ -1996,7 +2145,7 @@ public machine test_prop_pool_slices_exceeds_8192_and_streams_compact_arena()
     require_true(!bad_res.ok);
 }
 
-public machine test_publication_evidence_with_scratch_positive_and_capacity_limit()
+public machine test_publication_evidence_in_slices_positive_and_capacity_limit()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
@@ -2006,12 +2155,14 @@ public machine test_publication_evidence_with_scratch_positive_and_capacity_limi
     mutable goals: [|evidence|::GoalLink; 4];
     mutable rows: [u8; 4096];
     mutable page: |prefix|::PageScratch;
-    mutable dict_epoch: |packed|::DictEpoch;
-    mutable read_scratch: |prop_pool|::EvidenceReadScratch;
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable read_core: |prop_pool|::EvidenceReadCore;
+    mutable pool_handles: [u32; 16];
+    mutable pool_spans: [|oracle|::ByteSpan; 16];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
 
-    // Positive twin: caller-owned rows and scratch verify both seals with zero stack expansion.
-    let ok_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+    // Positive twin: caller-owned rows and unbounded pool slices verify both seals with zero stack expansion.
+    let ok_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_in_slices(
         @bundle[..bundle_len],
         zero_module_identity(),
         1u64,
@@ -2023,7 +2174,9 @@ public machine test_publication_evidence_with_scratch_positive_and_capacity_limi
         @mutable page.model[..],
         @mutable page.stream[..],
         @mutable dict_epoch,
-        @mutable read_scratch
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
     );
     let intact_two: bool8 = match ok_receipt {
         |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
@@ -2033,7 +2186,7 @@ public machine test_publication_evidence_with_scratch_positive_and_capacity_limi
 
     // Negative twin 1: machine_id > machine_count fails closed.
     work.used = 0u64;
-    let out_of_range_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+    let out_of_range_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_in_slices(
         @bundle[..bundle_len],
         zero_module_identity(),
         0u64,
@@ -2045,13 +2198,15 @@ public machine test_publication_evidence_with_scratch_positive_and_capacity_limi
         @mutable page.model[..],
         @mutable page.stream[..],
         @mutable dict_epoch,
-        @mutable read_scratch
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
     );
     require_true(out_of_range_receipt in |evidence|::Receipt::Invalid);
 
     // Negative twin 2: undersized caller `rows` slice fails closed with `ResourceLimit`.
     work.used = 0u64;
-    let small_rows_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+    let small_rows_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_in_slices(
         @bundle[..bundle_len],
         zero_module_identity(),
         1u64,
@@ -2063,7 +2218,29 @@ public machine test_publication_evidence_with_scratch_positive_and_capacity_limi
         @mutable page.model[..],
         @mutable page.stream[..],
         @mutable dict_epoch,
-        @mutable read_scratch
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..]
     );
     require_true(small_rows_receipt in |evidence|::Receipt::ResourceLimit);
+
+    // Negative twin 3: undersized caller `pool_spans` slice fails closed with `ResourceLimit`.
+    work.used = 0u64;
+    let small_spans_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_in_slices(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        1u64,
+        @mutable slots[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable read_core,
+        @mutable pool_handles[..],
+        @mutable pool_spans[..0u64]
+    );
+    require_true(small_spans_receipt in |evidence|::Receipt::ResourceLimit);
 }
