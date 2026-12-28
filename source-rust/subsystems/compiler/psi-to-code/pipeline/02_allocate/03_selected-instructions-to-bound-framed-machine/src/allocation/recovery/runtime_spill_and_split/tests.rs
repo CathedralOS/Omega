@@ -270,6 +270,24 @@ fn slot_of(slot: LocalStorageSlotId) -> FrameStorageSlotId {
     FrameStorageSlotId::Local(slot)
 }
 
+fn inlined_slot(slot_index: u32) -> LocalStorageSlotId {
+    LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index,
+    }
+}
+
+fn structural_slot(operation_id: u64, place_id: u64) -> LocalStorageSlotId {
+    LocalStorageSlotId::Structural {
+        operation: OperationId::new(operation_id).unwrap(),
+        place: PlaceId::new(place_id).unwrap(),
+    }
+}
+
+fn spill_slot(register: VirtualRegisterId) -> LocalStorageSlotId {
+    LocalStorageSlotId::Spill { register }
+}
+
 fn make_slot(id: LocalStorageSlotId, byte_size: u32, alignment: u16) -> SelectedLocalStorageSlot {
     SelectedLocalStorageSlot {
         id,
@@ -284,7 +302,7 @@ fn vreg_of(
     scalar_type: ScalarType,
     class: RegisterClassId,
     origin: VirtualRegisterOrigin,
-    definition_site: Option<operation_evidence::provenance::ValueDefinitionSite>,
+    definition_site: Option<ValueDefinitionSite>,
     entry_fixed_view: Option<register_model::RegisterViewId>,
 ) -> VirtualRegister {
     VirtualRegister {
@@ -357,6 +375,21 @@ fn sem_succ(
     )
 }
 
+fn continuation_succ(
+    edge_id: u64,
+    block_id: u32,
+    source_block_id: u64,
+    bindings: Vec<selected_instructions::SelectedValueBinding>,
+) -> SelectedSuccessor {
+    succ_of(
+        SelectedSuccessorRole::EdgeTransferContinuation,
+        Some(eid(edge_id)),
+        SelectedBlockId(block_id),
+        bid(source_block_id),
+        bindings,
+    )
+}
+
 fn fn_contracts(
     machine: MachineId,
     local_storage_slots: Vec<SelectedLocalStorageSlot>,
@@ -397,10 +430,7 @@ fn mem_access(
     }
 }
 
-fn orig_res(
-    instruction: SelectedInstructionId,
-    source_value: semantic_vocabulary::ValueId,
-) -> VirtualRegisterOrigin {
+fn orig_res(instruction: SelectedInstructionId, source_value: ValueId) -> VirtualRegisterOrigin {
     VirtualRegisterOrigin::InstructionResult {
         instruction,
         source_value,
@@ -415,7 +445,7 @@ fn orig_scratch(instruction: SelectedInstructionId, operand: u16) -> VirtualRegi
 }
 
 fn orig_param(
-    source_value: semantic_vocabulary::ValueId,
+    source_value: ValueId,
     block: SelectedBlockId,
     parameter_index: u16,
 ) -> VirtualRegisterOrigin {
@@ -426,23 +456,15 @@ fn orig_param(
     }
 }
 
-fn node_site(
-    block: BlockId,
-    node: u32,
-) -> Option<operation_evidence::provenance::ValueDefinitionSite> {
-    Some(operation_evidence::provenance::ValueDefinitionSite::Node { block, node })
+fn node_site(block: BlockId, node: u32) -> Option<ValueDefinitionSite> {
+    Some(ValueDefinitionSite::Node { block, node })
 }
 
-fn param_site(
-    block: BlockId,
-    position: u16,
-) -> Option<operation_evidence::provenance::ValueDefinitionSite> {
-    Some(
-        operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
-            block,
-            position: position.into(),
-        },
-    )
+fn param_site(block: BlockId, position: u16) -> Option<ValueDefinitionSite> {
+    Some(ValueDefinitionSite::BlockParameter {
+        block,
+        position: position.into(),
+    })
 }
 
 // Multi-block fixtures assign instruction IDs explicitly, including gaps and
@@ -494,6 +516,38 @@ fn make_block(
     }
 }
 
+fn source_block(
+    block_id: u32,
+    source_block_id: u64,
+    instructions: Vec<SelectedInstruction>,
+    terminator: SelectedTerminator,
+) -> SelectedBlock {
+    make_block(
+        SelectedBlockId(block_id),
+        SelectedBlockOrigin::Source(bid(source_block_id)),
+        instructions,
+        terminator,
+    )
+}
+
+fn edge_transfer_block(
+    block_id: u32,
+    edge_id: u64,
+    target_block_id: u64,
+    instructions: Vec<SelectedInstruction>,
+    terminator: SelectedTerminator,
+) -> SelectedBlock {
+    make_block(
+        SelectedBlockId(block_id),
+        SelectedBlockOrigin::EdgeTransfer {
+            edge: eid(edge_id),
+            target: bid(target_block_id),
+        },
+        instructions,
+        terminator,
+    )
+}
+
 fn jump_term(instruction: SelectedInstruction, successor: SelectedSuccessor) -> SelectedTerminator {
     SelectedTerminator::Jump {
         instruction,
@@ -539,8 +593,8 @@ fn plan_of(
     })
 }
 
-fn vid(id: u64) -> semantic_vocabulary::ValueId {
-    semantic_vocabulary::ValueId::new(id).unwrap()
+fn vid(id: u64) -> ValueId {
+    ValueId::new(id).unwrap()
 }
 
 fn eid(id: u64) -> EdgeId {
@@ -572,6 +626,23 @@ fn run_spill(
     )
 }
 
+fn run_spill_with_policy(
+    selected: &SelectedProgram,
+    register: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
+    policy: RuntimeSpillSpanPolicy,
+) -> Result<(crate::allocation::ValidatedRuntimeSpill, bool), RuntimeSpillError> {
+    spill_selected_runtime_value_with_crossing_status(
+        selected,
+        0,
+        register,
+        environment,
+        budget(),
+        policy,
+        &dominance(selected),
+    )
+}
+
 fn run_remat(
     selected: &SelectedProgram,
     register: VirtualRegisterId,
@@ -590,15 +661,153 @@ fn run_remat(
     )
 }
 
+fn derive_bounded_spill<'env>(
+    selected: &SelectedProgram,
+    register: VirtualRegisterId,
+    environment: &'env ValidatedTargetRegisterEnvironment,
+    dominance_tree: &BlockDominance,
+) -> crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'env> {
+    crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+        selected,
+        0,
+        register,
+        environment,
+        dominance_tree,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+            RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+        ),
+    )
+    .expect("derive bounded spill")
+}
+
+fn apply_bounded_spill_batch(
+    selected: &SelectedProgram,
+    registers: &[VirtualRegisterId],
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> SelectedInstructionPlan {
+    let dominance_tree = dominance(selected);
+    let derived: Vec<_> = registers
+        .iter()
+        .copied()
+        .map(|register| {
+            (
+                register,
+                derive_bounded_spill(selected, register, environment, &dominance_tree),
+            )
+        })
+        .collect();
+    crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
+        selected.selected_plan().clone(),
+        0,
+        derived,
+    )
+    .expect("batch spill succeeds")
+}
+
+fn recover_single_function_after_failure(
+    environment: &ValidatedTargetRegisterEnvironment,
+    selected: SelectedProgram,
+    initial_failure: RegisterHomeError,
+) -> Result<
+    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecovered,
+    crate::allocation::assignment::runtime_spill::RuntimeSpillAllocationError,
+> {
+    let allocation_keys = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &allocation_keys,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let liveness = analyze_liveness(&selected).unwrap();
+    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &allocation_keys,
+    )
+    .unwrap();
+    let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
+        &liveness, &ranges, &legality,
+    );
+    crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
+        crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+            function_index: 0,
+            initial_program: selected,
+            initial_facts,
+            initial_failure,
+            pending_pressure: Vec::new(),
+            environment,
+            availability: &availability,
+            budget: budget(),
+        },
+    )
+}
+
+fn with_x86_feature(selected: &mut SelectedProgram, feature: target::X86TargetFeature) {
+    let plan = Arc::make_mut(&mut selected.plan);
+    plan.contracts = Arc::new(
+        (*plan.contracts)
+            .clone()
+            .with_x86_deployment_features(target::X86FeatureSet::from_feature(feature)),
+    );
+}
+
+fn has_store64_to_slot(block: &SelectedBlock, expected_slot: LocalStorageSlotId) -> bool {
+    block.instructions.iter().any(|instruction| {
+        matches!(
+            instruction.kind,
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            } if slot == expected_slot
+        )
+    })
+}
+
+fn has_load64_from_slot(block: &SelectedBlock, expected_slot: LocalStorageSlotId) -> bool {
+    block.instructions.iter().any(|instruction| {
+        matches!(
+            instruction.kind,
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(slot),
+                ..
+            } if slot == expected_slot
+        )
+    })
+}
+
+fn count_load64_frame(block: &SelectedBlock) -> usize {
+    block
+        .instructions
+        .iter()
+        .filter(|instruction| {
+            matches!(
+                instruction.kind,
+                SelectedInstructionKind::Load64Frame { .. }
+            )
+        })
+        .count()
+}
+
 fn reg_binding(
-    argument_value: semantic_vocabulary::ValueId,
-    parameter_value: semantic_vocabulary::ValueId,
+    argument_value: ValueId,
+    parameter_value: ValueId,
     scalar_type: ScalarType,
     argument: VirtualRegisterId,
     parameter: VirtualRegisterId,
 ) -> selected_instructions::SelectedValueBinding {
     val_binding(
-        operation_operands::values::ValueBinding {
+        ValueBinding {
             argument: argument_value,
             parameter: parameter_value,
             scalar_type,
@@ -610,13 +819,258 @@ fn reg_binding(
     )
 }
 
+fn unused_u64_binding(
+    argument_value: u64,
+    parameter_value: u64,
+) -> selected_instructions::SelectedValueBinding {
+    val_binding(
+        ValueBinding {
+            argument: vid(argument_value),
+            parameter: vid(parameter_value),
+            scalar_type: unsigned(64),
+        },
+        selected_instructions::SelectedValueTransport::Unused,
+    )
+}
+
 fn val_binding(
-    semantic: operation_operands::values::ValueBinding,
+    semantic: ValueBinding,
     transport: selected_instructions::SelectedValueTransport,
 ) -> selected_instructions::SelectedValueBinding {
     selected_instructions::SelectedValueBinding {
         semantic,
         transport,
+    }
+}
+
+/// Shared multi-block test IR builder parameterized by a validated target register environment.
+struct SpillFixture {
+    environment: ValidatedTargetRegisterEnvironment,
+    keys: selected_instructions::SelectedConstraintKeys,
+    gpr_class: RegisterClassId,
+}
+
+impl SpillFixture {
+    fn for_target(target: NativeTarget) -> Self {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let gpr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+        Self {
+            environment,
+            keys,
+            gpr_class,
+        }
+    }
+
+    fn linux_x64() -> Self {
+        Self::for_target(NativeTarget::linux_x64())
+    }
+
+    fn macos_arm64() -> Self {
+        Self::for_target(NativeTarget::macos_arm64())
+    }
+
+    fn row(&self, key: RegisterConstraintKey) -> &register_model::RegisterInstructionConstraint {
+        self.environment.constraint(key).unwrap()
+    }
+
+    fn inst(
+        &self,
+        id: u32,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        registers: &[VirtualRegisterId],
+    ) -> SelectedInstruction {
+        row_instruction(id, kind, self.row(key), registers)
+    }
+
+    fn inst_with_provenance(
+        &self,
+        id: u32,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        registers: &[VirtualRegisterId],
+        provenance: selected_instructions::SelectedInstructionProvenance,
+    ) -> SelectedInstruction {
+        let mut instruction = self.inst(id, kind, key, registers);
+        instruction.provenance = provenance;
+        instruction
+    }
+
+    fn materialize_u64(
+        &self,
+        id: u32,
+        value: u128,
+        destination: VirtualRegisterId,
+    ) -> SelectedInstruction {
+        self.inst(
+            id,
+            mat_u64(value),
+            self.keys.materialize_i64,
+            &[destination],
+        )
+    }
+
+    fn copy_i64(
+        &self,
+        id: u32,
+        source: VirtualRegisterId,
+        destination: VirtualRegisterId,
+    ) -> SelectedInstruction {
+        self.inst(
+            id,
+            SelectedInstructionKind::CopyI64,
+            self.keys.copy_i64,
+            &[source, destination],
+        )
+    }
+
+    fn compare_zero(&self, id: u32, source: VirtualRegisterId) -> SelectedInstruction {
+        self.inst(
+            id,
+            SelectedInstructionKind::CompareI64Zero,
+            self.keys.compare_i64_zero,
+            &[source],
+        )
+    }
+
+    fn store64(
+        &self,
+        id: u32,
+        slot: LocalStorageSlotId,
+        registers: &[VirtualRegisterId],
+    ) -> SelectedInstruction {
+        self.inst(
+            id,
+            SelectedInstructionKind::Store64 {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            self.keys.store64.unwrap(),
+            registers,
+        )
+    }
+
+    fn load64_frame(
+        &self,
+        id: u32,
+        slot: LocalStorageSlotId,
+        registers: &[VirtualRegisterId],
+    ) -> SelectedInstruction {
+        self.inst(
+            id,
+            SelectedInstructionKind::Load64Frame {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            self.keys.load64_frame.unwrap(),
+            registers,
+        )
+    }
+
+    fn jump_terminator(&self, id: u32, successor: SelectedSuccessor) -> SelectedTerminator {
+        jump_term(
+            self.inst(id, SelectedInstructionKind::Jump, self.keys.jump, &[]),
+            successor,
+        )
+    }
+
+    fn return_terminator(&self, id: u32, return_edge: u64) -> SelectedTerminator {
+        ret_term(
+            self.inst(
+                id,
+                SelectedInstructionKind::ReturnUnit,
+                self.keys.return_unit,
+                &[],
+            ),
+            eid(return_edge),
+        )
+    }
+
+    fn branch_zero_terminator(
+        &self,
+        id: u32,
+        when_zero: SelectedSuccessor,
+        when_nonzero: SelectedSuccessor,
+    ) -> SelectedTerminator {
+        br_zero_term(
+            self.inst(
+                id,
+                SelectedInstructionKind::ConditionalBranchZero,
+                self.keys.conditional_branch,
+                &[],
+            ),
+            when_zero,
+            when_nonzero,
+        )
+    }
+
+    fn gpr_result(
+        &self,
+        register: VirtualRegisterId,
+        instruction_id: u32,
+        source_value: u64,
+        site: Option<ValueDefinitionSite>,
+    ) -> VirtualRegister {
+        word_result(
+            register,
+            self.gpr_class,
+            instruction_id,
+            vid(source_value),
+            site,
+        )
+    }
+
+    fn gpr_param(
+        &self,
+        register: VirtualRegisterId,
+        source_value: u64,
+        block_id: u32,
+        position: u16,
+        source_block_id: u64,
+    ) -> VirtualRegister {
+        vreg_of(
+            register,
+            unsigned(64),
+            self.gpr_class,
+            orig_param(vid(source_value), SelectedBlockId(block_id), position),
+            param_site(bid(source_block_id), position),
+            None,
+        )
+    }
+
+    fn gpr_scratch_at(
+        &self,
+        register: VirtualRegisterId,
+        instruction_id: u32,
+        operand: u16,
+    ) -> VirtualRegister {
+        vreg_plain(
+            register,
+            unsigned(64),
+            self.gpr_class,
+            orig_scratch(SelectedInstructionId(instruction_id), operand),
+        )
+    }
+
+    fn program_from_blocks(
+        &self,
+        slots: Vec<SelectedLocalStorageSlot>,
+        registers: Vec<VirtualRegister>,
+        accesses: Vec<SelectedMemoryAccess>,
+        blocks: Vec<SelectedBlock>,
+    ) -> SelectedProgram {
+        let machine = MachineId::new(1).unwrap();
+        let function = SelectedFunction {
+            contracts: fn_contracts(machine, slots, registers, accesses),
+            entry_block: SelectedBlockId(0),
+            blocks: blocks.into(),
+        };
+        SelectedProgram {
+            plan: plan_of(self.environment.target(), machine, vec![function], 7),
+            optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+        }
     }
 }
 
@@ -1557,108 +2011,70 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
 /// `RuntimeSpillSpanPolicy::PerUse` emits short per-use reloads and succeeds.
 #[test]
 fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
-    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let keys = environment.selected_keys();
-    let frame_address = keys.frame_address.unwrap();
-    let load64 = keys.load64.unwrap();
-    let store = keys.store.unwrap();
-    let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
-    let allocatable_gprs = homes_in(&environment, gpr_class);
+    let fixture = SpillFixture::for_target(NativeTarget::linux_arm64());
+    let frame_address = fixture.keys.frame_address.unwrap();
+    let load64 = fixture.keys.load64.unwrap();
+    let store = fixture.keys.store.unwrap();
+    let allocatable_gprs = homes_in(&fixture.environment, fixture.gpr_class);
     let value_count = (allocatable_gprs + 2) as u32;
 
-    let source_slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
-    let destination_a_slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 1,
-    };
-    let destination_b_slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 2,
-    };
-    let mut body = Body::new(&environment);
+    let slots_ids = [inlined_slot(0), inlined_slot(1), inlined_slot(2)];
+    let mut body = Body::new(&fixture.environment);
     let mut registers = Vec::new();
-    let source_pointer = 0u32;
-    let destination_a_pointer = 1u32;
-    let destination_b_pointer = 2u32;
-    for (reg, slot) in [
-        (source_pointer, source_slot),
-        (destination_a_pointer, destination_a_slot),
-        (destination_b_pointer, destination_b_slot),
-    ] {
-        body.local_address(slot, 0, frame_address, reg);
-        registers.push(scratch(reg, gpr_class, unsigned(64)));
+    for (register_id, slot) in slots_ids.into_iter().enumerate() {
+        body.local_address(slot, 0, frame_address, register_id as u32);
+        registers.push(scratch(register_id as u32, fixture.gpr_class, unsigned(64)));
     }
-    let first_val = 3u32;
-    for i in 0..value_count {
-        let reg = first_val + i;
-        let instruction_id = body.instructions.len() as u32;
-        body.push(
-            SelectedInstructionKind::Load64 { byte_offset: 8 * i },
+    let first_value_register = 3u32;
+    for index in 0..value_count {
+        let register = first_value_register + index;
+        let instruction_id = body.push(
+            SelectedInstructionKind::Load64 {
+                byte_offset: 8 * index,
+            },
             load64,
-            &[source_pointer, reg],
+            &[0, register],
         );
         registers.push(vreg_plain(
-            VirtualRegisterId(reg),
+            VirtualRegisterId(register),
             unsigned(64),
-            gpr_class,
+            fixture.gpr_class,
             VirtualRegisterOrigin::StructuralObservation {
-                instruction: SelectedInstructionId(instruction_id),
+                instruction: instruction_id,
                 place: PlaceId::new(1).unwrap(),
-                byte_offset: 8 * i,
+                byte_offset: 8 * index,
             },
         ));
     }
-    // First pass: store every loaded value to dst_a.
-    for i in 0..value_count {
-        body.store_word(8 * i, store, destination_a_pointer, first_val + i);
-    }
-    // Second pass: store every loaded value to dst_b (no unit-writes between passes).
-    for i in 0..value_count {
-        body.store_word(8 * i, store, destination_b_pointer, first_val + i);
+    for destination_pointer in [1u32, 2u32] {
+        for index in 0..value_count {
+            body.store_word(
+                8 * index,
+                store,
+                destination_pointer,
+                first_value_register + index,
+            );
+        }
     }
     let byte_size = 8 * value_count;
-    let slots = vec![
-        SelectedLocalStorageSlot {
-            id: source_slot,
-            byte_size,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(source_slot),
-        },
-        SelectedLocalStorageSlot {
-            id: destination_a_slot,
-            byte_size,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(destination_a_slot),
-        },
-        SelectedLocalStorageSlot {
-            id: destination_b_slot,
-            byte_size,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(destination_b_slot),
-        },
-    ];
-    let selected = program(&environment, slots, registers, body, Vec::new());
+    let slots = slots_ids
+        .into_iter()
+        .map(|id| make_slot(id, byte_size, 8))
+        .collect();
+    let selected = program(&fixture.environment, slots, registers, body, Vec::new());
 
-    // Initial assignment must refuse with NoCompatibleHome.
-    let initial_err = assign(&environment, &selected).unwrap_err();
+    let initial_err = assign(&fixture.environment, &selected).unwrap_err();
     assert!(matches!(
         initial_err,
         RegisterHomeError::NoCompatibleHome { function: 0, .. }
     ));
 
-    // A PerUse spill emits two distinct reloads for the two uses (one before each store).
-    let victim = VirtualRegisterId(first_val);
-    let (per_use_spilled, _) = spill_selected_runtime_value_with_crossing_status(
+    let victim = VirtualRegisterId(first_value_register);
+    let (per_use_spilled, _) = run_spill_with_policy(
         &selected,
-        0,
         victim,
-        &environment,
-        budget(),
+        &fixture.environment,
         RuntimeSpillSpanPolicy::PerUse,
-        &dominance(&selected),
     )
     .unwrap();
     let spill_loads = per_use_spilled.selected_plan().functions[0].blocks[0]
@@ -1676,45 +2092,8 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
         .count();
     assert_eq!(spill_loads, 2, "expected one dedicated reload per use");
 
-    // Full single-function recovery succeeds via the PerUse fallback pass.
-    let alloc_keys = environment.allocation_constraint_keys();
-    let availability = materialize_allocator_availability(
-        environment.identity(),
-        environment.target(),
-        environment.physical(),
-        environment.constraints(),
-        environment.reservations(),
-        &alloc_keys,
-        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
-    )
-    .unwrap();
-    let liveness = analyze_liveness(&selected).unwrap();
-    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
-    let legality = analyze_allocation_legality(
-        &ranges,
-        &availability,
-        environment.identity(),
-        environment.physical(),
-        environment.constraints(),
-        environment.reservations(),
-        &alloc_keys,
-    )
-    .unwrap();
-    let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
-        &liveness, &ranges, &legality,
-    );
-    let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-        crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
-            function_index: 0,
-            initial_program: selected,
-            initial_facts,
-            initial_failure: initial_err,
-            pending_pressure: Vec::new(),
-            environment: &environment,
-            availability: &availability,
-            budget: budget(),
-        },
-    );
+    let recovered =
+        recover_single_function_after_failure(&fixture.environment, selected, initial_err);
     assert!(
         recovered.is_ok(),
         "expected PerUse fallback recovery to succeed on AArch64, got: {:?}",
@@ -1724,58 +2103,44 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
 
 #[test]
 fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_present() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let materialize = keys.materialize_i64;
-    let load64 = keys.load64.unwrap();
-    let store = keys.store.unwrap();
-    let frame_address = keys.frame_address.unwrap();
-    let gpr_class = environment.constraint(materialize).unwrap().operands[0].class;
-
-    let slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
+    let fixture = SpillFixture::linux_x64();
+    let slot = inlined_slot(0);
     let build_case = |origin: VirtualRegisterOrigin, with_access: bool| -> SelectedProgram {
-        let mut body = Body::new(&environment);
-        let pointer_register = 0u32;
-        let immediate_register = 1u32;
-        body.local_address(slot, 0, frame_address, pointer_register);
-        let immediate_instruction = body.push(mat_u64(24), materialize, &[immediate_register]);
-        body.store_word(0, store, pointer_register, immediate_register);
-        body.store_word(8, store, pointer_register, immediate_register);
-        let load_register = 2u32;
+        let mut body = Body::new(&fixture.environment);
+        body.local_address(slot, 0, fixture.keys.frame_address.unwrap(), 0);
+        let immediate_instruction = body.push(mat_u64(24), fixture.keys.materialize_i64, &[1]);
+        body.store_word(0, fixture.keys.store.unwrap(), 0, 1);
+        body.store_word(8, fixture.keys.store.unwrap(), 0, 1);
         body.push(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
-            load64,
-            &[pointer_register, load_register],
+            fixture.keys.load64.unwrap(),
+            &[0, 2],
         );
         let registers = vec![
-            scratch(pointer_register, gpr_class, unsigned(64)),
-            VirtualRegister {
-                id: VirtualRegisterId(immediate_register),
-                scalar_type: unsigned(64),
-                class: gpr_class,
+            scratch(0, fixture.gpr_class, unsigned(64)),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                fixture.gpr_class,
                 origin,
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            scratch(load_register, gpr_class, unsigned(64)),
+            ),
+            scratch(2, fixture.gpr_class, unsigned(64)),
         ];
-        let accesses = if with_access {
-            vec![mem_access(
-                immediate_instruction,
-                SelectedMemoryAccessRole::ReadPlace,
-                SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                PlaceId::new(1).unwrap(),
-                0,
-                8,
-            )]
-        } else {
-            Vec::new()
-        };
+        let accesses = with_access
+            .then(|| {
+                mem_access(
+                    immediate_instruction,
+                    SelectedMemoryAccessRole::ReadPlace,
+                    SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                    PlaceId::new(1).unwrap(),
+                    0,
+                    8,
+                )
+            })
+            .into_iter()
+            .collect();
         program(
-            &environment,
+            &fixture.environment,
             vec![make_slot(slot, 16, 8)],
             registers,
             body,
@@ -1783,68 +2148,58 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
         )
     };
 
-    // Positive 1: AbiTransport MaterializeI64 rematerializes cleanly.
-    let abi_prog = build_case(
-        VirtualRegisterOrigin::AbiTransport {
-            instruction: SelectedInstructionId(1),
-            place: PlaceId::new(1).unwrap(),
-            byte_offset: 0,
-        },
-        false,
+    let abi_origin = VirtualRegisterOrigin::AbiTransport {
+        instruction: SelectedInstructionId(1),
+        place: PlaceId::new(1).unwrap(),
+        byte_offset: 0,
+    };
+    let remat_abi = run_remat(
+        &build_case(abi_origin, false),
+        VirtualRegisterId(1),
+        &fixture.environment,
     );
-    let remat_abi = run_remat(&abi_prog, VirtualRegisterId(1), &environment);
     assert!(
         remat_abi.is_ok(),
         "expected AbiTransport MaterializeI64 to rematerialize, got: {:?}",
         remat_abi.err()
     );
 
-    // Positive 2: InstructionScratch MaterializeI64 rematerializes cleanly.
-    let scratch_prog = build_case(orig_scratch(SelectedInstructionId(1), 0), false);
-    let remat_scratch = run_remat(&scratch_prog, VirtualRegisterId(1), &environment);
+    let remat_scratch = run_remat(
+        &build_case(orig_scratch(SelectedInstructionId(1), 0), false),
+        VirtualRegisterId(1),
+        &fixture.environment,
+    );
     assert!(
         remat_scratch.is_ok(),
         "expected InstructionScratch MaterializeI64 to rematerialize, got: {:?}",
         remat_scratch.err()
     );
 
-    // Negative twin: MaterializeI64 carrying a memory_accesses row must be refused.
-    let with_access_prog = build_case(
-        VirtualRegisterOrigin::AbiTransport {
-            instruction: SelectedInstructionId(1),
-            place: PlaceId::new(1).unwrap(),
-            byte_offset: 0,
-        },
-        true,
-    );
-    let refused = run_remat(&with_access_prog, VirtualRegisterId(1), &environment);
     assert_eq!(
-        refused.unwrap_err(),
+        run_remat(
+            &build_case(abi_origin, true),
+            VirtualRegisterId(1),
+            &fixture.environment
+        )
+        .unwrap_err(),
         RuntimeRematerializationError::UnsupportedValue
     );
 }
 
 #[test]
 fn materialize_i64_rematerializes_across_fixed_view_uses() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let materialize = keys.materialize_i64;
-    let store = keys.store.unwrap();
-    let gpr_class = environment.constraint(materialize).unwrap().operands[0].class;
-    let allocatable_views: Vec<_> = environment
-        .physical()
-        .model()
+    let fixture = SpillFixture::linux_x64();
+    let physical = fixture.environment.physical().model();
+    let allocatable_views: Vec<_> = physical
         .classes
         .iter()
-        .find(|row| row.id == gpr_class)
+        .find(|row| row.id == fixture.gpr_class)
         .unwrap()
         .views
         .iter()
         .copied()
         .filter(|view_id| {
-            environment
-                .physical()
-                .model()
+            physical
                 .views
                 .get(usize::from(view_id.0))
                 .is_some_and(|view| view.allocatable)
@@ -1854,30 +2209,49 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
     assert_eq!(allocatable_views.len(), 2);
 
     let immediate_register = 0u32;
-    let mut body = Body::new(&environment);
-    body.push(mat_u64(1u128 << 26), materialize, &[immediate_register]);
-    body.store_word(0, store, immediate_register, immediate_register);
-    // Pin both uses on the store to distinct fixed views (as call arguments do).
+    let mut body = Body::new(&fixture.environment);
+    body.push(
+        mat_u64(1u128 << 26),
+        fixture.keys.materialize_i64,
+        &[immediate_register],
+    );
+    body.store_word(
+        0,
+        fixture.keys.store.unwrap(),
+        immediate_register,
+        immediate_register,
+    );
     body.instructions[1].operands[0].fixed_view = Some(allocatable_views[0]);
     body.instructions[1].operands[1].fixed_view = Some(allocatable_views[1]);
-    // Also add a second store pinning both uses to the same fixed view to verify reuse.
-    body.store_word(8, store, immediate_register, immediate_register);
+    body.store_word(
+        8,
+        fixture.keys.store.unwrap(),
+        immediate_register,
+        immediate_register,
+    );
     body.instructions[2].operands[0].fixed_view = Some(allocatable_views[0]);
     body.instructions[2].operands[1].fixed_view = Some(allocatable_views[0]);
 
-    let registers = vec![scratch(immediate_register, gpr_class, unsigned(64))];
-    let prog = program(&environment, Vec::new(), registers, body, Vec::new());
+    let selected = program(
+        &fixture.environment,
+        Vec::new(),
+        vec![scratch(immediate_register, fixture.gpr_class, unsigned(64))],
+        body,
+        Vec::new(),
+    );
+    let remat = run_remat(
+        &selected,
+        VirtualRegisterId(immediate_register),
+        &fixture.environment,
+    )
+    .expect("MaterializeI64 with fixed_view uses must rematerialize");
 
-    let remat = run_remat(&prog, VirtualRegisterId(immediate_register), &environment)
-        .expect("MaterializeI64 with fixed_view uses must rematerialize");
-
-    let instructions = &remat.transformed().functions[0].blocks[0].instructions;
-    let stores: Vec<_> = instructions
+    let stores: Vec<_> = remat.transformed().functions[0].blocks[0]
+        .instructions
         .iter()
-        .filter(|i| matches!(i.kind, SelectedInstructionKind::Store { .. }))
+        .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Store { .. }))
         .collect();
     assert_eq!(stores.len(), 2);
-    // Distinct fixed views get distinct regenerated registers; neither is the original imm_reg.
     assert_ne!(
         stores[0].operands[0].virtual_register,
         VirtualRegisterId(immediate_register)
@@ -1890,7 +2264,6 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
         stores[0].operands[0].virtual_register,
         stores[0].operands[1].virtual_register
     );
-    // Identical fixed views on the same instruction share one regenerated register.
     assert_ne!(
         stores[1].operands[0].virtual_register,
         VirtualRegisterId(immediate_register)
@@ -1903,128 +2276,44 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
 
 #[test]
 fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
-    use selected_instructions::{
-        SelectedInstructionProvenance, SelectedOperand, SelectedValueTransport,
-    };
+    use selected_instructions::SelectedValueTransport;
 
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let materialize = keys.materialize_i64;
-    let jump = keys.jump;
-    let ret = keys.return_unit;
-    let gpr_class = environment.constraint(materialize).unwrap().operands[0].class;
+    let fixture = SpillFixture::linux_x64();
+    let imm_reg = VirtualRegisterId(0);
+    let parameter_register = VirtualRegisterId(1);
 
     let build_edge_prog = |arg_value: ValueId| -> SelectedProgram {
-        let imm_reg = VirtualRegisterId(0);
-        let parameter_register = VirtualRegisterId(1);
-        let immediate_instruction = SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: mat_u64(1u128 << 30),
-            constraint: materialize,
-            operands: (vec![SelectedOperand {
-                operand: 0,
-                virtual_register: imm_reg,
-                access: RegisterOperandAccess::Def,
-                class: gpr_class,
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: false,
-            }])
-            .into(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
-        let jump_instruction = SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::Jump,
-            constraint: jump,
-            operands: Default::default(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
-        let return_instruction = SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::ReturnUnit,
-            constraint: ret,
-            operands: Default::default(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
-        let b0 = make_block(
-            SelectedBlockId(0),
-            SelectedBlockOrigin::Source(bid(1)),
-            vec![immediate_instruction],
-            jump_term(
-                jump_instruction,
-                succ_of(
-                    SelectedSuccessorRole::EdgeTransferContinuation,
-                    Some(eid(1)),
-                    SelectedBlockId(1),
-                    bid(2),
-                    vec![reg_binding(
-                        arg_value,
-                        vid(2),
-                        unsigned(64),
-                        imm_reg,
-                        parameter_register,
-                    )],
+        let blocks = vec![
+            source_block(
+                0,
+                1,
+                vec![fixture.materialize_u64(0, 1u128 << 30, imm_reg)],
+                fixture.jump_terminator(
+                    1,
+                    continuation_succ(
+                        1,
+                        1,
+                        2,
+                        vec![reg_binding(
+                            arg_value,
+                            vid(2),
+                            unsigned(64),
+                            imm_reg,
+                            parameter_register,
+                        )],
+                    ),
                 ),
             ),
-        );
-        let block_1 = make_block(
-            SelectedBlockId(1),
-            SelectedBlockOrigin::Source(bid(2)),
-            Vec::new(),
-            ret_term(return_instruction, eid(2)),
-        );
-        let registers = vec![
-            word_result(imm_reg, gpr_class, 0, vid(1), node_site(bid(1), 0)),
-            vreg_of(
-                parameter_register,
-                unsigned(64),
-                gpr_class,
-                orig_param(vid(2), SelectedBlockId(1), 0),
-                param_site(bid(2), 0),
-                None,
-            ),
+            source_block(1, 2, Vec::new(), fixture.return_terminator(2, 2)),
         ];
-        let function = SelectedFunction {
-            contracts: fn_contracts(
-                MachineId::new(1).unwrap(),
-                Vec::new(),
-                registers,
-                Vec::new(),
-            ),
-            entry_block: SelectedBlockId(0),
-            blocks: vec![b0, block_1].into(),
-        };
-        let plan = SelectedInstructionPlan {
-            contracts: Default::default(),
-            psi: TerminalPsiIdentity {
-                vocabulary_marker: VocabularyMarker::CURRENT,
-                program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
-            },
-            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            target: environment.target(),
-            entry: MachineId::new(1).unwrap(),
-            functions: vec![function].into(),
-        };
-        SelectedProgram {
-            plan: Arc::new(plan),
-            optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
-            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-        }
+        let registers = vec![
+            fixture.gpr_result(imm_reg, 0, 1, node_site(bid(1), 0)),
+            fixture.gpr_param(parameter_register, 2, 1, 0, 2),
+        ];
+        fixture.program_from_blocks(Vec::new(), registers, Vec::new(), blocks)
     };
 
-    // Positive: matching source_value rematerializes before the edge transfer.
-    let ok_prog = build_edge_prog(vid(1));
-    let remat = run_remat(&ok_prog, VirtualRegisterId(0), &environment)
+    let remat = run_remat(&build_edge_prog(vid(1)), imm_reg, &fixture.environment)
         .expect("MaterializeI64 passed in edge transfer must rematerialize");
     let b0 = &remat.transformed().functions[0].blocks[0];
     assert_eq!(b0.instructions.len(), 2);
@@ -2034,75 +2323,54 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
     let SelectedValueTransport::Registers { argument, .. } = successor.bindings[0].transport else {
         panic!("expected Registers transport");
     };
-    assert_ne!(argument, VirtualRegisterId(0));
+    assert_ne!(argument, imm_reg);
     assert_eq!(b0.instructions[1].operands[0].virtual_register, argument);
 
-    // Negative twin: mismatched semantic argument value refuses.
-    let bad_prog = build_edge_prog(vid(99));
     assert_eq!(
-        run_remat(&bad_prog, VirtualRegisterId(0), &environment).unwrap_err(),
+        run_remat(&build_edge_prog(vid(99)), imm_reg, &fixture.environment).unwrap_err(),
         RuntimeRematerializationError::UnsupportedUse
     );
 }
 
 #[test]
 fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let frame_address = keys.frame_address.unwrap();
-    let load64 = keys.load64.unwrap();
-    let store = keys.store.unwrap();
-    let mul_key = keys.multiply_i64;
-    let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
-
-    // Verify multiply_i64 on x86-64 actually writes flags (implicit_defs or clobbers)
-    // and does NOT write any allocatable GPR unit.
-    let mul_row = environment.constraint(mul_key).unwrap();
+    let fixture = SpillFixture::linux_x64();
+    let mul_key = fixture.keys.multiply_i64;
+    let mul_row = fixture.row(mul_key);
     assert!(
         !mul_row.implicit_defs.is_empty() || !mul_row.clobbers.is_empty(),
         "expected x86-64 WrappingMultiplyI64 to record flag writes"
     );
 
-    let slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
+    let slot = inlined_slot(0);
     let build_prog = |clobber_gpr: bool| -> SelectedProgram {
-        let mut body = Body::new(&environment);
-        let pointer_register = 0u32;
-        let victim_register = 1u32;
-        let other_register = 2u32;
-        let sum_register = 3u32;
-        body.local_address(slot, 0, frame_address, pointer_register);
+        let mut body = Body::new(&fixture.environment);
+        body.local_address(slot, 0, fixture.keys.frame_address.unwrap(), 0);
         body.push(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
-            load64,
-            &[pointer_register, victim_register],
+            fixture.keys.load64.unwrap(),
+            &[0, 1],
         );
         body.push(
             SelectedInstructionKind::Load64 { byte_offset: 8 },
-            load64,
-            &[pointer_register, other_register],
+            fixture.keys.load64.unwrap(),
+            &[0, 2],
         );
-        // Use 1 of victim_reg.
-        body.store_word(16, store, pointer_register, victim_register);
-        // Intervening flag-writing arithmetic instruction.
+        body.store_word(16, fixture.keys.store.unwrap(), 0, 1);
         body.push(
             SelectedInstructionKind::WrappingMultiplyI64,
             mul_key,
-            &[other_register, other_register, sum_register],
+            &[2, 2, 3],
         );
         if clobber_gpr {
-            // Negative twin: clobber an allocatable GPR unit on the intervening instruction.
-            let gpr_unit = environment
-                .physical()
-                .model()
+            let physical = fixture.environment.physical().model();
+            let gpr_unit = physical
                 .classes
                 .iter()
-                .find(|c| c.id == gpr_class)
-                .and_then(|c| c.views.first())
-                .and_then(|v| environment.physical().model().views.get(usize::from(v.0)))
-                .and_then(|v| v.units.first().copied())
+                .find(|class| class.id == fixture.gpr_class)
+                .and_then(|class| class.views.first())
+                .and_then(|view| physical.views.get(usize::from(view.0)))
+                .and_then(|view| view.units.first().copied())
                 .unwrap();
             body.instructions
                 .last_mut()
@@ -2110,25 +2378,24 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
                 .clobbers
                 .push(gpr_unit);
         }
-        // Use 2 of victim_reg.
-        body.store_word(24, store, pointer_register, victim_register);
+        body.store_word(24, fixture.keys.store.unwrap(), 0, 1);
         let registers = vec![
-            scratch(pointer_register, gpr_class, unsigned(64)),
+            scratch(0, fixture.gpr_class, unsigned(64)),
             vreg_plain(
-                VirtualRegisterId(victim_register),
+                VirtualRegisterId(1),
                 unsigned(64),
-                gpr_class,
+                fixture.gpr_class,
                 VirtualRegisterOrigin::StructuralObservation {
                     instruction: SelectedInstructionId(1),
                     place: PlaceId::new(1).unwrap(),
                     byte_offset: 0,
                 },
             ),
-            scratch(other_register, gpr_class, unsigned(64)),
-            scratch(sum_register, gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
+            scratch(3, fixture.gpr_class, unsigned(64)),
         ];
         program(
-            &environment,
+            &fixture.environment,
             vec![make_slot(slot, 32, 8)],
             registers,
             body,
@@ -2136,33 +2403,26 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
         )
     };
 
-    let count_reloads = |spilled: &crate::allocation::ValidatedRuntimeSpill| -> usize {
-        spilled.selected_plan().functions[0].blocks[0]
-            .instructions
-            .iter()
-            .filter(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::Load64Frame { byte_offset: 0, .. }
-                )
-            })
-            .count()
-    };
-
-    // Positive: flag-only intervening ExactAddI64 keeps one shared reload across both uses.
-    let flag_only = build_prog(false);
-    let spilled_shared = run_spill(&flag_only, VirtualRegisterId(1), &environment).unwrap();
+    let spilled_shared = run_spill(
+        &build_prog(false),
+        VirtualRegisterId(1),
+        &fixture.environment,
+    )
+    .unwrap();
     assert_eq!(
-        count_reloads(&spilled_shared),
+        count_load64_frame(&spilled_shared.selected_plan().functions[0].blocks[0]),
         1,
-        "flag-only ExactAddI64 must not break GPR shared reload span"
+        "flag-only intervening op must not break GPR shared reload span"
     );
 
-    // Negative twin: intervening GPR unit clobber closes the span under UnitWriteBounded.
-    let gpr_clobber = build_prog(true);
-    let spilled_split = run_spill(&gpr_clobber, VirtualRegisterId(1), &environment).unwrap();
+    let spilled_split = run_spill(
+        &build_prog(true),
+        VirtualRegisterId(1),
+        &fixture.environment,
+    )
+    .unwrap();
     assert_eq!(
-        count_reloads(&spilled_split),
+        count_load64_frame(&spilled_split.selected_plan().functions[0].blocks[0]),
         2,
         "intervening GPR unit clobber must close shared reload span under UnitWriteBounded"
     );
@@ -2185,19 +2445,14 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     use selected_instructions::{SelectedCallTarget, StagedOptimizedCustodyCore};
 
     let build_ranges = |vector_type: ScalarType, machines: u64| {
-        let environment = environment();
-        let keys = environment.selected_keys();
-        let load = keys.packed_load_128.unwrap();
-        let store = keys.packed_store_128.unwrap();
-        let frame_address = keys.frame_address.unwrap();
-        let call_unit = keys.call_unit[0];
-        let vector_class = environment.constraint(load).unwrap().operands[1].class;
-        let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
-        let array = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-        let mut body = Body::new(&environment);
+        let fixture = SpillFixture::linux_x64();
+        let load = fixture.keys.packed_load_128.unwrap();
+        let store = fixture.keys.packed_store_128.unwrap();
+        let frame_address = fixture.keys.frame_address.unwrap();
+        let vector_class = fixture.row(load).operands[1].class;
+        let pointer_class = fixture.row(frame_address).operands[0].class;
+        let array = inlined_slot(0);
+        let mut body = Body::new(&fixture.environment);
         body.local_address(array, 0, frame_address, 1);
         body.push(
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
@@ -2213,7 +2468,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             SelectedInstructionKind::CallUnit {
                 target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
             },
-            call_unit,
+            fixture.keys.call_unit[0],
             &[],
         );
         body.local_address(array, 16, frame_address, 2);
@@ -2223,27 +2478,12 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             &[2, 0],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                vector_type,
-                vector_class,
-                orig_scratch(SelectedInstructionId(1), 1),
-            ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(64),
-                pointer_class,
-                orig_scratch(SelectedInstructionId(0), 0),
-            ),
-            vreg_plain(
-                VirtualRegisterId(2),
-                unsigned(64),
-                pointer_class,
-                orig_scratch(SelectedInstructionId(4), 0),
-            ),
+            scratch_at(0, vector_class, vector_type, SelectedInstructionId(1), 1),
+            scratch_at(1, pointer_class, unsigned(64), SelectedInstructionId(0), 0),
+            scratch_at(2, pointer_class, unsigned(64), SelectedInstructionId(4), 0),
         ];
         let mut selected = program(
-            &environment,
+            &fixture.environment,
             vec![make_slot(array, 32, 16)],
             registers,
             body,
@@ -2267,12 +2507,12 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             budget_per_pass: budget(),
             optimization_unit: selected.optimization_unit,
             work_schedule: selected.work_schedule,
-            register_environment: environment.identity(),
+            register_environment: fixture.environment.identity(),
         };
         let input = SelectedOptimizationInput {
             program: selected,
             custody,
-            register_environment: environment.clone(),
+            register_environment: fixture.environment.clone(),
             selections,
             budget_per_pass: budget(),
             record: SelectedOptimizationRecord::default(),
@@ -2280,19 +2520,18 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         let liveness = stage_optimized_liveness(input).unwrap();
         let ranges = stage_optimized_live_ranges(liveness).unwrap();
         let availability = materialize_allocator_availability(
-            environment.identity(),
-            environment.target(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &environment.allocation_constraint_keys(),
+            fixture.environment.identity(),
+            fixture.environment.target(),
+            fixture.environment.physical(),
+            fixture.environment.constraints(),
+            fixture.environment.reservations(),
+            &fixture.environment.allocation_constraint_keys(),
             AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
         )
         .unwrap();
         (ranges, availability)
     };
 
-    // Pin that plain AllocationLegality remains strict when a vector crosses a clobbering call.
     let (strict_ranges, _) = build_ranges(unsigned(128), 1);
     assert!(matches!(
         stage_optimized_allocation_legality(
@@ -2308,7 +2547,6 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         ))
     ));
 
-    // Positive: Stage 07 pre-legality recovery spills the 128-bit vector across the call and passes audit.
     let (pos_ranges, pos_availability) = build_ranges(unsigned(128), 1);
     let staged = recover_without_candidate_views(
         pos_ranges,
@@ -2326,9 +2564,12 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         Ok(())
     );
     let recovered_fn = &alloc.last.rewrite.transformed().functions[0];
-    assert!(recovered_fn.local_storage_slots.iter().any(|slot| {
-        matches!(slot.id, LocalStorageSlotId::Spill { register } if register == VirtualRegisterId(0))
-    }));
+    assert!(
+        recovered_fn
+            .local_storage_slots
+            .iter()
+            .any(|slot| slot.id == spill_slot(VirtualRegisterId(0)))
+    );
     assert!(
         recovered_fn.blocks[0].instructions.iter().any(|inst| {
             matches!(
@@ -2339,7 +2580,6 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         "expected PackedLoad128Frame reload after clobbering CallUnit"
     );
 
-    // Compare the entire rewritten program and its ordered homes across worker counts.
     let recover_batch = |workers| {
         worker_budget::ExecutionBudget::with_workers(workers)
             .unwrap()
@@ -2362,7 +2602,6 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     };
     assert_eq!(recover_batch(1), recover_batch(3));
 
-    // Negative twin: unspillable non-integer, non-128-bit InstructionScratch fails closed without looping.
     let (neg_ranges, neg_availability) =
         build_ranges(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64), 1);
     let error = recover_without_candidate_views(
@@ -2404,59 +2643,58 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
     };
     use target_vocabulary::{LegalizedStructuralCasePayload, LegalizedValueDefinition};
 
+    let signed8 = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+    let closed_i8 =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
+    let closed_u64 =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
-        let environment = baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let frame_address = keys.frame_address.unwrap();
-        let load8 = keys.load8.unwrap();
-        let load64 = keys.load64.unwrap();
-        let store = keys.store.unwrap();
-        let copy_i64 = keys.copy_i64;
-        let jump = keys.jump;
-        let return_unit = keys.return_unit;
-        let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
+        let fixture = SpillFixture::for_target(target);
+        let frame_address = fixture.keys.frame_address.unwrap();
+        let load8 = fixture.keys.load8.unwrap();
+        let load64 = fixture.keys.load64.unwrap();
+        let store = fixture.keys.store.unwrap();
 
         let edge = eid(2);
-        let source_block_id = bid(1);
         let target_block_id = bid(2);
         let place = PlaceId::new(1).unwrap();
-        let case_slot = LocalStorageSlotId::Structural {
-            operation: OperationId::new(3).unwrap(),
-            place,
-        };
-        let sink_slot = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-
+        let case_slot = structural_slot(3, 1);
+        let sink_slot = inlined_slot(0);
         let edge_prov = || {
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
                 edges: vec![edge],
                 ..Default::default()
             })
         };
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         key: RegisterConstraintKey,
-                         regs: &[u32],
-                         prov: SelectedInstructionProvenance| {
-            let row = environment.constraint(key).unwrap();
-            let regs: Vec<_> = regs.iter().copied().map(VirtualRegisterId).collect();
-            let mut instruction = crate::allocation::rewrites::instruction(
-                SelectedInstructionId(id),
-                kind,
-                row,
-                &regs,
-            );
-            instruction.provenance = prov;
-            instruction
+        let edge_inst = |id, kind, key, regs: &[VirtualRegisterId]| {
+            fixture.inst_with_provenance(id, kind, key, regs, edge_prov())
         };
-
-        let signed8 = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
-        let closed_i8 =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
-        let closed_u64 =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let payload_binding =
+            |field: u64,
+             offset: u32,
+             value: u64,
+             scalar_type: ClosedScalarType,
+             position: u16,
+             argument: VirtualRegisterId,
+             parameter: VirtualRegisterId| SelectedCasePayloadBinding {
+                semantic: LegalizedStructuralCasePayload {
+                    field: StructuralFieldId::new(field).unwrap(),
+                    field_byte_offset: offset,
+                    parameter: LegalizedValueDefinition {
+                        value: vid(value),
+                        scalar_type,
+                        definition_site: ValueDefinitionSite::BlockParameter {
+                            block: target_block_id,
+                            position: position.into(),
+                        },
+                    },
+                },
+                transport: SelectedCasePayloadTransport::Registers {
+                    argument,
+                    parameter,
+                },
+            };
 
         let boolean_parameter = VirtualRegisterId(0);
         let i8_param = VirtualRegisterId(1);
@@ -2471,18 +2709,20 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
         let sink_address = VirtualRegisterId(10);
 
         let build_program = |corrupt_frame_clobber: bool, corrupt_bool_load_width: bool| {
-            let mut fa_bool = make_inst(
-                1,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(case_slot),
-                    byte_offset: 0,
-                },
-                frame_address,
-                &[boolean_address.0],
-                edge_prov(),
-            );
+            let case_fa = |id, dest| {
+                edge_inst(
+                    id,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: slot_of(case_slot),
+                        byte_offset: 0,
+                    },
+                    frame_address,
+                    &[dest],
+                )
+            };
+            let mut fa_bool = case_fa(1, boolean_address);
             if corrupt_frame_clobber {
-                let extra_unit = environment.physical().model().units[0].id;
+                let extra_unit = fixture.environment.physical().model().units[0].id;
                 if !fa_bool.clobbers.contains(&extra_unit) {
                     fa_bool.clobbers.push(extra_unit);
                 }
@@ -2490,233 +2730,150 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
             let (bool_load_kind, bool_load_key) = if corrupt_bool_load_width {
                 (
                     SelectedInstructionKind::Load32 { byte_offset: 8 },
-                    keys.load32.unwrap(),
+                    fixture.keys.load32.unwrap(),
                 )
             } else {
                 (SelectedInstructionKind::Load8 { byte_offset: 8 }, load8)
             };
-            let load_bool = make_inst(
-                2,
-                bool_load_kind,
-                bool_load_key,
-                &[boolean_address.0, bool_load.0],
-                edge_prov(),
-            );
-            let fa_i8 = make_inst(
-                3,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(case_slot),
-                    byte_offset: 0,
-                },
-                frame_address,
-                &[i8_addr.0],
-                edge_prov(),
-            );
-            let load_i8 = make_inst(
-                4,
-                SelectedInstructionKind::Load8 { byte_offset: 9 },
-                load8,
-                &[i8_addr.0, i8_raw.0],
-                edge_prov(),
-            );
-            let sext_i8 = make_inst(
-                5,
-                SelectedInstructionKind::SignExtendI8,
-                copy_i64,
-                &[i8_raw.0, i8_ext.0],
-                edge_prov(),
-            );
-            let fa_u64 = make_inst(
-                6,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(case_slot),
-                    byte_offset: 0,
-                },
-                frame_address,
-                &[u64_addr.0],
-                edge_prov(),
-            );
-            let load_u64 = make_inst(
-                7,
-                SelectedInstructionKind::Load64 { byte_offset: 16 },
-                load64,
-                &[u64_addr.0, u64_load.0],
-                edge_prov(),
-            );
-            let edge_jump = make_inst(
-                8,
-                SelectedInstructionKind::Jump,
-                jump,
-                &[],
-                Default::default(),
-            );
-
-            let sink_fa = make_inst(
-                9,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(sink_slot),
-                    byte_offset: 0,
-                },
-                frame_address,
-                &[sink_address.0],
-                Default::default(),
-            );
-            let store_bool = make_inst(
-                10,
-                SelectedInstructionKind::Store {
-                    byte_size: 1,
-                    byte_offset: 0,
-                },
-                store,
-                &[sink_address.0, boolean_parameter.0],
-                Default::default(),
-            );
-            let store_i8 = make_inst(
-                11,
-                SelectedInstructionKind::Store {
-                    byte_size: 1,
-                    byte_offset: 1,
-                },
-                store,
-                &[sink_address.0, i8_param.0],
-                Default::default(),
-            );
-            let store_u64 = make_inst(
-                12,
-                SelectedInstructionKind::Store {
-                    byte_size: 8,
-                    byte_offset: 8,
-                },
-                store,
-                &[sink_address.0, u64_param.0],
-                Default::default(),
-            );
-            let ret = make_inst(
-                13,
-                SelectedInstructionKind::ReturnUnit,
-                return_unit,
-                &[],
-                Default::default(),
-            );
-
-            let entry_jump = make_inst(
-                0,
-                SelectedInstructionKind::Jump,
-                jump,
-                &[],
-                Default::default(),
-            );
+            let mut continuation = continuation_succ(2, 2, 2, Vec::new());
+            continuation.structural_case = Some(SelectedStructuralCaseEdge {
+                source: SelectedCaseDispatchSource::Local { slot: case_slot },
+                case: StructuralCaseId::new(1).unwrap(),
+                case_tag: 0,
+                payloads: vec![
+                    payload_binding(
+                        1,
+                        8,
+                        59,
+                        ClosedScalarType::Boolean,
+                        0,
+                        bool_load,
+                        boolean_parameter,
+                    ),
+                    payload_binding(2, 9, 60, closed_i8, 1, i8_ext, i8_param),
+                    payload_binding(3, 16, 61, closed_u64, 2, u64_load, u64_param),
+                ],
+                cleanup_actions: Vec::new(),
+            });
 
             let blocks = vec![
-                make_block(
-                    SelectedBlockId(0),
-                    SelectedBlockOrigin::Source(source_block_id),
+                source_block(
+                    0,
+                    1,
                     Vec::new(),
-                    jump_term(
-                        entry_jump,
+                    fixture.jump_terminator(
+                        0,
                         sem_succ(Some(edge), SelectedBlockId(1), target_block_id, Vec::new()),
                     ),
                 ),
-                make_block(
-                    SelectedBlockId(1),
-                    SelectedBlockOrigin::EdgeTransfer {
-                        edge,
-                        target: target_block_id,
-                    },
+                edge_transfer_block(
+                    1,
+                    2,
+                    2,
                     vec![
-                        fa_bool, load_bool, fa_i8, load_i8, sext_i8, fa_u64, load_u64,
+                        fa_bool,
+                        edge_inst(
+                            2,
+                            bool_load_kind,
+                            bool_load_key,
+                            &[boolean_address, bool_load],
+                        ),
+                        case_fa(3, i8_addr),
+                        edge_inst(
+                            4,
+                            SelectedInstructionKind::Load8 { byte_offset: 9 },
+                            load8,
+                            &[i8_addr, i8_raw],
+                        ),
+                        edge_inst(
+                            5,
+                            SelectedInstructionKind::SignExtendI8,
+                            fixture.keys.copy_i64,
+                            &[i8_raw, i8_ext],
+                        ),
+                        case_fa(6, u64_addr),
+                        edge_inst(
+                            7,
+                            SelectedInstructionKind::Load64 { byte_offset: 16 },
+                            load64,
+                            &[u64_addr, u64_load],
+                        ),
                     ],
-                    jump_term(
-                        edge_jump,
-                        SelectedSuccessor {
-                            role: SelectedSuccessorRole::EdgeTransferContinuation,
-                            psi_edge: Some(edge),
-                            block: SelectedBlockId(2),
-                            source_target: target_block_id,
-                            bindings: Vec::new(),
-                            structural_bindings: Vec::new(),
-                            structural_case: Some(SelectedStructuralCaseEdge {
-                                source: SelectedCaseDispatchSource::Local { slot: case_slot },
-                                case: StructuralCaseId::new(1).unwrap(),
-                                case_tag: 0,
-                                payloads: vec![
-                                    SelectedCasePayloadBinding {
-                                        semantic: LegalizedStructuralCasePayload {
-                                            field: StructuralFieldId::new(1).unwrap(),
-                                            field_byte_offset: 8,
-                                            parameter: LegalizedValueDefinition {
-                                                value: vid(59),
-                                                scalar_type: ClosedScalarType::Boolean,
-                                                definition_site:
-                                                    ValueDefinitionSite::BlockParameter {
-                                                        block: target_block_id,
-                                                        position: 0,
-                                                    },
-                                            },
-                                        },
-                                        transport: SelectedCasePayloadTransport::Registers {
-                                            argument: bool_load,
-                                            parameter: boolean_parameter,
-                                        },
-                                    },
-                                    SelectedCasePayloadBinding {
-                                        semantic: LegalizedStructuralCasePayload {
-                                            field: StructuralFieldId::new(2).unwrap(),
-                                            field_byte_offset: 9,
-                                            parameter: LegalizedValueDefinition {
-                                                value: vid(60),
-                                                scalar_type: closed_i8,
-                                                definition_site:
-                                                    ValueDefinitionSite::BlockParameter {
-                                                        block: target_block_id,
-                                                        position: 1,
-                                                    },
-                                            },
-                                        },
-                                        transport: SelectedCasePayloadTransport::Registers {
-                                            argument: i8_ext,
-                                            parameter: i8_param,
-                                        },
-                                    },
-                                    SelectedCasePayloadBinding {
-                                        semantic: LegalizedStructuralCasePayload {
-                                            field: StructuralFieldId::new(3).unwrap(),
-                                            field_byte_offset: 16,
-                                            parameter: LegalizedValueDefinition {
-                                                value: vid(61),
-                                                scalar_type: closed_u64,
-                                                definition_site:
-                                                    ValueDefinitionSite::BlockParameter {
-                                                        block: target_block_id,
-                                                        position: 2,
-                                                    },
-                                            },
-                                        },
-                                        transport: SelectedCasePayloadTransport::Registers {
-                                            argument: u64_load,
-                                            parameter: u64_param,
-                                        },
-                                    },
-                                ],
-                                cleanup_actions: Vec::new(),
-                            }),
-                            work: Vec::new(),
-                        },
-                    ),
+                    fixture.jump_terminator(8, continuation),
                 ),
-                make_block(
-                    SelectedBlockId(2),
-                    SelectedBlockOrigin::Source(target_block_id),
-                    vec![sink_fa, store_bool, store_i8, store_u64],
-                    ret_term(ret, eid(9)),
+                source_block(
+                    2,
+                    2,
+                    vec![
+                        fixture.inst(
+                            9,
+                            SelectedInstructionKind::FrameAddress {
+                                slot: slot_of(sink_slot),
+                                byte_offset: 0,
+                            },
+                            frame_address,
+                            &[sink_address],
+                        ),
+                        fixture.inst(
+                            10,
+                            SelectedInstructionKind::Store {
+                                byte_size: 1,
+                                byte_offset: 0,
+                            },
+                            store,
+                            &[sink_address, boolean_parameter],
+                        ),
+                        fixture.inst(
+                            11,
+                            SelectedInstructionKind::Store {
+                                byte_size: 1,
+                                byte_offset: 1,
+                            },
+                            store,
+                            &[sink_address, i8_param],
+                        ),
+                        fixture.inst(
+                            12,
+                            SelectedInstructionKind::Store {
+                                byte_size: 8,
+                                byte_offset: 8,
+                            },
+                            store,
+                            &[sink_address, u64_param],
+                        ),
+                    ],
+                    fixture.return_terminator(13, 9),
                 ),
             ];
-
+            let abi_transport = |reg, scalar_type, inst_id, byte_offset| {
+                vreg_plain(
+                    reg,
+                    scalar_type,
+                    fixture.gpr_class,
+                    VirtualRegisterOrigin::AbiTransport {
+                        instruction: SelectedInstructionId(inst_id),
+                        place,
+                        byte_offset,
+                    },
+                )
+            };
+            let struct_obs = |reg, scalar_type, inst_id, byte_offset| {
+                vreg_plain(
+                    reg,
+                    scalar_type,
+                    fixture.gpr_class,
+                    VirtualRegisterOrigin::StructuralObservation {
+                        instruction: SelectedInstructionId(inst_id),
+                        place,
+                        byte_offset,
+                    },
+                )
+            };
             let virtual_registers = vec![
                 vreg_of(
                     boolean_parameter,
                     ScalarType::Boolean,
-                    gpr_class,
+                    fixture.gpr_class,
                     orig_param(vid(59), SelectedBlockId(2), 0),
                     param_site(target_block_id, 0),
                     None,
@@ -2724,97 +2881,21 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                 vreg_of(
                     i8_param,
                     signed8,
-                    gpr_class,
+                    fixture.gpr_class,
                     orig_param(vid(60), SelectedBlockId(2), 1),
                     param_site(target_block_id, 1),
                     None,
                 ),
-                vreg_of(
-                    u64_param,
-                    unsigned(64),
-                    gpr_class,
-                    orig_param(vid(61), SelectedBlockId(2), 2),
-                    param_site(target_block_id, 2),
-                    None,
-                ),
-                vreg_plain(
-                    boolean_address,
-                    unsigned(64),
-                    gpr_class,
-                    VirtualRegisterOrigin::AbiTransport {
-                        instruction: SelectedInstructionId(1),
-                        place,
-                        byte_offset: 0,
-                    },
-                ),
-                vreg_plain(
-                    bool_load,
-                    ScalarType::Boolean,
-                    gpr_class,
-                    VirtualRegisterOrigin::StructuralObservation {
-                        instruction: SelectedInstructionId(2),
-                        place,
-                        byte_offset: 8,
-                    },
-                ),
-                vreg_plain(
-                    i8_addr,
-                    unsigned(64),
-                    gpr_class,
-                    VirtualRegisterOrigin::AbiTransport {
-                        instruction: SelectedInstructionId(3),
-                        place,
-                        byte_offset: 0,
-                    },
-                ),
-                vreg_plain(
-                    i8_raw,
-                    signed8,
-                    gpr_class,
-                    VirtualRegisterOrigin::StructuralObservation {
-                        instruction: SelectedInstructionId(4),
-                        place,
-                        byte_offset: 9,
-                    },
-                ),
-                vreg_plain(
-                    i8_ext,
-                    signed8,
-                    gpr_class,
-                    VirtualRegisterOrigin::AbiTransport {
-                        instruction: SelectedInstructionId(5),
-                        place,
-                        byte_offset: 9,
-                    },
-                ),
-                vreg_plain(
-                    u64_addr,
-                    unsigned(64),
-                    gpr_class,
-                    VirtualRegisterOrigin::AbiTransport {
-                        instruction: SelectedInstructionId(6),
-                        place,
-                        byte_offset: 0,
-                    },
-                ),
-                vreg_plain(
-                    u64_load,
-                    unsigned(64),
-                    gpr_class,
-                    VirtualRegisterOrigin::StructuralObservation {
-                        instruction: SelectedInstructionId(7),
-                        place,
-                        byte_offset: 16,
-                    },
-                ),
-                vreg_plain(
-                    sink_address,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(9), 0),
-                ),
+                fixture.gpr_param(u64_param, 61, 2, 2, 2),
+                abi_transport(boolean_address, unsigned(64), 1, 0),
+                struct_obs(bool_load, ScalarType::Boolean, 2, 8),
+                abi_transport(i8_addr, unsigned(64), 3, 0),
+                struct_obs(i8_raw, signed8, 4, 9),
+                abi_transport(i8_ext, signed8, 5, 9),
+                abi_transport(u64_addr, unsigned(64), 6, 0),
+                struct_obs(u64_load, unsigned(64), 7, 16),
+                fixture.gpr_scratch_at(sink_address, 9, 0),
             ];
-
             let memory_accesses = vec![
                 mem_access(
                     SelectedInstructionId(2),
@@ -2841,70 +2922,50 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                     8,
                 ),
             ];
-
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    vec![make_slot(case_slot, 32, 8), make_slot(sink_slot, 16, 8)],
-                    virtual_registers,
-                    memory_accesses,
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: blocks.into(),
-            };
-            let plan = SelectedInstructionPlan {
-                contracts: Default::default(),
-                psi: TerminalPsiIdentity {
-                    vocabulary_marker: VocabularyMarker::CURRENT,
-                    program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
-                },
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                target: environment.target(),
-                entry: MachineId::new(1).unwrap(),
-                functions: vec![function].into(),
-            };
-            SelectedProgram {
-                plan: Arc::new(plan),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            }
+            fixture.program_from_blocks(
+                vec![make_slot(case_slot, 32, 8), make_slot(sink_slot, 16, 8)],
+                virtual_registers,
+                memory_accesses,
+                blocks,
+            )
         };
 
-        // Positive: spilling Boolean (Load8), i8 (Load8 + SignExtendI8), and u64 (Load64)
-        // block parameters fed by a Local structural case succeeds on x86-64 and AArch64.
         let base = build_program(false, false);
         for victim in [boolean_parameter, i8_param, u64_param] {
-            let spilled = run_spill(&base, victim, &environment).unwrap();
-            assign(&environment, &spilled).unwrap();
+            let spilled = run_spill(&base, victim, &fixture.environment).unwrap();
+            assign(&fixture.environment, &spilled).unwrap();
         }
 
-        // Positive: spilling the incoming payload load register first and then spilling
-        // the destination block parameter still succeeds by tracing the local spill reload.
-        let argument_spilled = run_spill(&base, bool_load, &environment).unwrap();
+        let argument_spilled = run_spill(&base, bool_load, &fixture.environment).unwrap();
         let dominance_after_argument_spill =
             BlockDominance::of_function(0, &argument_spilled.selected_plan().functions[0]).unwrap();
         let parameter_after_argument = spill_selected_runtime_value(
             &argument_spilled,
             0,
             boolean_parameter,
-            &environment,
+            &fixture.environment,
             budget(),
             &dominance_after_argument_spill,
         )
         .unwrap();
-        assign(&environment, &parameter_after_argument).unwrap();
+        assign(&fixture.environment, &parameter_after_argument).unwrap();
 
-        // Negative twin 1: FrameAddress with an extra clobber outside the target constraint refuses.
-        let bad_clobber = build_program(true, false);
         assert_eq!(
-            run_spill(&bad_clobber, boolean_parameter, &environment).err(),
+            run_spill(
+                &build_program(true, false),
+                boolean_parameter,
+                &fixture.environment
+            )
+            .err(),
             Some(RuntimeSpillError::UnsupportedUse)
         );
-
-        // Negative twin 2: Boolean case payload loaded with a mismatched width (Load32) refuses.
-        let bad_width = build_program(false, true);
         assert_eq!(
-            run_spill(&bad_width, boolean_parameter, &environment).err(),
+            run_spill(
+                &build_program(false, true),
+                boolean_parameter,
+                &fixture.environment
+            )
+            .err(),
             Some(RuntimeSpillError::UnsupportedValue)
         );
     }
@@ -2912,32 +2973,31 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
 
 #[test]
 fn frame_address_spill_retains_the_initializing_byte_destination() {
-    let environment = environment();
-    let keys = environment.selected_keys();
+    let fixture = SpillFixture::linux_x64();
     for (kind, key, destination_operand) in [
         (
             SelectedInstructionKind::CopyBytes,
-            keys.copy_bytes.unwrap(),
+            fixture.keys.copy_bytes.unwrap(),
             1,
         ),
         (
             SelectedInstructionKind::VectorCopyBytes,
-            keys.vector_copy_bytes.unwrap(),
+            fixture.keys.vector_copy_bytes.unwrap(),
             1,
         ),
         (
             SelectedInstructionKind::StreamingCopy,
-            keys.streaming_copy.unwrap(),
+            fixture.keys.streaming_copy.unwrap(),
             1,
         ),
         (
             SelectedInstructionKind::ZeroBytes,
-            keys.zero_bytes.unwrap(),
+            fixture.keys.zero_bytes.unwrap(),
             0,
         ),
         (
             SelectedInstructionKind::VectorZeroBytes,
-            keys.vector_zero_bytes.unwrap(),
+            fixture.keys.vector_zero_bytes.unwrap(),
             0,
         ),
     ] {
@@ -2950,23 +3010,18 @@ fn check_initializing_byte_destination(
     key: RegisterConstraintKey,
     destination_operand: usize,
 ) {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let frame_address = keys.frame_address.unwrap();
-    let class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let fixture = SpillFixture::linux_x64();
+    let frame_address = fixture.keys.frame_address.unwrap();
     let operation = OperationId::new(1).unwrap();
     let place = PlaceId::new(1).unwrap();
-    let destination_slot = LocalStorageSlotId::Structural { operation, place };
-    let source_slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
+    let destination_slot = structural_slot(1, 1);
+    let source_slot = inlined_slot(0);
     let victim = VirtualRegisterId(0);
     for destination in [true, false] {
-        let mut body = Body::new(&environment);
+        let mut body = Body::new(&fixture.environment);
         let address = body.local_address(destination_slot, 0, frame_address, victim.0);
         body.local_address(source_slot, 0, frame_address, 1);
-        body.push(mat_u64(64), keys.materialize_i64, &[2]);
+        body.push(mat_u64(64), fixture.keys.materialize_i64, &[2]);
         let mut operands = if destination_operand == 1 {
             vec![1, victim.0, 2, 3, 4]
         } else {
@@ -2976,10 +3031,10 @@ fn check_initializing_byte_destination(
             operands.swap(0, 1);
         }
         let initializer = body.push(kind, key, &operands);
-        let late_store = body.store_word(0, keys.store.unwrap(), victim.0, 2);
-        let mut registers = (0..4 + destination_operand as u32)
-            .map(|register| scratch(register, class, unsigned(64)))
-            .collect::<Vec<_>>();
+        let late_store = body.store_word(0, fixture.keys.store.unwrap(), victim.0, 2);
+        let mut registers: Vec<_> = (0..4 + destination_operand as u32)
+            .map(|register| scratch(register, fixture.gpr_class, unsigned(64)))
+            .collect();
         registers[0].origin = VirtualRegisterOrigin::AbiTransport {
             instruction: address,
             place,
@@ -2990,12 +3045,7 @@ fn check_initializing_byte_destination(
         }
         let slots = [destination_slot, source_slot]
             .into_iter()
-            .map(|id| SelectedLocalStorageSlot {
-                id,
-                byte_size: 64,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(id),
-            })
+            .map(|id| make_slot(id, 64, 8))
             .collect();
         let write = mem_access(
             initializer,
@@ -3015,8 +3065,8 @@ fn check_initializing_byte_destination(
             },
             write,
         ];
-        let selected = program(&environment, slots, registers, body, evidence);
-        let result = run_spill(&selected, victim, &environment);
+        let selected = program(&fixture.environment, slots, registers, body, evidence);
+        let result = run_spill(&selected, victim, &fixture.environment);
         if !destination {
             assert!(matches!(result, Err(RuntimeSpillError::UnsupportedUse)));
             continue;
@@ -3030,144 +3080,53 @@ fn check_initializing_byte_destination(
         let instructions = &function.blocks[0].instructions;
         let rewritten_initializer = instructions
             .iter()
-            .find(|instruction| instruction.id == initializer)
+            .find(|inst| inst.id == initializer)
             .unwrap();
         let rewritten_store = instructions
             .iter()
-            .find(|instruction| instruction.id == late_store)
+            .find(|inst| inst.id == late_store)
             .unwrap();
         assert_eq!(
             rewritten_initializer.operands[destination_operand].virtual_register,
             victim
         );
         assert_ne!(rewritten_store.operands[0].virtual_register, victim);
-        assign(&environment, &rewrite).unwrap();
+        assign(&fixture.environment, &rewrite).unwrap();
     }
 }
 
-#[test]
-fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evidence() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let frame_address = keys.frame_address.unwrap();
-    let class = environment.constraint(frame_address).unwrap().operands[0].class;
-    let build = |duplicate_write| {
-        let mut body = Body::new(&environment);
-        let mut slots = Vec::new();
-        let mut registers = vec![scratch(0, class, unsigned(64))];
-        let mut evidence = Vec::new();
-        body.push(mat_u64(17), keys.materialize_i64, &[0]);
-        for register in [1, 2] {
-            let operation = OperationId::new(u64::from(register)).unwrap();
-            let place = PlaceId::new(u64::from(register)).unwrap();
-            let slot = LocalStorageSlotId::Structural { operation, place };
-            slots.push(make_slot(slot, 8, 8));
-            let address = body.local_address(slot, 0, frame_address, register);
-            registers.push(VirtualRegister {
-                id: VirtualRegisterId(register),
-                origin: VirtualRegisterOrigin::AbiTransport {
-                    instruction: address,
-                    place,
-                    byte_offset: 0,
-                },
-                ..scratch(register, class, unsigned(64))
-            });
-            let store = body.store_word(0, keys.store.unwrap(), register, 0);
-            let write = mem_access(
-                store,
-                SelectedMemoryAccessRole::WritePlace,
-                SelectedMemoryAccessOrigin::Operation(operation),
-                place,
-                0,
-                8,
-            );
-            evidence.push(SelectedMemoryAccess {
-                instruction: address,
-                role: SelectedMemoryAccessRole::AddressLocal { slot },
-                ..write
-            });
-            evidence.push(write.clone());
-            if duplicate_write && register == 1 {
-                evidence.push(write);
-            }
-        }
-        for register in [1, 2] {
-            body.store_word(0, keys.store.unwrap(), register, 0);
-        }
-        program(&environment, slots, registers, body, evidence)
-    };
-    for duplicate_write in [false, true] {
-        let selected = build(duplicate_write);
-        let function = &selected.plan.functions[0];
-        let dominance = BlockDominance::of_function(0, function).unwrap();
-        let result = super::runtime_rematerialization::rewrite::rematerialize_local_batch(
-            &selected,
-            0,
-            [VirtualRegisterId(1), VirtualRegisterId(2)].into_iter(),
-            &environment,
-            budget(),
-            &dominance,
-        );
-        if duplicate_write {
-            assert!(result.is_none());
-            continue;
-        }
-        let (rewrite, victims) = result.unwrap();
-        assert_eq!(victims, [VirtualRegisterId(1), VirtualRegisterId(2)]);
-        let rewritten = &rewrite.transformed().functions[0];
-        assert_eq!(rewritten.memory_accesses, function.memory_accesses);
-        let instructions = &rewritten.blocks[0].instructions;
-        assert_eq!(&instructions[..5], &function.blocks[0].instructions[..5]);
-        for (i, register) in [1, 2].into_iter().enumerate() {
-            let address = &instructions[5 + i * 2];
-            let store = &instructions[6 + i * 2];
-            assert_eq!(
-                address.kind,
-                function.blocks[0].instructions[register * 2 - 1].kind
-            );
-            assert_eq!(store.id, function.blocks[0].instructions[5 + i].id);
-            assert_eq!(
-                address.operands[0].virtual_register,
-                store.operands[0].virtual_register
-            );
-            assert_ne!(
-                store.operands[0].virtual_register,
-                VirtualRegisterId(register as u32)
-            );
-        }
-        assign(&environment, &rewrite).unwrap();
-    }
-}
-
-#[test]
-fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let frame_address = keys.frame_address.unwrap();
-    let class = environment.constraint(frame_address).unwrap().operands[0].class;
-    let mut body = Body::new(&environment);
+fn build_batched_local_addresses(
+    fixture: &SpillFixture,
+    count: u32,
+    seed_immediate: u128,
+    duplicate_first_write: bool,
+) -> SelectedProgram {
+    let frame_address = fixture.keys.frame_address.unwrap();
+    let store_key = fixture.keys.store.unwrap();
+    let mut body = Body::new(&fixture.environment);
     let mut slots = Vec::new();
-    let mut registers = vec![scratch(0, class, unsigned(64))];
+    let mut registers = vec![scratch(0, fixture.gpr_class, unsigned(64))];
     let mut evidence = Vec::new();
-    body.push(mat_u64(7), keys.materialize_i64, &[0]);
-    for register in 1..=4u32 {
+    body.push(mat_u64(seed_immediate), fixture.keys.materialize_i64, &[0]);
+    for register in 1..=count {
         let operation = OperationId::new(u64::from(register)).unwrap();
         let place = PlaceId::new(u64::from(register)).unwrap();
-        let slot = LocalStorageSlotId::Structural { operation, place };
+        let slot = structural_slot(u64::from(register), u64::from(register));
         slots.push(make_slot(slot, 8, 8));
         let address = body.local_address(slot, 0, frame_address, register);
-        registers.push(VirtualRegister {
-            id: VirtualRegisterId(register),
-            origin: VirtualRegisterOrigin::AbiTransport {
+        registers.push(vreg_plain(
+            VirtualRegisterId(register),
+            unsigned(64),
+            fixture.gpr_class,
+            VirtualRegisterOrigin::AbiTransport {
                 instruction: address,
                 place,
                 byte_offset: 0,
             },
-            ..scratch(register, class, unsigned(64))
-        });
-        let store = body.store_word(0, keys.store.unwrap(), register, 0);
+        ));
+        let store_instruction = body.store_word(0, store_key, register, 0);
         let write = mem_access(
-            store,
+            store_instruction,
             SelectedMemoryAccessRole::WritePlace,
             SelectedMemoryAccessOrigin::Operation(operation),
             place,
@@ -3179,16 +3138,68 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
             role: SelectedMemoryAccessRole::AddressLocal { slot },
             ..write
         });
-        evidence.push(write);
+        evidence.push(write.clone());
+        if duplicate_first_write && register == 1 {
+            evidence.push(write);
+        }
     }
-    for register in 1..=4u32 {
-        body.store_word(0, keys.store.unwrap(), register, 0);
+    for register in 1..=count {
+        body.store_word(0, store_key, register, 0);
     }
-    let selected = program(&environment, slots, registers, body, evidence);
-    let function = &selected.plan.functions[0];
-    let dominance = BlockDominance::of_function(0, function).unwrap();
-    // Primary failing set is [v1, v2]; headroom offers [v2 (duplicate), v0 (non-FrameAddress), v3, v4]
-    // with max_headroom = 1, so exactly v3 is admitted alongside v1 and v2 while v4 stays untouched.
+    program(&fixture.environment, slots, registers, body, evidence)
+}
+
+#[test]
+fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evidence() {
+    let fixture = SpillFixture::linux_x64();
+    for duplicate_write in [false, true] {
+        let selected = build_batched_local_addresses(&fixture, 2, 17, duplicate_write);
+        let function = &selected.plan.functions[0];
+        let dominance_tree = BlockDominance::of_function(0, function).unwrap();
+        let result = super::runtime_rematerialization::rewrite::rematerialize_local_batch(
+            &selected,
+            0,
+            [VirtualRegisterId(1), VirtualRegisterId(2)].into_iter(),
+            &fixture.environment,
+            budget(),
+            &dominance_tree,
+        );
+        if duplicate_write {
+            assert!(result.is_none());
+            continue;
+        }
+        let (rewrite, victims) = result.unwrap();
+        assert_eq!(victims, [VirtualRegisterId(1), VirtualRegisterId(2)]);
+        let rewritten = &rewrite.transformed().functions[0];
+        assert_eq!(rewritten.memory_accesses, function.memory_accesses);
+        let instructions = &rewritten.blocks[0].instructions;
+        assert_eq!(&instructions[..5], &function.blocks[0].instructions[..5]);
+        for (index, register) in [1, 2].into_iter().enumerate() {
+            let address = &instructions[5 + index * 2];
+            let store = &instructions[6 + index * 2];
+            assert_eq!(
+                address.kind,
+                function.blocks[0].instructions[register * 2 - 1].kind
+            );
+            assert_eq!(store.id, function.blocks[0].instructions[5 + index].id);
+            assert_eq!(
+                address.operands[0].virtual_register,
+                store.operands[0].virtual_register
+            );
+            assert_ne!(
+                store.operands[0].virtual_register,
+                VirtualRegisterId(register as u32)
+            );
+        }
+        assign(&fixture.environment, &rewrite).unwrap();
+    }
+}
+
+#[test]
+fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
+    let fixture = SpillFixture::linux_x64();
+    let selected = build_batched_local_addresses(&fixture, 4, 7, false);
+    let dominance_tree = dominance(&selected);
     let (rewrite, victims) =
         super::runtime_rematerialization::rewrite::rematerialize_local_batch_with_headroom(
             &selected,
@@ -3202,9 +3213,9 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
             ]
             .into_iter(),
             1,
-            &environment,
+            &fixture.environment,
             budget(),
-            &dominance,
+            &dominance_tree,
         )
         .expect("batch with headroom must admit primary + 1 headroom address");
     assert_eq!(
@@ -3212,31 +3223,18 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
         [
             VirtualRegisterId(1),
             VirtualRegisterId(2),
-            VirtualRegisterId(3),
+            VirtualRegisterId(3)
         ]
     );
-    assign(&environment, &rewrite).unwrap();
+    assign(&fixture.environment, &rewrite).unwrap();
 }
 
 #[test]
 fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
-    use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, SelectedBlockId, SelectedBlockOrigin,
-        SelectedInstructionId, SelectedInstructionKind, SelectedInstructionPlan,
-        SelectedSuccessorRole, SelectedTerminator, SelectedValueTransport,
-    };
-    use semantic_vocabulary::MachineId;
+    use selected_instructions::SelectedValueTransport;
 
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
-        let environment = register_environment::baseline_target_register_environment(target)
-            .expect("target environment");
-        let keys = environment.selected_keys();
-        let copy_row = environment.constraint(keys.copy_i64).unwrap();
-        let gpr_class = copy_row.operands[0].class;
-        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-        let br_row = environment.constraint(keys.conditional_branch).unwrap();
-
+        let fixture = SpillFixture::for_target(target);
         let v_init = VirtualRegisterId(0);
         let v_init_copy = VirtualRegisterId(1);
         let v_param = VirtualRegisterId(2);
@@ -3245,254 +3243,122 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         let v_back = VirtualRegisterId(5);
 
         let build_loop = |unchanged_back_edge: bool| -> SelectedProgram {
-            let b0 = make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                vec![row_instruction(
-                    0,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                    },
-                    mat_row,
-                    &[v_init],
-                )],
-                jump_term(
-                    row_instruction(
-                        1,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    sem_succ(
-                        Some(eid(1)),
-                        SelectedBlockId(1),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: vid(1),
-                                parameter: vid(2),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
-                    ),
-                ),
-            );
-            let block_1 = make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(1),
-                    target: bid(2),
-                },
-                vec![row_instruction(
-                    2,
-                    SelectedInstructionKind::CopyI64,
-                    copy_row,
-                    &[v_init, v_init_copy],
-                )],
-                jump_term(
-                    row_instruction(
-                        3,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    succ_of(
-                        SelectedSuccessorRole::EdgeTransferContinuation,
-                        Some(eid(1)),
-                        SelectedBlockId(2),
-                        bid(2),
-                        vec![reg_binding(
-                            vid(1),
-                            vid(2),
-                            unsigned(64),
-                            v_init_copy,
-                            v_param,
-                        )],
-                    ),
-                ),
-            );
-            let block_2 = make_block(
-                SelectedBlockId(2),
-                SelectedBlockOrigin::Source(bid(2)),
-                vec![
-                    row_instruction(
-                        4,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_param, v_use],
-                    ),
-                    row_instruction(
-                        10,
-                        SelectedInstructionKind::CompareI64Zero,
-                        cmp_row,
-                        &[v_use],
-                    ),
-                ],
-                br_zero_term(
-                    row_instruction(
-                        5,
-                        SelectedInstructionKind::ConditionalBranchZero,
-                        br_row,
-                        &[],
-                    ),
-                    sem_succ(Some(eid(3)), SelectedBlockId(4), bid(3), Vec::new()),
-                    sem_succ(
-                        Some(eid(2)),
-                        SelectedBlockId(3),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: if unchanged_back_edge { vid(2) } else { vid(5) },
-                                parameter: vid(2),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
-                    ),
-                ),
-            );
+            let back_value = if unchanged_back_edge { 2 } else { 5 };
             let back_instructions = if unchanged_back_edge {
-                // 2-step edge-transfer copy chain: v_snap = CopyI64(v_param); v_back = CopyI64(v_snap)
                 vec![
-                    row_instruction(
-                        6,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_param, v_snap],
-                    ),
-                    row_instruction(
-                        7,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_snap, v_back],
-                    ),
+                    fixture.copy_i64(6, v_param, v_snap),
+                    fixture.copy_i64(7, v_snap, v_back),
                 ]
             } else {
-                vec![row_instruction(
-                    7,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(99),
-                    },
-                    mat_row,
-                    &[v_back],
-                )]
+                vec![fixture.materialize_u64(7, 99, v_back)]
             };
-            let block_3 = make_block(
-                SelectedBlockId(3),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(2),
-                    target: bid(2),
-                },
-                back_instructions,
-                jump_term(
-                    row_instruction(
+            let blocks = vec![
+                source_block(
+                    0,
+                    1,
+                    vec![fixture.materialize_u64(0, 42, v_init)],
+                    fixture.jump_terminator(
+                        1,
+                        sem_succ(
+                            Some(eid(1)),
+                            SelectedBlockId(1),
+                            bid(2),
+                            vec![unused_u64_binding(1, 2)],
+                        ),
+                    ),
+                ),
+                edge_transfer_block(
+                    1,
+                    1,
+                    2,
+                    vec![fixture.copy_i64(2, v_init, v_init_copy)],
+                    fixture.jump_terminator(
+                        3,
+                        continuation_succ(
+                            1,
+                            2,
+                            2,
+                            vec![reg_binding(
+                                vid(1),
+                                vid(2),
+                                unsigned(64),
+                                v_init_copy,
+                                v_param,
+                            )],
+                        ),
+                    ),
+                ),
+                source_block(
+                    2,
+                    2,
+                    vec![
+                        fixture.copy_i64(4, v_param, v_use),
+                        fixture.compare_zero(10, v_use),
+                    ],
+                    fixture.branch_zero_terminator(
+                        5,
+                        sem_succ(Some(eid(3)), SelectedBlockId(4), bid(3), Vec::new()),
+                        sem_succ(
+                            Some(eid(2)),
+                            SelectedBlockId(3),
+                            bid(2),
+                            vec![unused_u64_binding(back_value, 2)],
+                        ),
+                    ),
+                ),
+                edge_transfer_block(
+                    3,
+                    2,
+                    2,
+                    back_instructions,
+                    fixture.jump_terminator(
                         8,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    succ_of(
-                        SelectedSuccessorRole::EdgeTransferContinuation,
-                        Some(eid(2)),
-                        SelectedBlockId(2),
-                        bid(2),
-                        vec![reg_binding(
-                            if unchanged_back_edge { vid(2) } else { vid(5) },
-                            vid(2),
-                            unsigned(64),
-                            v_back,
-                            v_param,
-                        )],
+                        continuation_succ(
+                            2,
+                            2,
+                            2,
+                            vec![reg_binding(
+                                vid(back_value),
+                                vid(2),
+                                unsigned(64),
+                                v_back,
+                                v_param,
+                            )],
+                        ),
                     ),
                 ),
-            );
-            let block_4 = make_block(
-                SelectedBlockId(4),
-                SelectedBlockOrigin::Source(bid(3)),
-                Vec::new(),
-                ret_term(
-                    row_instruction(
-                        9,
-                        SelectedInstructionKind::ReturnUnit,
-                        environment.constraint(keys.return_unit).unwrap(),
-                        &[],
-                    ),
-                    eid(4),
-                ),
-            );
-            let virtual_registers = vec![
-                word_result(v_init, gpr_class, 0, vid(1), node_site(bid(1), 0)),
-                word_result(v_init_copy, gpr_class, 2, vid(1), node_site(bid(1), 0)),
-                vreg_of(
-                    v_param,
-                    unsigned(64),
-                    gpr_class,
-                    orig_param(vid(2), SelectedBlockId(2), 0),
-                    param_site(bid(2), 0),
-                    None,
-                ),
-                word_result(v_use, gpr_class, 4, vid(3), node_site(bid(2), 0)),
-                word_result(v_snap, gpr_class, 6, vid(2), param_site(bid(2), 0)),
-                vreg_of(
+                source_block(4, 3, Vec::new(), fixture.return_terminator(9, 4)),
+            ];
+            let registers = vec![
+                fixture.gpr_result(v_init, 0, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_init_copy, 2, 1, node_site(bid(1), 0)),
+                fixture.gpr_param(v_param, 2, 2, 0, 2),
+                fixture.gpr_result(v_use, 4, 3, node_site(bid(2), 0)),
+                fixture.gpr_result(v_snap, 6, 2, param_site(bid(2), 0)),
+                fixture.gpr_result(
                     v_back,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(
-                        SelectedInstructionId(7),
-                        if unchanged_back_edge { vid(2) } else { vid(5) },
-                    ),
+                    7,
+                    back_value,
                     if unchanged_back_edge {
                         param_site(bid(2), 0)
                     } else {
                         node_site(bid(2), 1)
                     },
-                    None,
                 ),
             ];
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    Vec::new(),
-                    virtual_registers,
-                    Vec::new(),
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: vec![b0, block_1, block_2, block_3, block_4].into(),
-            };
-            let plan = SelectedInstructionPlan {
-                contracts: Default::default(),
-                psi: TerminalPsiIdentity {
-                    vocabulary_marker: VocabularyMarker::CURRENT,
-                    program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
-                },
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                target: environment.target(),
-                entry: MachineId::new(1).unwrap(),
-                functions: vec![function].into(),
-            };
-            SelectedProgram {
-                plan: Arc::new(plan),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            }
+            fixture.program_from_blocks(Vec::new(), registers, Vec::new(), blocks)
         };
 
-        // Positive: unchanged back-edge (`v_param -> v_snap -> v_back -> v_param`) elides
-        // the reload+copy+store on B3 while keeping the pre-header store on B1 and reload on B2.
-        let unchanged = build_loop(true);
-        let spilled = run_spill(&unchanged, v_param, &environment)
+        // Positive: unchanged back-edge elides reload+copy+store on B3 while initializing on B1.
+        let param_slot = spill_slot(v_param);
+        let spilled = run_spill(&build_loop(true), v_param, &fixture.environment)
             .expect("unchanged back-edge block parameter spill succeeds");
-        assign(&environment, &spilled).expect("allocation succeeds after back-edge spill elision");
-
+        assign(&fixture.environment, &spilled)
+            .expect("allocation succeeds after back-edge spill elision");
         let func = &spilled.transformed().functions[0];
-        let spill_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register: v_param });
         assert!(
-            func.blocks[1].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 { slot, .. } if slot == spill_slot
-            )),
-            "pre-header B1 must still initialize the spill slot"
+            has_store64_to_slot(&func.blocks[1], param_slot),
+            "pre-header B1 must initialize spill slot"
         );
         assert!(
             func.blocks[3].instructions.is_empty(),
@@ -3506,27 +3372,24 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             successor.bindings[0].transport,
             SelectedValueTransport::Registers {
                 argument: v_param,
-                parameter: v_param,
+                parameter: v_param
             }
         );
 
         // Negative twin: a back-edge passing a new value still emits a Store64 on B3.
-        let modified = build_loop(false);
-        let spilled_mod = run_spill(&modified, v_param, &environment)
+        let spilled_mod = run_spill(&build_loop(false), v_param, &fixture.environment)
             .expect("modified back-edge block parameter spill succeeds");
-        assign(&environment, &spilled_mod).expect("allocation succeeds on modified back-edge");
-        let mod_func = &spilled_mod.transformed().functions[0];
+        assign(&fixture.environment, &spilled_mod)
+            .expect("allocation succeeds on modified back-edge");
         assert!(
-            mod_func.blocks[3].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 { slot, .. } if slot == spill_slot
-            )),
+            has_store64_to_slot(
+                &spilled_mod.transformed().functions[0].blocks[3],
+                param_slot
+            ),
             "modified back-edge B3 must still store the updated value into the spill slot"
         );
 
         // B0 can also branch directly to B2, bypassing the B1 transfer.
-        // Only B2 can store the chosen value. The B3 copy chain must now
-        // deliver a real argument to the next iteration's entry store.
         let mut branched = build_loop(true);
         let entry = &mut Arc::make_mut(&mut branched.plan).functions[0].blocks[0];
         let SelectedTerminator::Jump { successor, .. } = &entry.terminator else {
@@ -3539,40 +3402,31 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             argument: v_init,
             parameter: v_param,
         };
-        entry.instructions.push(row_instruction(
-            11,
-            SelectedInstructionKind::CompareI64Zero,
-            cmp_row,
-            &[v_init],
-        ));
-        entry.terminator = br_zero_term(
-            row_instruction(
-                1,
-                SelectedInstructionKind::ConditionalBranchZero,
-                br_row,
-                &[],
-            ),
-            direct,
-            successor.clone(),
-        );
-        let spill = |program: &SelectedProgram| {
-            spill_selected_runtime_value(
-                program,
-                0,
-                v_param,
-                &environment,
-                budget(),
-                &dominance(program),
-            )
-        };
-        let spilled = spill(&branched).expect("spill parameter after conditional transfer");
-        assign(&environment, &spilled).expect("allocate after conditional parameter spill");
-        let blocks = &spilled.transformed().functions[0].blocks;
-        let stores: Vec<_> = blocks.iter().flat_map(|block| block.instructions.iter())
-            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { slot, .. } if slot == spill_slot))
+        entry.instructions.push(fixture.compare_zero(11, v_init));
+        entry.terminator = fixture.branch_zero_terminator(1, direct, successor.clone());
+
+        let spilled_branched = run_spill(&branched, v_param, &fixture.environment)
+            .expect("spill parameter after conditional transfer");
+        assign(&fixture.environment, &spilled_branched)
+            .expect("allocate after conditional parameter spill");
+        let blocks = &spilled_branched.transformed().functions[0].blocks;
+        let stores: Vec<_> = blocks
+            .iter()
+            .flat_map(|block| block.instructions.iter())
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Store64 { slot, .. } if slot == slot_of(param_slot)
+                )
+            })
             .collect();
         assert_eq!(stores, [&blocks[2].instructions[0]]);
-        assert!(stores[0].operands.iter().any(|op| op.virtual_register == v_param && op.access == RegisterOperandAccess::Use));
+        assert!(
+            stores[0]
+                .operands
+                .iter()
+                .any(|op| op.virtual_register == v_param && op.access == RegisterOperandAccess::Use)
+        );
         assert!(
             blocks[3]
                 .instructions
@@ -3587,7 +3441,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         };
         when_zero.bindings[0].transport = SelectedValueTransport::Unused;
         assert!(matches!(
-            spill(&branched),
+            run_spill(&branched, v_param, &fixture.environment),
             Err(RuntimeSpillError::UnsupportedUse)
         ));
     }
@@ -3595,44 +3449,34 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
 
 #[test]
 fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overaligned_rejects() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
-    let operation_id = OperationId::new(1).unwrap();
+    let fixture = SpillFixture::linux_x64();
     let place = PlaceId::new(1).unwrap();
-    let slot = LocalStorageSlotId::Structural {
-        operation: operation_id,
-        place,
-    };
+    let slot = structural_slot(1, 1);
 
     let build = |alignment: u16| -> SelectedProgram {
-        let mut body = Body::new(&environment);
-        let fa_id = body.local_address(slot, 0, keys.frame_address.unwrap(), 0);
-        body.push(mat_u64(42), keys.materialize_i64, &[1]);
-        body.compare_immediate_zero(keys.compare_i64_immediate, 1);
-        body.store_word(0, keys.store.unwrap(), 0, 1);
+        let mut body = Body::new(&fixture.environment);
+        let fa_id = body.local_address(slot, 0, fixture.keys.frame_address.unwrap(), 0);
+        body.push(mat_u64(42), fixture.keys.materialize_i64, &[1]);
+        body.compare_immediate_zero(fixture.keys.compare_i64_immediate, 1);
+        body.store_word(0, fixture.keys.store.unwrap(), 0, 1);
         body.push(
             SelectedInstructionKind::MaterializeBooleanEqual,
-            keys.materialize_boolean,
+            fixture.keys.materialize_boolean,
             &[2],
         );
         let registers = vec![
             vreg_plain(
                 VirtualRegisterId(0),
                 unsigned(64),
-                gpr_class,
+                fixture.gpr_class,
                 VirtualRegisterOrigin::AbiTransport {
                     instruction: fa_id,
                     place,
                     byte_offset: 0,
                 },
             ),
-            scratch(1, gpr_class, unsigned(64)),
-            scratch(2, gpr_class, unsigned(64)),
+            scratch(1, fixture.gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
         ];
         let accesses = vec![mem_access(
             fa_id,
@@ -3643,78 +3487,77 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
             8,
         )];
         program(
-            &environment,
-            vec![SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 32,
-                alignment,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-            }],
+            &fixture.environment,
+            vec![make_slot(slot, 32, alignment)],
             registers,
             body,
             accesses,
         )
     };
 
-    // Positive: alignment <= 16 encodes as `lea` (`alignment_bytes == 1`) without clobbering RFLAGS.
-    let aligned_8 = build(8);
     assert!(
-        run_remat(&aligned_8, VirtualRegisterId(0), &environment).is_ok(),
+        run_remat(&build(8), VirtualRegisterId(0), &fixture.environment).is_ok(),
         "alignment <= 16 FrameAddress on x86_64 must rematerialize across live RFLAGS"
     );
-
-    // Negative twin: alignment > 16 emits alignment arithmetic that clobbers RFLAGS, so it rejects.
-    let overaligned_32 = build(32);
     assert_eq!(
-        run_remat(&overaligned_32, VirtualRegisterId(0), &environment).err(),
+        run_remat(&build(32), VirtualRegisterId(0), &fixture.environment).err(),
         Some(RuntimeRematerializationError::UnsupportedUse)
     );
 }
 
 #[test]
 fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let fixture = SpillFixture::linux_x64();
     let place = PlaceId::new(1).unwrap();
     let pointer = VirtualRegisterId(0);
-    let slot = LocalStorageSlotId::Spill {
-        register: VirtualRegisterId(1),
+    let slot = spill_slot(VirtualRegisterId(1));
+    let view = fixture
+        .environment
+        .physical()
+        .model()
+        .view_named("rdi")
+        .unwrap()
+        .id;
+    let transport = |instruction| VirtualRegisterOrigin::AbiTransport {
+        instruction,
+        place,
+        byte_offset: 0,
     };
-    let view = environment.physical().model().view_named("rdi").unwrap().id;
+
     for keep_copy in [false, true] {
-        let mut body = Body::new(&environment);
-        let copy = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+        let mut body = Body::new(&fixture.environment);
+        let copy = body.push(
+            SelectedInstructionKind::CopyI64,
+            fixture.keys.copy_i64,
+            &[0, 1],
+        );
         let direct_store = SelectedInstructionKind::Store64 {
             slot: slot_of(slot),
             byte_offset: 0,
         };
-        let store = body.push(direct_store, keys.store64.unwrap(), &[1, 2]);
-        let output = |id, instruction| VirtualRegister {
-            origin: orig_scratch(instruction, 1),
-            ..scratch(id, class, unsigned(64))
-        };
-        let transport = |instruction| VirtualRegisterOrigin::AbiTransport {
-            instruction,
-            place,
-            byte_offset: 0,
-        };
+        let store = body.push(direct_store, fixture.keys.store64.unwrap(), &[1, 2]);
         let mut registers = vec![
-            VirtualRegister {
-                origin: transport(copy),
-                entry_fixed_view: Some(view),
-                ..scratch(0, class, unsigned(64))
-            },
-            output(1, copy),
-            output(2, store),
+            vreg_of(
+                pointer,
+                unsigned(64),
+                fixture.gpr_class,
+                transport(copy),
+                None,
+                Some(view),
+            ),
+            scratch_at(1, fixture.gpr_class, unsigned(64), copy, 1),
+            scratch_at(2, fixture.gpr_class, unsigned(64), store, 1),
         ];
-        // A second use of the copy's destination keeps its instruction live.
         if keep_copy {
-            let other = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 3]);
-            registers.push(output(3, other));
+            let other = body.push(
+                SelectedInstructionKind::CopyI64,
+                fixture.keys.copy_i64,
+                &[1, 3],
+            );
+            registers.push(scratch_at(3, fixture.gpr_class, unsigned(64), other, 1));
         }
         let mut selected = program(
-            &environment,
+            &fixture.environment,
             vec![make_slot(slot, 8, 8)],
             registers,
             body,
@@ -3732,14 +3575,14 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
                     reference_sources: Vec::new(),
                 }),
                 structural_types: Default::default(),
-                parameters: std::sync::Arc::from([]),
-                structural_places: std::sync::Arc::from([]),
-                entry_claims: std::sync::Arc::from([]),
-                block_entry_claims: std::sync::Arc::from([]),
-                published_service_ceiling: std::sync::Arc::from([]),
+                parameters: Arc::from([]),
+                structural_places: Arc::from([]),
+                entry_claims: Arc::from([]),
+                block_entry_claims: Arc::from([]),
+                published_service_ceiling: Arc::from([]),
             });
         selected_instructions::verify_selected_function_invariants(function).unwrap();
-        let spilled = run_spill(&selected, pointer, &environment).unwrap();
+        let spilled = run_spill(&selected, pointer, &fixture.environment).unwrap();
         let result = &spilled.transformed().functions[0];
         selected_instructions::verify_selected_function_invariants(result).unwrap();
         let instructions = &result.blocks[0].instructions;
@@ -3758,74 +3601,74 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
             direct.id
         };
         assert_eq!(entry.origin, transport(anchor));
-        assign(&environment, &spilled).unwrap();
+        assign(&fixture.environment, &spilled).unwrap();
     }
 }
 
 #[test]
 fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let fixture = SpillFixture::linux_x64();
     let place = PlaceId::new(1).unwrap();
     let victim = VirtualRegisterId(0);
-    let slot = LocalStorageSlotId::Spill {
-        register: VirtualRegisterId(1),
-    };
-    let view = environment.physical().model().view_named("rdi").unwrap().id;
+    let slot = spill_slot(VirtualRegisterId(1));
+    let view = fixture
+        .environment
+        .physical()
+        .model()
+        .view_named("rdi")
+        .unwrap()
+        .id;
     for anchor_to_copy in [false, true] {
-        let mut body = Body::new(&environment);
-        let copy = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+        let mut body = Body::new(&fixture.environment);
+        let copy = body.push(
+            SelectedInstructionKind::CopyI64,
+            fixture.keys.copy_i64,
+            &[0, 1],
+        );
         let store = body.push(
             SelectedInstructionKind::Store64 {
                 slot: slot_of(slot),
                 byte_offset: 0,
             },
-            keys.store64.unwrap(),
+            fixture.keys.store64.unwrap(),
             &[1, 2],
         );
-        let use_other = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[3, 4]);
+        let use_other = body.push(
+            SelectedInstructionKind::CopyI64,
+            fixture.keys.copy_i64,
+            &[3, 4],
+        );
         let other_anchor = if anchor_to_copy { copy } else { use_other };
         let registers = vec![
-            VirtualRegister {
-                id: victim,
-                scalar_type: unsigned(64),
-                class,
-                origin: VirtualRegisterOrigin::EntryParameter {
+            vreg_of(
+                victim,
+                unsigned(64),
+                fixture.gpr_class,
+                VirtualRegisterOrigin::EntryParameter {
                     source_value: vid(1),
                     parameter_index: 0,
                 },
-                definition_site: Some(
-                    operation_evidence::provenance::ValueDefinitionSite::FunctionParameter(0),
-                ),
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                origin: orig_scratch(copy, 1),
-                ..scratch(1, class, unsigned(64))
-            },
-            VirtualRegister {
-                origin: orig_scratch(store, 1),
-                ..scratch(2, class, unsigned(64))
-            },
-            // When `anchor_to_copy` is true, this surviving entry_fixed_view AbiTransport
-            // register anchors to `copy` (in `victim`'s Direction A elision chain).
-            VirtualRegister {
-                origin: VirtualRegisterOrigin::AbiTransport {
+                Some(ValueDefinitionSite::FunctionParameter(0)),
+                None,
+            ),
+            scratch_at(1, fixture.gpr_class, unsigned(64), copy, 1),
+            scratch_at(2, fixture.gpr_class, unsigned(64), store, 1),
+            vreg_of(
+                VirtualRegisterId(3),
+                unsigned(64),
+                fixture.gpr_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: other_anchor,
                     place,
                     byte_offset: 0,
                 },
-                entry_fixed_view: Some(view),
-                ..scratch(3, class, unsigned(64))
-            },
-            VirtualRegister {
-                origin: orig_scratch(use_other, 1),
-                ..scratch(4, class, unsigned(64))
-            },
+                None,
+                Some(view),
+            ),
+            scratch_at(4, fixture.gpr_class, unsigned(64), use_other, 1),
         ];
         let selected = program(
-            &environment,
+            &fixture.environment,
             vec![make_slot(slot, 8, 8)],
             registers,
             body,
@@ -3833,7 +3676,7 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
         );
         selected_instructions::verify_selected_function_invariants(&selected.plan.functions[0])
             .unwrap();
-        let spilled = run_spill(&selected, victim, &environment).unwrap();
+        let spilled = run_spill(&selected, victim, &fixture.environment).unwrap();
         let result = &spilled.transformed().functions[0];
         selected_instructions::verify_selected_function_invariants(result).unwrap();
         assert_eq!(
@@ -3844,34 +3687,30 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
             anchor_to_copy,
             "Direction A must elide unanchored copy and preserve copy anchored by another surviving register"
         );
-        assign(&environment, &spilled).unwrap();
+        assign(&fixture.environment, &spilled).unwrap();
     }
 }
 
 #[test]
 fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_origins() {
-    use selected_instructions::{
-        FrameStorageSlotId, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
-        SelectedInstructionKind, SelectedSuccessorRole, SelectedValueTransport,
-    };
-    use semantic_vocabulary::MachineId;
-
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let copy_row = environment.constraint(keys.copy_i64).unwrap();
-    let load_frame_row = environment.constraint(keys.load64_frame.unwrap()).unwrap();
-    let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-    let br_row = environment.constraint(keys.conditional_branch).unwrap();
-    let jump_row = environment.constraint(keys.jump).unwrap();
-    let ret_row = environment.constraint(keys.return_unit).unwrap();
-    let gpr_class = copy_row.operands[0].class;
-    let view_b = environment.physical().model().view_named("rdi").unwrap().id;
-    let view_self = environment.physical().model().view_named("rsi").unwrap().id;
+    let fixture = SpillFixture::linux_x64();
+    let view_b = fixture
+        .environment
+        .physical()
+        .model()
+        .view_named("rdi")
+        .unwrap()
+        .id;
+    let view_self = fixture
+        .environment
+        .physical()
+        .model()
+        .view_named("rsi")
+        .unwrap()
+        .id;
     let place = PlaceId::new(1).unwrap();
+    let slot_reuse = spill_slot(VirtualRegisterId(99));
 
-    let slot_reuse = LocalStorageSlotId::Spill {
-        register: VirtualRegisterId(99),
-    };
     let v_entry_load = VirtualRegisterId(0);
     let entry_argument_register = VirtualRegisterId(1);
     let v_param = VirtualRegisterId(2);
@@ -3884,241 +3723,130 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
     let v_sink_self = VirtualRegisterId(9);
     let v_init_src = VirtualRegisterId(10);
 
-    // Block 0: entry block with Direction B load+copy chain feeding v_param.
-    // `v_other_b` (entry_fixed_view AbiTransport) anchors to inst 0 (Load64Frame).
-    // `v_other_self` (entry_fixed_view AbiTransport) anchors to inst 5 (pure_self_copy_chain CopyI64).
-    let block_0 = make_block(
-        SelectedBlockId(0),
-        SelectedBlockOrigin::Source(bid(1)),
-        vec![
-            row_instruction(
-                0,
-                SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot_reuse),
-                    byte_offset: 0,
-                },
-                load_frame_row,
-                &[v_entry_load],
-            ),
-            row_instruction(
-                1,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_entry_load, entry_argument_register],
-            ),
-            row_instruction(
-                12,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_init_src, v_init_src],
-            ),
-        ],
-        jump_term(
-            row_instruction(2, SelectedInstructionKind::Jump, jump_row, &[]),
-            sem_succ(
-                Some(eid(1)),
-                SelectedBlockId(1),
-                bid(2),
-                vec![reg_binding(
-                    vid(1),
-                    vid(2),
-                    unsigned(64),
-                    entry_argument_register,
-                    v_param,
-                )],
+    let blocks = vec![
+        source_block(
+            0,
+            1,
+            vec![
+                fixture.load64_frame(0, slot_reuse, &[v_entry_load]),
+                fixture.copy_i64(1, v_entry_load, entry_argument_register),
+                fixture.copy_i64(12, v_init_src, v_init_src),
+            ],
+            fixture.jump_terminator(
+                2,
+                sem_succ(
+                    Some(eid(1)),
+                    SelectedBlockId(1),
+                    bid(2),
+                    vec![reg_binding(
+                        vid(1),
+                        vid(2),
+                        unsigned(64),
+                        entry_argument_register,
+                        v_param,
+                    )],
+                ),
             ),
         ),
-    );
-    let block_1 = make_block(
-        SelectedBlockId(1),
-        SelectedBlockOrigin::Source(bid(2)),
-        vec![
-            row_instruction(
-                3,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_param, v_use],
-            ),
-            row_instruction(
-                4,
-                SelectedInstructionKind::CompareI64Zero,
-                cmp_row,
-                &[v_use],
-            ),
-        ],
-        br_zero_term(
-            row_instruction(
+        source_block(
+            1,
+            2,
+            vec![
+                fixture.copy_i64(3, v_param, v_use),
+                fixture.compare_zero(4, v_use),
+            ],
+            fixture.branch_zero_terminator(
                 11,
-                SelectedInstructionKind::ConditionalBranchZero,
-                br_row,
-                &[],
-            ),
-            sem_succ(Some(eid(3)), SelectedBlockId(3), bid(3), Vec::new()),
-            sem_succ(
-                Some(eid(2)),
-                SelectedBlockId(2),
-                bid(2),
-                vec![val_binding(
-                    ValueBinding {
-                        argument: vid(2),
-                        parameter: vid(2),
-                        scalar_type: unsigned(64),
-                    },
-                    SelectedValueTransport::Unused,
-                )],
+                sem_succ(Some(eid(3)), SelectedBlockId(3), bid(3), Vec::new()),
+                sem_succ(
+                    Some(eid(2)),
+                    SelectedBlockId(2),
+                    bid(2),
+                    vec![unused_u64_binding(2, 2)],
+                ),
             ),
         ),
-    );
-    // Back-edge transfer block containing a pure_self_copy_chain (inst 5 -> inst 6).
-    let block_2 = make_block(
-        SelectedBlockId(2),
-        SelectedBlockOrigin::EdgeTransfer {
-            edge: eid(2),
-            target: bid(2),
-        },
-        vec![
-            row_instruction(
-                5,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_param, v_snap],
-            ),
-            row_instruction(
-                6,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_snap, v_back],
-            ),
-        ],
-        jump_term(
-            row_instruction(7, SelectedInstructionKind::Jump, jump_row, &[]),
-            succ_of(
-                SelectedSuccessorRole::EdgeTransferContinuation,
-                Some(eid(2)),
-                SelectedBlockId(1),
-                bid(2),
-                vec![reg_binding(vid(2), vid(2), unsigned(64), v_back, v_param)],
+        edge_transfer_block(
+            2,
+            2,
+            2,
+            vec![
+                fixture.copy_i64(5, v_param, v_snap),
+                fixture.copy_i64(6, v_snap, v_back),
+            ],
+            fixture.jump_terminator(
+                7,
+                continuation_succ(
+                    2,
+                    1,
+                    2,
+                    vec![reg_binding(vid(2), vid(2), unsigned(64), v_back, v_param)],
+                ),
             ),
         ),
-    );
-    let block_3 = make_block(
-        SelectedBlockId(3),
-        SelectedBlockOrigin::Source(bid(3)),
-        vec![
-            row_instruction(
-                8,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_other_b, v_sink_b],
-            ),
-            row_instruction(
-                9,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_other_self, v_sink_self],
-            ),
-        ],
-        ret_term(
-            row_instruction(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-            eid(4),
+        source_block(
+            3,
+            3,
+            vec![
+                fixture.copy_i64(8, v_other_b, v_sink_b),
+                fixture.copy_i64(9, v_other_self, v_sink_self),
+            ],
+            fixture.return_terminator(10, 4),
         ),
+    ];
+    let registers = vec![
+        fixture.gpr_result(v_entry_load, 0, 1, node_site(bid(1), 0)),
+        fixture.gpr_result(entry_argument_register, 1, 1, node_site(bid(1), 1)),
+        fixture.gpr_param(v_param, 2, 1, 0, 2),
+        fixture.gpr_result(v_use, 3, 3, None),
+        fixture.gpr_result(v_snap, 5, 2, None),
+        fixture.gpr_result(v_back, 6, 2, None),
+        vreg_of(
+            v_other_b,
+            unsigned(64),
+            fixture.gpr_class,
+            VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(0),
+                place,
+                byte_offset: 0,
+            },
+            None,
+            Some(view_b),
+        ),
+        vreg_of(
+            v_other_self,
+            unsigned(64),
+            fixture.gpr_class,
+            VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(5),
+                place,
+                byte_offset: 8,
+            },
+            None,
+            Some(view_self),
+        ),
+        fixture.gpr_scratch_at(v_sink_b, 8, 1),
+        fixture.gpr_scratch_at(v_sink_self, 9, 1),
+        vreg_plain(
+            v_init_src,
+            unsigned(64),
+            fixture.gpr_class,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: vid(1),
+                parameter_index: 0,
+            },
+        ),
+    ];
+    let selected = fixture.program_from_blocks(
+        vec![make_slot(slot_reuse, 8, 8)],
+        registers,
+        Vec::new(),
+        blocks,
     );
-    let contracts = SelectedFunctionContracts {
-        machine: MachineId::new(1).unwrap(),
-        attachment: None,
-        provenance: target_vocabulary::TerminalPsiProvenance::default(),
-        structural: None,
-        structural_block_parameters: Vec::new(),
-        local_storage_slots: vec![make_slot(slot_reuse, 8, 8)],
-        outgoing_arguments: Vec::new(),
-        calls: Vec::new(),
-        normalized_foreign_calls: Vec::new(),
-        memory_accesses: Vec::new(),
-        boundary_settlements: Vec::new(),
-        virtual_registers: vec![
-            word_result(v_entry_load, gpr_class, 0, vid(1), node_site(bid(1), 0)),
-            word_result(
-                entry_argument_register,
-                gpr_class,
-                1,
-                vid(1),
-                node_site(bid(1), 1),
-            ),
-            vreg_of(
-                v_param,
-                unsigned(64),
-                gpr_class,
-                orig_param(vid(2), SelectedBlockId(1), 0),
-                param_site(bid(2), 0),
-                None,
-            ),
-            word_result(v_use, gpr_class, 3, vid(3), None),
-            word_result(v_snap, gpr_class, 5, vid(2), None),
-            word_result(v_back, gpr_class, 6, vid(2), None),
-            vreg_of(
-                v_other_b,
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::AbiTransport {
-                    instruction: SelectedInstructionId(0),
-                    place,
-                    byte_offset: 0,
-                },
-                None,
-                Some(view_b),
-            ),
-            vreg_of(
-                v_other_self,
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::AbiTransport {
-                    instruction: SelectedInstructionId(5),
-                    place,
-                    byte_offset: 8,
-                },
-                None,
-                Some(view_self),
-            ),
-            vreg_plain(
-                v_sink_b,
-                unsigned(64),
-                gpr_class,
-                orig_scratch(SelectedInstructionId(8), 1),
-            ),
-            vreg_plain(
-                v_sink_self,
-                unsigned(64),
-                gpr_class,
-                orig_scratch(SelectedInstructionId(9), 1),
-            ),
-            vreg_plain(
-                v_init_src,
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: vid(1),
-                    parameter_index: 0,
-                },
-            ),
-        ],
-    };
-    let function = selected_instructions::SelectedFunction {
-        contracts: Arc::new(contracts),
-        entry_block: SelectedBlockId(0),
-        blocks: vec![block_0, block_1, block_2, block_3].into(),
-    };
-    selected_instructions::verify_selected_function_invariants(&function).unwrap();
-    let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
-    plan.target = NativeTarget::linux_x64();
-    plan.entry = function.machine;
-    plan.functions = vec![function].into();
-    let selected = selected_instructions::SelectedProgram {
-        work_schedule: plan.work_schedule,
-        plan: Arc::new(plan),
-        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([9; 32]),
-    };
+    selected_instructions::verify_selected_function_invariants(&selected.plan.functions[0])
+        .unwrap();
 
-    let spilled = run_spill(&selected, v_param, &environment).unwrap();
+    let spilled = run_spill(&selected, v_param, &fixture.environment).unwrap();
     let result = &spilled.transformed().functions[0];
     selected_instructions::verify_selected_function_invariants(result).unwrap();
     assert!(
@@ -4135,33 +3863,13 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             .any(|inst| inst.id == SelectedInstructionId(5)),
         "pure_self_copy_chain must preserve CopyI64 anchored by another surviving register"
     );
-    assign(&environment, &spilled).unwrap();
+    assign(&fixture.environment, &spilled).unwrap();
 }
 
 #[test]
 fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
-    use selected_instructions::{
-        SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport,
-    };
-    use semantic_vocabulary::MachineId;
-
     for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
-        let environment =
-            register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let copy_row = environment.constraint(keys.copy_i64).unwrap();
-        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-        let br_row = environment.constraint(keys.conditional_branch).unwrap();
-        let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
-        let load64_frame_row = environment.constraint(keys.load64_frame.unwrap()).unwrap();
-        let gpr_class = copy_row.operands[0].class;
-
-        // Pre-populate two existing spill slots: `slot_other` (index 0, unused)
-        // followed by `slot_target` (index 1, holding a loop-carried parameter).
-        // When `v_next` feeds `Store64(v_next, slot_target)` on B3, affinity-first
-        // coalescing must pick `slot_target` (not `slot_other`) and elide B3's
-        // redundant reload+store when `slot_target` is dead at `v_next`'s definition.
+        let fixture = SpillFixture::for_target(target);
         let v_other_owner = VirtualRegisterId(0);
         let v_target_owner = VirtualRegisterId(1);
         let v_next = VirtualRegisterId(2);
@@ -4169,293 +3877,116 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
         let v_init_scratch = VirtualRegisterId(4);
         let v_back_scratch = VirtualRegisterId(5);
         let v_late_read = VirtualRegisterId(6);
-        let slot_other = LocalStorageSlotId::Spill {
-            register: v_other_owner,
-        };
-        let slot_target = LocalStorageSlotId::Spill {
-            register: v_target_owner,
-        };
+        let slot_other = spill_slot(v_other_owner);
+        let slot_target = spill_slot(v_target_owner);
 
         let build = |overlap_target_after_def: bool| -> SelectedProgram {
-            let b0 = make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                vec![
-                    row_instruction(
-                        0,
-                        SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(1),
-                        },
-                        mat_row,
-                        &[v_target_owner],
-                    ),
-                    row_instruction(
-                        1,
-                        SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(slot_target),
-                            byte_offset: 0,
-                        },
-                        store64_row,
-                        &[v_target_owner, v_init_scratch],
-                    ),
-                ],
-                jump_term(
-                    row_instruction(
-                        2,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
-                ),
-            );
             let mut b1_insts = vec![
-                row_instruction(
-                    3,
-                    SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(slot_target),
-                        byte_offset: 0,
-                    },
-                    load64_frame_row,
-                    &[v_read],
-                ),
-                row_instruction(
-                    4,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(99),
-                    },
-                    mat_row,
-                    &[v_next],
-                ),
+                fixture.load64_frame(3, slot_target, &[v_read]),
+                fixture.materialize_u64(4, 99, v_next),
             ];
             if overlap_target_after_def {
-                b1_insts.push(row_instruction(
-                    5,
-                    SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(slot_target),
-                        byte_offset: 0,
-                    },
-                    load64_frame_row,
-                    &[v_late_read],
-                ));
-                b1_insts.push(row_instruction(
-                    6,
-                    SelectedInstructionKind::CompareI64Zero,
-                    cmp_row,
-                    &[v_late_read],
-                ));
+                b1_insts.push(fixture.load64_frame(5, slot_target, &[v_late_read]));
+                b1_insts.push(fixture.compare_zero(6, v_late_read));
             } else {
-                b1_insts.push(row_instruction(
-                    6,
-                    SelectedInstructionKind::CompareI64Zero,
-                    cmp_row,
-                    &[v_read],
-                ));
+                b1_insts.push(fixture.compare_zero(6, v_read));
             }
-            let block_1 = make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::Source(bid(2)),
-                b1_insts,
-                br_zero_term(
-                    row_instruction(
+            let blocks = vec![
+                source_block(
+                    0,
+                    1,
+                    vec![
+                        fixture.materialize_u64(0, 1, v_target_owner),
+                        fixture.store64(1, slot_target, &[v_target_owner, v_init_scratch]),
+                    ],
+                    fixture.jump_terminator(
+                        2,
+                        sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
+                    ),
+                ),
+                source_block(
+                    1,
+                    2,
+                    b1_insts,
+                    fixture.branch_zero_terminator(
                         7,
-                        SelectedInstructionKind::ConditionalBranchZero,
-                        br_row,
-                        &[],
+                        sem_succ(Some(eid(3)), SelectedBlockId(3), bid(3), Vec::new()),
+                        sem_succ(Some(eid(2)), SelectedBlockId(2), bid(2), Vec::new()),
                     ),
-                    sem_succ(Some(eid(3)), SelectedBlockId(3), bid(3), Vec::new()),
-                    sem_succ(Some(eid(2)), SelectedBlockId(2), bid(2), Vec::new()),
                 ),
-            );
-            let block_2 = make_block(
-                SelectedBlockId(2),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(2),
-                    target: bid(2),
-                },
-                vec![row_instruction(
-                    8,
-                    SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(slot_target),
-                        byte_offset: 0,
-                    },
-                    store64_row,
-                    &[v_next, v_back_scratch],
-                )],
-                jump_term(
-                    row_instruction(
+                edge_transfer_block(
+                    2,
+                    2,
+                    2,
+                    vec![fixture.store64(8, slot_target, &[v_next, v_back_scratch])],
+                    fixture.jump_terminator(
                         9,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    succ_of(
-                        SelectedSuccessorRole::EdgeTransferContinuation,
-                        Some(eid(2)),
-                        SelectedBlockId(1),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: vid(2),
-                                parameter: vid(2),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
+                        continuation_succ(2, 1, 2, vec![unused_u64_binding(2, 2)]),
                     ),
                 ),
-            );
-            let block_3 = make_block(
-                SelectedBlockId(3),
-                SelectedBlockOrigin::Source(bid(3)),
-                Vec::new(),
-                ret_term(
-                    row_instruction(
-                        10,
-                        SelectedInstructionKind::ReturnUnit,
-                        environment.constraint(keys.return_unit).unwrap(),
-                        &[],
-                    ),
-                    eid(4),
-                ),
-            );
-            let mut virtual_registers = vec![
-                vreg_plain(
-                    v_other_owner,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(99), 0),
-                ),
-                word_result(v_target_owner, gpr_class, 0, vid(1), node_site(bid(1), 0)),
-                word_result(v_next, gpr_class, 4, vid(2), node_site(bid(2), 0)),
-                word_result(v_read, gpr_class, 3, vid(3), node_site(bid(2), 1)),
-                vreg_plain(
-                    v_init_scratch,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(1), 1),
-                ),
-                vreg_plain(
-                    v_back_scratch,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(8), 1),
-                ),
+                source_block(3, 3, Vec::new(), fixture.return_terminator(10, 4)),
+            ];
+            let mut registers = vec![
+                fixture.gpr_scratch_at(v_other_owner, 99, 0),
+                fixture.gpr_result(v_target_owner, 0, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_next, 4, 2, node_site(bid(2), 0)),
+                fixture.gpr_result(v_read, 3, 3, node_site(bid(2), 1)),
+                fixture.gpr_scratch_at(v_init_scratch, 1, 1),
+                fixture.gpr_scratch_at(v_back_scratch, 8, 1),
             ];
             if overlap_target_after_def {
-                virtual_registers.push(word_result(
-                    v_late_read,
-                    gpr_class,
-                    5,
-                    vid(4),
-                    node_site(bid(2), 2),
-                ));
+                registers.push(fixture.gpr_result(v_late_read, 5, 4, node_site(bid(2), 2)));
             }
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    vec![make_slot(slot_other, 8, 8), make_slot(slot_target, 8, 8)],
-                    virtual_registers,
-                    Vec::new(),
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: vec![b0, block_1, block_2, block_3].into(),
-            };
-            SelectedProgram {
-                plan: plan_of(
-                    environment.target(),
-                    MachineId::new(1).unwrap(),
-                    vec![function],
-                    8,
-                ),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([4; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            }
+            fixture.program_from_blocks(
+                vec![make_slot(slot_other, 8, 8), make_slot(slot_target, 8, 8)],
+                registers,
+                Vec::new(),
+                blocks,
+            )
         };
 
-        // Positive: `slot_target` is dead at `v_next`'s definition, so `v_next`
-        // coalesces into `slot_target` (preferring it over `slot_other`) and
-        // elides the redundant reload+Store64 on back-edge B2.
-        let disjoint = build(false);
-        let coalesced =
-            run_spill(&disjoint, v_next, &environment).expect("coalesced spill succeeds");
-        assign(&environment, &coalesced).expect("allocation succeeds after same-slot elision");
-        let f = &coalesced.transformed().functions[0];
+        // Positive: `v_next` coalesces into `slot_target` and elides back-edge B2 reload+store.
+        let coalesced = run_spill(&build(false), v_next, &fixture.environment)
+            .expect("coalesced spill succeeds");
+        assign(&fixture.environment, &coalesced)
+            .expect("allocation succeeds after same-slot elision");
+        let coalesced_fn = &coalesced.transformed().functions[0];
         assert_eq!(
-            f.local_storage_slots.len(),
+            coalesced_fn.local_storage_slots.len(),
             2,
             "coalesced spill must not allocate a third slot"
         );
         assert!(
-            f.blocks[1].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_target
-            )),
-            "v_next must spill directly into slot_target in B1"
+            has_store64_to_slot(&coalesced_fn.blocks[1], slot_target),
+            "v_next must spill into slot_target in B1"
         );
         assert!(
-            f.blocks[2].instructions.is_empty(),
+            coalesced_fn.blocks[2].instructions.is_empty(),
             "redundant reload+Store64 on back-edge B2 must be elided, got {:?}",
-            f.blocks[2].instructions
+            coalesced_fn.blocks[2].instructions
         );
 
-        // Negative twin: reading `slot_target` after `v_next`'s definition
-        // prevents coalescing into `slot_target`, so `v_next` uses `slot_other`
-        // and B2 keeps its reload + Store64(slot_target).
-        let overlapping = build(true);
-        let separate = run_spill(&overlapping, v_next, &environment)
+        // Negative twin: live `slot_target` forces fallback to `slot_other` and keeps Store64(slot_target) in B2.
+        let separate = run_spill(&build(true), v_next, &fixture.environment)
             .expect("overlapping spill falls back to slot_other");
-        assign(&environment, &separate).expect("allocation succeeds on overlapping fallback");
-        let f_sep = &separate.transformed().functions[0];
+        assign(&fixture.environment, &separate)
+            .expect("allocation succeeds on overlapping fallback");
+        let separate_fn = &separate.transformed().functions[0];
         assert!(
-            f_sep.blocks[1].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_other
-            )),
-            "overlapping v_next must fall back to slot_other, not clobber live slot_target"
+            has_store64_to_slot(&separate_fn.blocks[1], slot_other),
+            "overlapping v_next must use slot_other"
         );
         assert!(
-            f_sep.blocks[2].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_target
-            )),
-            "back-edge B2 must retain Store64(slot_target) when v_next lives in a different slot"
+            has_store64_to_slot(&separate_fn.blocks[2], slot_target),
+            "back-edge B2 must retain Store64(slot_target)"
         );
     }
 }
 
 #[test]
 fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
-    use selected_instructions::{
-        SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport,
-    };
-    use semantic_vocabulary::MachineId;
-
     for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
-        let environment =
-            register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let copy_row = environment.constraint(keys.copy_i64).unwrap();
-        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-        let br_row = environment.constraint(keys.conditional_branch).unwrap();
-        let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
-        let load64_frame_row = environment.constraint(keys.load64_frame.unwrap()).unwrap();
-        let gpr_class = copy_row.operands[0].class;
-
-        // Entry block B0 reloads from `slot_entry` through a 2-step copy chain;
-        // loop back-edge B2 reloads from `slot_back` through a 2-step copy chain.
-        // Spilling loop parameter `v_param` must prefer `slot_back` over
-        // `slot_entry` and elide the entire back-edge reload+copy+store chain.
+        let fixture = SpillFixture::for_target(target);
         let v_init = VirtualRegisterId(0);
         let v_next = VirtualRegisterId(1);
         let v_param = VirtualRegisterId(2);
@@ -4468,352 +3999,153 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
         let v_entry_scratch = VirtualRegisterId(9);
         let v_back_scratch = VirtualRegisterId(10);
         let v_conflict_use = VirtualRegisterId(11);
-        let slot_entry = LocalStorageSlotId::Spill { register: v_init };
-        let slot_back = LocalStorageSlotId::Spill { register: v_next };
+        let slot_entry = spill_slot(v_init);
+        let slot_back = spill_slot(v_next);
 
         let build = |overlap_back_slot: bool| -> SelectedProgram {
-            let b0 = make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                vec![
-                    row_instruction(
-                        0,
-                        SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(1),
-                        },
-                        mat_row,
-                        &[v_init],
-                    ),
-                    row_instruction(
-                        1,
-                        SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(slot_entry),
-                            byte_offset: 0,
-                        },
-                        store64_row,
-                        &[v_init, v_entry_scratch],
-                    ),
-                ],
-                jump_term(
-                    row_instruction(
-                        17,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    sem_succ(
-                        Some(eid(1)),
-                        SelectedBlockId(1),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: vid(1),
-                                parameter: vid(3),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
-                    ),
-                ),
-            );
-            let block_1 = make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(1),
-                    target: bid(2),
-                },
-                vec![
-                    row_instruction(
-                        2,
-                        SelectedInstructionKind::Load64Frame {
-                            slot: FrameStorageSlotId::Local(slot_entry),
-                            byte_offset: 0,
-                        },
-                        load64_frame_row,
-                        &[v_entry_load],
-                    ),
-                    row_instruction(
-                        3,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_entry_load, v_entry_snap],
-                    ),
-                    row_instruction(
-                        4,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_entry_snap, entry_argument_register],
-                    ),
-                ],
-                jump_term(
-                    row_instruction(
-                        5,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    succ_of(
-                        SelectedSuccessorRole::EdgeTransferContinuation,
-                        Some(eid(1)),
-                        SelectedBlockId(2),
-                        bid(2),
-                        vec![reg_binding(
-                            vid(1),
-                            vid(3),
-                            unsigned(64),
-                            entry_argument_register,
-                            v_param,
-                        )],
-                    ),
-                ),
-            );
             let mut b2_insts = Vec::new();
             if !overlap_back_slot {
-                b2_insts.push(row_instruction(
-                    6,
-                    SelectedInstructionKind::CompareI64Zero,
-                    cmp_row,
-                    &[v_param],
-                ));
+                b2_insts.push(fixture.compare_zero(6, v_param));
             }
-            b2_insts.push(row_instruction(
-                7,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(2),
-                },
-                mat_row,
-                &[v_next],
-            ));
-            b2_insts.push(row_instruction(
-                8,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot_back),
-                    byte_offset: 0,
-                },
-                store64_row,
-                &[v_next, v_back_scratch],
-            ));
+            b2_insts.push(fixture.materialize_u64(7, 2, v_next));
+            b2_insts.push(fixture.store64(8, slot_back, &[v_next, v_back_scratch]));
             if overlap_back_slot {
-                // Read `v_param` AFTER `Store64(v_next, slot_back)` so
-                // `slot_back` interferes with `v_param` in memory and cannot be coalesced.
-                b2_insts.push(row_instruction(
-                    9,
-                    SelectedInstructionKind::CopyI64,
-                    copy_row,
-                    &[v_param, v_conflict_use],
-                ));
-                b2_insts.push(row_instruction(
-                    10,
-                    SelectedInstructionKind::CompareI64Zero,
-                    cmp_row,
-                    &[v_conflict_use],
-                ));
+                b2_insts.push(fixture.copy_i64(9, v_param, v_conflict_use));
+                b2_insts.push(fixture.compare_zero(10, v_conflict_use));
             }
-            let block_2 = make_block(
-                SelectedBlockId(2),
-                SelectedBlockOrigin::Source(bid(2)),
-                b2_insts,
-                br_zero_term(
-                    row_instruction(
+            let blocks = vec![
+                source_block(
+                    0,
+                    1,
+                    vec![
+                        fixture.materialize_u64(0, 1, v_init),
+                        fixture.store64(1, slot_entry, &[v_init, v_entry_scratch]),
+                    ],
+                    fixture.jump_terminator(
+                        17,
+                        sem_succ(
+                            Some(eid(1)),
+                            SelectedBlockId(1),
+                            bid(2),
+                            vec![unused_u64_binding(1, 3)],
+                        ),
+                    ),
+                ),
+                edge_transfer_block(
+                    1,
+                    1,
+                    2,
+                    vec![
+                        fixture.load64_frame(2, slot_entry, &[v_entry_load]),
+                        fixture.copy_i64(3, v_entry_load, v_entry_snap),
+                        fixture.copy_i64(4, v_entry_snap, entry_argument_register),
+                    ],
+                    fixture.jump_terminator(
+                        5,
+                        continuation_succ(
+                            1,
+                            2,
+                            2,
+                            vec![reg_binding(
+                                vid(1),
+                                vid(3),
+                                unsigned(64),
+                                entry_argument_register,
+                                v_param,
+                            )],
+                        ),
+                    ),
+                ),
+                source_block(
+                    2,
+                    2,
+                    b2_insts,
+                    fixture.branch_zero_terminator(
                         11,
-                        SelectedInstructionKind::ConditionalBranchZero,
-                        br_row,
-                        &[],
-                    ),
-                    sem_succ(Some(eid(2)), SelectedBlockId(4), bid(3), Vec::new()),
-                    sem_succ(
-                        Some(eid(3)),
-                        SelectedBlockId(3),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: vid(2),
-                                parameter: vid(3),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
+                        sem_succ(Some(eid(2)), SelectedBlockId(4), bid(3), Vec::new()),
+                        sem_succ(
+                            Some(eid(3)),
+                            SelectedBlockId(3),
+                            bid(2),
+                            vec![unused_u64_binding(2, 3)],
+                        ),
                     ),
                 ),
-            );
-            let block_3 = make_block(
-                SelectedBlockId(3),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(3),
-                    target: bid(2),
-                },
-                vec![
-                    row_instruction(
-                        12,
-                        SelectedInstructionKind::Load64Frame {
-                            slot: FrameStorageSlotId::Local(slot_back),
-                            byte_offset: 0,
-                        },
-                        load64_frame_row,
-                        &[v_back_load],
-                    ),
-                    row_instruction(
-                        13,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_back_load, v_back_snap],
-                    ),
-                    row_instruction(
-                        14,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_back_snap, back_edge_argument_register],
-                    ),
-                ],
-                jump_term(
-                    row_instruction(
+                edge_transfer_block(
+                    3,
+                    3,
+                    2,
+                    vec![
+                        fixture.load64_frame(12, slot_back, &[v_back_load]),
+                        fixture.copy_i64(13, v_back_load, v_back_snap),
+                        fixture.copy_i64(14, v_back_snap, back_edge_argument_register),
+                    ],
+                    fixture.jump_terminator(
                         15,
-                        SelectedInstructionKind::Jump,
-                        environment.constraint(keys.jump).unwrap(),
-                        &[],
-                    ),
-                    succ_of(
-                        SelectedSuccessorRole::EdgeTransferContinuation,
-                        Some(eid(3)),
-                        SelectedBlockId(2),
-                        bid(2),
-                        vec![reg_binding(
-                            vid(2),
-                            vid(3),
-                            unsigned(64),
-                            back_edge_argument_register,
-                            v_param,
-                        )],
+                        continuation_succ(
+                            3,
+                            2,
+                            2,
+                            vec![reg_binding(
+                                vid(2),
+                                vid(3),
+                                unsigned(64),
+                                back_edge_argument_register,
+                                v_param,
+                            )],
+                        ),
                     ),
                 ),
-            );
-            let block_4 = make_block(
-                SelectedBlockId(4),
-                SelectedBlockOrigin::Source(bid(3)),
-                Vec::new(),
-                ret_term(
-                    row_instruction(
-                        16,
-                        SelectedInstructionKind::ReturnUnit,
-                        environment.constraint(keys.return_unit).unwrap(),
-                        &[],
-                    ),
-                    eid(4),
-                ),
-            );
-            let mut virtual_registers = vec![
-                word_result(v_init, gpr_class, 0, vid(1), node_site(bid(1), 0)),
-                word_result(v_next, gpr_class, 7, vid(2), node_site(bid(2), 0)),
-                vreg_of(
-                    v_param,
-                    unsigned(64),
-                    gpr_class,
-                    orig_param(vid(3), SelectedBlockId(2), 0),
-                    param_site(bid(2), 0),
-                    None,
-                ),
-                word_result(v_entry_load, gpr_class, 2, vid(1), node_site(bid(1), 0)),
-                word_result(v_entry_snap, gpr_class, 3, vid(1), node_site(bid(1), 0)),
-                word_result(
-                    entry_argument_register,
-                    gpr_class,
-                    4,
-                    vid(1),
-                    node_site(bid(1), 0),
-                ),
-                word_result(v_back_load, gpr_class, 12, vid(2), node_site(bid(2), 0)),
-                word_result(v_back_snap, gpr_class, 13, vid(2), node_site(bid(2), 0)),
-                word_result(
-                    back_edge_argument_register,
-                    gpr_class,
-                    14,
-                    vid(2),
-                    node_site(bid(2), 0),
-                ),
-                vreg_plain(
-                    v_entry_scratch,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(1), 1),
-                ),
-                vreg_plain(
-                    v_back_scratch,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(8), 1),
-                ),
+                source_block(4, 3, Vec::new(), fixture.return_terminator(16, 4)),
+            ];
+            let mut registers = vec![
+                fixture.gpr_result(v_init, 0, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_next, 7, 2, node_site(bid(2), 0)),
+                fixture.gpr_param(v_param, 3, 2, 0, 2),
+                fixture.gpr_result(v_entry_load, 2, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_entry_snap, 3, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(entry_argument_register, 4, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_back_load, 12, 2, node_site(bid(2), 0)),
+                fixture.gpr_result(v_back_snap, 13, 2, node_site(bid(2), 0)),
+                fixture.gpr_result(back_edge_argument_register, 14, 2, node_site(bid(2), 0)),
+                fixture.gpr_scratch_at(v_entry_scratch, 1, 1),
+                fixture.gpr_scratch_at(v_back_scratch, 8, 1),
             ];
             if overlap_back_slot {
-                virtual_registers.push(word_result(
-                    v_conflict_use,
-                    gpr_class,
-                    9,
-                    vid(4),
-                    node_site(bid(2), 1),
-                ));
+                registers.push(fixture.gpr_result(v_conflict_use, 9, 4, node_site(bid(2), 1)));
             }
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    vec![make_slot(slot_entry, 8, 8), make_slot(slot_back, 8, 8)],
-                    virtual_registers,
-                    Vec::new(),
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: vec![b0, block_1, block_2, block_3, block_4].into(),
-            };
-            SelectedProgram {
-                plan: plan_of(
-                    environment.target(),
-                    MachineId::new(1).unwrap(),
-                    vec![function],
-                    9,
-                ),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([5; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            }
+            fixture.program_from_blocks(
+                vec![make_slot(slot_entry, 8, 8), make_slot(slot_back, 8, 8)],
+                registers,
+                Vec::new(),
+                blocks,
+            )
         };
 
-        // Positive: `v_param` prefers `slot_back` over `slot_entry` and elides
-        // the entire back-edge Load64Frame + Copy + Copy + Store64 chain in B3.
-        let hot_back = build(false);
-        let coalesced = run_spill(&hot_back, v_param, &environment)
+        // Positive: `v_param` prefers `slot_back` over `slot_entry` and elides back-edge B3.
+        let coalesced = run_spill(&build(false), v_param, &fixture.environment)
             .expect("back-edge coalesced spill succeeds");
-        assign(&environment, &coalesced).expect("allocation succeeds after back-edge elision");
-        let f = &coalesced.transformed().functions[0];
-        assert_eq!(f.local_storage_slots.len(), 2);
+        assign(&fixture.environment, &coalesced)
+            .expect("allocation succeeds after back-edge elision");
+        let coalesced_fn = &coalesced.transformed().functions[0];
+        assert_eq!(coalesced_fn.local_storage_slots.len(), 2);
         assert!(
-            f.blocks[3].instructions.is_empty(),
+            coalesced_fn.blocks[3].instructions.is_empty(),
             "back-edge B3 reload+copy+store chain must be elided, got {:?}",
-            f.blocks[3].instructions
+            coalesced_fn.blocks[3].instructions
         );
         assert!(
-            f.blocks[1].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_back
-            )),
-            "cold entry edge B1 must initialize v_param into slot_back"
+            has_store64_to_slot(&coalesced_fn.blocks[1], slot_back),
+            "cold entry B1 must store into slot_back"
         );
 
-        // Negative twin: when `v_param` stays live past `Store64(v_next, slot_back)`,
-        // `slot_back` is not shareable so `v_param` falls back to `slot_entry` and
-        // B3 keeps its Store64(slot_entry).
-        let overlapping = build(true);
-        let separate = run_spill(&overlapping, v_param, &environment)
+        // Negative twin: interference with `slot_back` falls back to `slot_entry` and retains Store64 on B3.
+        let separate = run_spill(&build(true), v_param, &fixture.environment)
             .expect("overlapping back-edge falls back to slot_entry");
-        assign(&environment, &separate).expect("allocation succeeds on fallback to slot_entry");
-        let f_sep = &separate.transformed().functions[0];
+        assign(&fixture.environment, &separate)
+            .expect("allocation succeeds on fallback to slot_entry");
         assert!(
-            f_sep.blocks[3].instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_entry
-            )),
+            has_store64_to_slot(&separate.transformed().functions[0].blocks[3], slot_entry),
             "overlapping back-edge B3 must retain Store64(slot_entry)"
         );
     }
@@ -4821,25 +4153,11 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
 
 #[test]
 fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_retained() {
-    use selected_instructions::{
-        SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport,
-    };
-    use semantic_vocabulary::MachineId;
-
     for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
-        let environment =
-            register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let load_frame_key = keys.load64_frame.expect("target has load64_frame");
-        let load_frame_row = environment.constraint(load_frame_key).unwrap();
-        let copy_row = environment.constraint(keys.copy_i64).unwrap();
-        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-        let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
-        let jump_row = environment.constraint(keys.jump).unwrap();
-        let ret_row = environment.constraint(keys.return_unit).unwrap();
-        let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
-        let gpr_class = copy_row.operands[0].class;
+        let fixture = SpillFixture::for_target(target);
+        let load_frame_row =
+            fixture.row(fixture.keys.load64_frame.expect("target has load64_frame"));
+        let store64_row = fixture.row(fixture.keys.store64.unwrap());
 
         let v_init = VirtualRegisterId(0);
         let v_cond = VirtualRegisterId(1);
@@ -4849,8 +4167,8 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
         let v_arm2_arg = VirtualRegisterId(5);
         let v_use = VirtualRegisterId(6);
         let v_init2 = VirtualRegisterId(7);
-        let slot_target = LocalStorageSlotId::Spill { register: v_init };
-        let slot_other = LocalStorageSlotId::Spill { register: v_cond };
+        let slot_target = spill_slot(v_init);
+        let slot_other = spill_slot(v_cond);
 
         let build = |use_other_slot: bool| -> SelectedProgram {
             let load_slot = if use_other_slot {
@@ -4859,312 +4177,143 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                 slot_target
             };
             let mut next_scratch = 8u32;
-            let v_init2_scratch = (store64_row.operands.len() == 2).then(|| {
-                let id = VirtualRegisterId(next_scratch);
-                next_scratch += 1;
-                id
-            });
-            let v_scratch = (load_frame_row.operands.len() == 2).then(|| {
-                let id = VirtualRegisterId(next_scratch);
-                next_scratch += 1;
-                id
-            });
-            let v_store_scratch = (use_other_slot && store64_row.operands.len() == 2).then(|| {
-                let id = VirtualRegisterId(next_scratch);
-                next_scratch += 1;
-                id
-            });
-            let load_vregs: Vec<VirtualRegisterId> = if let Some(s) = v_scratch {
-                vec![v_loaded, s]
-            } else {
-                vec![v_loaded]
+            let mut alloc_scratch = |needed: bool| {
+                needed.then(|| {
+                    let register = VirtualRegisterId(next_scratch);
+                    next_scratch += 1;
+                    register
+                })
             };
-            let b0_store_vregs: Vec<VirtualRegisterId> = if let Some(s) = v_init2_scratch {
-                vec![v_init2, s]
-            } else {
-                vec![v_init2]
+            let v_init2_scratch = alloc_scratch(store64_row.operands.len() == 2);
+            let v_load_scratch = alloc_scratch(load_frame_row.operands.len() == 2);
+            let v_store_scratch = alloc_scratch(use_other_slot && store64_row.operands.len() == 2);
+            let pair_or_single = |primary: VirtualRegisterId, extra: Option<VirtualRegisterId>| {
+                extra.map_or_else(|| vec![primary], |scratch_reg| vec![primary, scratch_reg])
             };
-            let block_0 = make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                vec![
-                    row_instruction(
-                        0,
-                        SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(7),
-                        },
-                        mat_row,
-                        &[v_init],
-                    ),
-                    row_instruction(
-                        12,
-                        SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(9),
-                        },
-                        mat_row,
-                        &[v_init2],
-                    ),
-                    row_instruction(
-                        13,
-                        SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(load_slot),
-                            byte_offset: 0,
-                        },
-                        store64_row,
-                        &b0_store_vregs,
-                    ),
-                    row_instruction(
-                        1,
-                        SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(1),
-                        },
-                        mat_row,
-                        &[v_cond],
-                    ),
-                    row_instruction(
-                        2,
-                        SelectedInstructionKind::CompareI64Zero,
-                        cmp_row,
-                        &[v_cond],
-                    ),
-                ],
-                br_zero_term(
-                    row_instruction(
-                        3,
-                        SelectedInstructionKind::ConditionalBranchZero,
-                        cbr_row,
-                        &[],
-                    ),
-                    sem_succ(
-                        Some(eid(1)),
-                        SelectedBlockId(1),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: vid(1),
-                                parameter: vid(3),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
-                    ),
-                    sem_succ(
-                        Some(eid(2)),
-                        SelectedBlockId(2),
-                        bid(2),
-                        vec![val_binding(
-                            ValueBinding {
-                                argument: vid(2),
-                                parameter: vid(3),
-                                scalar_type: unsigned(64),
-                            },
-                            SelectedValueTransport::Unused,
-                        )],
-                    ),
-                ),
-            );
-            let join_succ = |edge_id: u64, arg: VirtualRegisterId, src_val: u64| {
-                succ_of(
-                    SelectedSuccessorRole::EdgeTransferContinuation,
-                    Some(eid(edge_id)),
-                    SelectedBlockId(3),
-                    bid(2),
+            let join_succ = |edge_id: u64, argument: VirtualRegisterId, source_value: u64| {
+                continuation_succ(
+                    edge_id,
+                    3,
+                    2,
                     vec![reg_binding(
-                        vid(src_val),
+                        vid(source_value),
                         vid(3),
                         unsigned(64),
-                        arg,
+                        argument,
                         v_param,
                     )],
                 )
             };
-            // B1: non-back-edge join arm passing v_init.
-            let block_1 = make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(1),
-                    target: bid(2),
-                },
-                vec![row_instruction(
-                    4,
-                    SelectedInstructionKind::CopyI64,
-                    copy_row,
-                    &[v_init, v_arm1_arg],
-                )],
-                jump_term(
-                    row_instruction(5, SelectedInstructionKind::Jump, jump_row, &[]),
-                    join_succ(1, v_arm1_arg, 1),
-                ),
-            );
-            // B2: non-back-edge join arm loading from `load_slot` -> CopyI64 -> v_arm2_arg.
-            let block_2 = make_block(
-                SelectedBlockId(2),
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: eid(2),
-                    target: bid(2),
-                },
-                vec![
-                    row_instruction(
-                        6,
-                        SelectedInstructionKind::Load64Frame {
-                            slot: FrameStorageSlotId::Local(load_slot),
-                            byte_offset: 0,
-                        },
-                        load_frame_row,
-                        &load_vregs,
-                    ),
-                    row_instruction(
-                        7,
-                        SelectedInstructionKind::CopyI64,
-                        copy_row,
-                        &[v_loaded, v_arm2_arg],
-                    ),
-                ],
-                jump_term(
-                    row_instruction(8, SelectedInstructionKind::Jump, jump_row, &[]),
-                    join_succ(2, v_arm2_arg, 2),
-                ),
-            );
-            // B3: join block using v_param. When `use_other_slot` is true, overwrite
-            // `slot_other` before reading `v_param` so `slot_other` is not shareable
-            // with `v_param`, forcing `v_param` to use `slot_target`.
+
             let mut b3_insts = Vec::new();
             if use_other_slot {
-                let store_vregs: Vec<VirtualRegisterId> = if let Some(s) = v_store_scratch {
-                    vec![v_init, s]
-                } else {
-                    vec![v_init]
-                };
-                b3_insts.push(row_instruction(
+                b3_insts.push(fixture.store64(
                     11,
-                    SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(slot_other),
-                        byte_offset: 0,
-                    },
-                    store64_row,
-                    &store_vregs,
+                    slot_other,
+                    &pair_or_single(v_init, v_store_scratch),
                 ));
             }
-            b3_insts.push(row_instruction(
-                9,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_param, v_use],
-            ));
-            let block_3 = make_block(
-                SelectedBlockId(3),
-                SelectedBlockOrigin::Source(bid(2)),
-                b3_insts,
-                ret_term(
-                    row_instruction(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-                    eid(3),
-                ),
-            );
+            b3_insts.push(fixture.copy_i64(9, v_param, v_use));
 
-            let mut virtual_registers = vec![
-                word_result(v_init, gpr_class, 0, vid(1), node_site(bid(1), 0)),
-                word_result(v_cond, gpr_class, 1, vid(4), node_site(bid(1), 1)),
-                vreg_of(
-                    v_param,
-                    unsigned(64),
-                    gpr_class,
-                    orig_param(vid(3), SelectedBlockId(3), 0),
-                    param_site(bid(2), 0),
-                    None,
+            let blocks = vec![
+                source_block(
+                    0,
+                    1,
+                    vec![
+                        fixture.materialize_u64(0, 7, v_init),
+                        fixture.materialize_u64(12, 9, v_init2),
+                        fixture.store64(13, load_slot, &pair_or_single(v_init2, v_init2_scratch)),
+                        fixture.materialize_u64(1, 1, v_cond),
+                        fixture.compare_zero(2, v_cond),
+                    ],
+                    fixture.branch_zero_terminator(
+                        3,
+                        sem_succ(
+                            Some(eid(1)),
+                            SelectedBlockId(1),
+                            bid(2),
+                            vec![unused_u64_binding(1, 3)],
+                        ),
+                        sem_succ(
+                            Some(eid(2)),
+                            SelectedBlockId(2),
+                            bid(2),
+                            vec![unused_u64_binding(2, 3)],
+                        ),
+                    ),
                 ),
-                word_result(v_arm1_arg, gpr_class, 4, vid(1), node_site(bid(1), 0)),
-                word_result(v_loaded, gpr_class, 6, vid(2), node_site(bid(1), 2)),
-                word_result(v_arm2_arg, gpr_class, 7, vid(2), node_site(bid(1), 2)),
-                word_result(v_use, gpr_class, 9, vid(5), node_site(bid(2), 0)),
-                word_result(v_init2, gpr_class, 12, vid(2), node_site(bid(1), 2)),
+                edge_transfer_block(
+                    1,
+                    1,
+                    2,
+                    vec![fixture.copy_i64(4, v_init, v_arm1_arg)],
+                    fixture.jump_terminator(5, join_succ(1, v_arm1_arg, 1)),
+                ),
+                edge_transfer_block(
+                    2,
+                    2,
+                    2,
+                    vec![
+                        fixture.load64_frame(
+                            6,
+                            load_slot,
+                            &pair_or_single(v_loaded, v_load_scratch),
+                        ),
+                        fixture.copy_i64(7, v_loaded, v_arm2_arg),
+                    ],
+                    fixture.jump_terminator(8, join_succ(2, v_arm2_arg, 2)),
+                ),
+                source_block(3, 2, b3_insts, fixture.return_terminator(10, 3)),
             ];
-            if let Some(s) = v_init2_scratch {
-                virtual_registers.push(vreg_plain(
-                    s,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(13), 1),
-                ));
-            }
-            if let Some(s) = v_scratch {
-                virtual_registers.push(vreg_plain(
-                    s,
-                    unsigned(64),
-                    gpr_class,
-                    orig_scratch(SelectedInstructionId(6), 1),
-                ));
-            }
-            let mut local_storage_slots = vec![make_slot(slot_target, 8, 8)];
-            if use_other_slot {
-                if let Some(s) = v_store_scratch {
-                    virtual_registers.push(vreg_plain(
-                        s,
-                        unsigned(64),
-                        gpr_class,
-                        orig_scratch(SelectedInstructionId(11), 1),
-                    ));
+
+            let mut registers = vec![
+                fixture.gpr_result(v_init, 0, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_cond, 1, 4, node_site(bid(1), 1)),
+                fixture.gpr_param(v_param, 3, 3, 0, 2),
+                fixture.gpr_result(v_arm1_arg, 4, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_loaded, 6, 2, node_site(bid(1), 2)),
+                fixture.gpr_result(v_arm2_arg, 7, 2, node_site(bid(1), 2)),
+                fixture.gpr_result(v_use, 9, 5, node_site(bid(2), 0)),
+                fixture.gpr_result(v_init2, 12, 2, node_site(bid(1), 2)),
+            ];
+            for (scratch_reg, inst_id) in [
+                (v_init2_scratch, 13u32),
+                (v_load_scratch, 6u32),
+                (v_store_scratch, 11u32),
+            ] {
+                if let Some(register) = scratch_reg {
+                    registers.push(fixture.gpr_scratch_at(register, inst_id, 1));
                 }
-                local_storage_slots.push(make_slot(slot_other, 8, 8));
             }
-            virtual_registers.sort_by_key(|reg| reg.id);
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    local_storage_slots,
-                    virtual_registers,
-                    Vec::new(),
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: vec![block_0, block_1, block_2, block_3].into(),
-            };
-            SelectedProgram {
-                plan: plan_of(
-                    environment.target(),
-                    MachineId::new(1).unwrap(),
-                    vec![function],
-                    11,
-                ),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([6; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            registers.sort_by_key(|reg| reg.id);
+            let mut slots = vec![make_slot(slot_target, 8, 8)];
+            if use_other_slot {
+                slots.push(make_slot(slot_other, 8, 8));
             }
+            fixture.program_from_blocks(slots, registers, Vec::new(), blocks)
         };
 
-        // Positive twin: non-back-edge join B2 loads from `slot_target` -> CopyI64 -> v_arm2_arg,
-        // and `v_param` coalesces into `slot_target`, so B2 emits zero `Store64(slot_target)`.
-        let same_slot_plan = build(false);
-        let spilled_same = run_spill(&same_slot_plan, v_param, &environment)
+        // Positive twin: same-slot join B2 elides redundant Store64(slot_target).
+        let spilled_same = run_spill(&build(false), v_param, &fixture.environment)
             .expect("same-slot non-back-edge join spill succeeds");
-        assign(&environment, &spilled_same).expect("allocation succeeds after self-copy elision");
+        assign(&fixture.environment, &spilled_same)
+            .expect("allocation succeeds after self-copy elision");
         let b2_same = &spilled_same.transformed().functions[0].blocks[2];
         assert!(
-            !b2_same.instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_target
-            )),
+            !has_store64_to_slot(b2_same, slot_target),
             "{target:?}: non-back-edge join B2 must elide same-slot Store64(slot_target), got {:?}",
             b2_same.instructions
         );
 
-        // Negative twin: when B2 loads from `slot_other` and B3 overwrites `slot_other`
-        // before reading `v_param`, `v_param` uses `slot_target` and B2 retains
-        // `Store64(slot_target)`.
-        let diff_slot_plan = build(true);
-        let spilled_diff = run_spill(&diff_slot_plan, v_param, &environment)
+        // Negative twin: loading from `slot_other` retains Store64(slot_target) in B2.
+        let spilled_diff = run_spill(&build(true), v_param, &fixture.environment)
             .expect("different-slot non-back-edge join spill succeeds");
-        assign(&environment, &spilled_diff).expect("allocation succeeds with distinct spill slot");
+        assign(&fixture.environment, &spilled_diff)
+            .expect("allocation succeeds with distinct spill slot");
         let b2_diff = &spilled_diff.transformed().functions[0].blocks[2];
         assert!(
-            b2_diff.instructions.iter().any(|inst| matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } if s == slot_target
-            )),
-            "{target:?}: non-back-edge join B2 must retain Store64(slot_target) when loading from slot_other, got {:?}",
+            has_store64_to_slot(b2_diff, slot_target),
+            "{target:?}: non-back-edge join B2 must retain Store64(slot_target), got {:?}",
             b2_diff.instructions
         );
     }
@@ -5173,86 +4322,34 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
 #[test]
 fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
-        let environment = baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-        let copy_row = environment.constraint(keys.copy_i64).unwrap();
-        let jump_row = environment.constraint(keys.jump).unwrap();
-        let ret_row = environment.constraint(keys.return_unit).unwrap();
-        let gpr = mat_row.operands[0].class;
-
+        let fixture = SpillFixture::for_target(target);
         let v_victim = VirtualRegisterId(0);
         let v_copy_dst = VirtualRegisterId(1);
 
         let build = |include_second_use: bool| -> SelectedProgram {
-            let mut virtual_registers =
-                vec![word_result(v_victim, gpr, 0, vid(1), node_site(bid(1), 0))];
+            let mut registers = vec![fixture.gpr_result(v_victim, 0, 1, node_site(bid(1), 0))];
             let mut b1_insts = Vec::new();
             if include_second_use {
-                virtual_registers.push(word_result(v_copy_dst, gpr, 3, vid(2), None));
-                b1_insts.push(row_instruction(
-                    3,
-                    SelectedInstructionKind::CopyI64,
-                    copy_row,
-                    &[v_victim, v_copy_dst],
-                ));
+                registers.push(fixture.gpr_result(v_copy_dst, 3, 2, None));
+                b1_insts.push(fixture.copy_i64(3, v_victim, v_copy_dst));
             }
-            let block_0 = make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                vec![
-                    row_instruction(
-                        0,
-                        SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                        },
-                        mat_row,
-                        &[v_victim],
+            let blocks = vec![
+                source_block(
+                    0,
+                    1,
+                    vec![
+                        fixture.materialize_u64(0, 42, v_victim),
+                        fixture.compare_zero(1, v_victim),
+                    ],
+                    fixture.jump_terminator(
+                        2,
+                        sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
                     ),
-                    row_instruction(
-                        1,
-                        SelectedInstructionKind::CompareI64Zero,
-                        cmp_row,
-                        &[v_victim],
-                    ),
-                ],
-                jump_term(
-                    row_instruction(2, SelectedInstructionKind::Jump, jump_row, &[]),
-                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
                 ),
-            );
-            let block_1 = make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::Source(bid(2)),
-                b1_insts,
-                ret_term(
-                    row_instruction(4, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-                    eid(2),
-                ),
-            );
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    Vec::new(),
-                    virtual_registers,
-                    Vec::new(),
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: vec![block_0, block_1].into(),
-            };
-            SelectedProgram {
-                plan: plan_of(
-                    environment.target(),
-                    MachineId::new(1).unwrap(),
-                    vec![function],
-                    12,
-                ),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([7; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            }
+                source_block(1, 2, b1_insts, fixture.return_terminator(4, 2)),
+            ];
+            fixture.program_from_blocks(Vec::new(), registers, Vec::new(), blocks)
         };
-
         let has_frame_load = |block: &SelectedBlock| {
             block.instructions.iter().any(|inst| {
                 matches!(
@@ -5263,319 +4360,182 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
             })
         };
 
-        // Positive twin: under UnitWriteBounded with a later use in B1, B0 retains v_victim
-        // at the immediate post-def CompareI64Zero (no reload in B0) while B1 reloads.
+        // Positive twin: UnitWriteBounded with later use retains immediate post-def use in B0.
         let two_use_plan = build(true);
-        let (spilled_bounded, _) = spill_selected_runtime_value_with_crossing_status(
+        let (spilled_bounded, _) = run_spill_with_policy(
             &two_use_plan,
-            0,
             v_victim,
-            &environment,
-            budget(),
+            &fixture.environment,
             RuntimeSpillSpanPolicy::UnitWriteBounded,
-            &dominance(&two_use_plan),
         )
         .expect("bounded spill with immediate post-def use succeeds");
-        assign(&environment, &spilled_bounded).expect("allocation succeeds after immediate retain");
-        let b0_bounded = &spilled_bounded.transformed().functions[0].blocks[0];
-        let b1_bounded = &spilled_bounded.transformed().functions[0].blocks[1];
+        assign(&fixture.environment, &spilled_bounded)
+            .expect("allocation succeeds after immediate retain");
         assert!(
-            !has_frame_load(b0_bounded),
-            "{target:?}: B0 must retain immediate post-def use without emitting a reload, got {:?}",
-            b0_bounded.instructions
+            !has_frame_load(&spilled_bounded.transformed().functions[0].blocks[0]),
+            "{target:?}: B0 must retain immediate use"
         );
         assert!(
-            has_frame_load(b1_bounded),
-            "{target:?}: B1 must reload v_victim for its cross-block use, got {:?}",
-            b1_bounded.instructions
+            has_frame_load(&spilled_bounded.transformed().functions[0].blocks[1]),
+            "{target:?}: B1 must reload v_victim"
         );
 
-        // Negative twin 1: PerUse fallback must still emit a reload in B0.
-        let (spilled_per_use, _) = spill_selected_runtime_value_with_crossing_status(
+        // Negative twin 1: PerUse fallback emits a reload in B0.
+        let (spilled_per_use, _) = run_spill_with_policy(
             &two_use_plan,
-            0,
             v_victim,
-            &environment,
-            budget(),
+            &fixture.environment,
             RuntimeSpillSpanPolicy::PerUse,
-            &dominance(&two_use_plan),
         )
         .expect("per-use spill succeeds");
-        assign(&environment, &spilled_per_use).expect("allocation succeeds under PerUse");
-        let b0_per_use = &spilled_per_use.transformed().functions[0].blocks[0];
+        assign(&fixture.environment, &spilled_per_use).expect("allocation succeeds under PerUse");
         assert!(
-            has_frame_load(b0_per_use),
-            "{target:?}: PerUse must not retain immediate post-def use in B0, got {:?}",
-            b0_per_use.instructions
+            has_frame_load(&spilled_per_use.transformed().functions[0].blocks[0]),
+            "{target:?}: PerUse must reload in B0"
         );
 
-        // Negative twin 2: when the immediate use is the sole use in the function,
-        // do not retain it so spilling still reloads and shortens the live range.
-        let sole_use_plan = build(false);
-        let (spilled_sole, _) = spill_selected_runtime_value_with_crossing_status(
-            &sole_use_plan,
-            0,
+        // Negative twin 2: sole immediate use must not be retained.
+        let (spilled_sole, _) = run_spill_with_policy(
+            &build(false),
             v_victim,
-            &environment,
-            budget(),
+            &fixture.environment,
             RuntimeSpillSpanPolicy::UnitWriteBounded,
-            &dominance(&sole_use_plan),
         )
         .expect("sole-use spill succeeds");
-        assign(&environment, &spilled_sole).expect("allocation succeeds on sole-use spill");
-        let b0_sole = &spilled_sole.transformed().functions[0].blocks[0];
+        assign(&fixture.environment, &spilled_sole).expect("allocation succeeds on sole-use spill");
         assert!(
-            has_frame_load(b0_sole),
-            "{target:?}: sole immediate use must not be retained, got {:?}",
-            b0_sole.instructions
+            has_frame_load(&spilled_sole.transformed().functions[0].blocks[0]),
+            "{target:?}: sole use must reload"
         );
     }
 }
 
 #[test]
 fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_later_reload() {
-    use selected_instructions::FrameStorageSlotId;
-
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
-        let environment = baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
-        let copy_row = environment.constraint(keys.copy_i64).unwrap();
-        let store64_row = environment
-            .constraint(keys.store64.expect("target has store64"))
-            .unwrap();
-        let load64_frame_row = environment
-            .constraint(keys.load64_frame.expect("target has load64_frame"))
-            .unwrap();
-        let jump_row = environment.constraint(keys.jump).unwrap();
-        let ret_row = environment.constraint(keys.return_unit).unwrap();
-        let gpr = mat_row.operands[0].class;
-
+        let fixture = SpillFixture::for_target(target);
         let v_victim = VirtualRegisterId(0);
         let v_other = VirtualRegisterId(1);
         let v_copy_dst = VirtualRegisterId(2);
         let v_other_reload = VirtualRegisterId(3);
-        let existing_slot = LocalStorageSlotId::Spill { register: v_other };
+        let existing_slot = spill_slot(v_other);
 
         let build = |store_before_later_use: bool, restore_slot: bool| -> SelectedProgram {
             let mut b0_insts = vec![
-                row_instruction(
-                    0,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                    },
-                    mat_row,
-                    &[v_victim],
-                ),
-                row_instruction(
-                    1,
-                    SelectedInstructionKind::CompareI64Zero,
-                    cmp_row,
-                    &[v_victim],
-                ),
-                row_instruction(
-                    2,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(99),
-                    },
-                    mat_row,
-                    &[v_other],
-                ),
+                fixture.materialize_u64(0, 42, v_victim),
+                fixture.compare_zero(1, v_victim),
+                fixture.materialize_u64(2, 99, v_other),
             ];
-            let store_other = row_instruction(
-                3,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(existing_slot),
-                    byte_offset: 0,
-                },
-                store64_row,
-                &[v_other],
-            );
-            let later_victim_use = row_instruction(
-                4,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[v_victim, v_copy_dst],
-            );
+            let store_other = fixture.store64(3, existing_slot, &[v_other]);
+            let later_victim_use = fixture.copy_i64(4, v_victim, v_copy_dst);
             if restore_slot {
-                // Separate the first use from its definition. The compare opens
-                // a shared reload and the copy and store use that register.
                 b0_insts.swap(1, 2);
                 b0_insts.push(later_victim_use);
-                let restore = row_instruction(
-                    8,
-                    SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(existing_slot),
-                        byte_offset: 0,
-                    },
-                    store64_row,
-                    &[v_victim],
-                );
+                let restore = fixture.store64(8, existing_slot, &[v_victim]);
                 if store_before_later_use {
                     b0_insts.extend([store_other, restore]);
                 } else {
                     b0_insts.extend([restore, store_other]);
                 }
             } else if store_before_later_use {
-                b0_insts.push(store_other);
-                b0_insts.push(later_victim_use);
+                b0_insts.extend([store_other, later_victim_use]);
             } else {
-                b0_insts.push(later_victim_use);
-                b0_insts.push(store_other);
+                b0_insts.extend([later_victim_use, store_other]);
             }
-            let block_0 = make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                b0_insts,
-                jump_term(
-                    row_instruction(5, SelectedInstructionKind::Jump, jump_row, &[]),
-                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
+            let blocks = vec![
+                source_block(
+                    0,
+                    1,
+                    b0_insts,
+                    fixture.jump_terminator(
+                        5,
+                        sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
+                    ),
                 ),
-            );
-            let block_1 = make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::Source(bid(2)),
-                vec![row_instruction(
-                    6,
-                    SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(existing_slot),
-                        byte_offset: 0,
-                    },
-                    load64_frame_row,
-                    &[v_other_reload],
-                )],
-                ret_term(
-                    row_instruction(7, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-                    eid(2),
+                source_block(
+                    1,
+                    2,
+                    vec![fixture.load64_frame(6, existing_slot, &[v_other_reload])],
+                    fixture.return_terminator(7, 2),
                 ),
-            );
-            let virtual_registers = vec![
-                word_result(v_victim, gpr, 0, vid(1), node_site(bid(1), 0)),
-                word_result(v_other, gpr, 2, vid(2), None),
-                word_result(v_copy_dst, gpr, 4, vid(3), None),
-                word_result(v_other_reload, gpr, 6, vid(4), None),
             ];
-            let function = SelectedFunction {
-                contracts: fn_contracts(
-                    MachineId::new(1).unwrap(),
-                    vec![make_slot(existing_slot, 8, 8)],
-                    virtual_registers,
-                    Vec::new(),
-                ),
-                entry_block: SelectedBlockId(0),
-                blocks: vec![block_0, block_1].into(),
-            };
-            SelectedProgram {
-                plan: plan_of(
-                    environment.target(),
-                    MachineId::new(1).unwrap(),
-                    vec![function],
-                    13,
-                ),
-                optimization_unit: OptimizationUnitIdentity::from_bytes([8; 32]),
-                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-            }
+            let registers = vec![
+                fixture.gpr_result(v_victim, 0, 1, node_site(bid(1), 0)),
+                fixture.gpr_result(v_other, 2, 2, None),
+                fixture.gpr_result(v_copy_dst, 4, 3, None),
+                fixture.gpr_result(v_other_reload, 6, 4, None),
+            ];
+            fixture.program_from_blocks(
+                vec![make_slot(existing_slot, 8, 8)],
+                registers,
+                Vec::new(),
+                blocks,
+            )
         };
+        let b0_reload_slots =
+            |spilled: &crate::allocation::ValidatedRuntimeSpill| -> Vec<LocalStorageSlotId> {
+                spilled.transformed().functions[0].blocks[0]
+                    .instructions
+                    .iter()
+                    .filter_map(|inst| {
+                        if let SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot),
+                            ..
+                        } = inst.kind
+                        {
+                            Some(slot)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            };
 
-        // Negative twin: existing_slot is overwritten between the retained immediate
-        // use (CompareI64Zero) and the later reloaded use (CopyI64). Spilling v_victim
-        // must NOT reuse existing_slot.
-        let interfering = build(true, false);
-        let (spilled_interfering, _) = spill_selected_runtime_value_with_crossing_status(
-            &interfering,
-            0,
+        // Negative twin: existing_slot overwritten before later reload -> private slot required.
+        let (spilled_interfering, _) = run_spill_with_policy(
+            &build(true, false),
             v_victim,
-            &environment,
-            budget(),
+            &fixture.environment,
             RuntimeSpillSpanPolicy::UnitWriteBounded,
-            &dominance(&interfering),
         )
         .expect("interfering spill succeeds");
-        assign(&environment, &spilled_interfering)
+        assign(&fixture.environment, &spilled_interfering)
             .expect("allocation succeeds after non-aliasing spill");
-        let b0_interfering = &spilled_interfering.transformed().functions[0].blocks[0];
-        let b0_reload_slots: Vec<_> = b0_interfering
-            .instructions
-            .iter()
-            .filter_map(|inst| {
-                if let SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    ..
-                } = inst.kind
-                {
-                    Some(slot)
-                } else {
-                    None
-                }
-            })
-            .collect();
         assert_eq!(
-            b0_reload_slots,
-            vec![LocalStorageSlotId::Spill { register: v_victim }],
-            "{target:?}: v_victim reload must use a private slot instead of aliased existing_slot, got {:?}",
-            b0_interfering.instructions
+            b0_reload_slots(&spilled_interfering),
+            vec![spill_slot(v_victim)],
+            "{target:?}: v_victim reload must use a private slot instead of aliased existing_slot"
         );
 
-        // Positive twin: when existing_slot is written AFTER v_victim's later reload,
-        // v_victim can still safely reuse existing_slot.
-        let disjoint = build(false, false);
-        let (spilled_disjoint, _) = spill_selected_runtime_value_with_crossing_status(
-            &disjoint,
-            0,
+        // Positive twin: existing_slot written AFTER later reload -> safe to reuse existing_slot.
+        let (spilled_disjoint, _) = run_spill_with_policy(
+            &build(false, false),
             v_victim,
-            &environment,
-            budget(),
+            &fixture.environment,
             RuntimeSpillSpanPolicy::UnitWriteBounded,
-            &dominance(&disjoint),
         )
         .expect("disjoint spill succeeds");
-        assign(&environment, &spilled_disjoint)
+        assign(&fixture.environment, &spilled_disjoint)
             .expect("allocation succeeds after disjoint slot reuse");
-        let b0_disjoint = &spilled_disjoint.transformed().functions[0].blocks[0];
-        let b0_disjoint_reload_slots: Vec<_> = b0_disjoint
-            .instructions
-            .iter()
-            .filter_map(|inst| {
-                if let SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    ..
-                } = inst.kind
-                {
-                    Some(slot)
-                } else {
-                    None
-                }
-            })
-            .collect();
         assert_eq!(
-            b0_disjoint_reload_slots,
+            b0_reload_slots(&spilled_disjoint),
             vec![existing_slot],
-            "{target:?}: disjoint v_victim reload should still reuse existing_slot, got {:?}",
-            b0_disjoint.instructions
+            "{target:?}: disjoint v_victim reload should still reuse existing_slot"
         );
 
-        // A register can keep 42 across a write of 99 to its slot. The
-        // successor must see whichever value was stored last.
+        // Shared reload across intervening overwrite restores only when overwritten.
         for overwritten in [true, false] {
-            let program = build(overwritten, true);
-            let (spilled, _) = spill_selected_runtime_value_with_crossing_status(
-                &program,
-                0,
+            let (spilled, _) = run_spill_with_policy(
+                &build(overwritten, true),
                 v_victim,
-                &environment,
-                budget(),
+                &fixture.environment,
                 RuntimeSpillSpanPolicy::UnitWriteBounded,
-                &dominance(&program),
             )
             .expect("shared reload spill succeeds");
-            assign(&environment, &spilled).expect("shared spill remains allocatable");
+            assign(&fixture.environment, &spilled).expect("shared spill remains allocatable");
             let block = &spilled.transformed().functions[0].blocks[0];
             assert!(
-                block.instructions.iter().any(|inst| matches!(inst.kind,
-                    SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(slot), ..
-                    } if slot == existing_slot)),
+                has_load64_from_slot(block, existing_slot),
                 "{target:?}: disjoint reload should reuse the existing slot"
             );
             assert_eq!(
@@ -5592,215 +4552,164 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
 
 #[test]
 fn x86_word_and_packed_spills_preserve_live_flags() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
-    let vec128_class = environment
-        .constraint(keys.packed_load_128.unwrap())
-        .unwrap()
-        .operands[1]
-        .class;
-    let vec256_class = environment
-        .constraint(keys.packed_load_256.unwrap())
-        .unwrap()
-        .operands[1]
-        .class;
-    let operation_id = OperationId::new(1).unwrap();
+    let fixture = SpillFixture::linux_x64();
     let place = PlaceId::new(1).unwrap();
-    let local_slot = LocalStorageSlotId::Structural {
-        operation: operation_id,
-        place,
-    };
+    let local_slot = structural_slot(1, 1);
 
     // Positive twin 1: 64-bit Word spill (alignment 8 <= 16) across live condition_flags.
     {
-        let mut body = Body::new(&environment);
-        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
-        let definition_id = body.push(mat_u64(99), keys.materialize_i64, &[1]);
-        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
-        body.store_word(0, keys.store.unwrap(), 0, 1);
+        let mut body = Body::new(&fixture.environment);
+        let fa_id = body.local_address(local_slot, 0, fixture.keys.frame_address.unwrap(), 0);
+        let definition_id = body.push(mat_u64(99), fixture.keys.materialize_i64, &[1]);
+        body.compare_immediate_zero(fixture.keys.compare_i64_immediate, 0);
+        body.store_word(0, fixture.keys.store.unwrap(), 0, 1);
         body.push(
             SelectedInstructionKind::MaterializeBooleanEqual,
-            keys.materialize_boolean,
+            fixture.keys.materialize_boolean,
             &[2],
         );
         let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
-            vreg_of(
+            scratch_at(0, fixture.gpr_class, unsigned(64), fa_id, 0),
+            fixture.gpr_result(
                 VirtualRegisterId(1),
-                unsigned(64),
-                gpr_class,
-                orig_res(definition_id, vid(1)),
+                definition_id.0,
+                1,
                 node_site(bid(1), 0),
-                None,
             ),
-            scratch(2, gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
         ];
         let selected = program(
-            &environment,
+            &fixture.environment,
             vec![make_slot(local_slot, 32, 16)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &fixture.environment)
             .expect("x86-64 8-byte spill slot (alignment <= 16) preserves RFLAGS");
-        assign(&environment, &spilled).expect("home assignment succeeds after Word spill");
+        assign(&fixture.environment, &spilled).expect("home assignment succeeds after Word spill");
     }
 
-    // Positive twin 2: 128-bit Packed128 spill (alignment 16 <= 16) across live condition_flags.
-    {
-        let mut body = Body::new(&environment);
-        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
-        let load_id = body.push(
+    // Positive twins 2 & 3: 128-bit Packed128 and 256-bit Packed256 direct frame spills preserve RFLAGS.
+    for (bits, load_kind, load_key, store_kind, store_key, slot_size, slot_align, label) in [
+        (
+            128u16,
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            keys.packed_load_128.unwrap(),
-            &[0, 1],
-        );
-        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
-        body.push(
+            fixture.keys.packed_load_128.unwrap(),
             SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
-            keys.packed_store_128.unwrap(),
-            &[0, 1],
-        );
-        body.push(
-            SelectedInstructionKind::MaterializeBooleanEqual,
-            keys.materialize_boolean,
-            &[2],
-        );
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(128),
-                vec128_class,
-                VirtualRegisterOrigin::AbiTransport {
-                    instruction: load_id,
-                    place,
-                    byte_offset: 0,
-                },
-            ),
-            scratch(2, gpr_class, unsigned(64)),
-        ];
-        let selected = program(
-            &environment,
-            vec![make_slot(local_slot, 32, 16)],
-            registers,
-            body,
-            Vec::new(),
-        );
-        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
-            .expect("x86-64 16-byte packed spill slot (alignment <= 16) preserves RFLAGS");
-        assign(&environment, &spilled).expect("home assignment succeeds after Packed128 spill");
-    }
-
-    // A direct unaligned YMM move preserves live flags.
-    {
-        let mut body = Body::new(&environment);
-        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
-        let load_id = body.push(
+            fixture.keys.packed_store_128.unwrap(),
+            32u32,
+            16u16,
+            "Packed128",
+        ),
+        (
+            256u16,
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            keys.packed_load_256.unwrap(),
-            &[0, 1],
-        );
-        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
-        body.push(
+            fixture.keys.packed_load_256.unwrap(),
             SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
-            keys.packed_store_256.unwrap(),
-            &[0, 1],
-        );
+            fixture.keys.packed_store_256.unwrap(),
+            64u32,
+            32u16,
+            "Packed256",
+        ),
+    ] {
+        let vector_class = fixture.row(load_key).operands[1].class;
+        let mut body = Body::new(&fixture.environment);
+        let fa_id = body.local_address(local_slot, 0, fixture.keys.frame_address.unwrap(), 0);
+        let load_id = body.push(load_kind, load_key, &[0, 1]);
+        body.compare_immediate_zero(fixture.keys.compare_i64_immediate, 0);
+        body.push(store_kind, store_key, &[0, 1]);
         body.push(
             SelectedInstructionKind::MaterializeBooleanEqual,
-            keys.materialize_boolean,
+            fixture.keys.materialize_boolean,
             &[2],
         );
         let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
+            scratch_at(0, fixture.gpr_class, unsigned(64), fa_id, 0),
             vreg_plain(
                 VirtualRegisterId(1),
-                unsigned(256),
-                vec256_class,
+                unsigned(bits),
+                vector_class,
                 VirtualRegisterOrigin::AbiTransport {
                     instruction: load_id,
                     place,
                     byte_offset: 0,
                 },
             ),
-            scratch(2, gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
         ];
         let selected = program(
-            &environment,
-            vec![make_slot(local_slot, 64, 32)],
+            &fixture.environment,
+            vec![make_slot(local_slot, slot_size, slot_align)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
-            .expect("x86-64 16-byte aligned Packed256 spill slot preserves RFLAGS");
-        assign(&environment, &spilled).expect("home assignment succeeds after Packed256 spill");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &fixture.environment)
+            .unwrap_or_else(|err| panic!("x86-64 {label} spill preserves RFLAGS: {err:?}"));
+        assign(&fixture.environment, &spilled)
+            .unwrap_or_else(|err| panic!("home assignment succeeds after {label} spill: {err:?}"));
     }
 }
 
 #[test]
 fn synthetic_instruction_result_without_definition_site_admits_spill_and_rematerialization() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
+    let fixture = SpillFixture::linux_x64();
 
-    // Positive twin: synthetic InstructionResult with definition_site: None
-    // (as emitted by if_convert / cfg_cleanup) admits both spill and rematerialization.
-    let mut body = Body::new(&environment);
-    let definition_id = body.push(mat_u64(123), keys.materialize_i64, &[0]);
-    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+    // Positive twin: synthetic InstructionResult with definition_site: None admits spill & remat.
+    let mut body = Body::new(&fixture.environment);
+    let definition_id = body.push(mat_u64(123), fixture.keys.materialize_i64, &[0]);
+    body.push(
+        SelectedInstructionKind::CopyI64,
+        fixture.keys.copy_i64,
+        &[0, 1],
+    );
     let registers = vec![
-        vreg_plain(
-            VirtualRegisterId(0),
-            unsigned(64),
-            gpr_class,
-            orig_res(definition_id, vid(1)),
-        ),
-        scratch(1, gpr_class, unsigned(64)),
+        fixture.gpr_result(VirtualRegisterId(0), definition_id.0, 1, None),
+        scratch(1, fixture.gpr_class, unsigned(64)),
     ];
-    let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+    let selected = program(
+        &fixture.environment,
+        Vec::new(),
+        registers,
+        body,
+        Vec::new(),
+    );
 
-    let spilled = run_spill(&selected, VirtualRegisterId(0), &environment)
+    let spilled = run_spill(&selected, VirtualRegisterId(0), &fixture.environment)
         .expect("synthetic InstructionResult with definition_site: None must admit spill");
-    assign(&environment, &spilled).expect("home assignment succeeds after synthetic spill");
+    assign(&fixture.environment, &spilled).expect("home assignment succeeds after synthetic spill");
 
-    let remat = run_remat(&selected, VirtualRegisterId(0), &environment).expect(
+    let remat = run_remat(&selected, VirtualRegisterId(0), &fixture.environment).expect(
         "synthetic InstructionResult with definition_site: None must admit rematerialization",
     );
-    assign(&environment, &remat).expect("home assignment succeeds after synthetic remat");
+    assign(&fixture.environment, &remat).expect("home assignment succeeds after synthetic remat");
 
     // Negative twin: BlockParameter without definition_site still refuses.
-    let mut bad_body = Body::new(&environment);
-    bad_body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+    let mut bad_body = Body::new(&fixture.environment);
+    bad_body.push(
+        SelectedInstructionKind::CopyI64,
+        fixture.keys.copy_i64,
+        &[0, 1],
+    );
     let bad_registers = vec![
         vreg_plain(
             VirtualRegisterId(0),
             unsigned(64),
-            gpr_class,
+            fixture.gpr_class,
             orig_param(vid(1), SelectedBlockId(0), 0),
         ),
-        scratch(1, gpr_class, unsigned(64)),
+        scratch(1, fixture.gpr_class, unsigned(64)),
     ];
     let bad_selected = program(
-        &environment,
+        &fixture.environment,
         Vec::new(),
         bad_registers,
         bad_body,
         Vec::new(),
     );
     assert_eq!(
-        run_spill(&bad_selected, VirtualRegisterId(0), &environment).err(),
+        run_spill(&bad_selected, VirtualRegisterId(0), &fixture.environment).err(),
         Some(RuntimeSpillError::UnsupportedValue),
         "BlockParameter with missing definition_site must still refuse"
     );
@@ -5808,97 +4717,31 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
 
 #[test]
 fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rejects() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
-    let return_row = environment.constraint(keys.return_unit).unwrap();
-    let mat_row = environment.constraint(keys.materialize_i64).unwrap();
-    let copy_row = environment.constraint(keys.copy_i64).unwrap();
-
-    // Block 0 (entry) returns immediately; Block 1 is unreachable and holds a
-    // self-contained def -> use pair (r0 -> r1).
-    let entry_block = make_block(
-        SelectedBlockId(0),
-        SelectedBlockOrigin::Source(bid(1)),
-        Vec::new(),
-        ret_term(
-            crate::allocation::rewrites::instruction(
-                SelectedInstructionId(0),
-                SelectedInstructionKind::ReturnUnit,
-                return_row,
-                &[],
-            ),
-            eid(1),
+    let fixture = SpillFixture::linux_x64();
+    let v0 = VirtualRegisterId(0);
+    let v1 = VirtualRegisterId(1);
+    let blocks = vec![
+        source_block(0, 1, Vec::new(), fixture.return_terminator(0, 1)),
+        source_block(
+            1,
+            2,
+            vec![
+                fixture.materialize_u64(1, 77, v0),
+                fixture.copy_i64(2, v0, v1),
+            ],
+            fixture.return_terminator(3, 2),
         ),
-    );
-    let dead_def_id = SelectedInstructionId(1);
-    let dead_use_id = SelectedInstructionId(2);
-    let dead_block = make_block(
-        SelectedBlockId(1),
-        SelectedBlockOrigin::Source(bid(2)),
-        vec![
-            crate::allocation::rewrites::instruction(
-                dead_def_id,
-                mat_u64(77),
-                mat_row,
-                &[VirtualRegisterId(0)],
-            ),
-            crate::allocation::rewrites::instruction(
-                dead_use_id,
-                SelectedInstructionKind::CopyI64,
-                copy_row,
-                &[VirtualRegisterId(0), VirtualRegisterId(1)],
-            ),
-        ],
-        ret_term(
-            crate::allocation::rewrites::instruction(
-                SelectedInstructionId(3),
-                SelectedInstructionKind::ReturnUnit,
-                return_row,
-                &[],
-            ),
-            eid(2),
-        ),
-    );
-    let (_, base) = pointer_live_across_pressure(None, None);
-    let mut function = base.plan().functions[0].clone();
-    function.entry_block = SelectedBlockId(0);
-    function.blocks = vec![entry_block, dead_block].into();
-    let mut contracts = (*function.contracts).clone();
-    contracts.local_storage_slots.clear();
-    contracts.memory_accesses.clear();
-    contracts.boundary_settlements.clear();
-    contracts.calls.clear();
-    contracts.outgoing_arguments.clear();
-    contracts.virtual_registers = vec![
-        vreg_of(
-            VirtualRegisterId(0),
-            unsigned(64),
-            gpr_class,
-            orig_res(dead_def_id, vid(1)),
-            node_site(bid(2), 0),
-            None,
-        ),
-        scratch(1, gpr_class, unsigned(64)),
     ];
-    function.contracts = Arc::new(contracts);
-    let mut plan = (*base.plan()).clone();
-    plan.functions = vec![function].into();
-    let selected = SelectedProgram {
-        plan: Arc::new(plan),
-        optimization_unit: base.optimization_unit,
-        work_schedule: base.work_schedule,
-    };
+    let registers = vec![
+        fixture.gpr_result(v0, 1, 1, node_site(bid(2), 0)),
+        scratch(1, fixture.gpr_class, unsigned(64)),
+    ];
+    let selected = fixture.program_from_blocks(Vec::new(), registers, Vec::new(), blocks);
 
     let dom = dominance(&selected);
     assert!(dom.is_reachable(0));
     assert!(!dom.is_reachable(1));
     assert!(!dom.dominates(1, 1));
-    // Positive dominance twins: unreachable-to-unreachable and reachable-to-unreachable.
     assert!(
         super::runtime_spill::require_dominated_uses(
             &dom,
@@ -5919,7 +4762,6 @@ fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rej
         )
         .is_ok()
     );
-    // Negative dominance twin: unreachable definition cannot dominate a reachable use.
     assert_eq!(
         super::runtime_spill::require_dominated_uses(
             &dom,
@@ -5931,268 +4773,199 @@ fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rej
         Err(RuntimeSpillError::UnsupportedUse)
     );
 
-    // Spilling the register inside the unreachable block must succeed cleanly.
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dom,
-    )
-    .expect("value defined and used inside an unreachable block must admit spill");
-    assign(&environment, &spilled).expect("home assignment succeeds after unreachable-block spill");
+    let spilled =
+        spill_selected_runtime_value(&selected, 0, v0, &fixture.environment, budget(), &dom)
+            .expect("value defined and used inside an unreachable block must admit spill");
+    assign(&fixture.environment, &spilled)
+        .expect("home assignment succeeds after unreachable-block spill");
 }
 
 #[test]
 fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_use() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
-    let vec256_class = environment
-        .constraint(keys.packed_load_256.unwrap())
-        .unwrap()
-        .operands[1]
-        .class;
-    let operation_id = OperationId::new(1).unwrap();
+    let fixture = SpillFixture::linux_x64();
+    let load256_key = fixture.keys.packed_load_256.unwrap();
+    let store256_key = fixture.keys.packed_store_256.unwrap();
+    let vec256_class = fixture.row(load256_key).operands[1].class;
     let place = PlaceId::new(1).unwrap();
-    let local_slot = LocalStorageSlotId::Structural {
-        operation: operation_id,
-        place,
+    let local_slot = structural_slot(1, 1);
+
+    let build_single_block = |use_before_flag_end: bool| {
+        let mut body = Body::new(&fixture.environment);
+        let fa_id = body.local_address(local_slot, 0, fixture.keys.frame_address.unwrap(), 0);
+        body.compare_immediate_zero(fixture.keys.compare_i64_immediate, 0);
+        let load_id = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            &[0, 1],
+        );
+        let mat_bool_id = if use_before_flag_end {
+            body.push(
+                SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+                store256_key,
+                &[0, 1],
+            );
+            body.push(
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                fixture.keys.materialize_boolean,
+                &[2],
+            )
+        } else {
+            let mat = body.push(
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                fixture.keys.materialize_boolean,
+                &[2],
+            );
+            body.push(
+                SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+                store256_key,
+                &[0, 1],
+            );
+            mat
+        };
+        let registers = vec![
+            scratch_at(0, fixture.gpr_class, unsigned(64), fa_id, 0),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(256),
+                vec256_class,
+                VirtualRegisterOrigin::AbiTransport {
+                    instruction: load_id,
+                    place,
+                    byte_offset: 0,
+                },
+            ),
+            scratch(2, fixture.gpr_class, unsigned(64)),
+        ];
+        (
+            program(
+                &fixture.environment,
+                vec![make_slot(local_slot, 64, 32)],
+                registers,
+                body,
+                Vec::new(),
+            ),
+            mat_bool_id,
+        )
     };
 
-    // Positive twin: Packed256 (32-byte aligned, store clobbers RFLAGS on x86-64)
-    // is defined inside a live condition_flags span, followed by MaterializeBooleanEqual
-    // (which ends the flag span without touching v1), and then used afterwards.
-    // The spill store must be deferred until after MaterializeBooleanEqual.
-    {
-        let mut body = Body::new(&environment);
-        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
-        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
-        let load_id = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            keys.packed_load_256.unwrap(),
-            &[0, 1],
-        );
-        let mat_bool_id = body.push(
-            SelectedInstructionKind::MaterializeBooleanEqual,
-            keys.materialize_boolean,
-            &[2],
-        );
-        body.push(
-            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
-            keys.packed_store_256.unwrap(),
-            &[0, 1],
-        );
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(256),
-                vec256_class,
-                VirtualRegisterOrigin::AbiTransport {
-                    instruction: load_id,
-                    place,
-                    byte_offset: 0,
-                },
-            ),
-            scratch(2, gpr_class, unsigned(64)),
-        ];
-        let selected = program(
-            &environment,
-            vec![make_slot(local_slot, 64, 32)],
-            registers,
-            body,
-            Vec::new(),
-        );
-        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment).expect(
-            "Packed256 definition inside live flags must defer its spill store past flag end",
-        );
-        let instructions = &spilled.selected_plan().functions[0].blocks[0].instructions;
-        assert!(
-            instructions.iter().any(|inst| inst.id == mat_bool_id),
-            "MaterializeBooleanEqual remains in block"
-        );
-        assert!(
-            instructions.iter().any(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::PackedStore256Frame { byte_offset: 0, .. }
-                ) && inst
-                    .operands
-                    .iter()
-                    .any(|operation_id| operation_id.virtual_register == VirtualRegisterId(1))
-            }),
-            "PackedStore256 spill store must be emitted"
-        );
-        assign(&environment, &spilled)
-            .expect("home assignment succeeds after 16-byte aligned Packed256 spill store");
-    }
+    // Case 1: Packed256 defined inside live flags, used after MaterializeBooleanEqual.
+    let (deferred_program, mat_bool_id) = build_single_block(false);
+    let spilled = run_spill(
+        &deferred_program,
+        VirtualRegisterId(1),
+        &fixture.environment,
+    )
+    .expect("Packed256 definition inside live flags must defer its spill store past flag end");
+    let instructions = &spilled.selected_plan().functions[0].blocks[0].instructions;
+    assert!(
+        instructions.iter().any(|inst| inst.id == mat_bool_id),
+        "MaterializeBooleanEqual remains in block"
+    );
+    assert!(
+        instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedStore256Frame { byte_offset: 0, .. }
+            ) && inst
+                .operands
+                .iter()
+                .any(|operand| operand.virtual_register == VirtualRegisterId(1))
+        }),
+        "PackedStore256 spill store must be emitted"
+    );
+    assign(&fixture.environment, &spilled)
+        .expect("home assignment succeeds after 16-byte aligned Packed256 spill store");
 
-    // Negative twin 1: v1 is read before flags die, so deferring past the flag span
-    // would move the store after a use and must refuse.
-    {
-        let mut body = Body::new(&environment);
-        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
-        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
-        let load_id = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            keys.packed_load_256.unwrap(),
-            &[0, 1],
-        );
-        body.push(
-            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
-            keys.packed_store_256.unwrap(),
-            &[0, 1],
-        );
-        body.push(
-            SelectedInstructionKind::MaterializeBooleanEqual,
-            keys.materialize_boolean,
-            &[2],
-        );
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(256),
-                vec256_class,
-                VirtualRegisterOrigin::AbiTransport {
-                    instruction: load_id,
-                    place,
-                    byte_offset: 0,
-                },
-            ),
-            scratch(2, gpr_class, unsigned(64)),
-        ];
-        let selected = program(
-            &environment,
-            vec![make_slot(local_slot, 64, 32)],
-            registers,
-            body,
-            Vec::new(),
-        );
-        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
-            .expect("16-byte aligned Packed256 spill does not clobber RFLAGS even with early use");
-        assign(&environment, &spilled)
-            .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
-    }
+    // Case 2: v1 read before flags die (16-byte aligned direct Packed256 spill preserves RFLAGS).
+    let (early_use_program, _) = build_single_block(true);
+    let spilled_early = run_spill(
+        &early_use_program,
+        VirtualRegisterId(1),
+        &fixture.environment,
+    )
+    .expect("16-byte aligned Packed256 spill does not clobber RFLAGS even with early use");
+    assign(&fixture.environment, &spilled_early)
+        .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
 
-    // Negative twin 2: flags stay live until the block's conditional branch terminator
-    // (no instruction in the block where condition_flags is dead), so deferral must refuse.
-    {
-        let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
-        let ret_row = environment.constraint(keys.return_unit).unwrap();
-        let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
-        let cmp_row = environment.constraint(keys.compare_i64_immediate).unwrap();
-        let pload_row = environment
-            .constraint(keys.packed_load_256.unwrap())
-            .unwrap();
-        let pstore_row = environment
-            .constraint(keys.packed_store_256.unwrap())
-            .unwrap();
-
-        let fa_id = SelectedInstructionId(0);
-        let load_id = SelectedInstructionId(2);
-        let succ = |edge: u64| sem_succ(Some(eid(edge)), SelectedBlockId(1), bid(2), Vec::new());
-        let block_0 = make_block(
-            SelectedBlockId(0),
-            SelectedBlockOrigin::Source(bid(1)),
+    // Case 3: flags stay live until the block's conditional branch terminator.
+    let v0 = VirtualRegisterId(0);
+    let v1 = VirtualRegisterId(1);
+    let succ = |edge: u64| sem_succ(Some(eid(edge)), SelectedBlockId(1), bid(2), Vec::new());
+    let blocks = vec![
+        source_block(
+            0,
+            1,
             vec![
-                crate::allocation::rewrites::instruction(
-                    fa_id,
+                fixture.inst(
+                    0,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local_slot),
+                        slot: slot_of(local_slot),
                         byte_offset: 0,
                     },
-                    fa_row,
-                    &[VirtualRegisterId(0)],
+                    fixture.keys.frame_address.unwrap(),
+                    &[v0],
                 ),
-                crate::allocation::rewrites::instruction(
-                    SelectedInstructionId(1),
+                fixture.inst(
+                    1,
                     SelectedInstructionKind::CompareI64Immediate {
                         immediate: IntegerValue::Unsigned(0),
                     },
-                    cmp_row,
-                    &[VirtualRegisterId(0)],
+                    fixture.keys.compare_i64_immediate,
+                    &[v0],
                 ),
-                crate::allocation::rewrites::instruction(
-                    load_id,
+                fixture.inst(
+                    2,
                     SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                    pload_row,
-                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                    load256_key,
+                    &[v0, v1],
                 ),
             ],
             SelectedTerminator::ConditionalBranch {
-                instruction: crate::allocation::rewrites::instruction(
-                    SelectedInstructionId(3),
+                instruction: fixture.inst(
+                    3,
                     SelectedInstructionKind::ConditionalBranchNonZero,
-                    cbr_row,
+                    fixture.keys.conditional_branch,
                     &[],
                 ),
                 when_nonzero: succ(1),
                 when_zero: succ(2),
             },
-        );
-        let block_1 = make_block(
-            SelectedBlockId(1),
-            SelectedBlockOrigin::Source(bid(2)),
-            vec![crate::allocation::rewrites::instruction(
-                SelectedInstructionId(4),
+        ),
+        source_block(
+            1,
+            2,
+            vec![fixture.inst(
+                4,
                 SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
-                pstore_row,
-                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                store256_key,
+                &[v0, v1],
             )],
-            ret_term(
-                crate::allocation::rewrites::instruction(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::ReturnUnit,
-                    ret_row,
-                    &[],
-                ),
-                eid(3),
-            ),
-        );
-        let (_, base) = pointer_live_across_pressure(None, None);
-        let mut function = base.plan().functions[0].clone();
-        function.entry_block = SelectedBlockId(0);
-        function.blocks = vec![block_0, block_1].into();
-        let mut contracts = (*function.contracts).clone();
-        contracts.local_storage_slots = vec![make_slot(local_slot, 64, 32)];
-        contracts.memory_accesses.clear();
-        contracts.boundary_settlements.clear();
-        contracts.calls.clear();
-        contracts.outgoing_arguments.clear();
-        contracts.virtual_registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(256),
-                vec256_class,
-                VirtualRegisterOrigin::AbiTransport {
-                    instruction: load_id,
-                    place,
-                    byte_offset: 0,
-                },
-            ),
-        ];
-        function.contracts = Arc::new(contracts);
-        let mut plan = (*base.plan()).clone();
-        plan.functions = vec![function].into();
-        let selected = SelectedProgram {
-            plan: Arc::new(plan),
-            optimization_unit: base.optimization_unit,
-            work_schedule: base.work_schedule,
-        };
-        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment).expect(
-            "16-byte aligned Packed256 spill preserves live flags across conditional branch",
-        );
-        assign(&environment, &spilled)
-            .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
-    }
+            fixture.return_terminator(5, 3),
+        ),
+    ];
+    let registers = vec![
+        fixture.gpr_scratch_at(v0, 0, 0),
+        vreg_plain(
+            v1,
+            unsigned(256),
+            vec256_class,
+            VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(2),
+                place,
+                byte_offset: 0,
+            },
+        ),
+    ];
+    let branch_program = fixture.program_from_blocks(
+        vec![make_slot(local_slot, 64, 32)],
+        registers,
+        Vec::new(),
+        blocks,
+    );
+    let spilled_branch = run_spill(&branch_program, v1, &fixture.environment)
+        .expect("16-byte aligned Packed256 spill preserves live flags across conditional branch");
+    assign(&fixture.environment, &spilled_branch)
+        .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
 }
 
 #[test]
@@ -6202,90 +4975,83 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
         operation: selected_instructions::IeeeFloatArithmeticOperation::Add,
         format: IeeeFloatFormat::Binary64,
     };
+    let float_type = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let environment = baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let materialize_i64 = keys.materialize_i64;
-        let bits_to_f64 = keys.bits_to_float64.unwrap();
-        let f64_to_bits = keys.float64_to_bits.unwrap();
-        let fadd = keys.scalar_float_binary_reg.unwrap();
-        let frame_address = keys.frame_address.unwrap();
-        let store = keys.store.unwrap();
+        let fixture = SpillFixture::for_target(target);
+        let fadd = fixture.keys.scalar_float_binary_reg.unwrap();
+        let float_class = fixture.row(fadd).operands[0].class;
+        let out_slot = inlined_slot(0);
 
-        let gpr_class = environment.constraint(materialize_i64).unwrap().operands[0].class;
-        let float_class = environment.constraint(fadd).unwrap().operands[0].class;
-        let out_slot = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
+        let mut body = Body::new(&fixture.environment);
+        body.push(
+            mat_u64(0x3ff0_0000_0000_0000),
+            fixture.keys.materialize_i64,
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::BitsToFloat64,
+            fixture.keys.bits_to_float64.unwrap(),
+            &[0, 1],
+        );
+        let mut registers = vec![
+            scratch(0, fixture.gpr_class, unsigned(64)),
+            scratch(1, float_class, float_type),
+        ];
 
-        let mut body = Body::new(&environment);
-        let mut registers = Vec::new();
-
-        // Seed register 0 (GPR) -> register 1 (scalar float base in FLOAT64 / VECTOR128).
-        body.push(mat_u64(0x3ff0_0000_0000_0000), materialize_i64, &[0]);
-        registers.push(scratch(0, gpr_class, unsigned(64)));
-        body.push(SelectedInstructionKind::BitsToFloat64, bits_to_f64, &[0, 1]);
-        registers.push(scratch(
-            1,
-            float_class,
-            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
-        ));
-
-        // Define 40 live scalar float InstructionScratch registers simultaneously.
         let first_val = 2u32;
-        for i in 0..COUNT {
-            let dst = first_val + i;
-            let left_operand = if i == 0 { 1 } else { dst - 1 };
+        for offset in 0..COUNT {
+            let destination = first_val + offset;
+            let left_operand = if offset == 0 { 1 } else { destination - 1 };
             body.push(
                 SelectedInstructionKind::ScalarFloatBinaryReg { form: add_form },
                 fadd,
-                &[left_operand, 1, dst],
+                &[left_operand, 1, destination],
             );
-            registers.push(scratch(
-                dst,
-                float_class,
-                ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
-            ));
+            registers.push(scratch(destination, float_class, float_type));
         }
-
-        // Keep all 40 live simultaneously by folding them in reverse order into one sum.
-        let mut acc = first_val + COUNT - 1;
+        let mut accumulator = first_val + COUNT - 1;
         let mut next_register = first_val + COUNT;
-        for i in (0..COUNT - 1).rev() {
-            let sum_reg = next_register;
+        for offset in (0..COUNT - 1).rev() {
+            let sum_register = next_register;
             next_register += 1;
             body.push(
                 SelectedInstructionKind::ScalarFloatBinaryReg { form: add_form },
                 fadd,
-                &[acc, first_val + i, sum_reg],
+                &[accumulator, first_val + offset, sum_register],
             );
-            registers.push(scratch(
-                sum_reg,
-                float_class,
-                ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
-            ));
-            acc = sum_reg;
+            registers.push(scratch(sum_register, float_class, float_type));
+            accumulator = sum_register;
         }
-
-        // Convert final sum to bits and store to local slot so nothing is dead.
         let bits_register = next_register;
-        next_register += 1;
+        let pointer_register = next_register + 1;
         body.push(
             SelectedInstructionKind::Float64ToBits,
-            f64_to_bits,
-            &[acc, bits_register],
+            fixture.keys.float64_to_bits.unwrap(),
+            &[accumulator, bits_register],
         );
-        registers.push(scratch(bits_register, gpr_class, unsigned(64)));
-        let pointer_register = next_register;
-        body.local_address(out_slot, 0, frame_address, pointer_register);
-        registers.push(scratch(pointer_register, gpr_class, unsigned(64)));
-        body.store_word(0, store, pointer_register, bits_register);
+        body.local_address(
+            out_slot,
+            0,
+            fixture.keys.frame_address.unwrap(),
+            pointer_register,
+        );
+        body.store_word(
+            0,
+            fixture.keys.store.unwrap(),
+            pointer_register,
+            bits_register,
+        );
+        registers.push(scratch(bits_register, fixture.gpr_class, unsigned(64)));
+        registers.push(scratch(pointer_register, fixture.gpr_class, unsigned(64)));
 
-        let slots = vec![make_slot(out_slot, 8, 8)];
-        let selected = program(&environment, slots, registers, body, Vec::new());
-
-        let initial_err = assign(&environment, &selected).unwrap_err();
+        let selected = program(
+            &fixture.environment,
+            vec![make_slot(out_slot, 8, 8)],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let initial_err = assign(&fixture.environment, &selected).unwrap_err();
         assert!(
             matches!(
                 initial_err,
@@ -6293,49 +5059,14 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
             ),
             "{target:?}: expected initial NoCompatibleHome for 40 live floats, got {initial_err:?}"
         );
-
-        let alloc_keys = environment.allocation_constraint_keys();
-        let availability = materialize_allocator_availability(
-            environment.identity(),
-            environment.target(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &alloc_keys,
-            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        let recovered = recover_single_function_after_failure(
+            &fixture.environment,
+            selected,
+            initial_err,
         )
-        .unwrap();
-        let liveness = analyze_liveness(&selected).unwrap();
-        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
-        let legality = analyze_allocation_legality(
-            &ranges,
-            &availability,
-            environment.identity(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &alloc_keys,
-        )
-        .unwrap();
-        let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
-            &liveness, &ranges, &legality,
-        );
-        let recovered =
-                crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-                    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
-                        function_index: 0,
-                        initial_program: selected,
-                        initial_facts,
-                        initial_failure: initial_err,
-                        pending_pressure: Vec::new(),
-                        environment: &environment,
-                        availability: &availability,
-                        budget: budget(),
-                    },
-                )
-                .unwrap_or_else(|err| {
-                    panic!("{target:?}: 40 live scalar float scratch registers must recover without NoCompatibleHome, got {err:?}")
-                });
+        .unwrap_or_else(|err| {
+            panic!("{target:?}: 40 live scalar float scratch registers must recover, got {err:?}")
+        });
 
         let function = &recovered.function;
         let instructions = &function.blocks[0].instructions;
@@ -6351,7 +5082,6 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
             float_stores > 0 && float_loads > 0,
             "{target:?}: expected direct StoreFloat64Frame/LoadFloat64Frame spills (stores={float_stores}, loads={float_loads})"
         );
-        // Only the 1 original seed BitsToFloat64 and 1 final Float64ToBits should exist — zero spill bit-conversions.
         let to_bits_count = instructions
             .iter()
             .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Float64ToBits))
@@ -6373,7 +5103,7 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
             &recovered.function,
             &recovered.ranges,
             &recovered.homes,
-            &environment,
+            &fixture.environment,
         )
         .unwrap();
     }
@@ -6392,50 +5122,52 @@ fn packed_load_pressure_recovers_via_aligned_frame_spills() {
 fn check_packed_pressure(zeros: bool) {
     const COUNT: u32 = 40;
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let environment = baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let zero = keys.packed_materialize_zero.unwrap();
-        let store = keys.packed_store_128.unwrap();
-        let frame_address = keys.frame_address.unwrap();
-        let vector_class = environment.constraint(zero).unwrap().operands[0].class;
-        let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
-        let array = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
+        let fixture = SpillFixture::for_target(target);
+        let zero = fixture.keys.packed_materialize_zero.unwrap();
+        let store = fixture.keys.packed_store_128.unwrap();
+        let frame_address = fixture.keys.frame_address.unwrap();
+        let vector_class = fixture.row(zero).operands[0].class;
+        let pointer_class = fixture.row(frame_address).operands[0].class;
+        let array = inlined_slot(0);
 
-        let mut body = Body::new(&environment);
-        let mut registers = Vec::new();
-        let pointer = 0;
-        body.local_address(array, 0, frame_address, pointer);
-        registers.push(scratch(pointer, pointer_class, unsigned(64)));
-        for v in 1..=COUNT {
+        let mut body = Body::new(&fixture.environment);
+        body.local_address(array, 0, frame_address, 0);
+        let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
+        for vector in 1..=COUNT {
             if zeros {
-                body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[v]);
+                body.push(
+                    SelectedInstructionKind::PackedMaterializeZero,
+                    zero,
+                    &[vector],
+                );
             } else {
                 body.push(
                     SelectedInstructionKind::PackedLoad128 {
-                        byte_offset: 16 * (v - 1),
+                        byte_offset: 16 * (vector - 1),
                     },
-                    keys.packed_load_128.unwrap(),
-                    &[pointer, v],
+                    fixture.keys.packed_load_128.unwrap(),
+                    &[0, vector],
                 );
             }
-            registers.push(scratch(v, vector_class, unsigned(128)));
+            registers.push(scratch(vector, vector_class, unsigned(128)));
         }
-        for v in (1..=COUNT).rev() {
+        for vector in (1..=COUNT).rev() {
             body.push(
                 SelectedInstructionKind::PackedStore128 {
-                    byte_offset: 16 * (v - 1),
+                    byte_offset: 16 * (vector - 1),
                 },
                 store,
-                &[pointer, v],
+                &[0, vector],
             );
         }
-        let slots = vec![make_slot(array, 16 * COUNT, 16)];
-        let selected = program(&environment, slots, registers, body, Vec::new());
-
-        let initial_err = assign(&environment, &selected).unwrap_err();
+        let selected = program(
+            &fixture.environment,
+            vec![make_slot(array, 16 * COUNT, 16)],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let initial_err = assign(&fixture.environment, &selected).unwrap_err();
         assert!(
             matches!(
                 initial_err,
@@ -6443,49 +5175,13 @@ fn check_packed_pressure(zeros: bool) {
             ),
             "{target:?}: expected initial NoCompatibleHome for 40 live Vector128s, got {initial_err:?}"
         );
-
-        let alloc_keys = environment.allocation_constraint_keys();
-        let availability = materialize_allocator_availability(
-            environment.identity(),
-            environment.target(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &alloc_keys,
-            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
-        )
-        .unwrap();
-        let liveness = analyze_liveness(&selected).unwrap();
-        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
-        let legality = analyze_allocation_legality(
-            &ranges,
-            &availability,
-            environment.identity(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &alloc_keys,
-        )
-        .unwrap();
-        let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
-            &liveness, &ranges, &legality,
-        );
         let recovered =
-            crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
-                    function_index: 0,
-                    initial_program: selected,
-                    initial_facts,
-                    initial_failure: initial_err,
-                    pending_pressure: Vec::new(),
-                    environment: &environment,
-                    availability: &availability,
-                    budget: budget(),
-                },
-            )
-            .unwrap_or_else(|err| {
-                panic!("{target:?}: 40 live Vector128 registers must recover cleanly, got {err:?}")
-            });
+            recover_single_function_after_failure(&fixture.environment, selected, initial_err)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "{target:?}: 40 live Vector128 registers must recover cleanly, got {err:?}"
+                    )
+                });
 
         let function = &recovered.function;
         let instructions = &function.blocks[0].instructions;
@@ -6544,7 +5240,7 @@ fn check_packed_pressure(zeros: bool) {
             &recovered.function,
             &recovered.ranges,
             &recovered.homes,
-            &environment,
+            &fixture.environment,
         )
         .unwrap();
     }
@@ -6561,6 +5257,7 @@ fn recover_full_pressure(
     use crate::allocation::home_assignment::compute::compute_function;
     use selected_instruction_analyses::UnsealedRecoveryFacts;
 
+    let allocation_keys = environment.allocation_constraint_keys();
     let liveness = analyze_liveness(selected).unwrap();
     let ranges = analyze_live_ranges(selected, &liveness).unwrap();
     let availability = materialize_allocator_availability(
@@ -6569,7 +5266,7 @@ fn recover_full_pressure(
         environment.physical(),
         environment.constraints(),
         environment.reservations(),
-        &environment.allocation_constraint_keys(),
+        &allocation_keys,
         AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
     )
     .unwrap();
@@ -6580,7 +5277,7 @@ fn recover_full_pressure(
         environment.physical(),
         environment.constraints(),
         environment.reservations(),
-        &environment.allocation_constraint_keys(),
+        &allocation_keys,
     )
     .unwrap();
     let mut pressure = vec![];
@@ -6626,47 +5323,52 @@ fn short_lived_constants_do_not_disrupt_spilling_call_survivors() {
 fn check_call_pressure(with_constants: bool) {
     use selected_instructions::SelectedCallTarget;
 
-    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
-    let keys = environment.selected_keys();
-    let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
-    let mut body = Body::new(&environment);
+    let fixture = SpillFixture::for_target(NativeTarget::windows_x64());
+    let mut body = Body::new(&fixture.environment);
     let call = |machine| SelectedInstructionKind::CallScalar {
         target: SelectedCallTarget::Machine(MachineId::new(machine).unwrap()),
     };
-    let result = |id, instruction| VirtualRegister {
-        origin: orig_scratch(instruction, 1),
-        ..scratch(id, class, unsigned(64))
-    };
+    let result = |id, instruction| scratch_at(id, fixture.gpr_class, unsigned(64), instruction, 1);
 
-    // Copy the seed out of RAX and feed it to 24 opaque calls through RCX.
-    body.push(call(2), keys.call_scalar[0], &[0]);
-    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+    body.push(call(2), fixture.keys.call_scalar[0], &[0]);
+    body.push(
+        SelectedInstructionKind::CopyI64,
+        fixture.keys.copy_i64,
+        &[0, 1],
+    );
     let mut registers = vec![
-        scratch(0, class, unsigned(64)),
+        scratch(0, fixture.gpr_class, unsigned(64)),
         result(1, SelectedInstructionId(1)),
     ];
     let mut held_results = Vec::new();
     for call_index in 0..24 {
         let constant = registers.len() as u32;
         if with_constants {
-            let instruction = body.push(mat_u64(call_index + 1), keys.materialize_i64, &[constant]);
-            registers.push(VirtualRegister {
-                origin: orig_scratch(instruction, 0),
-                ..scratch(constant, class, unsigned(64))
-            });
+            let instruction = body.push(
+                mat_u64(call_index + 1),
+                fixture.keys.materialize_i64,
+                &[constant],
+            );
+            registers.push(scratch_at(
+                constant,
+                fixture.gpr_class,
+                unsigned(64),
+                instruction,
+                0,
+            ));
         }
         let argument = registers.len() as u32;
         let returned = argument + 1;
         let held = argument + 2;
         let copy_argument = body.push(
             SelectedInstructionKind::CopyI64,
-            keys.copy_i64,
+            fixture.keys.copy_i64,
             &[1, argument],
         );
-        let invoke = body.push(call(3), keys.call_scalar[1], &[argument, returned]);
+        let invoke = body.push(call(3), fixture.keys.call_scalar[1], &[argument, returned]);
         let copy_result = body.push(
             SelectedInstructionKind::CopyI64,
-            keys.copy_i64,
+            fixture.keys.copy_i64,
             &[returned, held],
         );
         registers.extend([
@@ -6677,7 +5379,7 @@ fn check_call_pressure(with_constants: bool) {
         if with_constants {
             body.push(
                 SelectedInstructionKind::CompareI64Zero,
-                keys.compare_i64_zero,
+                fixture.keys.compare_i64_zero,
                 &[constant],
             );
         }
@@ -6686,21 +5388,18 @@ fn check_call_pressure(with_constants: bool) {
     for held in held_results {
         body.push(
             SelectedInstructionKind::CompareI64Zero,
-            keys.compare_i64_zero,
+            fixture.keys.compare_i64_zero,
             &[held],
         );
     }
-    let selected = program(&environment, vec![], registers, body, vec![]);
-    let (failure_count, recovered) = recover_full_pressure(&environment, &selected);
-    // At the last argument setup 23 earlier results and the seed compete
-    // for eight call-preserved homes. In the second case each constant
-    // also needs a home across its call. Recover the entire backlog.
+    let selected = program(&fixture.environment, vec![], registers, body, vec![]);
+    let (failure_count, recovered) = recover_full_pressure(&fixture.environment, &selected);
     assert_eq!(failure_count, if with_constants { 34 } else { 16 });
     crate::allocation::verify_function_register_homes(
         &recovered.function,
         &recovered.ranges,
         &recovered.homes,
-        &environment,
+        &fixture.environment,
     )
     .unwrap();
 
@@ -6728,8 +5427,6 @@ fn check_call_pressure(with_constants: bool) {
             _ => {}
         }
     }
-    // The 24 short-lived constants cross one call each. Rebuilding
-    // neighbors used to add 18 more copies while leaving the same spills.
     if with_constants {
         assert!(constants <= 26, "unnecessary constant copies: {constants}");
     }
@@ -6764,28 +5461,23 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
         sem_succ(
             Some(eid(edge)),
             SelectedBlockId(id),
-            BlockId::new(u64::from(id) + 1).unwrap(),
+            bid(u64::from(id) + 1),
             vec![],
         )
     };
-    let instruction = |id, kind, key, regs: &[VirtualRegisterId]| {
-        crate::allocation::rewrites::instruction(
-            SelectedInstructionId(id),
-            kind,
-            env.constraint(key).unwrap(),
-            regs,
-        )
+    let inst = |id, kind, key, regs: &[VirtualRegisterId]| {
+        row_instruction(id, kind, env.constraint(key).unwrap(), regs)
     };
     let ret = std::mem::replace(
         &mut entry.terminator,
         jump_term(
-            instruction(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+            inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
             successor(1, 2),
         ),
     );
     let branch = |id, block, edge| {
         br_zero_term(
-            instruction(
+            inst(
                 id,
                 SelectedInstructionKind::ConditionalBranchZero,
                 keys.conditional_branch,
@@ -6796,7 +5488,7 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
         )
     };
     let compare = |id| {
-        instruction(
+        inst(
             id,
             SelectedInstructionKind::CompareI64Zero,
             keys.compare_i64_zero,
@@ -6806,8 +5498,6 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
     let mut body = vec![local_vector];
     body.extend(stores);
     body.push(compare(101));
-    // Several uses in a subsequent loop make v0 expensive under the old
-    // whole-function frequency heuristic, although none execute here.
     let mut later = vec![exit_use.clone()];
     for id in 103..111 {
         let mut row = exit_use.clone();
@@ -6820,9 +5510,9 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
         (2, later, branch(112, 2, 5)),
         (3, vec![], ret),
     ] {
-        function.blocks.push(make_block(
-            SelectedBlockId(id),
-            SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+        function.blocks.push(source_block(
+            id,
+            u64::from(id) + 1,
             instructions,
             terminator,
         ));
@@ -6869,41 +5559,41 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
 
 #[test]
 fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_flags() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let fixture = SpillFixture::linux_x64();
     let incoming_slot = FrameStorageSlotId::Incoming {
         parameter_index: 6,
         abi_stack_byte_offset: 0,
     };
-
-    let mut body = Body::new(&environment);
-    let load_id = body.push(
-        SelectedInstructionKind::Load64Frame {
-            slot: incoming_slot,
-            byte_offset: 0,
-        },
-        keys.load64_frame.unwrap(),
-        &[0],
-    );
-    body.compare_immediate_zero(keys.compare_i64_immediate, 0);
+    let load_kind = SelectedInstructionKind::Load64Frame {
+        slot: incoming_slot,
+        byte_offset: 0,
+    };
+    let mut body = Body::new(&fixture.environment);
+    let load_id = body.push(load_kind, fixture.keys.load64_frame.unwrap(), &[0]);
+    body.compare_immediate_zero(fixture.keys.compare_i64_immediate, 0);
     body.push(
         SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
-        keys.add_i64_immediate,
+        fixture.keys.add_i64_immediate,
         &[0, 1],
     );
     body.push(
         SelectedInstructionKind::MaterializeBooleanEqual,
-        keys.materialize_boolean,
+        fixture.keys.materialize_boolean,
         &[2],
     );
     let registers = vec![
-        scratch_at(0, gpr_class, unsigned(64), load_id, 0),
-        scratch(1, gpr_class, unsigned(64)),
-        scratch(2, gpr_class, unsigned(64)),
+        scratch_at(0, fixture.gpr_class, unsigned(64), load_id, 0),
+        scratch(1, fixture.gpr_class, unsigned(64)),
+        scratch(2, fixture.gpr_class, unsigned(64)),
     ];
-    let selected = program(&environment, Vec::new(), registers, body, Vec::new());
-    let remat = run_remat(&selected, VirtualRegisterId(0), &environment)
+    let selected = program(
+        &fixture.environment,
+        Vec::new(),
+        registers,
+        body,
+        Vec::new(),
+    );
+    let remat = run_remat(&selected, VirtualRegisterId(0), &fixture.environment)
         .expect("incoming stack-arg Load64Frame must rematerialize cleanly across live flags");
     assert!(
         remat.selected_plan().functions[0]
@@ -6915,252 +5605,124 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
     let incoming_loads = remat.selected_plan().functions[0].blocks[0]
         .instructions
         .iter()
-        .filter(|inst| {
-            inst.kind
-                == SelectedInstructionKind::Load64Frame {
-                    slot: incoming_slot,
-                    byte_offset: 0,
-                }
-        })
+        .filter(|inst| inst.kind == load_kind)
         .count();
     assert!(
         incoming_loads >= 3,
         "expected incoming stack-arg load rematerialized before uses, got {incoming_loads}"
     );
-    assign(&environment, &remat).expect("home assignment succeeds after incoming arg remat");
+    assign(&fixture.environment, &remat)
+        .expect("home assignment succeeds after incoming arg remat");
 }
 
 #[test]
 fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let gpr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
-
-    // 1. ByteLiteral ImageAddress rematerializes cleanly without a spill slot.
-    let img_kind = SelectedInstructionKind::ImageAddress {
-        reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
-            operation: OperationId::new(1).unwrap(),
-            place: PlaceId::new(1).unwrap(),
-        },
-    };
-    let mut body_img = Body::new(&environment);
-    let img_def = body_img.push(img_kind, keys.byte_literal_image_address.unwrap(), &[0]);
-    body_img.push(
-        SelectedInstructionKind::WrappingAddI64Immediate { offset: 4 },
-        keys.add_i64_immediate,
-        &[0, 1],
-    );
-    body_img.push(
-        SelectedInstructionKind::WrappingAddI64Immediate { offset: 8 },
-        keys.add_i64_immediate,
-        &[0, 2],
-    );
-    let regs_img = vec![
-        scratch_at(0, gpr_class, unsigned(64), img_def, 0),
-        scratch(1, gpr_class, unsigned(64)),
-        scratch(2, gpr_class, unsigned(64)),
-    ];
-    let selected_img = program(&environment, Vec::new(), regs_img, body_img, Vec::new());
-    let remat_img = run_remat(&selected_img, VirtualRegisterId(0), &environment)
-        .expect("ByteLiteral ImageAddress must rematerialize cleanly");
-    assert!(
-        remat_img.selected_plan().functions[0]
-            .contracts
-            .local_storage_slots
-            .is_empty(),
-        "rematerializing ByteLiteral ImageAddress must not allocate a spill slot"
-    );
-    assign(&environment, &remat_img).expect("home assignment succeeds after ImageAddress remat");
-
-    // 2. Incoming FrameAddress rematerializes cleanly across live RFLAGS without a spill slot.
+    let fixture = SpillFixture::linux_x64();
     let incoming_slot = FrameStorageSlotId::Incoming {
         parameter_index: 6,
         abi_stack_byte_offset: 0,
     };
-    let frame_kind = SelectedInstructionKind::FrameAddress {
-        slot: incoming_slot,
-        byte_offset: 0,
-    };
-    let mut body_in = Body::new(&environment);
-    let frame_def = body_in.push(frame_kind, keys.frame_address.unwrap(), &[0]);
-    body_in.push(
-        SelectedInstructionKind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(0),
-        },
-        keys.compare_i64_immediate,
-        &[0],
-    );
-    body_in.push(
-        SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
-        keys.add_i64_immediate,
-        &[0, 1],
-    );
-    body_in.push(
-        SelectedInstructionKind::MaterializeBooleanEqual,
-        keys.materialize_boolean,
-        &[2],
-    );
-    let regs_in = vec![
-        scratch_at(0, gpr_class, unsigned(64), frame_def, 0),
-        scratch(1, gpr_class, unsigned(64)),
-        scratch(2, gpr_class, unsigned(64)),
-    ];
-    let selected_in = program(&environment, Vec::new(), regs_in, body_in, Vec::new());
-    let remat_in = run_remat(&selected_in, VirtualRegisterId(0), &environment)
-        .expect("Incoming FrameAddress must rematerialize cleanly across live flags");
-    assert!(
-        remat_in.selected_plan().functions[0]
-            .contracts
-            .local_storage_slots
-            .is_empty(),
-        "rematerializing Incoming FrameAddress must not allocate a spill slot"
-    );
-    assign(&environment, &remat_in)
-        .expect("home assignment succeeds after Incoming FrameAddress remat");
+    for (def_kind, def_key, with_flags, label) in [
+        (
+            SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                    operation: OperationId::new(1).unwrap(),
+                    place: PlaceId::new(1).unwrap(),
+                },
+            },
+            fixture.keys.byte_literal_image_address.unwrap(),
+            false,
+            "ByteLiteral ImageAddress",
+        ),
+        (
+            SelectedInstructionKind::FrameAddress {
+                slot: incoming_slot,
+                byte_offset: 0,
+            },
+            fixture.keys.frame_address.unwrap(),
+            true,
+            "Incoming FrameAddress",
+        ),
+    ] {
+        let mut body = Body::new(&fixture.environment);
+        let definition = body.push(def_kind, def_key, &[0]);
+        if with_flags {
+            body.compare_immediate_zero(fixture.keys.compare_i64_immediate, 0);
+            body.push(
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                fixture.keys.add_i64_immediate,
+                &[0, 1],
+            );
+            body.push(
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                fixture.keys.materialize_boolean,
+                &[2],
+            );
+        } else {
+            body.push(
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 4 },
+                fixture.keys.add_i64_immediate,
+                &[0, 1],
+            );
+            body.push(
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 8 },
+                fixture.keys.add_i64_immediate,
+                &[0, 2],
+            );
+        }
+        let registers = vec![
+            scratch_at(0, fixture.gpr_class, unsigned(64), definition, 0),
+            scratch(1, fixture.gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
+        ];
+        let selected = program(
+            &fixture.environment,
+            Vec::new(),
+            registers,
+            body,
+            Vec::new(),
+        );
+        let remat = run_remat(&selected, VirtualRegisterId(0), &fixture.environment)
+            .unwrap_or_else(|err| panic!("{label} must rematerialize cleanly: {err:?}"));
+        assert!(
+            remat.selected_plan().functions[0]
+                .contracts
+                .local_storage_slots
+                .is_empty(),
+            "rematerializing {label} must not allocate a spill slot"
+        );
+        assign(&fixture.environment, &remat)
+            .unwrap_or_else(|err| panic!("home assignment succeeds after {label} remat: {err:?}"));
+    }
 }
 
 #[test]
 fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_reloads() {
-    let env = environment();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
-    let call_key = keys.call_unit[0];
-    let make_inst = |id, kind, key, regs: &[VirtualRegisterId]| {
-        crate::allocation::rewrites::instruction(
-            SelectedInstructionId(id),
-            kind,
-            env.constraint(key).unwrap(),
-            regs,
-        )
-    };
+    let fixture = SpillFixture::linux_x64();
+    let call_key = fixture.keys.call_unit[0];
+    let v0 = VirtualRegisterId(0);
+    let v1 = VirtualRegisterId(1);
+    let v2 = VirtualRegisterId(2);
+    let v3 = VirtualRegisterId(3);
     let succ = |id: u32, edge: u64| {
         sem_succ(
             Some(eid(edge)),
             SelectedBlockId(id),
-            BlockId::new(u64::from(id) + 1).unwrap(),
+            bid(u64::from(id) + 1),
             vec![],
         )
     };
-    let count_frame_loads = |block: &SelectedBlock| -> usize {
-        block
-            .instructions
-            .iter()
-            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. }))
-            .count()
+    let add_imm = |id: u32, offset: i32, src: VirtualRegisterId, dst: VirtualRegisterId| {
+        fixture.inst(
+            id,
+            SelectedInstructionKind::WrappingAddI64Immediate { offset },
+            fixture.keys.add_i64_immediate,
+            &[src, dst],
+        )
     };
-
-    // Case 1: `B0 (def v0) -> B1 (call-free loop using v0) -> B2 (call; use v0; ret)`.
-    // Call-boundary split must retain `v0` in B1 (0 reloads in loop) and reload only in B2.
-    {
-        let mut body = Body::new(&env);
-        let definition_id = body.push(
-            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
-            keys.add_i64_immediate,
-            &[1, 0],
-        );
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), definition_id, 1),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::EntryParameter {
-                    parameter_index: 0,
-                    source_value: vid(1),
-                },
-            ),
-            scratch(2, gpr_class, unsigned(64)),
-            scratch(3, gpr_class, unsigned(64)),
-        ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
-        let ret_term = std::mem::replace(
-            &mut function.blocks[0].terminator,
-            jump_term(
-                make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
-                succ(1, 2),
-            ),
-        );
-        let loop_block = make_block(
-            SelectedBlockId(1),
-            SelectedBlockOrigin::Source(bid(2)),
-            vec![
-                make_inst(
-                    101,
-                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
-                    keys.add_i64_immediate,
-                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
-                ),
-                make_inst(
-                    102,
-                    SelectedInstructionKind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    &[VirtualRegisterId(2)],
-                ),
-            ],
-            br_zero_term(
-                make_inst(
-                    103,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    keys.conditional_branch,
-                    &[],
-                ),
-                succ(2, 4),
-                succ(1, 3),
-            ),
-        );
-        let call_block = make_block(
-            SelectedBlockId(2),
-            SelectedBlockOrigin::Source(bid(3)),
-            vec![
-                make_inst(
-                    104,
-                    SelectedInstructionKind::CallUnit {
-                        target: selected_instructions::SelectedCallTarget::Machine(
-                            MachineId::new(2).unwrap(),
-                        ),
-                    },
-                    call_key,
-                    &[],
-                ),
-                make_inst(
-                    105,
-                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 2 },
-                    keys.add_i64_immediate,
-                    &[VirtualRegisterId(0), VirtualRegisterId(3)],
-                ),
-            ],
-            ret_term,
-        );
-        function.blocks.push(loop_block);
-        function.blocks.push(call_block);
-
-        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
-            .expect("call-boundary split spill succeeds");
-        let f = &spilled.selected_plan().functions[0];
-        assert_eq!(
-            count_frame_loads(&f.blocks[1]),
-            0,
-            "hot call-free loop B1 must have ZERO stack reloads under call-boundary split"
-        );
-        assert_eq!(
-            count_frame_loads(&f.blocks[2]),
-            1,
-            "cold post-call block B2 must reload v0 once after the call"
-        );
-        assign(&env, &spilled).expect("home assignment succeeds after call-boundary split");
-    }
-
-    // Case 2: `B0 (def v0; call; jmp B1) -> B1 (call-free loop using v0) -> B2 (ret)`.
-    // Loop-preheader hoist must emit 1 Load64Frame at end of B0 and 0 reloads inside B1.
-    {
-        let mut body = Body::new(&env);
-        let definition_id = body.push(
-            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
-            keys.add_i64_immediate,
-            &[1, 0],
-        );
-        body.push(
+    let call_unit = |id: u32| {
+        fixture.inst(
+            id,
             SelectedInstructionKind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::Machine(
                     MachineId::new(2).unwrap(),
@@ -7168,196 +5730,141 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             },
             call_key,
             &[],
-        );
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), definition_id, 1),
+        )
+    };
+    let entry_registers = |include_v3: bool| {
+        let mut registers = vec![
+            fixture.gpr_scratch_at(v0, 0, 1),
             vreg_plain(
-                VirtualRegisterId(1),
+                v1,
                 unsigned(64),
-                gpr_class,
+                fixture.gpr_class,
                 VirtualRegisterOrigin::EntryParameter {
                     parameter_index: 0,
                     source_value: vid(1),
                 },
             ),
-            scratch(2, gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
         ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
-        let ret_term = std::mem::replace(
-            &mut function.blocks[0].terminator,
-            jump_term(
-                make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
-                succ(1, 2),
-            ),
-        );
-        let loop_block = make_block(
-            SelectedBlockId(1),
-            SelectedBlockOrigin::Source(bid(2)),
-            vec![
-                make_inst(
-                    101,
-                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
-                    keys.add_i64_immediate,
-                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+        if include_v3 {
+            registers.push(scratch(3, fixture.gpr_class, unsigned(64)));
+        }
+        registers
+    };
+    let make_loop_block =
+        |block_id: u32, first_inst_id: u32, exit_block: u32, back_edge: u64, exit_edge: u64| {
+            source_block(
+                block_id,
+                u64::from(block_id) + 1,
+                vec![
+                    add_imm(first_inst_id, 1, v0, v2),
+                    fixture.compare_zero(first_inst_id + 1, v2),
+                ],
+                fixture.branch_zero_terminator(
+                    first_inst_id + 2,
+                    succ(exit_block, exit_edge),
+                    succ(block_id, back_edge),
                 ),
-                make_inst(
-                    102,
-                    SelectedInstructionKind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    &[VirtualRegisterId(2)],
-                ),
-            ],
-            br_zero_term(
-                make_inst(
-                    103,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    keys.conditional_branch,
-                    &[],
-                ),
-                succ(2, 4),
-                succ(1, 3),
-            ),
-        );
-        let exit_block = make_block(
-            SelectedBlockId(2),
-            SelectedBlockOrigin::Source(bid(3)),
-            Vec::new(),
-            ret_term,
-        );
-        function.blocks.push(loop_block);
-        function.blocks.push(exit_block);
+            )
+        };
 
-        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
-            .expect("call-free loop preheader hoist spill succeeds");
-        let f = &spilled.selected_plan().functions[0];
+    // Case 1: `B0 (def v0) -> B1 (call-free loop using v0) -> B2 (call; use v0; ret)`.
+    {
+        let blocks = vec![
+            source_block(
+                0,
+                1,
+                vec![add_imm(0, 7, v1, v0)],
+                fixture.jump_terminator(100, succ(1, 2)),
+            ),
+            make_loop_block(1, 101, 2, 3, 4),
+            source_block(
+                2,
+                3,
+                vec![call_unit(104), add_imm(105, 2, v0, v3)],
+                fixture.return_terminator(106, 1),
+            ),
+        ];
+        let selected =
+            fixture.program_from_blocks(Vec::new(), entry_registers(true), Vec::new(), blocks);
+        let spilled = run_spill(&selected, v0, &fixture.environment)
+            .expect("call-boundary split spill succeeds");
+        let function = &spilled.selected_plan().functions[0];
         assert_eq!(
-            count_frame_loads(&f.blocks[0]),
-            1,
-            "preheader B0 must hoist exactly 1 Load64Frame after the call"
-        );
-        assert_eq!(
-            count_frame_loads(&f.blocks[1]),
+            count_load64_frame(&function.blocks[1]),
             0,
-            "hot call-free loop B1 must have ZERO stack reloads after preheader hoisting"
+            "hot call-free loop B1 must have ZERO stack reloads"
         );
-        assign(&env, &spilled).expect("home assignment succeeds after preheader hoist");
+        assert_eq!(
+            count_load64_frame(&function.blocks[2]),
+            1,
+            "cold post-call block B2 must reload v0 once"
+        );
+        assign(&fixture.environment, &spilled)
+            .expect("home assignment succeeds after call-boundary split");
     }
 
-    // Case 3: Leaf function (no calls) with multi-predecessor loop entry diamond:
-    // `B0 (def v0; branch B1/B2) -> {B1, B2} -> B3 (loop using v0) -> B4 (ret)`.
-    // Must hoist 1 Load64Frame into `idom(B3) == B0` and emit 0 reloads inside B3!
+    // Case 2: `B0 (def v0; call; jmp B1) -> B1 (call-free loop using v0) -> B2 (ret)`.
     {
-        let mut body = Body::new(&env);
-        let definition_id = body.push(
-            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
-            keys.add_i64_immediate,
-            &[1, 0],
-        );
-        body.push(
-            SelectedInstructionKind::CompareI64Zero,
-            keys.compare_i64_zero,
-            &[1],
-        );
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), definition_id, 1),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::EntryParameter {
-                    parameter_index: 0,
-                    source_value: vid(1),
-                },
+        let blocks = vec![
+            source_block(
+                0,
+                1,
+                vec![add_imm(0, 7, v1, v0), call_unit(1)],
+                fixture.jump_terminator(100, succ(1, 2)),
             ),
-            scratch(2, gpr_class, unsigned(64)),
+            make_loop_block(1, 101, 2, 3, 4),
+            source_block(2, 3, Vec::new(), fixture.return_terminator(106, 1)),
         ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
-        let ret_term = std::mem::replace(
-            &mut function.blocks[0].terminator,
-            br_zero_term(
-                make_inst(
-                    100,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    keys.conditional_branch,
-                    &[],
-                ),
-                succ(2, 3),
-                succ(1, 2),
-            ),
-        );
-        let block_1 = make_block(
-            SelectedBlockId(1),
-            SelectedBlockOrigin::Source(bid(2)),
-            Vec::new(),
-            jump_term(
-                make_inst(101, SelectedInstructionKind::Jump, keys.jump, &[]),
-                succ(3, 4),
-            ),
-        );
-        let block_2 = make_block(
-            SelectedBlockId(2),
-            SelectedBlockOrigin::Source(bid(3)),
-            Vec::new(),
-            jump_term(
-                make_inst(102, SelectedInstructionKind::Jump, keys.jump, &[]),
-                succ(3, 5),
-            ),
-        );
-        let b3_loop = make_block(
-            SelectedBlockId(3),
-            SelectedBlockOrigin::Source(bid(4)),
-            vec![
-                make_inst(
-                    103,
-                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
-                    keys.add_i64_immediate,
-                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
-                ),
-                make_inst(
-                    104,
-                    SelectedInstructionKind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    &[VirtualRegisterId(2)],
-                ),
-            ],
-            br_zero_term(
-                make_inst(
-                    105,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    keys.conditional_branch,
-                    &[],
-                ),
-                succ(4, 7),
-                succ(3, 6),
-            ),
-        );
-        let b4_exit = make_block(
-            SelectedBlockId(4),
-            SelectedBlockOrigin::Source(bid(5)),
-            Vec::new(),
-            ret_term,
-        );
-        function.blocks.push(block_1);
-        function.blocks.push(block_2);
-        function.blocks.push(b3_loop);
-        function.blocks.push(b4_exit);
-
-        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
-            .expect("leaf multi-predecessor loop idom hoist spill succeeds");
-        let f = &spilled.selected_plan().functions[0];
+        let selected =
+            fixture.program_from_blocks(Vec::new(), entry_registers(false), Vec::new(), blocks);
+        let spilled = run_spill(&selected, v0, &fixture.environment)
+            .expect("call-free loop preheader hoist spill succeeds");
+        let function = &spilled.selected_plan().functions[0];
         assert_eq!(
-            count_frame_loads(&f.blocks[0]),
+            count_load64_frame(&function.blocks[0]),
             1,
-            "idom(B3)==B0 must hoist exactly 1 Load64Frame"
+            "preheader B0 must hoist 1 Load64Frame"
         );
         assert_eq!(
-            count_frame_loads(&f.blocks[3]),
+            count_load64_frame(&function.blocks[1]),
             0,
-            "multi-predecessor loop B3 must have ZERO stack reloads"
+            "hot call-free loop B1 must have ZERO reloads"
         );
-        assign(&env, &spilled).expect("home assignment succeeds after idom hoist");
+        assign(&fixture.environment, &spilled)
+            .expect("home assignment succeeds after preheader hoist");
+    }
+
+    // Case 3: Leaf function with multi-predecessor loop entry diamond: B0 -> {B1, B2} -> B3 (loop) -> B4 (ret).
+    {
+        let blocks = vec![
+            source_block(
+                0,
+                1,
+                vec![add_imm(0, 7, v1, v0), fixture.compare_zero(1, v1)],
+                fixture.branch_zero_terminator(100, succ(2, 3), succ(1, 2)),
+            ),
+            source_block(1, 2, Vec::new(), fixture.jump_terminator(101, succ(3, 4))),
+            source_block(2, 3, Vec::new(), fixture.jump_terminator(102, succ(3, 5))),
+            make_loop_block(3, 103, 4, 6, 7),
+            source_block(4, 5, Vec::new(), fixture.return_terminator(106, 1)),
+        ];
+        let selected =
+            fixture.program_from_blocks(Vec::new(), entry_registers(false), Vec::new(), blocks);
+        let spilled = run_spill(&selected, v0, &fixture.environment)
+            .expect("leaf multi-predecessor loop idom hoist spill succeeds");
+        let function = &spilled.selected_plan().functions[0];
+        assert_eq!(
+            count_load64_frame(&function.blocks[0]),
+            1,
+            "idom(B3)==B0 must hoist 1 Load64Frame"
+        );
+        assert_eq!(
+            count_load64_frame(&function.blocks[3]),
+            0,
+            "multi-predecessor loop B3 must have ZERO reloads"
+        );
+        assign(&fixture.environment, &spilled).expect("home assignment succeeds after idom hoist");
     }
 }
 
@@ -7399,89 +5906,176 @@ fn shared_borrow(selected: &mut SelectedProgram, shared_place: PlaceId) {
     });
 }
 
+fn build_readonly_packed_load256(
+    fixture: &SpillFixture,
+    byte_offset: u32,
+    use_shared_borrow: bool,
+    second_add: bool,
+    extra_materialize: Option<(u32, u128)>,
+    provenance: selected_instructions::SelectedInstructionProvenance,
+    memory_accesses: Vec<SelectedMemoryAccess>,
+) -> SelectedProgram {
+    let load256_key = fixture.keys.packed_load_256.unwrap();
+    let add_key = fixture
+        .keys
+        .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
+        .unwrap();
+    let vector_class = fixture.row(load256_key).operands[1].class;
+    let vector_type = unsigned(256);
+    let shared_place = PlaceId::new(1).unwrap();
+
+    let mut body = Body::new(&fixture.environment);
+    let load_def = body.push(
+        SelectedInstructionKind::PackedLoad256 { byte_offset },
+        load256_key,
+        &[0, 1],
+    );
+    body.instructions[0].provenance = provenance;
+    if let Some((reg, immediate)) = extra_materialize {
+        body.push(mat_u64(immediate), fixture.keys.materialize_i64, &[reg]);
+    }
+    body.push(
+        SelectedInstructionKind::PackedAddI16x16Reg,
+        add_key,
+        &[1, 1, 2],
+    );
+    if second_add {
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 2, 3],
+        );
+    }
+
+    let base_origin = if use_shared_borrow {
+        VirtualRegisterOrigin::StructuralParameter {
+            parameter_index: 0,
+            place: shared_place,
+        }
+    } else {
+        VirtualRegisterOrigin::EntryParameter {
+            parameter_index: 0,
+            source_value: vid(1),
+        }
+    };
+    let mut registers = vec![
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            fixture.gpr_class,
+            base_origin,
+        ),
+        scratch_at(1, vector_class, vector_type, load_def, 1),
+        scratch(2, vector_class, vector_type),
+    ];
+    if second_add {
+        registers.push(scratch(3, vector_class, vector_type));
+    }
+    if let Some((reg, _)) = extra_materialize {
+        registers.push(scratch(reg, fixture.gpr_class, unsigned(64)));
+    }
+    let mut selected = program(
+        &fixture.environment,
+        Vec::new(),
+        registers,
+        body,
+        memory_accesses,
+    );
+    if use_shared_borrow {
+        shared_borrow(&mut selected, shared_place);
+    }
+    selected
+}
+
+fn operation_work_provenance(
+    operation_id: u64,
+) -> selected_instructions::SelectedInstructionProvenance {
+    let operation = OperationId::new(operation_id).unwrap();
+    selected_instructions::SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            work: vec![operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(operation),
+                units: 1,
+            }],
+            ..Default::default()
+        },
+    )
+}
+
 #[test]
 fn packed_broadcast_requires_a_stable_scalar_and_load_requires_a_shared_base() {
     use SelectedInstructionKind as Kind;
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let scalar_class = environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
+    let fixture = SpillFixture::linux_x64();
+    let keys = &fixture.keys;
     for (kind, key, store, store_key, bits) in [
         (
             Kind::PackedBroadcastGpr {
                 lane_bytes: 4,
                 half_width: false,
             },
-            keys.packed_broadcast_gpr,
+            keys.packed_broadcast_gpr.unwrap(),
             Kind::PackedStore128 { byte_offset: 0 },
-            keys.packed_store_128,
+            keys.packed_store_128.unwrap(),
             128,
         ),
         (
             Kind::PackedBroadcastGpr256 { lane_bytes: 4 },
-            keys.packed_load_256,
+            keys.packed_load_256.unwrap(),
             Kind::PackedStore256 { byte_offset: 0 },
-            keys.packed_store_256,
+            keys.packed_store_256.unwrap(),
             256,
         ),
         (
             Kind::PackedBroadcastGpr512 { lane_bytes: 4 },
-            keys.packed_load_512,
+            keys.packed_load_512.unwrap(),
             Kind::PackedStore512 { byte_offset: 0 },
-            keys.packed_store_512,
+            keys.packed_store_512.unwrap(),
             512,
         ),
         (
             Kind::PackedLoad512 { byte_offset: 64 },
-            keys.packed_load_512,
+            keys.packed_load_512.unwrap(),
             Kind::PackedStore512 { byte_offset: 0 },
-            keys.packed_store_512,
+            keys.packed_store_512.unwrap(),
             512,
         ),
     ] {
-        let key = key.unwrap();
-        let vector_class = environment.constraint(key).unwrap().operands[1].class;
+        let vector_class = fixture.row(key).operands[1].class;
         for redefine in [false, true] {
-            let mut body = Body::new(&environment);
-            body.push(
-                Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(7),
-                },
-                keys.materialize_i64,
-                &[0],
-            );
+            let mut body = Body::new(&fixture.environment);
+            body.push(mat_u64(7), keys.materialize_i64, &[0]);
             body.push(kind, key, &[0, 1]);
             body.push(
-                Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(9),
-                },
+                mat_u64(9),
                 keys.materialize_i64,
                 &[if redefine { 0 } else { 2 }],
             );
-            body.push(store, store_key.unwrap(), &[0, 1]);
+            body.push(store, store_key, &[0, 1]);
             let mut registers = vec![
-                scratch(0, scalar_class, unsigned(64)),
-                VirtualRegister {
-                    origin: orig_scratch(SelectedInstructionId(1), 1),
-                    ..scratch(1, vector_class, unsigned(bits))
-                },
+                scratch(0, fixture.gpr_class, unsigned(64)),
+                scratch_at(1, vector_class, unsigned(bits), SelectedInstructionId(1), 1),
             ];
             if !redefine {
-                registers.push(scratch(2, scalar_class, unsigned(64)));
+                registers.push(scratch(2, fixture.gpr_class, unsigned(64)));
             }
-            let selected = program(&environment, Vec::new(), registers, body, Vec::new());
-            let result = run_remat(&selected, VirtualRegisterId(1), &environment);
+            let selected = program(
+                &fixture.environment,
+                Vec::new(),
+                registers,
+                body,
+                Vec::new(),
+            );
+            let result = run_remat(&selected, VirtualRegisterId(1), &fixture.environment);
             if redefine || matches!(kind, Kind::PackedLoad512 { .. }) {
                 assert!(matches!(
                     result,
                     Err(RuntimeRematerializationError::UnsupportedValue)
                 ));
             } else {
-                let remat = result.unwrap();
-                let regenerated = &remat.selected_plan().functions[0].blocks[0].instructions[3];
+                let rematerialized = result.unwrap();
+                let regenerated =
+                    &rematerialized.selected_plan().functions[0].blocks[0].instructions[3];
                 assert_eq!(regenerated.kind, kind);
                 assert_eq!(
                     regenerated.operands[0].virtual_register,
@@ -7495,22 +6089,20 @@ fn packed_broadcast_requires_a_stable_scalar_and_load_requires_a_shared_base() {
 #[test]
 fn zmm_pressure_rematerializes_without_spill_slots() {
     use SelectedInstructionKind as Kind;
-    use target::{X86FeatureSet, X86TargetFeature};
-    let environment = environment();
-    let keys = environment.selected_keys();
-    let load = keys.packed_load_512.unwrap();
-    let vector_class = environment.constraint(load).unwrap().operands[1].class;
-    let scalar_class = environment.constraint(load).unwrap().operands[0].class;
-    assert_eq!(homes_in(&environment, vector_class), 32);
+    let fixture = SpillFixture::linux_x64();
+    let load = fixture.keys.packed_load_512.unwrap();
+    let vector_class = fixture.row(load).operands[1].class;
+    let scalar_class = fixture.row(load).operands[0].class;
+    assert_eq!(homes_in(&fixture.environment, vector_class), 32);
     for (kind, key) in [
         (
             Kind::PackedMaterializeZero512,
-            keys.packed_materialize_zero_512.unwrap(),
+            fixture.keys.packed_materialize_zero_512.unwrap(),
         ),
         (Kind::PackedLoad512 { byte_offset: 64 }, load),
         (Kind::PackedBroadcastGpr512 { lane_bytes: 4 }, load),
     ] {
-        let mut body = Body::new(&environment);
+        let mut body = Body::new(&fixture.environment);
         let place = PlaceId::new(1).unwrap();
         let mut registers = vec![scratch(0, scalar_class, unsigned(64))];
         if matches!(kind, Kind::PackedLoad512 { .. }) {
@@ -7519,114 +6111,68 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
                 place,
             };
         } else {
-            body.push(
-                Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(7),
-                },
-                keys.materialize_i64,
-                &[0],
-            );
+            body.push(mat_u64(7), fixture.keys.materialize_i64, &[0]);
         }
         for vector in 1..=33 {
             let operands = [0, vector];
             let first = usize::from(kind == Kind::PackedMaterializeZero512);
             let instruction = body.push(kind, key, &operands[first..]);
-            registers.push(VirtualRegister {
-                origin: orig_scratch(instruction, (1 - first) as u16),
-                ..scratch(vector, vector_class, unsigned(512))
-            });
+            registers.push(scratch_at(
+                vector,
+                vector_class,
+                unsigned(512),
+                instruction,
+                (1 - first) as u16,
+            ));
         }
-        let output = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-        let instruction = body.push(
-            Kind::FrameAddress {
-                slot: slot_of(output),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[34],
-        );
-        registers.push(VirtualRegister {
-            origin: orig_scratch(instruction, 0),
-            ..scratch(34, scalar_class, unsigned(64))
-        });
+        let output = inlined_slot(0);
+        let address_instruction =
+            body.local_address(output, 0, fixture.keys.frame_address.unwrap(), 34);
+        registers.push(scratch_at(
+            34,
+            scalar_class,
+            unsigned(64),
+            address_instruction,
+            0,
+        ));
         for vector in (1..=33).rev() {
             body.push(
                 Kind::PackedStore512 {
                     byte_offset: (vector - 1) * 64,
                 },
-                keys.packed_store_512.unwrap(),
+                fixture.keys.packed_store_512.unwrap(),
                 &[34, vector],
             );
         }
-        let slots = vec![make_slot(output, 33 * 64, 16)];
-        let mut selected = program(&environment, slots, registers, body, Vec::new());
+        let mut selected = program(
+            &fixture.environment,
+            vec![make_slot(output, 33 * 64, 16)],
+            registers,
+            body,
+            Vec::new(),
+        );
         if matches!(kind, Kind::PackedLoad512 { .. }) {
             shared_borrow(&mut selected, place);
         }
-        let plan = Arc::make_mut(&mut selected.plan);
-        plan.contracts =
-            Arc::new((*plan.contracts).clone().with_x86_deployment_features(
-                X86FeatureSet::from_feature(X86TargetFeature::Avx512f),
-            ));
-        let initial_err = assign(&environment, &selected).unwrap_err();
+        with_x86_feature(&mut selected, target::X86TargetFeature::Avx512f);
+        let initial_err = assign(&fixture.environment, &selected).unwrap_err();
         assert!(matches!(
             initial_err,
             RegisterHomeError::NoCompatibleHome { .. }
         ));
-        let alloc_keys = environment.allocation_constraint_keys();
-        let availability = materialize_allocator_availability(
-            environment.identity(),
-            environment.target(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &alloc_keys,
-            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
-        )
-        .unwrap();
-        let liveness = analyze_liveness(&selected).unwrap();
-        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
-        let legality = analyze_allocation_legality(
-            &ranges,
-            &availability,
-            environment.identity(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &alloc_keys,
-        )
-        .unwrap();
-        let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
-            &liveness, &ranges, &legality,
-        );
         let recovered =
-                crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-                    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
-                        function_index: 0,
-                        initial_program: selected,
-                        initial_facts,
-                        initial_failure: initial_err,
-                        pending_pressure: Vec::new(),
-                        environment: &environment,
-                        availability: &availability,
-                        budget: budget(),
-                    },
-                )
-.unwrap();
+            recover_single_function_after_failure(&fixture.environment, selected, initial_err)
+                .unwrap();
         let function = &recovered.function;
         assert_eq!(function.local_storage_slots.len(), 1, "{kind:?} spilled");
         assert_eq!(function.local_storage_slots[0].id, output);
         assert!(
-            function.blocks[0]
-                .instructions
-                .windows(2)
-                .any(|pair| pair[0].kind == kind
+            function.blocks[0].instructions.windows(2).any(|pair| {
+                pair[0].kind == kind
                     && matches!(pair[1].kind, Kind::PackedStore512 { .. })
                     && pair[0].operands.last().unwrap().virtual_register
-                        == pair[1].operands[1].virtual_register),
+                        == pair[1].operands[1].virtual_register
+            }),
             "{kind:?} was not regenerated"
         );
     }
@@ -7634,132 +6180,54 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
 
 #[test]
 fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_base_rejects() {
-    let env = environment();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
-    let load256_key = keys.packed_load_256.unwrap();
-    let vec256_class = env.constraint(load256_key).unwrap().operands[1].class;
-    let vec256_ty = unsigned(256);
+    let fixture = SpillFixture::linux_x64();
 
     // 1. Positive: PackedLoad256 from a SharedBorrow structural parameter rematerializes cleanly.
-    {
-        let mut body = Body::new(&env);
-        let load_def = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 32 },
-            load256_key,
-            &[0, 1],
-        );
-        let add_key = keys
-            .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
-            .unwrap();
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 1, 2],
-        );
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 2, 3],
-        );
-        let shared_place = PlaceId::new(1).unwrap();
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::StructuralParameter {
-                    parameter_index: 0,
-                    place: shared_place,
-                },
-            ),
-            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
-            scratch(2, vec256_class, vec256_ty),
-            scratch(3, vec256_class, vec256_ty),
-        ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        shared_borrow(&mut selected, shared_place);
-        let remat = run_remat(&selected, VirtualRegisterId(1), &env)
-            .expect("read-only SharedBorrow PackedLoad256 must rematerialize cleanly");
-        assert!(
-            remat.selected_plan().functions[0]
-                .contracts
-                .local_storage_slots
-                .is_empty(),
-            "rematerializing read-only PackedLoad256 must not allocate a spill slot"
-        );
-        assign(&env, &remat).expect("home assignment succeeds after PackedLoad256 remat");
-    }
+    let shared_program = build_readonly_packed_load256(
+        &fixture,
+        32,
+        true,
+        true,
+        None,
+        Default::default(),
+        Vec::new(),
+    );
+    let remat = run_remat(&shared_program, VirtualRegisterId(1), &fixture.environment)
+        .expect("read-only SharedBorrow PackedLoad256 must rematerialize cleanly");
+    assert!(
+        remat.selected_plan().functions[0]
+            .contracts
+            .local_storage_slots
+            .is_empty(),
+        "rematerializing read-only PackedLoad256 must not allocate a spill slot"
+    );
+    assign(&fixture.environment, &remat)
+        .expect("home assignment succeeds after PackedLoad256 remat");
 
     // 2. Negative: PackedLoad256 from an unknown EntryParameter pointer (not SharedBorrow) rejects.
-    {
-        let mut body = Body::new(&env);
-        let load_def = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            load256_key,
-            &[0, 1],
-        );
-        let add_key = keys
-            .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
-            .unwrap();
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 1, 2],
-        );
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::EntryParameter {
-                    parameter_index: 0,
-                    source_value: vid(1),
-                },
-            ),
-            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
-            scratch(2, vec256_class, vec256_ty),
-        ];
-        let selected = program(&env, Vec::new(), registers, body, Vec::new());
-        let error = run_remat(&selected, VirtualRegisterId(1), &env);
-        assert!(
-            error.is_err(),
-            "PackedLoad256 from non-proven-readonly base must NOT rematerialize"
-        );
-    }
+    let unknown_program = build_readonly_packed_load256(
+        &fixture,
+        0,
+        false,
+        false,
+        None,
+        Default::default(),
+        Vec::new(),
+    );
+    assert!(
+        run_remat(&unknown_program, VirtualRegisterId(1), &fixture.environment).is_err(),
+        "PackedLoad256 from non-proven-readonly base must NOT rematerialize"
+    );
 }
 
 #[test]
 fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_unit).unwrap();
-
+    let fixture = SpillFixture::linux_x64();
     let build_program = |attach_borrowed_case: bool| {
-        let mut body = Body::new(&env);
-        let def_v0 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(42),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
-        body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
-        let registers = vec![
-            scratch_at(0, gpr_class, unsigned(64), def_v0, 0),
-            scratch(1, gpr_class, unsigned(64)),
-        ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        let plan = Arc::make_mut(&mut selected.plan);
-        let func = &mut plan.functions[0];
-        let b0_insts = std::mem::take(&mut func.blocks[0].instructions);
-        let target_b = bid(2);
         let structural_case =
             attach_borrowed_case.then(|| selected_instructions::SelectedStructuralCaseEdge {
                 source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
-                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    place: PlaceId::new(1).unwrap(),
                     pointer: VirtualRegisterId(0),
                     byte_size: 16,
                 },
@@ -7768,65 +6236,35 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                 payloads: Vec::new(),
                 cleanup_actions: Vec::new(),
             });
-        func.blocks = vec![
-            make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
-                b0_insts,
-                jump_term(
-                    SelectedInstruction {
-                        id: SelectedInstructionId(10),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: jump_row.key,
-                        operands: Default::default(),
-                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                        clobbers: (jump_row.clobbers.as_slice()).into(),
-                        provenance: Default::default(),
-                    },
-                    SelectedSuccessor {
-                        block: SelectedBlockId(1),
-                        psi_edge: Some(eid(1)),
-                        source_target: target_b,
-                        role: SelectedSuccessorRole::Semantic,
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case,
-                        work: Vec::new(),
-                    },
-                ),
+        let mut jump_successor = sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new());
+        jump_successor.structural_case = structural_case;
+        let blocks = vec![
+            source_block(
+                0,
+                1,
+                vec![
+                    fixture.materialize_u64(0, 42, VirtualRegisterId(0)),
+                    fixture.copy_i64(1, VirtualRegisterId(0), VirtualRegisterId(1)),
+                ],
+                fixture.jump_terminator(10, jump_successor),
             ),
-            make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::Source(target_b),
-                Vec::new(),
-                ret_term(
-                    SelectedInstruction {
-                        id: SelectedInstructionId(11),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: ret_row.key,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: Default::default(),
-                    },
-                    eid(2),
-                ),
-            ),
-        ]
-        .into();
-        selected
+            source_block(1, 2, Vec::new(), fixture.return_terminator(11, 2)),
+        ];
+        let registers = vec![
+            fixture.gpr_scratch_at(VirtualRegisterId(0), 0, 0),
+            scratch(1, fixture.gpr_class, unsigned(64)),
+        ];
+        fixture.program_from_blocks(Vec::new(), registers, Vec::new(), blocks)
     };
 
     // Positive control without Borrowed case dispatch pointer: both rematerialization and spill succeed.
     let without_case = build_program(false);
     assert!(
-        run_remat(&without_case, VirtualRegisterId(0), &env).is_ok(),
+        run_remat(&without_case, VirtualRegisterId(0), &fixture.environment).is_ok(),
         "control constant v0 without Borrowed case pointer should rematerialize"
     );
     assert!(
-        run_spill(&without_case, VirtualRegisterId(0), &env).is_ok(),
+        run_spill(&without_case, VirtualRegisterId(0), &fixture.environment).is_ok(),
         "control constant v0 without Borrowed case pointer should spill"
     );
 
@@ -7835,10 +6273,10 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
     // `structural_case.source.pointer` to the reloaded register.
     let with_case = build_program(true);
     assert!(matches!(
-        run_remat(&with_case, VirtualRegisterId(0), &env),
+        run_remat(&with_case, VirtualRegisterId(0), &fixture.environment),
         Err(RuntimeRematerializationError::UnsupportedUse)
     ));
-    let spilled = run_spill(&with_case, VirtualRegisterId(0), &env)
+    let spilled = run_spill(&with_case, VirtualRegisterId(0), &fixture.environment)
         .expect("runtime spill should reload and rewrite Borrowed case dispatch pointer");
     let rewritten_fn = &spilled.transformed().functions[0];
     let SelectedTerminator::Jump { successor, .. } = &rewritten_fn.blocks[0].terminator else {
@@ -7861,241 +6299,118 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
         "Borrowed case dispatch pointer must be rewritten to the reloaded register"
     );
     assert!(
-        rewritten_fn.blocks[0]
-            .instructions
-            .iter()
-            .any(|inst| inst.operands.iter().any(|op| {
-                op.virtual_register == rewritten_pointer
-                    && op.access == register_model::RegisterOperandAccess::Def
-            })),
+        rewritten_fn.blocks[0].instructions.iter().any(|inst| {
+            inst.operands.iter().any(|operand| {
+                operand.virtual_register == rewritten_pointer
+                    && operand.access == RegisterOperandAccess::Def
+            })
+        }),
         "reloaded Borrowed case dispatch pointer must be defined in the block"
     );
 }
 
 #[test]
 fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_undefined_path() {
-    let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_unit).unwrap();
+    let fixture = SpillFixture::macos_arm64();
+    let v0 = VirtualRegisterId(0);
+    let v1 = VirtualRegisterId(1);
+    let v2 = VirtualRegisterId(2);
+    let v3 = VirtualRegisterId(3);
+    let v4 = VirtualRegisterId(4);
+    let v5 = VirtualRegisterId(5);
 
-    // CFG:
-    //   b0 (entry/preheader): optionally defines v0 via CopyI64(v1 -> v0), jumps to b1
-    //   b1 (sibling block): uses v0 (CopyI64(v0 -> v2)), jumps to b2
-    //   b2 (origin block): uses v0 BEFORE origin def (CopyI64(v0 -> v3)),
-    //                      redefines v0 at origin instruction (CopyI64(v4 -> v0)),
-    //                      uses v0 AFTER origin def (CopyI64(v0 -> v5)), returns.
-    // v0 has origin InstructionResult { instruction: origin_def_in_b2 }.
-    // Positive: b0 defines v0 -> every path to b1 and b2 passes through b0's def.
-    // Negative: b0 omits the def -> path entry -> b1/b2 reaches use before def -> UnsupportedUse.
+    // CFG: b0 (optionally defines v0) -> b1 (uses v0) -> b2 (uses v0 before origin def, redefines v0, uses v0 after).
     let build_program = |define_in_preheader: bool| {
-        let mut next_id = 1u32;
-        let mut make_inst = |kind: SelectedInstructionKind,
-                             key: register_model::RegisterConstraintKey,
-                             ops: &[u32]| {
-            let row = env.constraint(key).unwrap();
-            let id = SelectedInstructionId(next_id);
-            next_id += 1;
-            SelectedInstruction {
-                id,
-                kind,
-                constraint: row.key,
-                operands: (row
-                    .operands
-                    .iter()
-                    .zip(ops)
-                    .map(|(spec, &reg)| selected_instructions::SelectedOperand {
-                        operand: spec.operand,
-                        virtual_register: VirtualRegisterId(reg),
-                        access: spec.access,
-                        class: spec.class,
-                        fixed_view: spec.fixed_view,
-                        tied_to: spec.tied_to,
-                        early_clobber: spec.early_clobber,
-                    })
-                    .collect::<Vec<_>>())
-                .into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
-                provenance: Default::default(),
-            }
-        };
-
         let mut b0_insts = vec![
-            make_inst(
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(11),
-                },
-                keys.materialize_i64,
-                &[1],
-            ),
-            make_inst(
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(22),
-                },
-                keys.materialize_i64,
-                &[4],
-            ),
+            fixture.materialize_u64(1, 11, v1),
+            fixture.materialize_u64(2, 22, v4),
         ];
         if define_in_preheader {
-            b0_insts.push(make_inst(
-                SelectedInstructionKind::CopyI64,
-                keys.copy_i64,
-                &[1, 0],
-            ));
+            b0_insts.push(fixture.copy_i64(3, v1, v0));
         }
-
-        let b1_insts = vec![make_inst(
-            SelectedInstructionKind::CopyI64,
-            keys.copy_i64,
-            &[0, 2],
-        )];
-
-        let use_before_origin = make_inst(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 3]);
-        let origin_def = make_inst(SelectedInstructionKind::CopyI64, keys.copy_i64, &[4, 0]);
-        let origin_def_id = origin_def.id;
-        let use_after_origin = make_inst(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 5]);
-        let b2_insts = vec![use_before_origin, origin_def, use_after_origin];
-
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_res(origin_def_id, vid(1)),
-            ),
-            scratch(1, gpr_class, unsigned(64)),
-            scratch(2, gpr_class, unsigned(64)),
-            scratch(3, gpr_class, unsigned(64)),
-            scratch(4, gpr_class, unsigned(64)),
-            scratch(5, gpr_class, unsigned(64)),
-        ];
-
-        let dummy_body = Body::new(&env);
-        let mut selected = program(&env, Vec::new(), registers, dummy_body, Vec::new());
-        let plan = Arc::make_mut(&mut selected.plan);
-        let function = &mut plan.functions[0];
-        let b1_source = bid(2);
-        let b2_source = bid(3);
-        function.blocks = vec![
-            make_block(
-                SelectedBlockId(0),
-                SelectedBlockOrigin::Source(bid(1)),
+        let origin_def_id = 6;
+        let blocks = vec![
+            source_block(
+                0,
+                1,
                 b0_insts,
-                jump_term(
-                    SelectedInstruction {
-                        id: SelectedInstructionId(100),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: jump_row.key,
-                        operands: Default::default(),
-                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                        clobbers: (jump_row.clobbers.as_slice()).into(),
-                        provenance: Default::default(),
-                    },
-                    sem_succ(Some(eid(1)), SelectedBlockId(1), b1_source, Vec::new()),
+                fixture.jump_terminator(
+                    100,
+                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
                 ),
             ),
-            make_block(
-                SelectedBlockId(1),
-                SelectedBlockOrigin::Source(b1_source),
-                b1_insts,
-                jump_term(
-                    SelectedInstruction {
-                        id: SelectedInstructionId(101),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: jump_row.key,
-                        operands: Default::default(),
-                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                        clobbers: (jump_row.clobbers.as_slice()).into(),
-                        provenance: Default::default(),
-                    },
-                    sem_succ(Some(eid(2)), SelectedBlockId(2), b2_source, Vec::new()),
+            source_block(
+                1,
+                2,
+                vec![fixture.copy_i64(4, v0, v2)],
+                fixture.jump_terminator(
+                    101,
+                    sem_succ(Some(eid(2)), SelectedBlockId(2), bid(3), Vec::new()),
                 ),
             ),
-            make_block(
-                SelectedBlockId(2),
-                SelectedBlockOrigin::Source(b2_source),
-                b2_insts,
-                ret_term(
-                    SelectedInstruction {
-                        id: SelectedInstructionId(102),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: ret_row.key,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: Default::default(),
-                    },
-                    eid(3),
-                ),
+            source_block(
+                2,
+                3,
+                vec![
+                    fixture.copy_i64(5, v0, v3),
+                    fixture.copy_i64(origin_def_id, v4, v0),
+                    fixture.copy_i64(7, v0, v5),
+                ],
+                fixture.return_terminator(102, 3),
             ),
-        ]
-        .into();
-        selected
+        ];
+        let registers = vec![
+            fixture.gpr_result(v0, origin_def_id, 1, None),
+            scratch(1, fixture.gpr_class, unsigned(64)),
+            scratch(2, fixture.gpr_class, unsigned(64)),
+            scratch(3, fixture.gpr_class, unsigned(64)),
+            scratch(4, fixture.gpr_class, unsigned(64)),
+            scratch(5, fixture.gpr_class, unsigned(64)),
+        ];
+        fixture.program_from_blocks(Vec::new(), registers, Vec::new(), blocks)
     };
 
     // Positive: preheader defines v0 before any use in b1 or b2.
     let valid = build_program(true);
-    let spilled = run_spill(&valid, VirtualRegisterId(0), &env)
+    let spilled = run_spill(&valid, v0, &fixture.environment)
         .expect("multi-def InstructionResult defined on all paths must admit spill");
-    assign(&env, &spilled).expect("home assignment succeeds after multi-def spill");
+    assign(&fixture.environment, &spilled).expect("home assignment succeeds after multi-def spill");
 
-    // Verify both preheader def (b0) and origin def (b2) emitted spill stores,
-    // and b2 reloaded before the origin def without leaking across it.
     let transformed_fn = &spilled.transformed().functions[0];
-    let is_spill_store = |inst: &SelectedInstruction| {
-        matches!(
-            inst.kind,
-            SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
-                ..
-            }
-        )
-    };
-    let is_spill_load = |inst: &SelectedInstruction| {
-        matches!(
-            inst.kind,
-            SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
-                ..
-            }
-        )
-    };
-    assert_eq!(
-        transformed_fn.blocks[0]
+    let spill_store_count = |block: &SelectedBlock| {
+        block
             .instructions
             .iter()
-            .filter(|inst| is_spill_store(inst))
-            .count(),
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        spill_store_count(&transformed_fn.blocks[0]),
         1,
         "preheader def must emit a spill store"
     );
     assert_eq!(
-        transformed_fn.blocks[2]
-            .instructions
-            .iter()
-            .filter(|inst| is_spill_store(inst))
-            .count(),
+        spill_store_count(&transformed_fn.blocks[2]),
         1,
         "origin def in b2 must emit a spill store"
     );
     assert!(
-        transformed_fn.blocks[2]
-            .instructions
-            .iter()
-            .any(is_spill_load),
+        count_load64_frame(&transformed_fn.blocks[2]) >= 1,
         "pre-origin use in b2 must reload from the spill slot"
     );
 
     // Negative twin: without the preheader def, b1 and b2 use v0 before any definition.
     let invalid = build_program(false);
     assert_eq!(
-        run_spill(&invalid, VirtualRegisterId(0), &env).err(),
+        run_spill(&invalid, v0, &fixture.environment).err(),
         Some(RuntimeSpillError::UnsupportedUse),
         "single-def InstructionResult with use-before-def must still fail closed"
     );
@@ -8103,64 +6418,22 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
 
 #[test]
 fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let load256_key = keys.packed_load_256.unwrap();
-    let load64_key = keys.load64.unwrap();
-    let add_key = keys
+    let fixture = SpillFixture::linux_x64();
+    let load256_key = fixture.keys.packed_load_256.unwrap();
+    let add_key = fixture
+        .keys
         .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
         .unwrap();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let vec256_class = env.constraint(load256_key).unwrap().operands[1].class;
-    let vec256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap());
+    let vec256_class = fixture.row(load256_key).operands[1].class;
+    let vec256_type = unsigned(256);
     let shared_place = PlaceId::new(1).unwrap();
-    let structure_type = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
 
-    let attach_shared_borrow = |selected: &mut SelectedProgram| {
-        let plan = std::sync::Arc::make_mut(&mut selected.plan);
-        let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
-        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
-            result: None,
-            structural_types: Default::default(),
-            parameters: std::sync::Arc::from([target_vocabulary::LegalizedCallUnitParameter {
-                semantic: terminal_psi::StructuralParameterDeclaration {
-                    place: shared_place,
-                    position: 0,
-                    structural_type: structure_type,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                },
-                target: target_vocabulary::TargetStructuralParameter {
-                    place: shared_place,
-                    structural_type: structure_type,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    projected_qualifications: std::sync::Arc::from([]),
-                    shape: calling_conventions::ValueShape::integer(8, 8),
-                    placement: calling_conventions::ValuePlacement {
-                        shape: calling_conventions::ValueShape::integer(8, 8),
-                        locations: Vec::new(),
-                    },
-                },
-            }]),
-            structural_places: std::sync::Arc::from([]),
-            entry_claims: std::sync::Arc::from([]),
-            block_entry_claims: std::sync::Arc::from([]),
-            published_service_ceiling: std::sync::Arc::from([]),
-        });
-    };
-
-    // 1. Negative: an `AbiTransport { place, byte_offset: 0 }` produced by `Load64`
-    //    (loading a pointer field out of a SharedBorrow struct) may point to mutable
-    //    memory and must NOT be treated as a provably read-only base.
+    // 1. Negative: an `AbiTransport` produced by `Load64` from a SharedBorrow struct may point to mutable memory.
     {
-        let mut body = Body::new(&env);
+        let mut body = Body::new(&fixture.environment);
         let ptr_load = body.push(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
-            load64_key,
+            fixture.keys.load64.unwrap(),
             &[0, 1],
         );
         let load_def = body.push(
@@ -8182,7 +6455,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
             vreg_plain(
                 VirtualRegisterId(0),
                 unsigned(64),
-                gpr_class,
+                fixture.gpr_class,
                 VirtualRegisterOrigin::StructuralParameter {
                     parameter_index: 0,
                     place: shared_place,
@@ -8191,99 +6464,65 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(64),
-                gpr_class,
+                fixture.gpr_class,
                 VirtualRegisterOrigin::AbiTransport {
                     instruction: ptr_load,
                     place: shared_place,
                     byte_offset: 0,
                 },
             ),
-            scratch_at(2, vec256_class, vec256_ty, load_def, 1),
-            scratch(3, vec256_class, vec256_ty),
-            scratch(4, vec256_class, vec256_ty),
+            scratch_at(2, vec256_class, vec256_type, load_def, 1),
+            scratch(3, vec256_class, vec256_type),
+            scratch(4, vec256_class, vec256_type),
         ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        attach_shared_borrow(&mut selected);
+        let mut selected = program(
+            &fixture.environment,
+            Vec::new(),
+            registers,
+            body,
+            Vec::new(),
+        );
+        shared_borrow(&mut selected, shared_place);
         assert!(
-            run_remat(&selected, VirtualRegisterId(2), &env).is_err(),
+            run_remat(&selected, VirtualRegisterId(2), &fixture.environment).is_err(),
             "PackedLoad256 off a Load64-defined AbiTransport pointer must be refused"
         );
     }
 
-    // 2. Negative: a multi-use `ReadOnlyPackedLoad` carrying a `WorkSettlement`
-    //    must be refused so rematerialization does not duplicate settled work.
-    {
-        let mut body = Body::new(&env);
-        let load_def = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            load256_key,
-            &[0, 1],
-        );
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 1, 2],
-        );
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 2, 3],
-        );
-        let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
-        body.instructions[0].provenance =
-            selected_instructions::SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![op_id],
-                    work: vec![operation_evidence::provenance::WorkSettlement {
-                        site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
-                        units: 1,
-                    }],
-                    ..Default::default()
-                },
-            );
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::StructuralParameter {
-                    parameter_index: 0,
-                    place: shared_place,
-                },
-            ),
-            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
-            scratch(2, vec256_class, vec256_ty),
-            scratch(3, vec256_class, vec256_ty),
-        ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        attach_shared_borrow(&mut selected);
-        assert!(
-            run_remat(&selected, VirtualRegisterId(1), &env).is_err(),
-            "multi-use non-constant rematerialization with provenance.work must be refused"
-        );
-    }
+    // 2. Negative: a multi-use `ReadOnlyPackedLoad` carrying a `WorkSettlement` must be refused.
+    let work_program = build_readonly_packed_load256(
+        &fixture,
+        0,
+        true,
+        true,
+        None,
+        operation_work_provenance(1),
+        Vec::new(),
+    );
+    assert!(
+        run_remat(&work_program, VirtualRegisterId(1), &fixture.environment).is_err(),
+        "multi-use non-constant rematerialization with provenance.work must be refused"
+    );
 }
 
 #[test]
 fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors() {
     use selected_instructions::{SelectedBoundarySettlement, SelectedBoundarySettlementPayload};
 
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let exit_key = keys.hosted_exit_process_i32.unwrap();
-    let exit_row = env.constraint(exit_key).unwrap();
+    let fixture = SpillFixture::linux_x64();
+    let exit_row = fixture.row(fixture.keys.hosted_exit_process_i32.unwrap());
     let exit_edge = eid(9);
     let exit_value = vid(5);
-    let claim_op = OperationId::new(11).unwrap();
+    let claim_operation = OperationId::new(11).unwrap();
+    let boundary = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
 
     let claim_settlement = |instruction_index: u32| SelectedBoundarySettlement {
         block: SelectedBlockId(0),
         instruction_index,
         settlement: SelectedBoundarySettlementPayload::ClaimCompletion(
             target_vocabulary::LegalizedBoundarySettlement {
-                operation: claim_op,
-                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                operation: claim_operation,
+                boundary,
                 provider_execution:
                     target_vocabulary::ProviderExecutionBinding::from_execution_record(
                         target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
@@ -8294,15 +6533,15 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
                     )
                     .unwrap(),
                 realization: target_vocabulary::ClaimCompletionOnlyRealization,
-                arguments: std::sync::Arc::from([]),
-                completion_claim_sources: std::sync::Arc::from([]),
-                completion_receipts: std::sync::Arc::from([]),
-                work: std::sync::Arc::from([]),
+                arguments: Arc::from([]),
+                completion_claim_sources: Arc::from([]),
+                completion_receipts: Arc::from([]),
+                work: Arc::from([]),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 1,
                     output: 2,
                 },
-                ownership: std::sync::Arc::from([]),
+                ownership: Arc::from([]),
             },
         ),
     };
@@ -8314,16 +6553,14 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
             execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
                 target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
             ),
-            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            boundary,
             source: exit_value,
         },
     };
-
     let build_exit_program = |body: Body<'_>, regs: Vec<VirtualRegister>, exit_vreg: u32| {
         let old_len = body.instructions.len() as u32;
-        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
-        let plan = Arc::make_mut(&mut selected.plan);
-        let func = &mut plan.functions[0];
+        let mut selected = program(&fixture.environment, Vec::new(), regs, body, Vec::new());
+        let func = &mut Arc::make_mut(&mut selected.plan).functions[0];
         let mut exit_instruction = crate::allocation::rewrites::instruction(
             SelectedInstructionId(old_len),
             SelectedInstructionKind::HostedExitProcessI32,
@@ -8346,248 +6583,154 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
                 completion_edge: exit_edge,
             },
         );
-        let contracts = Arc::make_mut(&mut func.contracts);
-        contracts.boundary_settlements =
+        Arc::make_mut(&mut func.contracts).boundary_settlements =
             vec![claim_settlement(old_len), hosted_exit_settlement(old_len)];
         selected
     };
+    let assert_exit_anchors =
+        |function: &SelectedFunction, expected_claim: u32, expected_exit: u32, label: &str| {
+            assert_eq!(
+                function.boundary_settlements[0].instruction_index, expected_claim,
+                "{label} claim index"
+            );
+            assert_eq!(
+                function.boundary_settlements[1].instruction_index, expected_exit,
+                "{label} exit index"
+            );
+            crate::boundary_settlements::capture_function(function).unwrap_or_else(|err| {
+                panic!("captured settlements after {label} must validate: {err:?}")
+            });
+        };
 
-    // 1. Runtime rematerialization at terminator keeps ClaimCompletion before
-    //    the pre-terminator materialization and HostedExitProcessI32 on the terminator.
+    // 1. Runtime rematerialization at terminator keeps ClaimCompletion before pre-terminator materialization.
     {
-        let mut body = Body::new(&env);
-        let definition_id = body.push(mat_u64(42), keys.materialize_i64, &[0]);
-        body.push(mat_u64(99), keys.materialize_i64, &[1]);
+        let mut body = Body::new(&fixture.environment);
+        let definition_id = body.push(mat_u64(42), fixture.keys.materialize_i64, &[0]);
+        body.push(mat_u64(99), fixture.keys.materialize_i64, &[1]);
         let regs = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_res(definition_id, exit_value),
-            ),
-            scratch(1, gpr_class, unsigned(64)),
+            fixture.gpr_result(VirtualRegisterId(0), definition_id.0, 5, None),
+            scratch(1, fixture.gpr_class, unsigned(64)),
         ];
         let selected = build_exit_program(body, regs, 0);
-        let rewritten = run_remat(&selected, VirtualRegisterId(0), &env)
+        let rewritten = run_remat(&selected, VirtualRegisterId(0), &fixture.environment)
             .expect("terminator rematerialization must succeed");
         let func = &rewritten.selected_plan().functions[0];
         assert_eq!(func.blocks[0].instructions.len(), 3);
-        assert_eq!(
-            func.boundary_settlements[0].instruction_index, 2,
-            "ClaimCompletion must remain at pre-remat terminator gap (index 2)"
-        );
-        assert_eq!(
-            func.boundary_settlements[1].instruction_index, 3,
-            "HostedExitProcessI32 must advance to terminator index (index 3)"
-        );
-        crate::boundary_settlements::capture_function(func)
-            .expect("captured settlements after remat must validate");
+        assert_exit_anchors(func, 2, 3, "remat");
     }
 
-    // 2. Single runtime spill and batch runtime spill at terminator keep
-    //    ClaimCompletion before the pre-terminator reload and HostedExitProcessI32
-    //    on the terminator.
+    // 2. Single runtime spill and batch runtime spill at terminator preserve anchor ordering.
     let build_spill_case = || {
-        let mut body = Body::new(&env);
-        let def0 = body.push(mat_u64(7), keys.materialize_i64, &[0]);
-        let def1 = body.push(mat_u64(11), keys.materialize_i64, &[1]);
-        body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 2]);
+        let mut body = Body::new(&fixture.environment);
+        let def0 = body.push(mat_u64(7), fixture.keys.materialize_i64, &[0]);
+        let def1 = body.push(mat_u64(11), fixture.keys.materialize_i64, &[1]);
+        body.push(
+            SelectedInstructionKind::CopyI64,
+            fixture.keys.copy_i64,
+            &[1, 2],
+        );
         let regs = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_res(def0, exit_value),
-            ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(64),
-                gpr_class,
-                orig_res(def1, vid(6)),
-            ),
-            scratch(2, gpr_class, unsigned(64)),
+            fixture.gpr_result(VirtualRegisterId(0), def0.0, 5, None),
+            fixture.gpr_result(VirtualRegisterId(1), def1.0, 6, None),
+            scratch(2, fixture.gpr_class, unsigned(64)),
         ];
         build_exit_program(body, regs, 0)
     };
 
-    {
-        let selected = build_spill_case();
-        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
-            .expect("single terminator spill must succeed");
-        let func = &spilled.selected_plan().functions[0];
-        let new_len = func.blocks[0].instructions.len() as u32;
-        assert!(new_len > 3);
-        assert_eq!(
-            func.boundary_settlements[0].instruction_index,
-            new_len - 1,
-            "single spill ClaimCompletion must stay before pre-terminator reload"
-        );
-        assert_eq!(
-            func.boundary_settlements[1].instruction_index, new_len,
-            "single spill HostedExitProcessI32 must track terminator index"
-        );
-        crate::boundary_settlements::capture_function(func)
-            .expect("captured settlements after single spill must validate");
-    }
+    let single_spilled = run_spill(
+        &build_spill_case(),
+        VirtualRegisterId(0),
+        &fixture.environment,
+    )
+    .expect("single terminator spill must succeed");
+    let single_fn = &single_spilled.selected_plan().functions[0];
+    let single_len = single_fn.blocks[0].instructions.len() as u32;
+    assert!(single_len > 3);
+    assert_exit_anchors(single_fn, single_len - 1, single_len, "single spill");
 
-    {
-        let selected = build_spill_case();
-        let dom = dominance(&selected);
-        let d0 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            &dom,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-                budget(),
-            ),
-        )
-        .expect("derive spill 0");
-        let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &env,
-            &dom,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-                budget(),
-            ),
-        )
-        .expect("derive spill 1");
-        let batched =
-            crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
-                selected.selected_plan().clone(),
-                0,
-                vec![(VirtualRegisterId(0), d0), (VirtualRegisterId(1), d1)],
-            )
-            .expect("batch terminator spill must succeed");
-        let func = &batched.functions[0];
-        let new_len = func.blocks[0].instructions.len() as u32;
-        assert_eq!(
-            func.boundary_settlements[0].instruction_index,
-            new_len - 1,
-            "batch spill ClaimCompletion must stay before pre-terminator reload"
-        );
-        assert_eq!(
-            func.boundary_settlements[1].instruction_index, new_len,
-            "batch spill HostedExitProcessI32 must track terminator index"
-        );
-        crate::boundary_settlements::capture_function(func)
-            .expect("captured settlements after batch spill must validate");
-    }
+    let batched = apply_bounded_spill_batch(
+        &build_spill_case(),
+        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+        &fixture.environment,
+    );
+    let batch_fn = &batched.functions[0];
+    let batch_len = batch_fn.blocks[0].instructions.len() as u32;
+    assert_exit_anchors(batch_fn, batch_len - 1, batch_len, "batch spill");
 }
 
 #[test]
 fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instruction() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let rax_view = env.physical().model().view_named("rax").unwrap().id;
-    let add_key = keys
+    let fixture = SpillFixture::linux_x64();
+    let rax_view = fixture
+        .environment
+        .physical()
+        .model()
+        .view_named("rax")
+        .unwrap()
+        .id;
+    let add_key = fixture
+        .keys
         .for_semantic(selected_instructions::MachineSemanticKind::WrappingAddI64)
         .unwrap();
 
     let build_case = || {
-        let mut body = Body::new(&env);
-        let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
-        let def1 = body.push(mat_u64(9), keys.materialize_i64, &[1]);
-        body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 3]);
-        // Construct a synthetic instruction with two uses of v0 both pinned to `rax`.
+        let mut body = Body::new(&fixture.environment);
+        let def0 = body.push(mat_u64(5), fixture.keys.materialize_i64, &[0]);
+        let def1 = body.push(mat_u64(9), fixture.keys.materialize_i64, &[1]);
+        body.push(
+            SelectedInstructionKind::CopyI64,
+            fixture.keys.copy_i64,
+            &[1, 3],
+        );
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 2]);
-        let use_instruction = body
+        let use_inst = body
             .instructions
             .iter_mut()
             .find(|inst| inst.id == use_id)
             .unwrap();
-        use_instruction.operands[0].fixed_view = Some(rax_view);
-        use_instruction.operands[1].fixed_view = Some(rax_view);
-        use_instruction.operands[2].tied_to = None;
+        use_inst.operands[0].fixed_view = Some(rax_view);
+        use_inst.operands[1].fixed_view = Some(rax_view);
+        use_inst.operands[2].tied_to = None;
 
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_res(def0, vid(1)),
-            ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                unsigned(64),
-                gpr_class,
-                orig_res(def1, vid(2)),
-            ),
-            scratch(2, gpr_class, unsigned(64)),
-            scratch(3, gpr_class, unsigned(64)),
+            fixture.gpr_result(VirtualRegisterId(0), def0.0, 1, None),
+            fixture.gpr_result(VirtualRegisterId(1), def1.0, 2, None),
+            scratch(2, fixture.gpr_class, unsigned(64)),
+            scratch(3, fixture.gpr_class, unsigned(64)),
         ];
         (
-            program(&env, Vec::new(), registers, body, Vec::new()),
+            program(
+                &fixture.environment,
+                Vec::new(),
+                registers,
+                body,
+                Vec::new(),
+            ),
             use_id,
         )
     };
 
-    // Single spill
-    {
-        let (selected, use_id) = build_case();
-        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
-            .expect("single spill with duplicate fixed_view must succeed");
-        let rewritten = spilled.selected_plan().functions[0].blocks[0]
+    let (single_selected, use_id) = build_case();
+    let single_spilled = run_spill(&single_selected, VirtualRegisterId(0), &fixture.environment)
+        .expect("single spill with duplicate fixed_view must succeed");
+    let (batch_selected, _) = build_case();
+    let batched = apply_bounded_spill_batch(
+        &batch_selected,
+        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+        &fixture.environment,
+    );
+    for (label, plan) in [
+        ("single", single_spilled.selected_plan()),
+        ("batch", &batched),
+    ] {
+        let rewritten = plan.functions[0].blocks[0]
             .instructions
             .iter()
             .find(|inst| inst.id == use_id)
             .unwrap();
         assert_eq!(
             rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
-            "single spill must reuse one reload for duplicate fixed_view uses on one instruction"
-        );
-        assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
-    }
-
-    // Batch spill
-    {
-        let (selected, use_id) = build_case();
-        let dom = dominance(&selected);
-        let d0 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            &dom,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-                budget(),
-            ),
-        )
-        .expect("derive spill 0");
-        let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &env,
-            &dom,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-                budget(),
-            ),
-        )
-        .expect("derive spill 1");
-        let batched =
-            crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
-                selected.selected_plan().clone(),
-                0,
-                vec![(VirtualRegisterId(0), d0), (VirtualRegisterId(1), d1)],
-            )
-            .expect("batch spill with duplicate fixed_view must succeed");
-        let rewritten = batched.functions[0].blocks[0]
-            .instructions
-            .iter()
-            .find(|inst| inst.id == use_id)
-            .unwrap();
-        assert_eq!(
-            rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
-            "batch spill must reuse one reload for duplicate fixed_view uses on one instruction"
+            "{label} spill must reuse one reload for duplicate fixed_view uses on one instruction"
         );
         assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
     }
@@ -8595,84 +6738,67 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
 
 #[test]
 fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let shared_slot = LocalStorageSlotId::Spill {
-        register: VirtualRegisterId(99),
-    };
+    let fixture = SpillFixture::linux_x64();
+    let shared_slot = spill_slot(VirtualRegisterId(99));
 
-    let mut body = Body::new(&env);
-    let def0 = body.push(mat_u64(1), keys.materialize_i64, &[0]);
-    let def1 = body.push(mat_u64(2), keys.materialize_i64, &[1]);
-    // Clobber `shared_slot` between `def0`/`def1` and their uses.
+    let mut body = Body::new(&fixture.environment);
+    let def0 = body.push(mat_u64(1), fixture.keys.materialize_i64, &[0]);
+    let def1 = body.push(mat_u64(2), fixture.keys.materialize_i64, &[1]);
     body.push(
         SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(shared_slot),
+            slot: slot_of(shared_slot),
             byte_offset: 0,
         },
-        keys.store64.unwrap(),
+        fixture.keys.store64.unwrap(),
         &[2, 3],
     );
-    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 4]);
-    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 5]);
+    body.push(
+        SelectedInstructionKind::CopyI64,
+        fixture.keys.copy_i64,
+        &[0, 4],
+    );
+    body.push(
+        SelectedInstructionKind::CopyI64,
+        fixture.keys.copy_i64,
+        &[1, 5],
+    );
     let registers = vec![
-        vreg_plain(
-            VirtualRegisterId(0),
-            unsigned(64),
-            gpr_class,
-            orig_res(def0, vid(1)),
-        ),
-        vreg_plain(
-            VirtualRegisterId(1),
-            unsigned(64),
-            gpr_class,
-            orig_res(def1, vid(2)),
-        ),
-        scratch(2, gpr_class, unsigned(64)),
-        scratch(3, gpr_class, unsigned(64)),
-        scratch(4, gpr_class, unsigned(64)),
-        scratch(5, gpr_class, unsigned(64)),
+        fixture.gpr_result(VirtualRegisterId(0), def0.0, 1, None),
+        fixture.gpr_result(VirtualRegisterId(1), def1.0, 2, None),
+        scratch(2, fixture.gpr_class, unsigned(64)),
+        scratch(3, fixture.gpr_class, unsigned(64)),
+        scratch(4, fixture.gpr_class, unsigned(64)),
+        scratch(5, fixture.gpr_class, unsigned(64)),
     ];
     let selected = program(
-        &env,
+        &fixture.environment,
         vec![make_slot(shared_slot, 8, 8)],
         registers,
         body,
         Vec::new(),
     );
-    let dom = dominance(&selected);
-    let mut d0 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+    let dominance_tree = dominance(&selected);
+    let mut derived_first = derive_bounded_spill(
         &selected,
-        0,
         VirtualRegisterId(0),
-        &env,
-        &dom,
-        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-            budget(),
-        ),
-    )
-    .expect("derive spill 0");
-    let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+        &fixture.environment,
+        &dominance_tree,
+    );
+    let derived_second = derive_bounded_spill(
         &selected,
-        0,
         VirtualRegisterId(1),
-        &env,
-        &dom,
-        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-            budget(),
-        ),
-    )
-    .expect("derive spill 1");
-    // Force spill 0 to assign its store and reload to the clobbered shared slot.
-    d0.assignment.stores.fill(shared_slot);
-    d0.assignment.fill_load_slots(shared_slot);
+        &fixture.environment,
+        &dominance_tree,
+    );
+    derived_first.assignment.stores.fill(shared_slot);
+    derived_first.assignment.fill_load_slots(shared_slot);
     let result = crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
         selected.selected_plan().clone(),
         0,
-        vec![(VirtualRegisterId(0), d0), (VirtualRegisterId(1), d1)],
+        vec![
+            (VirtualRegisterId(0), derived_first),
+            (VirtualRegisterId(1), derived_second),
+        ],
     );
     assert_eq!(
         result.err(),
@@ -8683,221 +6809,105 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
 
 #[test]
 fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_settlement() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let load256_key = keys.packed_load_256.unwrap();
-    let add_key = keys
-        .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
-        .unwrap();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let vec256_class = env.constraint(load256_key).unwrap().operands[1].class;
-    let vec256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap());
+    let fixture = SpillFixture::linux_x64();
     let shared_place = PlaceId::new(1).unwrap();
-    let structure_type = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
 
-    let attach_shared_borrow = |selected: &mut SelectedProgram| {
-        let plan = std::sync::Arc::make_mut(&mut selected.plan);
-        let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
-        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
-            result: None,
-            structural_types: Default::default(),
-            parameters: std::sync::Arc::from([target_vocabulary::LegalizedCallUnitParameter {
-                semantic: terminal_psi::StructuralParameterDeclaration {
-                    place: shared_place,
-                    position: 0,
-                    structural_type: structure_type,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                },
-                target: target_vocabulary::TargetStructuralParameter {
-                    place: shared_place,
-                    structural_type: structure_type,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    projected_qualifications: std::sync::Arc::from([]),
-                    shape: calling_conventions::ValueShape::integer(8, 8),
-                    placement: calling_conventions::ValuePlacement {
-                        shape: calling_conventions::ValueShape::integer(8, 8),
-                        locations: Vec::new(),
-                    },
-                },
-            }]),
-            structural_places: std::sync::Arc::from([]),
-            entry_claims: std::sync::Arc::from([]),
-            block_entry_claims: std::sync::Arc::from([]),
-            published_service_ceiling: std::sync::Arc::from([]),
-        });
-    };
-
-    // 1. Negative: a `WriteBacking` access on `shared_place` must disqualify
-    //    `ReadOnlyPackedLoad` rematerialization even without a `WritePlace` row.
-    {
-        let mut body = Body::new(&env);
-        let load_def = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            load256_key,
-            &[0, 1],
-        );
-        let write_instruction = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(0),
-            },
-            keys.materialize_i64,
-            &[4],
-        );
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 1, 2],
-        );
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 2, 3],
-        );
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::StructuralParameter {
-                    parameter_index: 0,
-                    place: shared_place,
-                },
-            ),
-            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
-            scratch(2, vec256_class, vec256_ty),
-            scratch(3, vec256_class, vec256_ty),
-            scratch(4, gpr_class, unsigned(64)),
-        ];
-        let accesses = vec![mem_access(
-            write_instruction,
-            selected_instructions::SelectedMemoryAccessRole::WriteBacking,
-            selected_instructions::SelectedMemoryAccessOrigin::Operation(
-                OperationId::new(1).unwrap(),
-            ),
+    // 1. Negative: a `WriteBacking` access on `shared_place` disqualifies ReadOnlyPackedLoad.
+    let write_backing_program = build_readonly_packed_load256(
+        &fixture,
+        0,
+        true,
+        true,
+        Some((4, 0)),
+        Default::default(),
+        vec![mem_access(
+            SelectedInstructionId(1),
+            SelectedMemoryAccessRole::WriteBacking,
+            SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
             shared_place,
             0,
             32,
-        )];
-        let mut selected = program(&env, Vec::new(), registers, body, accesses);
-        attach_shared_borrow(&mut selected);
-        assert!(
-            run_remat(&selected, VirtualRegisterId(1), &env).is_err(),
-            "ReadOnlyPackedLoad must refuse places written by non-WritePlace roles"
-        );
-    }
+        )],
+    );
+    assert!(
+        run_remat(
+            &write_backing_program,
+            VirtualRegisterId(1),
+            &fixture.environment
+        )
+        .is_err(),
+        "ReadOnlyPackedLoad must refuse places written by non-WritePlace roles"
+    );
 
-    // 2. Negative: a single-use `ReadOnlyPackedLoad` carrying a `WorkSettlement`
-    //    must also be refused because the original definition remains in the block.
-    {
-        let mut body = Body::new(&env);
-        let load_def = body.push(
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            load256_key,
-            &[0, 1],
-        );
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(99),
-            },
-            keys.materialize_i64,
-            &[3],
-        );
-        body.push(
-            SelectedInstructionKind::PackedAddI16x16Reg,
-            add_key,
-            &[1, 1, 2],
-        );
-        let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
-        body.instructions[0].provenance =
-            selected_instructions::SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![op_id],
-                    work: vec![operation_evidence::provenance::WorkSettlement {
-                        site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
-                        units: 1,
-                    }],
-                    ..Default::default()
-                },
-            );
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                VirtualRegisterOrigin::StructuralParameter {
-                    parameter_index: 0,
-                    place: shared_place,
-                },
-            ),
-            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
-            scratch(2, vec256_class, vec256_ty),
-            scratch(3, gpr_class, unsigned(64)),
-        ];
-        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
-        attach_shared_borrow(&mut selected);
-        assert!(
-            run_remat(&selected, VirtualRegisterId(1), &env).is_err(),
-            "single-use non-constant rematerialization with provenance.work must be refused"
-        );
+    // 2. Negative: single-use ReadOnlyPackedLoad carrying work or direct/inlined obligations refuses.
+    let single_use_work = build_readonly_packed_load256(
+        &fixture,
+        0,
+        true,
+        false,
+        Some((3, 99)),
+        operation_work_provenance(1),
+        Vec::new(),
+    );
+    assert!(
+        run_remat(&single_use_work, VirtualRegisterId(1), &fixture.environment).is_err(),
+        "single-use non-constant rematerialization with provenance.work must be refused"
+    );
 
-        // 5b. Direct and inlined obligations on a non-constant rematerialization must also be
-        //     refused so obligations are never duplicated across regenerated copies.
-        let mut with_direct_obl = selected.clone();
-        std::sync::Arc::make_mut(&mut with_direct_obl.plan).functions[0].blocks[0].instructions
-            [0]
-        .provenance = selected_instructions::SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                obligations: vec![semantic_vocabulary::ObligationId::new(1).unwrap()],
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            run_remat(&with_direct_obl, VirtualRegisterId(1), &env).err(),
-            Some(RuntimeRematerializationError::UnsupportedValue),
-            "non-constant rematerialization with direct obligations must be refused"
-        );
+    let with_provenance = |provenance| {
+        let mut mutated = single_use_work.clone();
+        Arc::make_mut(&mut mutated.plan).functions[0].blocks[0].instructions[0].provenance =
+            provenance;
+        mutated
+    };
+    let direct_obligation = selected_instructions::SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            obligations: vec![semantic_vocabulary::ObligationId::new(1).unwrap()],
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        run_remat(
+            &with_provenance(direct_obligation),
+            VirtualRegisterId(1),
+            &fixture.environment
+        )
+        .err(),
+        Some(RuntimeRematerializationError::UnsupportedValue),
+        "non-constant rematerialization with direct obligations must be refused"
+    );
 
-        let mut with_inlined_obl = selected.clone();
-        let mut inlined_prov = selected_instructions::SelectedInstructionProvenance::default();
-        inlined_prov.push_inlined_obligation(
-            semantic_vocabulary::MachineId::new(9).unwrap(),
-            semantic_vocabulary::ObligationId::new(2).unwrap(),
-        );
-        std::sync::Arc::make_mut(&mut with_inlined_obl.plan).functions[0].blocks[0].instructions
-            [0]
-        .provenance = inlined_prov;
-        assert_eq!(
-            run_remat(&with_inlined_obl, VirtualRegisterId(1), &env).err(),
-            Some(RuntimeRematerializationError::UnsupportedValue),
-            "non-constant rematerialization with inlined obligations must be refused"
-        );
+    let mut inlined_obligation = selected_instructions::SelectedInstructionProvenance::default();
+    inlined_obligation.push_inlined_obligation(
+        MachineId::new(9).unwrap(),
+        semantic_vocabulary::ObligationId::new(2).unwrap(),
+    );
+    assert_eq!(
+        run_remat(
+            &with_provenance(inlined_obligation),
+            VirtualRegisterId(1),
+            &fixture.environment
+        )
+        .err(),
+        Some(RuntimeRematerializationError::UnsupportedValue),
+        "non-constant rematerialization with inlined obligations must be refused"
+    );
 
-        // Positive twin: clearing provenance obligations/work admits the same rematerialization.
-        let mut clean = selected;
-        std::sync::Arc::make_mut(&mut clean.plan).functions[0].blocks[0].instructions[0]
-            .provenance = selected_instructions::SelectedInstructionProvenance::default();
-        assert!(
-            run_remat(&clean, VirtualRegisterId(1), &env).is_ok(),
-            "clean non-constant rematerialization without work or obligations should succeed"
-        );
-    }
+    // Positive twin: clearing provenance obligations/work admits the same rematerialization.
+    let clean = with_provenance(Default::default());
+    assert!(
+        run_remat(&clean, VirtualRegisterId(1), &fixture.environment).is_ok(),
+        "clean non-constant rematerialization without work or obligations should succeed"
+    );
 }
 
 #[test]
 fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
     use crate::allocation::ValidatedRuntimeSplit;
-    use crate::allocation::rewrites::runtime_spill::{
-        derive_runtime_spill, rewrite::apply_runtime_spills_batch,
-    };
     use selected_instructions::calls::normalized_foreign::{
         ForeignCallTransport, ScalarArgumentTransport,
     };
-    use semantic_vocabulary::{BoundaryMachineId, ValueId};
+    use semantic_vocabulary::BoundaryMachineId;
     use target_vocabulary::{
         NativeBindingExecution, NormalizedForeignCallBinding, NormalizedForeignCallMechanism,
         TargetBoundaryResult, TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument,
@@ -8905,15 +6915,9 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
     };
 
     let target = target::TargetProfile::WindowsX64;
-    let env = baseline_target_register_environment(target.native_target()).unwrap();
-    let keys = env.selected_keys_ref();
-    let class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let shape = calling_conventions::ValueShape {
-        class: calling_conventions::ValueClass::Integer,
-        byte_size: 8,
-        alignment: 8,
-    };
-    let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+    let fixture = SpillFixture::for_target(target.native_target());
+    let shape = calling_conventions::ValueShape::integer(8, 8);
+    let call_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
         calling_conventions::CallingPolicy::native_for_target(target.native_target()),
         &calling_conventions::CallSignature {
             parameters: vec![shape; 2],
@@ -8931,27 +6935,25 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
         target,
     )
     .unwrap();
-    let mut body = Body::new(&env);
+    let mut body = Body::new(&fixture.environment);
     let mut registers = Vec::new();
     let mut arguments = Vec::new();
     let mut transports = Vec::new();
     for index in 0..2u32 {
-        let source_value = ValueId::new(u64::from(index) + 1).unwrap();
-        let def = body.push(mat_u64(11), keys.materialize_i64, &[index * 2]);
+        let source_value = vid(u64::from(index) + 1);
+        let def = body.push(mat_u64(11), fixture.keys.materialize_i64, &[index * 2]);
         let copy = body.push(
             SelectedInstructionKind::CopyI64,
-            keys.copy_i64,
+            fixture.keys.copy_i64,
             &[index * 2, index * 2 + 1],
         );
         for instruction in [def, copy] {
-            registers.push(VirtualRegister {
-                id: VirtualRegisterId(instruction.0),
-                scalar_type: unsigned(64),
-                class,
-                origin: orig_res(instruction, source_value),
-                definition_site: None,
-                entry_fixed_view: None,
-            });
+            registers.push(fixture.gpr_result(
+                VirtualRegisterId(instruction.0),
+                instruction.0,
+                u64::from(index) + 1,
+                None,
+            ));
         }
         arguments.push(TargetUnitScalarCallArgument {
             parameter_index: index,
@@ -8961,7 +6963,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
                 scalar_type: unsigned(64),
                 shape,
             }),
-            placement: plan.call.parameters[index as usize].clone(),
+            placement: call_plan.call.parameters[index as usize].clone(),
         });
         transports.push(ScalarArgumentTransport::Register(copy));
     }
@@ -8973,7 +6975,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
             NativeBindingExecution::from_commitments([1; 32], [2; 32], [3; 32]).unwrap(),
         ),
         binding: NormalizedForeignCallBinding {
-            boundary_entry_plan: plan,
+            boundary_entry_plan: call_plan,
             mechanism: NormalizedForeignCallMechanism::BuildImport {
                 stack: target_vocabulary::NativeBindingStack::Hosted,
                 locator,
@@ -8982,28 +6984,29 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
             },
         },
         scalar_arguments: arguments.into(),
-        structural_arguments: std::sync::Arc::from([]),
-        structural_indices: std::sync::Arc::from([]),
+        structural_arguments: Arc::from([]),
+        structural_indices: Arc::from([]),
         descriptor_input: None,
         result: TargetBoundaryResult::Unit,
-        callbacks: std::sync::Arc::from([]),
+        callbacks: Arc::from([]),
     };
-    let constraint = keys
+    let constraint = fixture
+        .keys
         .call_normalized_foreign
         .iter()
         .find_map(|key| {
             selected_instructions::calls::constraints::instantiate_foreign_call_constraint(
                 &call,
-                env.constraint(*key)?,
-                env.physical(),
-                |reg| env.fixed_register_view(reg),
+                fixture.environment.constraint(*key)?,
+                fixture.environment.physical(),
+                |register| fixture.environment.fixed_register_view(register),
             )
         })
         .unwrap();
-    let instruction = SelectedInstructionId(4);
+    let call_instruction = SelectedInstructionId(4);
     body.instructions
         .push(crate::allocation::rewrites::instruction(
-            instruction,
+            call_instruction,
             SelectedInstructionKind::NormalizedForeignCall {
                 boundary,
                 ordinal: 0,
@@ -9011,11 +7014,17 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
             &constraint,
             &[VirtualRegisterId(1), VirtualRegisterId(3)],
         ));
-    let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
+    let mut selected = program(
+        &fixture.environment,
+        Vec::new(),
+        registers,
+        body,
+        Vec::new(),
+    );
     Arc::make_mut(&mut selected.plan).functions[0]
         .normalized_foreign_calls
         .push(selected_instructions::SelectedNormalizedForeignCall {
-            instruction,
+            instruction: call_instruction,
             transport: ForeignCallTransport {
                 scalar_arguments: transports,
                 ..Default::default()
@@ -9029,35 +7038,20 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
             ownership: Vec::new(),
         });
     let victim = VirtualRegisterId(1);
-    let dom = dominance(&selected);
-    let split =
-        ValidatedRuntimeSplit::before_fixed_use(&selected, 0, victim, &env, budget()).unwrap();
-    let spill = spill_selected_runtime_value(&selected, 0, victim, &env, budget(), &dom).unwrap();
-    let batch = apply_runtime_spills_batch(
-        selected.selected_plan().clone(),
+    let split = ValidatedRuntimeSplit::before_fixed_use(
+        &selected,
         0,
-        [victim, VirtualRegisterId(3)]
-            .into_iter()
-            .map(|reg| {
-                (
-                    reg,
-                    derive_runtime_spill(
-                        &selected,
-                        0,
-                        reg,
-                        &env,
-                        &dom,
-                        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
-                            RuntimeSpillSpanPolicy::UnitWriteBounded,
-                            budget(),
-                        ),
-                    )
-                    .unwrap(),
-                )
-            })
-            .collect(),
+        victim,
+        &fixture.environment,
+        budget(),
     )
     .unwrap();
+    let spill = run_spill(&selected, victim, &fixture.environment).unwrap();
+    let batch = apply_bounded_spill_batch(
+        &selected,
+        &[victim, VirtualRegisterId(3)],
+        &fixture.environment,
+    );
     let mut stale = Vec::new();
     for (kind, plan) in [
         ("split", split.selected_plan()),
@@ -9069,7 +7063,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
         let consumer = function.blocks[0]
             .instructions
             .iter()
-            .find(|op| op.id == instruction)
+            .find(|op| op.id == call_instruction)
             .unwrap();
         assert_ne!(consumer.operands[0].virtual_register, victim, "{kind}");
         for (index, operand) in consumer.operands.iter().enumerate() {
@@ -9102,7 +7096,13 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
     let record = &mut Arc::make_mut(&mut selected.plan).functions[0].normalized_foreign_calls[0];
     record.transport.scalar_arguments[0] = record.transport.scalar_arguments[1];
     assert!(matches!(
-        ValidatedRuntimeSplit::before_fixed_use(&selected, 0, victim, &env, budget()),
+        ValidatedRuntimeSplit::before_fixed_use(
+            &selected,
+            0,
+            victim,
+            &fixture.environment,
+            budget()
+        ),
         Err(crate::allocation::RuntimeSplitError::SourceMismatch)
     ));
 }
@@ -9111,98 +7111,85 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
 fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef_conflict() {
     use crate::allocation::{RuntimeSplitError, ValidatedRuntimeSplit};
 
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = env.selected_keys();
-    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let rax_view = env.physical().model().view_named("rax").unwrap().id;
-    let add_key = keys
+    let fixture = SpillFixture::linux_x64();
+    let rax_view = fixture
+        .environment
+        .physical()
+        .model()
+        .view_named("rax")
+        .unwrap()
+        .id;
+    let add_key = fixture
+        .keys
         .for_semantic(selected_instructions::MachineSemanticKind::WrappingAddI64)
         .unwrap();
 
-    // 1. Positive: two untied uses of `v0` pinned to the same `fixed_view` (`rax`)
-    //    on one instruction must both rebind to the single fresh split register.
-    {
-        let mut body = Body::new(&env);
-        let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
+    let build_fixed_use = |second_is_use_def: bool| {
+        let mut body = Body::new(&fixture.environment);
+        let def0 = body.push(mat_u64(5), fixture.keys.materialize_i64, &[0]);
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
-        let use_instruction = body
+        let use_inst = body
             .instructions
             .iter_mut()
             .find(|inst| inst.id == use_id)
             .unwrap();
-        use_instruction.operands[0].fixed_view = Some(rax_view);
-        use_instruction.operands[1].fixed_view = Some(rax_view);
-        use_instruction.operands[2].tied_to = None;
-
+        use_inst.operands[0].fixed_view = Some(rax_view);
+        use_inst.operands[1].fixed_view = Some(rax_view);
+        if second_is_use_def {
+            use_inst.operands[1].access = RegisterOperandAccess::UseDef;
+        }
+        use_inst.operands[2].tied_to = None;
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_res(def0, vid(1)),
-            ),
-            scratch(1, gpr_class, unsigned(64)),
+            fixture.gpr_result(VirtualRegisterId(0), def0.0, 1, None),
+            scratch(1, fixture.gpr_class, unsigned(64)),
         ];
-        let selected = program(&env, Vec::new(), registers, body, Vec::new());
-        let split = ValidatedRuntimeSplit::before_fixed_use(
-            &selected,
+        (
+            program(
+                &fixture.environment,
+                Vec::new(),
+                registers,
+                body,
+                Vec::new(),
+            ),
+            use_id,
+        )
+    };
+
+    // 1. Positive: two untied uses of `v0` pinned to `rax` rebind to the single fresh split register.
+    let (positive_program, use_id) = build_fixed_use(false);
+    let split = ValidatedRuntimeSplit::before_fixed_use(
+        &positive_program,
+        0,
+        VirtualRegisterId(0),
+        &fixture.environment,
+        budget(),
+    )
+    .expect("splitting duplicate untied same-fixed-view uses must succeed");
+    let rewritten = split.selected_plan().functions[0].blocks[0]
+        .instructions
+        .iter()
+        .find(|inst| inst.id == use_id)
+        .unwrap();
+    assert_eq!(
+        rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
+        "both uses sharing fixed_view must be rebound to the same split register"
+    );
+    assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
+
+    // 2. Negative: a `Use` and `UseDef` of `v0` sharing `rax` on one instruction must be refused.
+    let (negative_program, _) = build_fixed_use(true);
+    assert_eq!(
+        ValidatedRuntimeSplit::before_fixed_use(
+            &negative_program,
             0,
             VirtualRegisterId(0),
-            &env,
+            &fixture.environment,
             budget(),
         )
-        .expect("splitting duplicate untied same-fixed-view uses must succeed");
-        let rewritten = split.selected_plan().functions[0].blocks[0]
-            .instructions
-            .iter()
-            .find(|inst| inst.id == use_id)
-            .unwrap();
-        assert_eq!(
-            rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
-            "both uses sharing fixed_view must be rebound to the same split register"
-        );
-        assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
-    }
-
-    // 2. Negative: a `Use` and a `UseDef` of `v0` sharing the same `fixed_view`
-    //    on one instruction must be refused rather than splitting only the `Use`.
-    {
-        let mut body = Body::new(&env);
-        let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
-        let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
-        let use_instruction = body
-            .instructions
-            .iter_mut()
-            .find(|inst| inst.id == use_id)
-            .unwrap();
-        use_instruction.operands[0].fixed_view = Some(rax_view);
-        use_instruction.operands[1].fixed_view = Some(rax_view);
-        use_instruction.operands[1].access = RegisterOperandAccess::UseDef;
-        use_instruction.operands[2].tied_to = None;
-
-        let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_res(def0, vid(1)),
-            ),
-            scratch(1, gpr_class, unsigned(64)),
-        ];
-        let selected = program(&env, Vec::new(), registers, body, Vec::new());
-        assert_eq!(
-            ValidatedRuntimeSplit::before_fixed_use(
-                &selected,
-                0,
-                VirtualRegisterId(0),
-                &env,
-                budget(),
-            )
-            .err(),
-            Some(RuntimeSplitError::UnsupportedUse),
-            "before_fixed_use must refuse splitting when a non-rebindable operand shares the same fixed_view"
-        );
-    }
+        .err(),
+        Some(RuntimeSplitError::UnsupportedUse),
+        "before_fixed_use must refuse splitting when a non-rebindable operand shares the same fixed_view"
+    );
 }
 
 #[test]

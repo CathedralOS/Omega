@@ -1,5 +1,7 @@
 use super::*;
-use register_environment::baseline_target_register_environment;
+use register_environment::{
+    ValidatedTargetRegisterEnvironment, baseline_target_register_environment,
+};
 use register_homes::VirtualRegisterAllocationLegality;
 use selected_instructions::{
     ConsecutiveRegisterTuple, CopyAffinity, FunctionLiveRanges, LiveRangePoint, SelectedBlockId,
@@ -17,442 +19,51 @@ fn copy(id: u32, source: u32, destination: u32) -> CopyAffinity {
     }
 }
 
-fn setup_domains(
-    leg: &[VirtualRegisterAllocationLegality],
-    masks: &[RegisterMask],
-) -> Vec<AllocationDomain> {
-    leg.iter()
-        .zip(masks)
-        .map(|(register, &candidates_mask)| AllocationDomain {
-            leader: register.virtual_register,
-            class: register.class,
-            extra_members: Vec::new(),
-            first_point: LiveRangePoint(0),
-            candidates_mask,
-            candidates: Vec::new(),
+fn view_bit(view: RegisterViewId) -> RegisterMask {
+    RegisterMask::bit(usize::from(view.0))
+}
+
+fn views_mask(views: &[RegisterViewId]) -> RegisterMask {
+    views
+        .iter()
+        .fold(RegisterMask::EMPTY, |mask, &view| mask | view_bit(view))
+}
+
+fn class_views(
+    environment: &ValidatedTargetRegisterEnvironment,
+    class: register_model::RegisterClassId,
+    count: usize,
+) -> Vec<RegisterViewId> {
+    environment
+        .physical()
+        .model()
+        .class(class)
+        .unwrap()
+        .views
+        .iter()
+        .take(count)
+        .copied()
+        .collect()
+}
+
+fn uniform_legality(
+    count: usize,
+    class: register_model::RegisterClassId,
+) -> Vec<VirtualRegisterAllocationLegality> {
+    (0..count as u32)
+        .map(|register_id| VirtualRegisterAllocationLegality {
+            virtual_register: VirtualRegisterId(register_id),
+            class,
+            spans: register_homes::LegalitySpanSlice::EMPTY,
+            early_clobber_points: Vec::new(),
+            entry_transitions: Vec::new(),
         })
         .collect()
 }
 
-#[test]
-fn full_view_count_sorts_after_smaller_domains() {
-    for count in [0, 1, 127, 128, 255] {
-        assert!(u64::pack(count, 0, 0) < u64::pack(256, 1, 0));
-        assert!(u128::pack(count, 0, 0) < u128::pack(256, 1, 0));
-    }
-}
-
-#[test]
-fn x86_high_evex_copy_group_coalesces_into_the_only_shared_view() {
-    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let physical = environment.physical();
-    let find_view = |name: &str| {
-        physical
-            .model()
-            .views
-            .iter()
-            .find(|view| &*view.name == name)
-            .unwrap()
-    };
-    let first = find_view("xmm31");
-    let second = find_view("xmm30");
-    assert!(first.id.0 >= 128 && second.id.0 >= 128);
-    let legality = [0, 1].map(|register| VirtualRegisterAllocationLegality {
-        virtual_register: VirtualRegisterId(register),
-        class: first.class,
-        spans: register_homes::LegalitySpanSlice::EMPTY,
-        early_clobber_points: Vec::new(),
-        entry_transitions: Vec::new(),
-    });
-    let shared = RegisterMask::bit(usize::from(first.id.0));
-    let domains = setup_domains(
-        &legality,
-        &[shared, shared | RegisterMask::bit(usize::from(second.id.0))],
-    );
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: vec![copy(0, 0, 1)],
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let domain_of = [0, 1];
-    let copies = PreparedAffinities::new(2, &domain_of, &ranges.copy_affinities);
-    let conflicts =
-        PreparedConflicts::new(0, &domains, &domain_of, &ranges, physical, &copies).unwrap();
-    assert!(conflicts.uses_bitmasks());
-    let preference = PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
-    let mut colors = [first.id, second.id];
-    recolor::exchange::refine(&domains, &conflicts, &copies, &preference, &mut colors, 128);
-    assert_eq!(colors, [first.id, first.id]);
-}
-
-#[test]
-fn two_hop_copy_chain_coalesces_into_higher_assigned_target() {
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .views
-        .iter()
-        .filter(|v| v.class == env.physical().model().views[0].class)
-        .take(8)
-        .map(|v| v.id)
-        .collect();
-    let low = gpr_views[0];
-    let high = gpr_views[5];
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
-    let class = env.physical().model().views[0].class;
-
-    // v0 = assigned target (high), v1 = producer (being placed), v2 = active bridge
-    // Chain: v1 -> v2 -> v0.
-    let leg: Vec<_> = (0..3)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [RegisterMask::bit(usize::from(high.0)), all_mask, all_mask];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: vec![copy(0, 1, 2), copy(1, 2, 0)],
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-
-    let active = [false, false, true];
-    let homes = [Some(high), None, None];
-    let assigned_partner_mask = [
-        RegisterMask::EMPTY,
-        RegisterMask::EMPTY,
-        RegisterMask::bit(usize::from(high.0)),
-    ];
-    let viable = ViableViewPool::from_domains(&domains);
-
-    let empty_two_address = PreparedTwoAddressPreferences::empty();
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &empty_two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-    assert_ne!(low, high);
-    let mask_choice = preferred_view_mask(
-        1,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
-    );
-    let fallback_choice = preferred_view(1, &viable, &read_state, &prepared, ViewChoice::neutral());
-    assert_eq!(mask_choice, Some(high));
-    assert_eq!(fallback_choice, Some(high));
-}
-
-#[test]
-fn multi_partner_votes_prefer_net_gain_view_over_zero_gain_lower_view() {
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let class = env.physical().model().views[0].class;
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .views
-        .iter()
-        .filter(|v| v.class == class)
-        .take(8)
-        .map(|v| v.id)
-        .collect();
-    let high = gpr_views[5];
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
-
-    // v0 = assigned (high), v1 = being placed, v2 = active partner linked to v0,
-    // v3 = active partner with no assigned partners (peak == 0).
-    let leg: Vec<_> = (0..4)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [
-        RegisterMask::bit(usize::from(high.0)),
-        all_mask,
-        all_mask,
-        all_mask,
-    ];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2, 3];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: vec![copy(0, 1, 2), copy(1, 2, 0), copy(2, 1, 3)],
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-
-    let active = [false, false, true, true];
-    let homes = [Some(high), None, None, None];
-    let assigned_partner_mask = [
-        RegisterMask::EMPTY,
-        RegisterMask::EMPTY,
-        RegisterMask::bit(usize::from(high.0)),
-        RegisterMask::EMPTY,
-    ];
-    let viable = ViableViewPool::from_domains(&domains);
-
-    let empty_two_address = PreparedTwoAddressPreferences::empty();
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &empty_two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-    let mask_choice = preferred_view_mask(
-        1,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
-    );
-    let fallback_choice = preferred_view(1, &viable, &read_state, &prepared, ViewChoice::neutral());
-    assert_eq!(mask_choice, Some(high));
-    assert_eq!(fallback_choice, Some(high));
-}
-
-#[test]
-fn unreachable_partner_peak_preserves_neighbor_affinity_avoidance() {
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let class = env.physical().model().views[0].class;
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .views
-        .iter()
-        .filter(|v| v.class == class)
-        .take(8)
-        .map(|v| v.id)
-        .collect();
-    let low = gpr_views[0];
-    let next = gpr_views[1];
-    let high = gpr_views[5];
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
-    let without_high = all_mask & !RegisterMask::bit(usize::from(high.0));
-
-    // v0 = assigned (high), v1 = being placed (cannot use high), v2 = active partner linked
-    // to v0, v3 = active neighbor interfering with v1 and linked to v4 = assigned (low).
-    // Because v1 cannot join high, zero-net-gain views (< high) must not narrow away next,
-    // so stolen-affinity avoidance steers v1 away from low to next.
-    let leg: Vec<_> = (0..5)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [
-        RegisterMask::bit(usize::from(high.0)),
-        without_high,
-        all_mask,
-        all_mask,
-        RegisterMask::bit(usize::from(low.0)),
-    ];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2, 3, 4];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: vec![VirtualInterference {
-            lower: VirtualRegisterId(1),
-            higher: VirtualRegisterId(3),
-        }]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: vec![copy(0, 1, 2), copy(1, 2, 0), copy(2, 3, 4)],
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-
-    let active = [false, false, true, true, false];
-    let homes = [Some(high), None, None, None, Some(low)];
-    let assigned_partner_mask = [
-        RegisterMask::EMPTY,
-        RegisterMask::EMPTY,
-        RegisterMask::bit(usize::from(high.0)),
-        RegisterMask::bit(usize::from(low.0)),
-        RegisterMask::EMPTY,
-    ];
-    let empty_two_address = PreparedTwoAddressPreferences::empty();
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &empty_two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-    assert!(conflicts.uses_bitmasks());
-    let mask_choice = preferred_view_mask(
-        1,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
-    );
-    assert_eq!(mask_choice, Some(next));
-}
-
-#[test]
-fn consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2() {
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let vec_class = env
-        .constraint(env.selected_keys().packed_add_i16x8_reg.unwrap())
-        .unwrap()
-        .operands[2]
-        .class;
-    let vec_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .class(vec_class)
-        .unwrap()
-        .views
-        .iter()
-        .take(8)
-        .copied()
-        .collect();
-    let all_mask = vec_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
-    let leg: Vec<_> = (0..4)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: vec_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [all_mask; 4];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2, 3];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
+fn empty_ranges(machine_id: u64) -> FunctionLiveRanges {
+    FunctionLiveRanges {
+        machine: MachineId::new(machine_id).unwrap(),
         block_domains: Vec::new(),
         virtual_occurrences: Box::new([]),
         virtual_fixed_constraints: Box::new([]),
@@ -467,71 +78,369 @@ fn consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2() {
         tied_pairs: Vec::new(),
         edge_transfers: Vec::new(),
         copy_affinities: Vec::new(),
-        consecutive_tuples: vec![ConsecutiveRegisterTuple {
-            count: 4,
-            registers: [
-                VirtualRegisterId(0),
-                VirtualRegisterId(1),
-                VirtualRegisterId(2),
-                VirtualRegisterId(3),
-            ],
-        }],
+        consecutive_tuples: Vec::new(),
         early_clobbers: Vec::new(),
-    };
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let active = [true, true, true, false];
-    let mut homes = [None, None, None, None];
-    let assigned_partner_mask = [RegisterMask::EMPTY; 4];
+    }
+}
 
-    let empty_two_address = PreparedTwoAddressPreferences::empty();
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &empty_two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-    // Placing slot 3 (e.g. loop-invariant alpha) first must prefer vec_views[3]
-    // so slots 0..2 can take vec_views[0..3] with zero st4 register moves.
-    let slot3 = preferred_view_mask(
-        3,
-        &masks,
+fn interfering(pairs: &[(u32, u32)]) -> selected_instructions::VirtualInterferences {
+    pairs
+        .iter()
+        .map(|&(lower, higher)| VirtualInterference {
+            lower: VirtualRegisterId(lower),
+            higher: VirtualRegisterId(higher),
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+fn setup_domains(
+    legality: &[VirtualRegisterAllocationLegality],
+    masks: &[RegisterMask],
+) -> Vec<AllocationDomain> {
+    legality
+        .iter()
+        .zip(masks)
+        .map(|(register, &candidates_mask)| AllocationDomain {
+            leader: register.virtual_register,
+            class: register.class,
+            extra_members: Vec::new(),
+            first_point: LiveRangePoint(0),
+            candidates_mask,
+            candidates: Vec::new(),
+        })
+        .collect()
+}
+
+struct PlacementFixture {
+    environment: ValidatedTargetRegisterEnvironment,
+    domains: Vec<AllocationDomain>,
+    masks: Vec<RegisterMask>,
+    affinities: PreparedAffinities,
+    two_address: PreparedTwoAddressPreferences,
+    consecutive: PreparedConsecutiveTuples,
+    conflicts: PreparedConflicts,
+    viable: ViableViewPool,
+}
+
+impl PlacementFixture {
+    fn new(
+        environment: ValidatedTargetRegisterEnvironment,
+        class: register_model::RegisterClassId,
+        masks: Vec<RegisterMask>,
+        ranges: &FunctionLiveRanges,
+        selected: Option<&SelectedFunction>,
+        block_depths: Option<&[u32]>,
+    ) -> Self {
+        let count = masks.len();
+        let legality = uniform_legality(count, class);
+        let domains = setup_domains(&legality, &masks);
+        let domain_of: Vec<u32> = (0..count as u32).collect();
+        let affinities = match block_depths {
+            Some(depths) => PreparedAffinities::new_weighted(
+                domains.len(),
+                &domain_of,
+                &ranges.copy_affinities,
+                depths,
+            ),
+            None => PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities),
+        };
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            ranges,
+            environment.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let two_address = match selected {
+            Some(function) => PreparedTwoAddressPreferences::new(
+                environment.physical().model().architecture,
+                domains.len(),
+                &domain_of,
+                Some(function),
+                &conflicts,
+            ),
+            None => PreparedTwoAddressPreferences::empty(),
+        };
+        let viable = ViableViewPool::from_domains(&domains);
+        Self {
+            environment,
+            domains,
+            masks,
+            affinities,
+            two_address,
+            consecutive,
+            conflicts,
+            viable,
+        }
+    }
+
+    fn tables(&self) -> PreparedPlacementTables<'_> {
+        PreparedPlacementTables {
+            affinities: &self.affinities,
+            two_address: &self.two_address,
+            consecutive: &self.consecutive,
+            conflicts: &self.conflicts,
+        }
+    }
+
+    fn read_state<'a>(
+        &'a self,
+        active: &'a [bool],
+        homes: &'a [Option<RegisterViewId>],
+    ) -> PlacementReadState<'a> {
+        PlacementReadState {
+            domains: &self.domains,
+            active,
+            homes,
+            physical: self.environment.physical(),
+        }
+    }
+
+    fn choose_mask(
+        &self,
+        domain: usize,
+        assigned_partner_mask: &[RegisterMask],
+        active: &[bool],
+        homes: &[Option<RegisterViewId>],
+    ) -> Option<RegisterViewId> {
+        let read_state = self.read_state(active, homes);
+        let prepared = self.tables();
+        preferred_view_mask(
+            domain,
+            &self.masks,
+            assigned_partner_mask,
+            &read_state,
+            &prepared,
+            ViewChoice::neutral(),
+        )
+    }
+
+    fn choose_fallback(
+        &self,
+        domain: usize,
+        active: &[bool],
+        homes: &[Option<RegisterViewId>],
+    ) -> Option<RegisterViewId> {
+        let read_state = self.read_state(active, homes);
+        let prepared = self.tables();
+        preferred_view(
+            domain,
+            &self.viable,
+            &read_state,
+            &prepared,
+            ViewChoice::neutral(),
+        )
+    }
+
+    fn assert_both(
+        &self,
+        domain: usize,
+        assigned_partner_mask: &[RegisterMask],
+        active: &[bool],
+        homes: &[Option<RegisterViewId>],
+        expected: Option<RegisterViewId>,
+    ) {
+        assert_eq!(
+            self.choose_mask(domain, assigned_partner_mask, active, homes),
+            expected
+        );
+        assert_eq!(self.choose_fallback(domain, active, homes), expected);
+    }
+}
+
+#[test]
+fn full_view_count_sorts_after_smaller_domains() {
+    for count in [0, 1, 127, 128, 255] {
+        assert!(u64::pack(count, 0, 0) < u64::pack(256, 1, 0));
+        assert!(u128::pack(count, 0, 0) < u128::pack(256, 1, 0));
+    }
+}
+
+#[test]
+fn x86_high_evex_copy_group_coalesces_into_the_only_shared_view() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let physical = environment.physical();
+    let first = physical.model().view_named("xmm31").unwrap();
+    let second = physical.model().view_named("xmm30").unwrap();
+    assert!(first.id.0 >= 128 && second.id.0 >= 128);
+    let shared = view_bit(first.id);
+    let mut ranges = empty_ranges(1);
+    ranges.copy_affinities = vec![copy(0, 0, 1)];
+    let fixture = PlacementFixture::new(
+        environment.clone(),
+        first.class,
+        vec![shared, shared | view_bit(second.id)],
+        &ranges,
+        None,
+        None,
+    );
+    assert!(fixture.conflicts.uses_bitmasks());
+    let preference = PreservationPreference::with_avoided_views(
+        environment.physical(),
+        RegisterMask::EMPTY,
+        &[],
+    );
+    let mut colors = [first.id, second.id];
+    recolor::exchange::refine(
+        &fixture.domains,
+        &fixture.conflicts,
+        &fixture.affinities,
+        &preference,
+        &mut colors,
+        128,
+    );
+    assert_eq!(colors, [first.id, first.id]);
+}
+
+#[test]
+fn two_hop_copy_chain_coalesces_into_higher_assigned_target() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let class = environment.physical().model().views[0].class;
+    let gpr_views = class_views(&environment, class, 8);
+    let (low, high) = (gpr_views[0], gpr_views[5]);
+    assert_ne!(low, high);
+    let all_mask = views_mask(&gpr_views);
+    let mut ranges = empty_ranges(1);
+    ranges.copy_affinities = vec![copy(0, 1, 2), copy(1, 2, 0)];
+    let fixture = PlacementFixture::new(
+        environment,
+        class,
+        vec![view_bit(high), all_mask, all_mask],
+        &ranges,
+        None,
+        None,
+    );
+    let assigned_partner_mask = [RegisterMask::EMPTY, RegisterMask::EMPTY, view_bit(high)];
+    fixture.assert_both(
+        1,
         &assigned_partner_mask,
-        &PlacementReadState {
-            domains: &domains,
-            active: &active,
-            homes: &homes,
-            physical: env.physical(),
-        },
-        &prepared,
-        ViewChoice::neutral(),
+        &[false, false, true],
+        &[Some(high), None, None],
+        Some(high),
+    );
+}
+
+#[test]
+fn multi_partner_votes_prefer_net_gain_view_over_zero_gain_lower_view() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let class = environment.physical().model().views[0].class;
+    let gpr_views = class_views(&environment, class, 8);
+    let high = gpr_views[5];
+    let all_mask = views_mask(&gpr_views);
+    let mut ranges = empty_ranges(1);
+    ranges.copy_affinities = vec![copy(0, 1, 2), copy(1, 2, 0), copy(2, 1, 3)];
+    let fixture = PlacementFixture::new(
+        environment,
+        class,
+        vec![view_bit(high), all_mask, all_mask, all_mask],
+        &ranges,
+        None,
+        None,
+    );
+    let assigned_partner_mask = [
+        RegisterMask::EMPTY,
+        RegisterMask::EMPTY,
+        view_bit(high),
+        RegisterMask::EMPTY,
+    ];
+    fixture.assert_both(
+        1,
+        &assigned_partner_mask,
+        &[false, false, true, true],
+        &[Some(high), None, None, None],
+        Some(high),
+    );
+}
+
+#[test]
+fn unreachable_partner_peak_preserves_neighbor_affinity_avoidance() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let class = environment.physical().model().views[0].class;
+    let gpr_views = class_views(&environment, class, 8);
+    let (low, next, high) = (gpr_views[0], gpr_views[1], gpr_views[5]);
+    let all_mask = views_mask(&gpr_views);
+    let without_high = all_mask & !view_bit(high);
+    let mut ranges = empty_ranges(1);
+    ranges.interference = interfering(&[(1, 3)]);
+    ranges.copy_affinities = vec![copy(0, 1, 2), copy(1, 2, 0), copy(2, 3, 4)];
+    let fixture = PlacementFixture::new(
+        environment,
+        class,
+        vec![
+            view_bit(high),
+            without_high,
+            all_mask,
+            all_mask,
+            view_bit(low),
+        ],
+        &ranges,
+        None,
+        None,
+    );
+    assert!(fixture.conflicts.uses_bitmasks());
+    let assigned_partner_mask = [
+        RegisterMask::EMPTY,
+        RegisterMask::EMPTY,
+        view_bit(high),
+        view_bit(low),
+        RegisterMask::EMPTY,
+    ];
+    assert_eq!(
+        fixture.choose_mask(
+            1,
+            &assigned_partner_mask,
+            &[false, false, true, true, false],
+            &[Some(high), None, None, None, Some(low)],
+        ),
+        Some(next)
+    );
+}
+
+#[test]
+fn consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let vec_class = environment
+        .constraint(environment.selected_keys().packed_add_i16x8_reg.unwrap())
+        .unwrap()
+        .operands[2]
+        .class;
+    let vec_views = class_views(&environment, vec_class, 8);
+    let all_mask = views_mask(&vec_views);
+    let mut ranges = empty_ranges(1);
+    ranges.consecutive_tuples = vec![ConsecutiveRegisterTuple {
+        count: 4,
+        registers: [0, 1, 2, 3].map(VirtualRegisterId),
+    }];
+    let fixture = PlacementFixture::new(
+        environment,
+        vec_class,
+        vec![all_mask; 4],
+        &ranges,
+        None,
+        None,
+    );
+    let assigned_partner_mask = [RegisterMask::EMPTY; 4];
+    let mut homes = [None; 4];
+
+    let slot3 = fixture.choose_mask(
+        3,
+        &assigned_partner_mask,
+        &[true, true, true, false],
+        &homes,
     );
     assert_eq!(slot3, Some(vec_views[3]));
     homes[3] = slot3;
 
-    // Placing slot 0 next must match vec_views[0] (slot3 - 3).
-    let slot0 = preferred_view_mask(
+    let slot0 = fixture.choose_mask(
         0,
-        &masks,
         &assigned_partner_mask,
-        &PlacementReadState {
-            domains: &domains,
-            active: &[false, true, true, false],
-            homes: &homes,
-            physical: env.physical(),
-        },
-        &prepared,
-        ViewChoice::neutral(),
+        &[false, true, true, false],
+        &homes,
     );
     assert_eq!(slot0, Some(vec_views[0]));
 }
@@ -593,27 +502,21 @@ fn synthetic_inst(
     use selected_instructions::{
         SelectedInstruction, SelectedInstructionProvenance, SelectedOperand,
     };
-    let mut operands = Vec::with_capacity(uses.len() + 1);
-    for (idx, &v) in uses.iter().enumerate() {
-        operands.push(SelectedOperand {
-            operand: idx as u16,
-            virtual_register: VirtualRegisterId(v),
-            access: RegisterOperandAccess::Use,
-            class,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        });
-    }
-    operands.push(SelectedOperand {
-        operand: uses.len() as u16,
-        virtual_register: VirtualRegisterId(def),
-        access: RegisterOperandAccess::Def,
+    let make_op = |operand, register, access| SelectedOperand {
+        operand,
+        virtual_register: VirtualRegisterId(register),
+        access,
         class,
         fixed_view: None,
         tied_to: None,
         early_clobber: false,
-    });
+    };
+    let mut operands: Vec<_> = uses
+        .iter()
+        .enumerate()
+        .map(|(index, &register)| make_op(index as u16, register, RegisterOperandAccess::Use))
+        .collect();
+    operands.push(make_op(uses.len() as u16, def, RegisterOperandAccess::Def));
     SelectedInstruction {
         id: SelectedInstructionId(id),
         kind,
@@ -633,257 +536,105 @@ fn x86_two_address_scalar_float_prefers_lhs_and_avoids_rhs_through_copy_affinity
     };
     use semantic_vocabulary::IeeeFloatFormat;
 
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let fp_class = env
-        .constraint(env.selected_keys().scalar_float_binary_reg.unwrap())
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let fp_class = environment
+        .constraint(environment.selected_keys().scalar_float_binary_reg.unwrap())
         .unwrap()
         .operands[0]
         .class;
-    let fp_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .class(fp_class)
-        .unwrap()
-        .views
-        .iter()
-        .take(4)
-        .copied()
-        .collect();
+    let fp_views = class_views(&environment, fp_class, 4);
     let (xmm0, xmm1) = (fp_views[0], fp_views[1]);
-    let all_mask = fp_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
+    let all_mask = views_mask(&fp_views);
 
-    // v0 = c (lhs of mul), v1 = v (rhs of mul), v2 = t1 = c * v,
-    // v3 = x_old (lhs of add), v4 = t2 = x_old + t1, v5 = call_arg (fixed xmm0).
-    // CopyFloat64(v4 -> v5) binds v4's copy-affinity target to xmm0.
-    let leg: Vec<_> = (0..6)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: fp_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [
-        all_mask,
-        all_mask,
-        all_mask,
-        all_mask,
-        all_mask,
-        RegisterMask::bit(usize::from(xmm0.0)),
-    ];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2, 3, 4, 5];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: vec![
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(1),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(2),
-                higher: VirtualRegisterId(3),
-            },
-        ]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: vec![copy(2, 4, 5)],
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let mul_form = IeeeFloatArithmeticForm {
-        format: IeeeFloatFormat::Binary64,
-        operation: IeeeFloatArithmeticOperation::Multiply,
-    };
-    let add_form = IeeeFloatArithmeticForm {
-        format: IeeeFloatFormat::Binary64,
-        operation: IeeeFloatArithmeticOperation::Add,
-    };
+    let mut ranges = empty_ranges(1);
+    ranges.interference = interfering(&[(0, 1), (2, 3)]);
+    ranges.copy_affinities = vec![copy(2, 4, 5)];
     let selected = synthetic_selected_function(vec![
         synthetic_inst(
             0,
-            SelectedInstructionKind::ScalarFloatBinaryReg { form: mul_form },
+            SelectedInstructionKind::ScalarFloatBinaryReg {
+                form: IeeeFloatArithmeticForm {
+                    format: IeeeFloatFormat::Binary64,
+                    operation: IeeeFloatArithmeticOperation::Multiply,
+                },
+            },
             fp_class,
             &[0, 1],
             2,
         ),
         synthetic_inst(
             1,
-            SelectedInstructionKind::ScalarFloatBinaryReg { form: add_form },
+            SelectedInstructionKind::ScalarFloatBinaryReg {
+                form: IeeeFloatArithmeticForm {
+                    format: IeeeFloatFormat::Binary64,
+                    operation: IeeeFloatArithmeticOperation::Add,
+                },
+            },
             fp_class,
             &[3, 2],
             4,
         ),
     ]);
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
+    let fixture = PlacementFixture::new(
+        environment,
+        fp_class,
+        vec![
+            all_mask,
+            all_mask,
+            all_mask,
+            all_mask,
+            all_mask,
+            view_bit(xmm0),
+        ],
         &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let two_address = PreparedTwoAddressPreferences::new(
-        env.physical().model().architecture,
-        domains.len(),
-        &domain_of,
         Some(&selected),
-        &conflicts,
+        None,
     );
-    let viable = ViableViewPool::from_domains(&domains);
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-
-    // v5 (call_arg) is already assigned xmm0; v4 has CopyAffinity to v5.
     let mut homes = [None, None, None, None, None, Some(xmm0)];
     let assigned_partner_mask = [
         RegisterMask::EMPTY,
         RegisterMask::EMPTY,
         RegisterMask::EMPTY,
         RegisterMask::EMPTY,
-        RegisterMask::bit(usize::from(xmm0.0)),
+        view_bit(xmm0),
         RegisterMask::EMPTY,
     ];
 
-    // Placing v0 (c) first: v2 avoids v4's target xmm0, so v0 steers to xmm1.
-    let active_v0 = [false, true, true, true, true, false];
-    let state_v0 = PlacementReadState {
-        domains: &domains,
-        active: &active_v0,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let v0_mask = preferred_view_mask(
+    fixture.assert_both(
         0,
-        &masks,
         &assigned_partner_mask,
-        &state_v0,
-        &prepared,
-        ViewChoice::neutral(),
+        &[false, true, true, true, true, false],
+        &homes,
+        Some(xmm1),
     );
-    let v0_slice = preferred_view(0, &viable, &state_v0, &prepared, ViewChoice::neutral());
-    assert_eq!(v0_mask, Some(xmm1));
-    assert_eq!(v0_slice, Some(xmm1));
-    homes[0] = v0_mask;
-
-    // Placing v2 (t1): prefers v0 (xmm1) and avoids v4's copy target (xmm0) -> xmm1.
-    let active_v2 = [false, true, false, true, true, false];
-    let state_v2 = PlacementReadState {
-        domains: &domains,
-        active: &active_v2,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let v2_mask = preferred_view_mask(
+    homes[0] = Some(xmm1);
+    fixture.assert_both(
         2,
-        &masks,
         &assigned_partner_mask,
-        &state_v2,
-        &prepared,
-        ViewChoice::neutral(),
+        &[false, true, false, true, true, false],
+        &homes,
+        Some(xmm1),
     );
-    let v2_slice = preferred_view(2, &viable, &state_v2, &prepared, ViewChoice::neutral());
-    assert_eq!(v2_mask, Some(xmm1));
-    assert_eq!(v2_slice, Some(xmm1));
-    homes[2] = v2_mask;
-
-    // Placing v3 (x_old): prefers v4's copy target (xmm0) -> xmm0 (0 movapds on addsd).
-    let active_v3 = [false, true, false, false, true, false];
-    let state_v3 = PlacementReadState {
-        domains: &domains,
-        active: &active_v3,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let v3_mask = preferred_view_mask(
+    homes[2] = Some(xmm1);
+    fixture.assert_both(
         3,
-        &masks,
         &assigned_partner_mask,
-        &state_v3,
-        &prepared,
-        ViewChoice::neutral(),
+        &[false, true, false, false, true, false],
+        &homes,
+        Some(xmm0),
     );
-    let v3_slice = preferred_view(3, &viable, &state_v3, &prepared, ViewChoice::neutral());
-    assert_eq!(v3_mask, Some(xmm0));
-    assert_eq!(v3_slice, Some(xmm0));
 }
 
 #[test]
 fn x86_select_i64_coalesces_dst_with_when_false_or_when_true() {
     use selected_instructions::{SelectI64Condition, SelectedInstructionKind};
 
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let gpr_class = env.physical().model().views[0].class;
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .class(gpr_class)
-        .unwrap()
-        .views
-        .iter()
-        .take(4)
-        .copied()
-        .collect();
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let gpr_class = environment.physical().model().views[0].class;
+    let gpr_views = class_views(&environment, gpr_class, 4);
     let (r1, r2) = (gpr_views[1], gpr_views[2]);
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
+    let all_mask = views_mask(&gpr_views);
 
-    // v0 (when_true), v1 (when_false) -> SelectI64 -> v2 (dst): v1 = r2 -> v2 picks r2.
-    // v3 (when_true), v4 (when_false) -> SelectI64 -> v5 (dst): v3 = r1 (v4 unassigned) -> v5 picks r1.
-    let leg: Vec<_> = (0..6)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: gpr_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [all_mask; 6];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2, 3, 4, 5];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
     let selected = synthetic_selected_function(vec![
         synthetic_inst(
             0,
@@ -904,60 +655,23 @@ fn x86_select_i64_coalesces_dst_with_when_false_or_when_true() {
             5,
         ),
     ]);
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let two_address = PreparedTwoAddressPreferences::new(
-        env.physical().model().architecture,
-        domains.len(),
-        &domain_of,
+    let fixture = PlacementFixture::new(
+        environment,
+        gpr_class,
+        vec![all_mask; 6],
+        &empty_ranges(1),
         Some(&selected),
-        &conflicts,
+        None,
     );
     let assigned_partner_mask = [RegisterMask::EMPTY; 6];
     let homes = [None, Some(r2), None, Some(r1), None, None];
     let active = [true, false, false, false, true, false];
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
     assert_eq!(
-        preferred_view_mask(
-            2,
-            &masks,
-            &assigned_partner_mask,
-            &read_state,
-            &prepared,
-            ViewChoice::neutral(),
-        ),
+        fixture.choose_mask(2, &assigned_partner_mask, &active, &homes),
         Some(r2)
     );
     assert_eq!(
-        preferred_view_mask(
-            5,
-            &masks,
-            &assigned_partner_mask,
-            &read_state,
-            &prepared,
-            ViewChoice::neutral(),
-        ),
+        fixture.choose_mask(5, &assigned_partner_mask, &active, &homes),
         Some(r1)
     );
 }
@@ -966,61 +680,14 @@ fn x86_select_i64_coalesces_dst_with_when_false_or_when_true() {
 fn x86_two_address_integer_ops_match_commutative_avoid_sub_rhs_and_skip_interfering() {
     use selected_instructions::SelectedInstructionKind;
 
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let gpr_class = env.physical().model().views[0].class;
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .class(gpr_class)
-        .unwrap()
-        .views
-        .iter()
-        .take(4)
-        .copied()
-        .collect();
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let gpr_class = environment.physical().model().views[0].class;
+    let gpr_views = class_views(&environment, gpr_class, 4);
     let (r0, r1, r2) = (gpr_views[0], gpr_views[1], gpr_views[2]);
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
+    let all_mask = views_mask(&gpr_views);
 
-    // v0, v1 -> BitwiseOrI64 -> v2 (commutative: v1 assigned r2 => v2 picks r2)
-    // v3, v4 -> WrappingSubtractI64 -> v5 (non-commutative: v4 assigned r0 => v5 avoids r0, picks r1)
-    // v6, v7 -> WrappingSubtractI64 -> v8 (v6 interferes with v8 => prefer(v6, v8) dropped)
-    let leg: Vec<_> = (0..9)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: gpr_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [all_mask; 9];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of = [0u32, 1, 2, 3, 4, 5, 6, 7, 8];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: vec![VirtualInterference {
-            lower: VirtualRegisterId(6),
-            higher: VirtualRegisterId(8),
-        }]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
+    let mut ranges = empty_ranges(1);
+    ranges.interference = interfering(&[(6, 8)]);
     let selected = synthetic_selected_function(vec![
         synthetic_inst(
             0,
@@ -1044,29 +711,15 @@ fn x86_two_address_integer_ops_match_commutative_avoid_sub_rhs_and_skip_interfer
             8,
         ),
     ]);
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
+    let fixture = PlacementFixture::new(
+        environment,
+        gpr_class,
+        vec![all_mask; 9],
         &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let two_address = PreparedTwoAddressPreferences::new(
-        env.physical().model().architecture,
-        domains.len(),
-        &domain_of,
         Some(&selected),
-        &conflicts,
+        None,
     );
-    let viable = ViableViewPool::from_domains(&domains);
     let assigned_partner_mask = [RegisterMask::EMPTY; 9];
-
-    // Commutative BitwiseOrI64: v1 = r2 -> v2 picks r2.
     let homes = [
         None,
         Some(r2),
@@ -1079,634 +732,198 @@ fn x86_two_address_integer_ops_match_commutative_avoid_sub_rhs_and_skip_interfer
         None,
     ];
     let active = [true, false, false, true, false, false, false, true, false];
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-    let or_mask = preferred_view_mask(
-        2,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
+    fixture.assert_both(2, &assigned_partner_mask, &active, &homes, Some(r2));
+    fixture.assert_both(5, &assigned_partner_mask, &active, &homes, Some(r1));
+    assert_eq!(
+        fixture.choose_mask(8, &assigned_partner_mask, &active, &homes),
+        Some(r0)
     );
-    let or_slice = preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
-    assert_eq!(or_mask, Some(r2));
-    assert_eq!(or_slice, Some(r2));
+}
 
-    // Non-commutative WrappingSubtractI64: v4 (rhs) = r0 -> v5 avoids r0, picks r1.
-    let sub_mask = preferred_view_mask(
-        5,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
-    );
-    let sub_slice = preferred_view(5, &viable, &read_state, &prepared, ViewChoice::neutral());
-    assert_eq!(sub_mask, Some(r1));
-    assert_eq!(sub_slice, Some(r1));
+fn assert_aarch64_three_src_acc_coalescing(
+    first_kind: selected_instructions::SelectedInstructionKind,
+    second_kind: selected_instructions::SelectedInstructionKind,
+) {
+    let environment = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+    let vec_class = environment
+        .physical()
+        .model()
+        .view_named("q0")
+        .unwrap()
+        .class;
+    let views = class_views(&environment, vec_class, 3);
+    let (v0, v1, v2) = (views[0], views[1], views[2]);
+    let all_mask = views_mask(&views);
 
-    // Interfering lhs (v6 = r2, interferes with v8): prefer edge is filtered out,
-    // so v8 defaults to r0 rather than scoring r2.
-    let mut masks_no_r2 = masks;
-    masks_no_r2[8] = all_mask;
-    let intf_mask = preferred_view_mask(
-        8,
-        &masks_no_r2,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
+    let mut ranges = empty_ranges(1);
+    ranges.interference = interfering(&[(6, 7)]);
+    let selected = synthetic_selected_function(vec![
+        synthetic_inst(0, first_kind, vec_class, &[0, 1, 2], 3),
+        synthetic_inst(1, second_kind, vec_class, &[4, 5, 6], 7),
+    ]);
+    let fixture = PlacementFixture::new(
+        environment,
+        vec_class,
+        vec![all_mask; 8],
+        &ranges,
+        Some(&selected),
+        None,
     );
-    assert_eq!(intf_mask, Some(r0));
+    let assigned_partner_mask = [RegisterMask::EMPTY; 8];
+    let homes = [
+        Some(v0),
+        Some(v1),
+        Some(v2),
+        None,
+        Some(v0),
+        Some(v1),
+        None,
+        None,
+    ];
+    let active = [false, false, false, false, false, false, true, false];
+    fixture.assert_both(3, &assigned_partner_mask, &active, &homes, Some(v2));
+    fixture.assert_both(7, &assigned_partner_mask, &active, &homes, Some(v2));
 }
 
 #[test]
 fn aarch64_mla_and_umlal_coalesce_accumulator_and_avoid_source_aliasing() {
     use selected_instructions::SelectedInstructionKind;
-
-    let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
-    let vec_class = env
-        .physical()
-        .model()
-        .views
-        .iter()
-        .find(|v| &*v.name == "q0")
-        .unwrap()
-        .class;
-    let views = &env.physical().model().class(vec_class).unwrap().views;
-    let (v0, v1, v2) = (views[0], views[1], views[2]);
-    let all_mask = RegisterMask::bit(usize::from(v0.0))
-        | RegisterMask::bit(usize::from(v1.0))
-        | RegisterMask::bit(usize::from(v2.0));
-    // Case 1 (v0..v3): PackedWidenMulAddU8x8ToU16x8Reg(a=r0, b=r1, acc=r2, dst=r3).
-    // `r2` (acc) is already assigned `v2`, `r0` (a) is assigned `v0`, `r1` (b) is assigned `v1`.
-    // `r3` (dst) must coalesce with `acc` (`v2`).
-    // Case 2 (v4..v7): PackedMulAddI16x8Reg(a=r4, b=r5, acc=r6, dst=r7) where `acc` interferes
-    // with `dst` (`r6` live after mla), `r4` (a) is at `v0`, `r5` (b) is at `v1`.
-    // `r7` (dst) must avoid `v0` and `v1` (which would force 2 `mov.16b` via `v31`) and pick `v2`.
-    let leg: Vec<_> = (0..8)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: vec_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [all_mask; 8];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of: Vec<u32> = (0..8).collect();
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: vec![VirtualInterference {
-            lower: VirtualRegisterId(6),
-            higher: VirtualRegisterId(7),
-        }]
-        .into(),
-    };
-    let selected = synthetic_selected_function(vec![
-        synthetic_inst(
-            0,
-            SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
-            vec_class,
-            &[0, 1, 2],
-            3,
-        ),
-        synthetic_inst(
-            1,
-            SelectedInstructionKind::PackedMulAddI16x8Reg,
-            vec_class,
-            &[4, 5, 6],
-            7,
-        ),
-    ]);
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let two_address = PreparedTwoAddressPreferences::new(
-        env.physical().model().architecture,
-        domains.len(),
-        &domain_of,
-        Some(&selected),
-        &conflicts,
-    );
-    let viable = ViableViewPool::from_domains(&domains);
-    let assigned_partner_mask = [RegisterMask::EMPTY; 8];
-    let homes = [
-        Some(v0),
-        Some(v1),
-        Some(v2),
-        None,
-        Some(v0),
-        Some(v1),
-        None,
-        None,
-    ];
-    let active = [false, false, false, false, false, false, true, false];
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-
-    // Case 1: `dst` (3) prefers `acc` (`v2`) over `a` (`v0`) and `b` (`v1`).
-    assert_eq!(
-        preferred_view_mask(
-            3,
-            &masks,
-            &assigned_partner_mask,
-            &read_state,
-            &prepared,
-            ViewChoice::neutral(),
-        ),
-        Some(v2)
-    );
-    assert_eq!(
-        preferred_view(3, &viable, &read_state, &prepared, ViewChoice::neutral(),),
-        Some(v2)
-    );
-
-    // Case 2: `acc` (6) interferes with `dst` (7); `dst` avoids `a` (`v0`) and `b` (`v1`), picking `v2`.
-    assert_eq!(
-        preferred_view_mask(
-            7,
-            &masks,
-            &assigned_partner_mask,
-            &read_state,
-            &prepared,
-            ViewChoice::neutral(),
-        ),
-        Some(v2)
-    );
-    assert_eq!(
-        preferred_view(7, &viable, &read_state, &prepared, ViewChoice::neutral(),),
-        Some(v2)
+    assert_aarch64_three_src_acc_coalescing(
+        SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
+        SelectedInstructionKind::PackedMulAddI16x8Reg,
     );
 }
 
 #[test]
 fn aarch64_udot_and_sdot_add_coalesce_accumulator_and_avoid_source_aliasing() {
-    let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
-    let vec_class = env.physical().model().view_named("q0").unwrap().class;
-    let views = &env.physical().model().class(vec_class).unwrap().views;
-    let (v0, v1, v2) = (views[0], views[1], views[2]);
-    let all_mask = RegisterMask::bit(usize::from(v0.0))
-        | RegisterMask::bit(usize::from(v1.0))
-        | RegisterMask::bit(usize::from(v2.0));
-    let leg: Vec<_> = (0..8)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: vec_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [all_mask; 8];
-    let domains = setup_domains(&leg, &masks);
-    let domain_of: Vec<u32> = (0..8).collect();
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: vec![VirtualInterference {
-            lower: VirtualRegisterId(6),
-            higher: VirtualRegisterId(7),
-        }]
-        .into(),
-    };
-    let selected = synthetic_selected_function(vec![
-        synthetic_inst(
-            0,
-            selected_instructions::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg,
-            vec_class,
-            &[0, 1, 2],
-            3,
-        ),
-        synthetic_inst(
-            1,
-            selected_instructions::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg,
-            vec_class,
-            &[4, 5, 6],
-            7,
-        ),
-    ]);
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let two_address = PreparedTwoAddressPreferences::new(
-        env.physical().model().architecture,
-        domains.len(),
-        &domain_of,
-        Some(&selected),
-        &conflicts,
-    );
-    let viable = ViableViewPool::from_domains(&domains);
-    let assigned_partner_mask = [RegisterMask::EMPTY; 8];
-    let homes = [
-        Some(v0),
-        Some(v1),
-        Some(v2),
-        None,
-        Some(v0),
-        Some(v1),
-        None,
-        None,
-    ];
-    let active = [false, false, false, false, false, false, true, false];
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-
-    // udot_add: `dst` (3) coalesces with `acc` (`v2`).
-    assert_eq!(
-        preferred_view_mask(
-            3,
-            &masks,
-            &assigned_partner_mask,
-            &read_state,
-            &prepared,
-            ViewChoice::neutral(),
-        ),
-        Some(v2)
-    );
-    // sdot_add: `acc` (6) interferes with `dst` (7); `dst` avoids `a`/`b` (`v0`/`v1`) and picks `v2`.
-    assert_eq!(
-        preferred_view(7, &viable, &read_state, &prepared, ViewChoice::neutral(),),
-        Some(v2)
+    use selected_instructions::SelectedInstructionKind;
+    assert_aarch64_three_src_acc_coalescing(
+        SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg,
+        SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg,
     );
 }
 
 #[test]
 fn partner_votes_inline_spill_and_consecutive_unmapped_agree_with_fallback() {
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let class = env.physical().model().views[0].class;
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .views
-        .iter()
-        .filter(|v| v.class == class)
-        .take(8)
-        .map(|v| v.id)
-        .collect();
-    let target_a = gpr_views[4];
-    let target_b = gpr_views[6];
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let class = environment.physical().model().views[0].class;
+    let gpr_views = class_views(&environment, class, 8);
+    let (target_a, target_b) = (gpr_views[4], gpr_views[6]);
+    let all_mask = views_mask(&gpr_views);
 
-    // 20 domains:
-    // - d0: assigned target_a
-    // - d1: assigned target_b
-    // - d2: domain being placed
-    // - d3..d20 (18 active partners > INLINE_PARTNERS=16):
-    //     - d3..d10 (8 partners) have no assigned partners (peak == 0)
-    //     - d11..d14 (4 partners) have affinity to d0 (target_a)
-    //     - d15..d20 (6 partners) have affinity to d1 (target_b) -> target_b wins!
     let count = 21usize;
-    let leg: Vec<_> = (0..count as u32)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
     let mut masks = vec![all_mask; count];
-    masks[0] = RegisterMask::bit(usize::from(target_a.0));
-    masks[1] = RegisterMask::bit(usize::from(target_b.0));
-    let domains = setup_domains(&leg, &masks);
-    let domain_of: Vec<u32> = (0..count as u32).collect();
+    masks[0] = view_bit(target_a);
+    masks[1] = view_bit(target_b);
     let mut copy_affinities = Vec::new();
-    let mut cid = 0u32;
-    for p in 3..count as u32 {
-        copy_affinities.push(copy(cid, 2, p));
-        cid += 1;
-        if (11..15).contains(&p) {
-            copy_affinities.push(copy(cid, p, 0));
-            cid += 1;
-        } else if p >= 15 {
-            copy_affinities.push(copy(cid, p, 1));
-            cid += 1;
+    let mut next_copy_id = 0u32;
+    for partner in 3..count as u32 {
+        copy_affinities.push(copy(next_copy_id, 2, partner));
+        next_copy_id += 1;
+        if (11..15).contains(&partner) {
+            copy_affinities.push(copy(next_copy_id, partner, 0));
+            next_copy_id += 1;
+        } else if partner >= 15 {
+            copy_affinities.push(copy(next_copy_id, partner, 1));
+            next_copy_id += 1;
         }
     }
-    // Also verify unmapped consecutive tuples yield empty PreparedConsecutiveTuples.
+    let domain_of: Vec<u32> = (0..count as u32).collect();
     let unmapped_tuple = ConsecutiveRegisterTuple {
         count: 2,
-        registers: [
-            VirtualRegisterId(999),
-            VirtualRegisterId(1000),
-            VirtualRegisterId(0),
-            VirtualRegisterId(0),
-        ],
+        registers: [999, 1000, 0, 0].map(VirtualRegisterId),
     };
-    let consecutive = PreparedConsecutiveTuples::new(domains.len(), &domain_of, &[unmapped_tuple]);
-    assert!(consecutive.is_empty());
+    assert!(PreparedConsecutiveTuples::new(count, &domain_of, &[unmapped_tuple]).is_empty());
 
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities,
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let empty_two_address = PreparedTwoAddressPreferences::empty();
+    let mut ranges = empty_ranges(1);
+    ranges.copy_affinities = copy_affinities;
+    let fixture = PlacementFixture::new(environment.clone(), class, masks, &ranges, None, None);
 
     let mut active = vec![true; count];
-    active[0] = false;
-    active[1] = false;
-    active[2] = false;
+    active[..3].fill(false);
     let mut homes = vec![None; count];
     homes[0] = Some(target_a);
     homes[1] = Some(target_b);
     let mut assigned_partner_mask = vec![RegisterMask::EMPTY; count];
-    assigned_partner_mask[11..15].fill(RegisterMask::bit(usize::from(target_a.0)));
-    assigned_partner_mask[15..].fill(RegisterMask::bit(usize::from(target_b.0)));
-    let viable = ViableViewPool::from_domains(&domains);
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &empty_two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
+    assigned_partner_mask[11..15].fill(view_bit(target_a));
+    assigned_partner_mask[15..].fill(view_bit(target_b));
+    fixture.assert_both(2, &assigned_partner_mask, &active, &homes, Some(target_b));
 
-    let mask_choice = preferred_view_mask(
-        2,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
-    );
-    let fallback_choice = preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
-    assert_eq!(mask_choice, Some(target_b));
-    assert_eq!(fallback_choice, Some(target_b));
-
-    // Verify empty-domain fast return in compute_function.
     let empty_leg = FunctionAllocationLegality {
         machine: MachineId::new(1).unwrap(),
         virtual_registers: Vec::new(),
         spans: Box::new([]),
         candidate_sets: Vec::new(),
     };
-    let empty_ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let empty_homes =
-        compute_function(0, &empty_leg, &empty_ranges, None, env.physical(), None).unwrap();
+    let empty_homes = compute_function(
+        0,
+        &empty_leg,
+        &empty_ranges(1),
+        None,
+        environment.physical(),
+        None,
+    )
+    .unwrap();
     assert!(empty_homes.assignments.is_empty());
 }
 
 #[test]
 fn loop_depth_weighted_affinities_prefer_inner_loop_partner_over_outer_loop() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64())
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64())
         .expect("x86_64 baseline environment");
-    let class = env.physical().model().views[0].class;
-    let gpr_views: Vec<RegisterViewId> = env
+    let class = environment.physical().model().views[0].class;
+    let gpr_views: Vec<RegisterViewId> = environment
         .physical()
         .model()
         .views
         .iter()
-        .filter(|v| v.allocatable && v.class == class)
-        .map(|v| v.id)
+        .filter(|view| view.allocatable && view.class == class)
+        .map(|view| view.id)
         .take(4)
         .collect();
-    let view_outer = gpr_views[0];
-    let view_inner = gpr_views[1];
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
-    let count = 3usize;
-    let leg: Vec<_> = (0..count as u32)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let mut masks = vec![all_mask; count];
-    masks[0] = RegisterMask::bit(usize::from(view_outer.0));
-    masks[1] = RegisterMask::bit(usize::from(view_inner.0));
-    let domains = setup_domains(&leg, &masks);
-    let domain_of: Vec<u32> = (0..count as u32).collect();
+    let (view_outer, view_inner) = (gpr_views[0], gpr_views[1]);
+    let all_mask = views_mask(&gpr_views);
 
-    // Domain 2 has TWO outer-loop (block 0, depth 0 -> weight 1 each = 2) copies to domain 0,
-    // and ONE inner-loop (block 1, depth 2 -> weight 4) copy to domain 1.
-    // Without loop weighting, outer-loop (2) beats inner-loop (1); with loop weighting,
-    // inner-loop (4) beats outer-loop (2).
-    let copy_affinities = vec![
-        selected_instructions::CopyAffinity {
-            instruction: selected_instructions::SelectedInstructionId(0),
-            block: selected_instructions::SelectedBlockId(0),
-            source: VirtualRegisterId(0),
-            destination: VirtualRegisterId(2),
-        },
-        selected_instructions::CopyAffinity {
-            instruction: selected_instructions::SelectedInstructionId(1),
-            block: selected_instructions::SelectedBlockId(0),
-            source: VirtualRegisterId(0),
-            destination: VirtualRegisterId(2),
-        },
-        selected_instructions::CopyAffinity {
-            instruction: selected_instructions::SelectedInstructionId(2),
-            block: selected_instructions::SelectedBlockId(1),
+    let mut ranges = empty_ranges(1);
+    ranges.copy_affinities = vec![
+        copy(0, 0, 2),
+        copy(1, 0, 2),
+        CopyAffinity {
+            instruction: SelectedInstructionId(2),
+            block: SelectedBlockId(1),
             source: VirtualRegisterId(1),
             destination: VirtualRegisterId(2),
         },
     ];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities,
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let block_depths = [0u32, 2u32];
-    let affinities = PreparedAffinities::new_weighted(
-        domains.len(),
-        &domain_of,
-        &ranges.copy_affinities,
-        &block_depths,
-    );
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
+    let fixture = PlacementFixture::new(
+        environment.clone(),
+        class,
+        vec![view_bit(view_outer), view_bit(view_inner), all_mask],
         &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
-    let empty_two_address = PreparedTwoAddressPreferences::empty();
-    let consecutive = PreparedConsecutiveTuples::new(domains.len(), &domain_of, &[]);
-    let active = vec![false; count];
-    let homes = vec![Some(view_outer), Some(view_inner), None];
-    let assigned_partner_mask = vec![RegisterMask::EMPTY; count];
-    let viable = ViableViewPool::from_domains(&domains);
-    let read_state = PlacementReadState {
-        domains: &domains,
-        active: &active,
-        homes: &homes,
-        physical: env.physical(),
-    };
-    let prepared = PreparedPlacementTables {
-        affinities: &affinities,
-        two_address: &empty_two_address,
-        consecutive: &consecutive,
-        conflicts: &conflicts,
-    };
-
-    let mask_choice = preferred_view_mask(
-        2,
-        &masks,
-        &assigned_partner_mask,
-        &read_state,
-        &prepared,
-        ViewChoice::neutral(),
+        None,
+        Some(&[0u32, 2u32]),
     );
-    let fallback_choice = preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
-    assert_eq!(mask_choice, Some(view_inner));
-    assert_eq!(fallback_choice, Some(view_inner));
+    fixture.assert_both(
+        2,
+        &[RegisterMask::EMPTY; 3],
+        &[false; 3],
+        &[Some(view_outer), Some(view_inner), None],
+        Some(view_inner),
+    );
 
-    // Start from a completed cold-biased coloring. A single hot match
-    // must win even at the expense of two more static misses.
     let mut colored = [Some(view_outer), Some(view_inner), Some(view_outer)];
-    let preference =
-        PreservationPreference::with_avoided_views(env.physical(), RegisterMask::EMPTY, &[]);
-    recolor::exchange::improve(&domains, &conflicts, &mut colored, &affinities, &preference);
+    let preference = PreservationPreference::with_avoided_views(
+        environment.physical(),
+        RegisterMask::EMPTY,
+        &[],
+    );
+    recolor::exchange::improve(
+        &fixture.domains,
+        &fixture.conflicts,
+        &mut colored,
+        &fixture.affinities,
+        &preference,
+    );
     assert_eq!(
         colored,
         [Some(view_outer), Some(view_inner), Some(view_inner)]
@@ -1714,24 +931,17 @@ fn loop_depth_weighted_affinities_prefer_inner_loop_partner_over_outer_loop() {
 }
 
 fn build_synthetic_function(
-    env: &register_environment::ValidatedTargetRegisterEnvironment,
+    environment: &ValidatedTargetRegisterEnvironment,
     machine_id: u64,
     register_count: u32,
     max_candidates: usize,
     clique_width: u32,
 ) -> (FunctionAllocationLegality, FunctionLiveRanges) {
-    use selected_instructions::{LiveRangeFragment, SelectedInstructionId, VirtualLiveRange};
+    use selected_instructions::{LiveRangeFragment, VirtualLiveRange};
     use std::sync::Arc;
-    let model = env.physical().model();
+    let model = environment.physical().model();
     let gpr_class = model.views[0].class;
-    let views: Arc<[RegisterViewId]> = model
-        .views
-        .iter()
-        .filter(|v| v.class == gpr_class)
-        .take(max_candidates)
-        .map(|v| v.id)
-        .collect::<Vec<_>>()
-        .into();
+    let views: Arc<[RegisterViewId]> = class_views(environment, gpr_class, max_candidates).into();
     let machine = MachineId::new(machine_id).unwrap();
     let mut legality_regs = Vec::with_capacity(register_count as usize);
     let mut range_regs = Vec::with_capacity(register_count as usize);
@@ -1764,41 +974,23 @@ fn build_synthetic_function(
         });
         let upper = (id + clique_width).min(register_count);
         for other in (id + 1)..upper {
-            interference.push(selected_instructions::VirtualInterference {
+            interference.push(VirtualInterference {
                 lower: VirtualRegisterId(id),
                 higher: VirtualRegisterId(other),
             });
         }
         if id >= clique_width {
-            copy_affinities.push(CopyAffinity {
-                block: SelectedBlockId(0),
-                instruction: SelectedInstructionId(id),
-                source: VirtualRegisterId(id - clique_width),
-                destination: VirtualRegisterId(id),
-            });
+            copy_affinities.push(copy(id, id - clique_width, id));
         }
     }
+    let mut ranges = empty_ranges(machine_id);
+    ranges.virtual_fragments = frag_slab.into_boxed_slice();
+    ranges.virtual_registers = range_regs;
+    ranges.interference = interference.into();
+    ranges.copy_affinities = copy_affinities;
     (
         FunctionAllocationLegality::from_register_spans(machine, legality_regs),
-        FunctionLiveRanges {
-            machine,
-            block_domains: Vec::new(),
-            virtual_occurrences: Box::new([]),
-            virtual_fixed_constraints: Box::new([]),
-            virtual_fragments: frag_slab.into_boxed_slice(),
-            virtual_edge_connectors: Box::new([]),
-            arch_actions: Box::new([]),
-            arch_fragments: Box::new([]),
-            arch_edge_connectors: Box::new([]),
-            virtual_registers: range_regs,
-            architectural_units: Vec::new(),
-            interference: interference.into(),
-            tied_pairs: Vec::new(),
-            edge_transfers: Vec::new(),
-            copy_affinities,
-            consecutive_tuples: Vec::new(),
-            early_clobbers: Vec::new(),
-        },
+        ranges,
     )
 }
 
@@ -1812,43 +1004,17 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
     let view = |name| physical.model().view_named(name).unwrap().id;
     let mut scratch = PlacementScratch::default();
     for with_vectors in [false, true] {
-        // The index (4) has the most conflicts and gets placed first.
-        // The loop argument (3) follows, before its two transport copies.
         let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 8, 8, 1);
-        ranges.interference = [(3, 4), (3, 5), (4, 5), (4, 6)]
-            .map(|(lower, higher)| VirtualInterference {
-                lower: VirtualRegisterId(lower),
-                higher: VirtualRegisterId(higher),
-            })
-            .to_vec()
-            .into();
+        ranges.interference = interfering(&[(3, 4), (3, 5), (4, 5), (4, 6)]);
         ranges.copy_affinities = vec![copy(0, 0, 1), copy(1, 1, 2), copy(2, 2, 3)];
         if with_vectors {
-            // A high Q view exercises the slice allocator used by NEON kernels.
-            let vector = view("q29");
-            let class = physical.model().view(vector).unwrap().class;
-            legality.virtual_registers[7].class = class;
-            let span_index = legality.virtual_registers[7].spans.start as usize;
-            let vec_cands: std::sync::Arc<[RegisterViewId]> = [vector].into();
-            legality.spans[span_index].candidates_id =
-                FunctionAllocationLegality::intern_candidate_set(
-                    &mut legality.candidate_sets,
-                    &vec_cands,
-                );
-            ranges.virtual_registers[7].class = class;
+            set_candidate_views(&mut legality, &mut ranges, physical, 7, &[view("q29")]);
         }
         for (name, blocked) in [("x5", false), ("x0", false), ("x0", true)] {
             let incoming = view(name);
-            let in_cands: std::sync::Arc<[RegisterViewId]> = [incoming].into();
-            let in_id = FunctionAllocationLegality::intern_candidate_set(
-                &mut legality.candidate_sets,
-                &in_cands,
-            );
-            let s0 = legality.virtual_registers[0].spans.start as usize;
-            legality.spans[s0].candidates_id = in_id;
+            set_candidate_views(&mut legality, &mut ranges, physical, 0, &[incoming]);
             if blocked {
-                let s4 = legality.virtual_registers[4].spans.start as usize;
-                legality.spans[s4].candidates_id = in_id;
+                set_candidate_views(&mut legality, &mut ranges, physical, 4, &[incoming]);
             }
             let mut function = synthetic_selected_function(Vec::new());
             function.virtual_registers.push(VirtualRegister {
@@ -1864,7 +1030,7 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
                 definition_site: None,
                 entry_fixed_view: Some(incoming),
             });
-            let result = place_function(
+            let homes = place_function(
                 PlacementInputs {
                     function: 0,
                     legality: &legality,
@@ -1877,8 +1043,8 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
                 None,
                 &mut scratch,
             )
-            .unwrap();
-            let homes = &result.assignments;
+            .unwrap()
+            .assignments;
             assert_ne!(homes[3].view, homes[4].view);
             if blocked {
                 assert_eq!(homes[4].view, incoming);
@@ -1940,8 +1106,6 @@ fn entry_snapshots_coalesce_across_permuted_loop_parameters_and_vector_aliases()
     let native = &["rcx", "rdx", "r8", "r9", "r10"][..];
     let neon = &["q0", "q1", "q2", "q3", "q4"][..];
     let mut scratch = PlacementScratch::default();
-    // The last view is scratch. A temporary interferes with all loop
-    // parameters and wins the first MRV tie, before either snapshot.
     for (target, bank, temporary_bank) in [
         (windows, native, native),
         (windows, system_v, system_v),
@@ -2065,8 +1229,7 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
     let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
     let physical = environment.physical();
     let view = |name| physical.model().view_named(name).unwrap().id;
-    let incoming = view("rcx");
-    let saved = view("rbx");
+    let (incoming, saved, r10) = (view("rcx"), view("rbx"), view("r10"));
     let mut scratch = PlacementScratch::default();
     let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 4, 8, 1);
     let mut function = synthetic_selected_function(Vec::new());
@@ -2080,7 +1243,7 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
             &mut ranges,
             physical,
             index,
-            &[incoming, saved, view("r10")],
+            &[incoming, saved, r10],
         );
     }
     let place = |legality: &FunctionAllocationLegality,
@@ -2103,22 +1266,22 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
         .unwrap()
         .assignments
     };
-    let protected = RegisterMask::bit(usize::from(incoming.0));
-    let homes = place(&legality, &ranges, protected, &mut scratch);
+    let homes = place(&legality, &ranges, view_bit(incoming), &mut scratch);
     assert_eq!(homes[0].view, incoming);
     assert!((0..4).all(|domain| scratch.affinities.entry_view(domain).is_none()));
-    // A call crossing the second snapshot excludes every volatile home.
+
     set_candidate_views(&mut legality, &mut ranges, physical, 2, &[saved]);
     let homes = place(&legality, &ranges, RegisterMask::EMPTY, &mut scratch);
     assert_eq!(homes[2].view, saved);
     assert_eq!(scratch.affinities.entry_view(1), Some(incoming));
     assert_eq!(scratch.affinities.entry_view(3), None);
+
     set_candidate_views(
         &mut legality,
         &mut ranges,
         physical,
         2,
-        &[incoming, saved, view("r10")],
+        &[incoming, saved, r10],
     );
     ranges.interference.push(VirtualInterference {
         lower: VirtualRegisterId(1),
@@ -2126,34 +1289,32 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
     });
     let homes = place(&legality, &ranges, RegisterMask::EMPTY, &mut scratch);
     assert_ne!(homes[1].view, homes[2].view);
-    assert_eq!(homes[2].view, view("r10"));
+    assert_eq!(homes[2].view, r10);
     assert_eq!(scratch.affinities.entry_view(3), None);
 }
 
 #[test]
 fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let cases = [
-        build_synthetic_function(&env, 1, 6, 8, 3),
-        build_synthetic_function(&env, 2, 48, 12, 6),
-        build_synthetic_function(&env, 3, 0, 8, 1),
-        // High pressure failure (clique 5 into 3 candidates) followed by valid functions.
-        build_synthetic_function(&env, 4, 8, 3, 5),
-        build_synthetic_function(&env, 5, 12, 8, 4),
-        // Exceeds any small fixed cap (160 registers) to verify zero hard caps.
-        build_synthetic_function(&env, 6, 160, 12, 5),
-        build_synthetic_function(&env, 7, 10, 8, 3),
+        build_synthetic_function(&environment, 1, 6, 8, 3),
+        build_synthetic_function(&environment, 2, 48, 12, 6),
+        build_synthetic_function(&environment, 3, 0, 8, 1),
+        build_synthetic_function(&environment, 4, 8, 3, 5),
+        build_synthetic_function(&environment, 5, 12, 8, 4),
+        build_synthetic_function(&environment, 6, 160, 12, 5),
+        build_synthetic_function(&environment, 7, 10, 8, 3),
     ];
     let mut scratch = PlacementScratch::default();
     for (index, (legality, ranges)) in cases.iter().enumerate() {
-        let fresh = compute_function(index, legality, ranges, None, env.physical(), None);
+        let fresh = compute_function(index, legality, ranges, None, environment.physical(), None);
         let reused = place_function(
             PlacementInputs {
                 function: index,
                 legality,
                 ranges,
                 selected: None,
-                physical: env.physical(),
+                physical: environment.physical(),
                 avoid_mask: RegisterMask::EMPTY,
                 avoid_views: &[],
             },
@@ -2168,19 +1329,15 @@ fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
 
 fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, bool) {
     use register_homes::AllocatorAvailabilityPolicy;
-    use register_model::RegisterOperandAccess;
     use selected_instruction_analyses::{
         analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
         materialize_allocator_availability,
     };
     use selected_instructions::{
-        SelectedBlock, SelectedBlockOrigin, SelectedFunctionContracts, SelectedInstruction,
-        SelectedInstructionKind, SelectedInstructionPlan, SelectedInstructionProvenance,
-        SelectedOperand, SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+        SelectedInstructionKind, SelectedInstructionPlan, VirtualRegister, VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerSign, IntegerType, PlaceId, ScalarType, ValueId,
-        WorkScheduleIdentity,
+        IntegerSign, IntegerType, PlaceId, ScalarType, ValueId, WorkScheduleIdentity,
     };
     use std::sync::Arc;
     use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
@@ -2193,15 +1350,12 @@ fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, 
         fn selected_plan(&self) -> &SelectedInstructionPlan {
             &self.plan
         }
-
         fn shared_selected_plan(&self) -> Arc<SelectedInstructionPlan> {
             Arc::clone(&self.plan)
         }
-
         fn optimization_unit_identity(&self) -> optimization_core::OptimizationUnitIdentity {
             optimization_core::OptimizationUnitIdentity::from_bytes([3; 32])
         }
-
         fn work_schedule_identity(&self) -> WorkScheduleIdentity {
             WorkScheduleIdentity::new(1).unwrap()
         }
@@ -2216,120 +1370,92 @@ fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, 
     let gpr_class = physical.model().view(rdi).unwrap().class;
     let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let machine = MachineId::new(1).unwrap();
-    let block_id = SelectedBlockId(0);
-
-    let make_op = |operand: u16, reg_id: u32, access: RegisterOperandAccess| SelectedOperand {
-        operand,
-        virtual_register: VirtualRegisterId(reg_id),
-        access,
-        class: gpr_class,
-        fixed_view: None,
-        tied_to: None,
-        early_clobber: false,
-    };
-    let make_inst = |id: u32,
-                     kind: SelectedInstructionKind,
-                     constraint: register_model::RegisterConstraintKey,
-                     operands: Vec<SelectedOperand>| {
-        SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind,
-            constraint,
-            operands: operands.into(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        }
-    };
-
     let load64_key = keys.load64.unwrap();
+
+    let with_key = |mut inst: selected_instructions::SelectedInstruction, key| {
+        inst.constraint = key;
+        inst
+    };
     let mut instructions = vec![
-        // v2 = CopyI64(v0)  (base pointer copy while v0 remains live)
-        make_inst(
-            0,
-            SelectedInstructionKind::CopyI64,
+        with_key(
+            synthetic_inst(0, SelectedInstructionKind::CopyI64, gpr_class, &[0], 2),
             keys.copy_i64,
-            vec![
-                make_op(0, 0, RegisterOperandAccess::Use),
-                make_op(1, 2, RegisterOperandAccess::Def),
-            ],
         ),
-        // v3 = Load64 [v2 + 0]
-        make_inst(
-            1,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
+        with_key(
+            synthetic_inst(
+                1,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                gpr_class,
+                &[2],
+                3,
+            ),
             load64_key,
-            vec![
-                make_op(0, 2, RegisterOperandAccess::Use),
-                make_op(1, 3, RegisterOperandAccess::Def),
-            ],
         ),
     ];
     if redefine_base_while_copy_live {
-        // Redefine v0 while v2 is still live for the subsequent memory ops!
-        instructions.push(make_inst(
-            2,
-            SelectedInstructionKind::WrappingAddI64,
+        instructions.push(with_key(
+            synthetic_inst(
+                2,
+                SelectedInstructionKind::WrappingAddI64,
+                gpr_class,
+                &[0, 1],
+                0,
+            ),
             keys.add_i64,
-            vec![
-                make_op(0, 0, RegisterOperandAccess::Use),
-                make_op(1, 1, RegisterOperandAccess::Use),
-                make_op(2, 0, RegisterOperandAccess::Def),
-            ],
         ));
     }
-    // v4 = Load64 [v2 + 8]
-    instructions.push(make_inst(
-        3,
-        SelectedInstructionKind::Load64 { byte_offset: 8 },
-        load64_key,
-        vec![
-            make_op(0, 2, RegisterOperandAccess::Use),
-            make_op(1, 4, RegisterOperandAccess::Def),
-        ],
-    ));
-    // v5 = Load64 [v2 + 16]
-    instructions.push(make_inst(
-        4,
-        SelectedInstructionKind::Load64 { byte_offset: 16 },
-        load64_key,
-        vec![
-            make_op(0, 2, RegisterOperandAccess::Use),
-            make_op(1, 5, RegisterOperandAccess::Def),
-        ],
-    ));
-    // v6 = Load64 [v0 + 24]  (keeps original base v0 live across all [v2+off] ops!)
-    instructions.push(make_inst(
-        5,
-        SelectedInstructionKind::Load64 { byte_offset: 24 },
-        load64_key,
-        vec![
-            make_op(0, 0, RegisterOperandAccess::Use),
-            make_op(1, 6, RegisterOperandAccess::Def),
-        ],
-    ));
-    // v7 = WrappingAddI64(v3, v4); v8 = WrappingAddI64(v5, v6) so all loads stay live.
-    instructions.push(make_inst(
-        6,
-        SelectedInstructionKind::WrappingAddI64,
-        keys.add_i64,
-        vec![
-            make_op(0, 3, RegisterOperandAccess::Use),
-            make_op(1, 4, RegisterOperandAccess::Use),
-            make_op(2, 7, RegisterOperandAccess::Def),
-        ],
-    ));
-    instructions.push(make_inst(
-        7,
-        SelectedInstructionKind::WrappingAddI64,
-        keys.add_i64,
-        vec![
-            make_op(0, 5, RegisterOperandAccess::Use),
-            make_op(1, 6, RegisterOperandAccess::Use),
-            make_op(2, 8, RegisterOperandAccess::Def),
-        ],
-    ));
+    instructions.extend([
+        with_key(
+            synthetic_inst(
+                3,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                gpr_class,
+                &[2],
+                4,
+            ),
+            load64_key,
+        ),
+        with_key(
+            synthetic_inst(
+                4,
+                SelectedInstructionKind::Load64 { byte_offset: 16 },
+                gpr_class,
+                &[2],
+                5,
+            ),
+            load64_key,
+        ),
+        with_key(
+            synthetic_inst(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 24 },
+                gpr_class,
+                &[0],
+                6,
+            ),
+            load64_key,
+        ),
+        with_key(
+            synthetic_inst(
+                6,
+                SelectedInstructionKind::WrappingAddI64,
+                gpr_class,
+                &[3, 4],
+                7,
+            ),
+            keys.add_i64,
+        ),
+        with_key(
+            synthetic_inst(
+                7,
+                SelectedInstructionKind::WrappingAddI64,
+                gpr_class,
+                &[5, 6],
+                8,
+            ),
+            keys.add_i64,
+        ),
+    ]);
 
     let make_result_vreg = |id: u32, inst: u32, value: u64| VirtualRegister {
         id: VirtualRegisterId(id),
@@ -2342,69 +1468,36 @@ fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, 
         definition_site: None,
         entry_fixed_view: None,
     };
-
-    let function = SelectedFunction {
-        contracts: Arc::new(SelectedFunctionContracts {
-            machine,
-            attachment: None,
-            provenance: target_vocabulary::TerminalPsiProvenance::default(),
-            structural: None,
-            structural_block_parameters: Vec::new(),
-            local_storage_slots: Vec::new(),
-            outgoing_arguments: Vec::new(),
-            calls: Vec::new(),
-            normalized_foreign_calls: Vec::new(),
-            memory_accesses: Vec::new(),
-            boundary_settlements: Vec::new(),
-            virtual_registers: vec![
-                VirtualRegister {
-                    id: VirtualRegisterId(0),
-                    scalar_type: u64_type,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::StructuralParameter {
-                        place: PlaceId::new(1).unwrap(),
-                        parameter_index: 0,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: Some(rdi),
-                },
-                VirtualRegister {
-                    id: VirtualRegisterId(1),
-                    scalar_type: u64_type,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::StructuralParameter {
-                        place: PlaceId::new(2).unwrap(),
-                        parameter_index: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: Some(rsi),
-                },
-                make_result_vreg(2, 0, 1),
-                make_result_vreg(3, 1, 2),
-                make_result_vreg(4, 3, 3),
-                make_result_vreg(5, 4, 4),
-                make_result_vreg(6, 5, 5),
-                make_result_vreg(7, 6, 6),
-                make_result_vreg(8, 7, 7),
-            ],
-        }),
-        entry_block: block_id,
-        blocks: vec![SelectedBlock {
-            id: block_id,
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions,
-            terminator: SelectedTerminator::Return {
-                psi_return_edge: EdgeId::new(1).unwrap(),
-                instruction: make_inst(
-                    8,
-                    SelectedInstructionKind::ReturnUnit,
-                    keys.return_unit,
-                    Vec::new(),
-                ),
-            },
-        }]
-        .into(),
+    let make_param_vreg = |id: u32, parameter_index: usize, place_id: u64, view| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_type,
+        class: gpr_class,
+        origin: VirtualRegisterOrigin::StructuralParameter {
+            place: PlaceId::new(place_id).unwrap(),
+            parameter_index,
+        },
+        definition_site: None,
+        entry_fixed_view: Some(view),
     };
+
+    let mut function = synthetic_selected_function(instructions);
+    if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+        &mut function.blocks[0].terminator
+    {
+        instruction.id = SelectedInstructionId(8);
+        instruction.constraint = keys.return_unit;
+    }
+    Arc::make_mut(&mut function.contracts).virtual_registers = vec![
+        make_param_vreg(0, 0, 1, rdi),
+        make_param_vreg(1, 1, 2, rsi),
+        make_result_vreg(2, 0, 1),
+        make_result_vreg(3, 1, 2),
+        make_result_vreg(4, 3, 3),
+        make_result_vreg(5, 4, 4),
+        make_result_vreg(6, 5, 5),
+        make_result_vreg(7, 6, 6),
+        make_result_vreg(8, 7, 7),
+    ];
 
     let plan = Arc::new(SelectedInstructionPlan {
         contracts: Arc::new(selected_instructions::SelectedProgramContracts::default()),
@@ -2422,13 +1515,14 @@ fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, 
     };
     let liveness = analyze_liveness(&view).unwrap();
     let ranges = analyze_live_ranges(&view, &liveness).unwrap();
+    let allocation_keys = environment.allocation_constraint_keys();
     let availability = materialize_allocator_availability(
         environment.identity(),
         environment.target(),
         environment.physical(),
         environment.constraints(),
         environment.reservations(),
-        &environment.allocation_constraint_keys(),
+        &allocation_keys,
         AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
     )
     .unwrap();
@@ -2439,15 +1533,14 @@ fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, 
         environment.physical(),
         environment.constraints(),
         environment.reservations(),
-        &environment.allocation_constraint_keys(),
+        &allocation_keys,
     )
     .unwrap();
 
     let fn_ranges = &ranges.plan().functions[0];
-    let fn_legality = &legality.plan().functions[0];
     let homes = compute_function(
         0,
-        fn_legality,
+        &legality.plan().functions[0],
         fn_ranges,
         Some(&plan.functions[0]),
         physical,
@@ -2469,8 +1562,7 @@ fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, 
             higher: VirtualRegisterId(2),
         })
         .is_ok();
-    let coalesced = home_of(0) == home_of(2);
-    (interferes, coalesced)
+    (interferes, home_of(0) == home_of(2))
 }
 
 #[test]
@@ -2503,73 +1595,27 @@ fn base_pointer_copy_never_coalesces_when_source_is_redefined_while_copy_is_live
 fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
     use selected_instructions::SelectedInstructionKind;
 
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let gpr_class = env
-        .constraint(env.selected_keys().copy_i64)
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let gpr_class = environment
+        .constraint(environment.selected_keys().copy_i64)
         .unwrap()
         .operands[0]
         .class;
-    let gpr_views: Vec<RegisterViewId> = env
-        .physical()
-        .model()
-        .class(gpr_class)
-        .unwrap()
-        .views
-        .iter()
-        .take(4)
-        .copied()
-        .collect();
+    let gpr_views = class_views(&environment, gpr_class, 4);
     let source_view = gpr_views[0];
-    let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
-        mask | RegisterMask::bit(usize::from(view.0))
-    });
-
-    let legality: Vec<_> = (0..2)
-        .map(|id| VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: gpr_class,
-            spans: register_homes::LegalitySpanSlice::EMPTY,
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        })
-        .collect();
-    let masks = [all_mask, all_mask];
-    let domains = setup_domains(&legality, &masks);
-    let domain_of = [0u32, 1u32];
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_occurrences: Box::new([]),
-        virtual_fixed_constraints: Box::new([]),
-        virtual_fragments: Box::new([]),
-        virtual_edge_connectors: Box::new([]),
-        arch_actions: Box::new([]),
-        arch_fragments: Box::new([]),
-        arch_edge_connectors: Box::new([]),
-        virtual_registers: Vec::new(),
-        architectural_units: Vec::new(),
-        interference: Vec::new().into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
-    let conflicts = PreparedConflicts::new(
-        0,
-        &domains,
-        &domain_of,
-        &ranges,
-        env.physical(),
-        &affinities,
-    )
-    .unwrap();
+    let all_mask = views_mask(&gpr_views);
+    let ranges = empty_ranges(1);
     let viable_masks = [all_mask, all_mask];
     let active = [false, true];
     let homes = [Some(source_view), None];
 
-    for shift in [1u8, 2, 3] {
+    for (shift, expected_mask) in [
+        (1u8, all_mask),
+        (2, all_mask),
+        (3, all_mask),
+        (4, view_bit(source_view)),
+        (63, view_bit(source_view)),
+    ] {
         let selected = synthetic_selected_function(vec![synthetic_inst(
             0,
             SelectedInstructionKind::ShiftLeftI64Immediate { shift },
@@ -2577,39 +1623,20 @@ fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
             &[0],
             1,
         )]);
-        let two_address = PreparedTwoAddressPreferences::new(
-            env.physical().model().architecture,
-            domains.len(),
-            &domain_of,
-            Some(&selected),
-            &conflicts,
-        );
-        assert_eq!(
-            two_address.narrow_mask(1, all_mask, &viable_masks, &active, &homes, &[]),
-            all_mask,
-            "shift={shift} must not impose a two-address dst==src tie on x86-64"
-        );
-    }
-
-    for shift in [4u8, 63] {
-        let selected = synthetic_selected_function(vec![synthetic_inst(
-            0,
-            SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+        let fixture = PlacementFixture::new(
+            environment.clone(),
             gpr_class,
-            &[0],
-            1,
-        )]);
-        let two_address = PreparedTwoAddressPreferences::new(
-            env.physical().model().architecture,
-            domains.len(),
-            &domain_of,
+            vec![all_mask, all_mask],
+            &ranges,
             Some(&selected),
-            &conflicts,
+            None,
         );
         assert_eq!(
-            two_address.narrow_mask(1, all_mask, &viable_masks, &active, &homes, &[]),
-            RegisterMask::bit(usize::from(source_view.0)),
-            "shift={shift} must keep its two-address dst==src tie on x86-64"
+            fixture
+                .two_address
+                .narrow_mask(1, all_mask, &viable_masks, &active, &homes, &[]),
+            expected_mask,
+            "shift={shift} two-address narrowing mismatch"
         );
     }
 }
