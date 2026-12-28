@@ -1,0 +1,368 @@
+// Unit tests for Oracle-Based PCC v3 bitstream, compact term, synthesis,
+// and streaming validator/encoder codecs (`verification/oracle_bitstream/`).
+
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+use verification/oracle_bitstream/bitstream.omg as bits;
+use verification/oracle_bitstream/compact_terms.omg as terms;
+use verification/oracle_bitstream/synthesis.omg as synth;
+use verification/oracle_bitstream/oracle_codec.omg as oracle;
+
+public trait OracleBitstreamTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_bitstream_and_varint()
+    crashes? Trap
+{
+    require_true(|bits|::choice_bit_width(0u64) == 0u64);
+    require_true(|bits|::choice_bit_width(1u64) == 0u64);
+    require_true(|bits|::choice_bit_width(2u64) == 1u64);
+    require_true(|bits|::choice_bit_width(3u64) == 2u64);
+    require_true(|bits|::choice_bit_width(4u64) == 2u64);
+    require_true(|bits|::choice_bit_width(5u64) == 3u64);
+    require_true(|bits|::choice_bit_width(36u64) == 6u64);
+
+    mutable bit_buf: [u8; 16];
+    mutable writer: |bits|::OracleBitWriter = |bits|::bit_writer_new();
+    require_true(|bits|::bit_writer_write_choice(@mutable writer, @mutable bit_buf[..], 0u64, 1u64));
+    require_true(|bits|::bit_writer_write_choice(@mutable writer, @mutable bit_buf[..], 1u64, 2u64));
+    require_true(|bits|::bit_writer_write_choice(@mutable writer, @mutable bit_buf[..], 2u64, 3u64));
+    require_true(|bits|::bit_writer_write_choice(@mutable writer, @mutable bit_buf[..], 29u64, 36u64));
+    require_true(writer.ok && writer.pos == 2u64);
+
+    mutable reader: |bits|::OracleBitReader = |bits|::bit_reader_open(@bit_buf[..writer.pos]);
+    require_true(reader.ok);
+    let choice_zero: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable reader, @bit_buf[..writer.pos], 1u64);
+    let choice_one: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable reader, @bit_buf[..writer.pos], 2u64);
+    let choice_two: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable reader, @bit_buf[..writer.pos], 3u64);
+    let choice_three: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable reader, @bit_buf[..writer.pos], 36u64);
+    require_true(choice_zero.ok && choice_zero.value == 0u64);
+    require_true(choice_one.ok && choice_one.value == 1u64);
+    require_true(choice_two.ok && choice_two.value == 2u64);
+    require_true(choice_three.ok && choice_three.value == 29u64);
+    require_true(|bits|::bit_reader_finish_exact(@mutable reader, @bit_buf[..writer.pos]));
+
+    // Negative twin: non-zero padding bit in final byte fails closed.
+    bit_buf[1u64] = bit_buf[1u64] | 128u8;
+    mutable bad_reader: |bits|::OracleBitReader = |bits|::bit_reader_open(@bit_buf[..writer.pos]);
+    _ = |bits|::bit_reader_read_choice(@mutable bad_reader, @bit_buf[..writer.pos], 2u64);
+    _ = |bits|::bit_reader_read_choice(@mutable bad_reader, @bit_buf[..writer.pos], 3u64);
+    _ = |bits|::bit_reader_read_choice(@mutable bad_reader, @bit_buf[..writer.pos], 36u64);
+    require_true(!|bits|::bit_reader_finish_exact(@mutable bad_reader, @bit_buf[..writer.pos]));
+
+    // Negative twin: zero-choice menu rejected.
+    mutable zero_reader: |bits|::OracleBitReader = |bits|::bit_reader_open(@bit_buf[..0u64]);
+    require_true(!|bits|::bit_reader_read_choice(@mutable zero_reader, @bit_buf[..0u64], 0u64).ok);
+
+    // ZigZag round-trips including boundaries.
+    require_true(|bits|::zigzag_decode_i64(|bits|::zigzag_encode_i64(0i64)) == 0i64);
+    require_true(|bits|::zigzag_decode_i64(|bits|::zigzag_encode_i64(-1i64)) == -1i64);
+    require_true(|bits|::zigzag_decode_i64(|bits|::zigzag_encode_i64(1i64)) == 1i64);
+    require_true(|bits|::zigzag_decode_i64(|bits|::zigzag_encode_i64(9223372036854775807i64)) == 9223372036854775807i64);
+    require_true(|bits|::zigzag_decode_i64(|bits|::zigzag_encode_i64(-9223372036854775808i64)) == -9223372036854775808i64);
+}
+
+machine test_hybrid_pool_and_hypothesis_refs()
+    crashes? Trap
+{
+    mutable encoded: [u8; 64];
+    mutable next_write_id: u64 = 0u64;
+    let first: |bits|::UlebWriteResult = |bits|::write_hybrid_pool_index(@mutable encoded[..], 0u64, 0u64, @mutable next_write_id);
+    let second: |bits|::UlebWriteResult = |bits|::write_hybrid_pool_index(@mutable encoded[..], first.next, 1u64, @mutable next_write_id);
+    let reuse_recent: |bits|::UlebWriteResult = |bits|::write_hybrid_pool_index(@mutable encoded[..], second.next, 0u64, @mutable next_write_id);
+    require_true(first.ok && second.ok && reuse_recent.ok && reuse_recent.next <= 64u64 && next_write_id == 2u64);
+
+    mutable next_read_id: u64 = 0u64;
+    let decoded_first: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(@encoded[..reuse_recent.next], 0u64, 2u64, @mutable next_read_id);
+    let decoded_second: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(
+        @encoded[..reuse_recent.next],
+        decoded_first.next,
+        2u64,
+        @mutable next_read_id
+    );
+    let decoded_reuse: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(
+        @encoded[..reuse_recent.next],
+        decoded_second.next,
+        2u64,
+        @mutable next_read_id
+    );
+    require_true(decoded_first.ok && decoded_first.pool_index == 0u64);
+    require_true(decoded_second.ok && decoded_second.pool_index == 1u64);
+    require_true(decoded_reuse.ok && decoded_reuse.pool_index == 0u64 && next_read_id == 2u64);
+
+    // Negative twin: global code (65) used when distance <= 64 is rejected.
+    mutable bad_global: [u8; 4];
+    let write_bad: |bits|::UlebWriteResult = |bits|::write_uleb128(@mutable bad_global[..], 0u64, 65u64);
+    require_true(write_bad.ok);
+    mutable bad_expected: u64 = 2u64;
+    require_true(!|bits|::read_hybrid_pool_index(@bad_global[..write_bad.next], 0u64, 2u64, @mutable bad_expected).ok);
+
+    // Hypothesis prefix sharing round-trip: [0, 1], [0, 1] (exact=1), [0, 2] (prefix=2), [] (0).
+    mutable hyp_buf: [u8; 64];
+    mutable write_prev: [u32; 16];
+    mutable write_prev_len: u64 = 0u64;
+    mutable hyp_write_next: u64 = 0u64;
+    let list_a: [u32; 2] = [0u32, 1u32];
+    let list_b: [u32; 2] = [0u32, 2u32];
+    let empty_list: [u32; 0] = [];
+    let w1: |bits|::UlebWriteResult = |bits|::write_hypothesis_pool_refs(
+        @mutable hyp_buf[..],
+        0u64,
+        @list_a[..],
+        @mutable hyp_write_next,
+        @mutable write_prev[..],
+        @mutable write_prev_len
+    );
+    let w2: |bits|::UlebWriteResult = |bits|::write_hypothesis_pool_refs(
+        @mutable hyp_buf[..],
+        w1.next,
+        @list_a[..],
+        @mutable hyp_write_next,
+        @mutable write_prev[..],
+        @mutable write_prev_len
+    );
+    let w3: |bits|::UlebWriteResult = |bits|::write_hypothesis_pool_refs(
+        @mutable hyp_buf[..],
+        w2.next,
+        @list_b[..],
+        @mutable hyp_write_next,
+        @mutable write_prev[..],
+        @mutable write_prev_len
+    );
+    let w4: |bits|::UlebWriteResult = |bits|::write_hypothesis_pool_refs(
+        @mutable hyp_buf[..],
+        w3.next,
+        @empty_list[..],
+        @mutable hyp_write_next,
+        @mutable write_prev[..],
+        @mutable write_prev_len
+    );
+    require_true(w1.ok && w2.ok && w3.ok && w4.ok && w4.next <= 64u64 && hyp_write_next == 3u64);
+
+    mutable read_prev: [u32; 16];
+    mutable read_prev_len: u64 = 0u64;
+    mutable hyp_read_next: u64 = 0u64;
+    mutable out_list: [u32; 16];
+    let r1: |bits|::HypothesisRefsReadResult = |bits|::read_hypothesis_pool_refs(
+        @hyp_buf[..w4.next],
+        0u64,
+        3u64,
+        @mutable hyp_read_next,
+        @mutable read_prev[..],
+        @mutable read_prev_len,
+        @mutable out_list[..]
+    );
+    let r2: |bits|::HypothesisRefsReadResult = |bits|::read_hypothesis_pool_refs(
+        @hyp_buf[..w4.next],
+        r1.next,
+        3u64,
+        @mutable hyp_read_next,
+        @mutable read_prev[..],
+        @mutable read_prev_len,
+        @mutable out_list[..]
+    );
+    let r3: |bits|::HypothesisRefsReadResult = |bits|::read_hypothesis_pool_refs(
+        @hyp_buf[..w4.next],
+        r2.next,
+        3u64,
+        @mutable hyp_read_next,
+        @mutable read_prev[..],
+        @mutable read_prev_len,
+        @mutable out_list[..]
+    );
+    let r4: |bits|::HypothesisRefsReadResult = |bits|::read_hypothesis_pool_refs(
+        @hyp_buf[..w4.next],
+        r3.next,
+        3u64,
+        @mutable hyp_read_next,
+        @mutable read_prev[..],
+        @mutable read_prev_len,
+        @mutable out_list[..]
+    );
+    require_true(r1.ok && r1.count == 2u64 && r2.ok && r2.count == 2u64);
+    require_true(r3.ok && r3.count == 2u64 && out_list[0u64] == 0u32 && out_list[1u64] == 2u32);
+    require_true(r4.ok && r4.count == 0u64 && r4.next == w4.next && hyp_read_next == 3u64);
+}
+
+machine test_compact_terms_and_canonicality()
+    crashes? Trap
+{
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable prop_scratch: |prop_reader|::PropositionScratch;
+
+    let u64_type: |terms|::CompactIntType = |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, 64u16);
+    let val_one: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_type, 1u64);
+    let lit_ten: u32 = |terms|::make_scalar_int_unsigned(@mutable arena, u64_type, 10u64);
+    let prop_lt: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS, val_one, lit_ten);
+    require_true(prop_lt != |terms|::INVALID_HANDLE);
+
+    mutable encoded: [u8; 64];
+    let written: |bits|::UlebWriteResult = |terms|::write_compact_proposition(@arena, prop_lt, @mutable encoded[..], 0u64);
+    require_true(written.ok && written.next == 7u64);
+    // Exact byte check against Rust compact layout:
+    // tag 3 (LessThan), scalar tag 0 (Value), type tag 3 (u64), id 1, scalar tag 1 (Unsigned), type tag 3 (u64), val 10
+    require_true(encoded[0u64] == 3u8 && encoded[1u64] == 0u8 && encoded[2u64] == 3u8 && encoded[3u64] == 1u8);
+    require_true(encoded[4u64] == 1u8 && encoded[5u64] == 3u8 && encoded[6u64] == 10u8);
+
+    let decoded: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, @encoded[..written.next], 0u64, @mutable prop_scratch);
+    require_true(decoded.ok && decoded.next == written.next);
+    require_true(|terms|::prop_equal(@arena, prop_lt, decoded.handle));
+
+    // Negative twin: non-canonical custom fixed width tag 14 with standard width 64 rejected.
+    let bad_type_bytes: [u8; 2] = [14u8, 64u8];
+    require_true(!|terms|::read_compact_integer_type(@bad_type_bytes[..], 0u64).ok);
+
+    // Negative twin: negative zero math literal (tag 2, mag 0) rejected.
+    let bad_neg_zero: [u8; 2] = [2u8, 0u8];
+    require_true(!|terms|::read_compact_math_term(@mutable arena, @bad_neg_zero[..], 0u64, @mutable prop_scratch).ok);
+
+    // Negative twin: 0xFF fallback wrapping compact Truth (1-row table [1,0,0,0, 1]) rejected.
+    let bad_fallback_truth: [u8; 6] = [255u8, 1u8, 0u8, 0u8, 0u8, 1u8];
+    require_true(!|terms|::read_compact_proposition(@mutable arena, @bad_fallback_truth[..], 0u64, @mutable prop_scratch).ok);
+}
+
+machine test_oracle_proof_roundtrip_and_negative_twins()
+    crashes? Trap
+{
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    mutable prop_scratch: |prop_reader|::PropositionScratch;
+
+    let u64_type: |terms|::CompactIntType = |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, 64u16);
+    let val_a: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_type, 1u64);
+    let val_b: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_type, 2u64);
+    let lit_10: u32 = |terms|::make_scalar_int_unsigned(@mutable arena, u64_type, 10u64);
+
+    // Proof 1: `a <= 10` from assumption `a < b` (0) and axiom `b <= 10` (0)
+    // via `IntegerOrderWeakening(IntegerStrictOrderTransitivity(Assumption(0), SemanticAxiom(0)))`.
+    let prop_a_lt_b: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS, val_a, val_b);
+    let prop_b_le_10: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, val_b, lit_10);
+    let prop_a_lt_10: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS, val_a, lit_10);
+    let prop_a_le_10: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, val_a, lit_10);
+
+    let node_assump: u32 = |oracle|::proof_make_assumption(@mutable proofs, prop_a_lt_b, 0u64);
+    let node_axiom: u32 = |oracle|::proof_make_semantic_axiom(@mutable proofs, prop_b_le_10, 0u64);
+    let node_trans: u32 = |oracle|::proof_make_binary(@mutable proofs, prop_a_lt_10, |synth|::RULE_INTEGER_STRICT_TRANSITIVITY, node_assump, node_axiom, 0u64);
+    let node_weak: u32 = |oracle|::proof_make_unary(@mutable proofs, prop_a_le_10, |synth|::RULE_INTEGER_ORDER_WEAKENING, node_trans, 0u64);
+    require_true(node_weak != |terms|::INVALID_HANDLE);
+
+    let assumptions: [u32; 1] = [prop_a_lt_b];
+    let axioms: [u32; 1] = [prop_b_le_10];
+    mutable bit_out: [u8; 128];
+    mutable lit_out: [u8; 128];
+    let encoded: |oracle|::OracleEncodeResult = |oracle|::encode_oracle_proof_streams(
+        @mutable arena,
+        @proofs,
+        prop_a_le_10,
+        @assumptions[..],
+        @axioms[..],
+        node_weak,
+        @mutable bit_out[..],
+        @mutable lit_out[..]
+    );
+    // All conclusions synthesized / premised -> 0 literal bytes!
+    require_true(encoded.ok && encoded.literal_len == 0u64 && encoded.bit_len > 0u64 && encoded.bit_len <= 128u64);
+
+    let validated: |oracle|::OracleValidateResult = |oracle|::validate_oracle_proof_streams(
+        @mutable arena,
+        prop_a_le_10,
+        @assumptions[..],
+        @axioms[..],
+        @bit_out[..encoded.bit_len],
+        @lit_out[..encoded.literal_len],
+        @mutable prop_scratch
+    );
+    require_true(validated.ok && validated.node_count == 4u64);
+
+    // Negative twin: trailing literal byte rejected.
+    lit_out[0u64] = 0u8;
+    let bad_trailing: |oracle|::OracleValidateResult = |oracle|::validate_oracle_proof_streams(
+        @mutable arena,
+        prop_a_le_10,
+        @assumptions[..],
+        @axioms[..],
+        @bit_out[..encoded.bit_len],
+        @lit_out[..1u64],
+        @mutable prop_scratch
+    );
+    require_true(!bad_trailing.ok);
+
+    // Full raw seal payload write + validate round-trip.
+    mutable seal_buf: [u8; 512];
+    let seal_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable arena,
+        @proofs,
+        prop_a_le_10,
+        @assumptions[..],
+        @axioms[..],
+        node_weak,
+        1u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable seal_buf[..],
+        0u64
+    );
+    require_true(seal_res.ok && seal_res.total_len > 0u64 && seal_res.total_len <= 512u64 && seal_res.goal_end > 0u32);
+    require_true(|oracle|::validate_raw_seal_payload(@seal_buf[..seal_res.total_len]));
+
+    // Negative twin: corrupted last byte in seal payload fails validation.
+    seal_buf[seal_res.total_len - 1u64] = seal_buf[seal_res.total_len - 1u64] ^ 255u8;
+    require_true(!|oracle|::validate_raw_seal_payload(@seal_buf[..seal_res.total_len]));
+
+    // Proof 2: ImplicationIntroduction with local scope assumption (`a < b => a <= b`).
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let prop_a_le_b: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, val_a, val_b);
+    let prop_imp: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_IMPLICATION, prop_a_lt_b, prop_a_le_b);
+    let local_assump: u32 = |oracle|::proof_make_assumption(@mutable proofs, prop_a_lt_b, 0u64);
+    let body_weak: u32 = |oracle|::proof_make_unary(@mutable proofs, prop_a_le_b, |synth|::RULE_INTEGER_ORDER_WEAKENING, local_assump, 0u64);
+    let root_imp: u32 = |oracle|::proof_make_unary(@mutable proofs, prop_imp, |synth|::RULE_IMPLICATION_INTRO, body_weak, 0u64);
+    let empty_props: [u32; 0] = [];
+    let imp_enc: |oracle|::OracleEncodeResult = |oracle|::encode_oracle_proof_streams(
+        @mutable arena,
+        @proofs,
+        prop_imp,
+        @empty_props[..],
+        @empty_props[..],
+        root_imp,
+        @mutable bit_out[..],
+        @mutable lit_out[..]
+    );
+    require_true(imp_enc.ok && imp_enc.literal_len == 0u64 && imp_enc.bit_len <= 128u64);
+    let imp_val: |oracle|::OracleValidateResult = |oracle|::validate_oracle_proof_streams(
+        @mutable arena,
+        prop_imp,
+        @empty_props[..],
+        @empty_props[..],
+        @bit_out[..imp_enc.bit_len],
+        @lit_out[..imp_enc.literal_len],
+        @mutable prop_scratch
+    );
+    require_true(imp_val.ok && imp_val.node_count == 3u64);
+}
+
+public machine run()
+    satisfies OracleBitstreamTests::run
+    crashes? Trap
+{
+    test_bitstream_and_varint();
+    test_hybrid_pool_and_hypothesis_refs();
+    test_compact_terms_and_canonicality();
+    test_oracle_proof_roundtrip_and_negative_twins();
+}

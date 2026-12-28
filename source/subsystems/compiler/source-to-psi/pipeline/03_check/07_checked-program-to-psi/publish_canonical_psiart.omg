@@ -23,6 +23,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/machines/build_entry.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/proof_ledger.omg;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -30,6 +31,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/machine_summary_v2.omg as summary_v2;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -1521,4 +1523,97 @@ public machine verify_canonical_machine_summaries_v2(
     out_rows: @mutable [|sec6|::MachineSummary]
 ) -> |sec6|::AlignedMachineSummaryDecodeResult {
     |summary_v2|::verify_machine_summaries_v2_slab(enc, encoded, account, out_rows)
+}
+
+// Section 6 `PSIALN\0\0` revision 4 modular columnar suffix emission (appended
+// directly after canonical `PSIART` v4 bytes, covered by whole-file BLAKE3).
+public machine append_canonical_proof_ledger_v4(
+    psiart_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult {
+    |proof_ledger|::encode_modular_columnar(
+        psiart_bytes,
+        module,
+        compiler_binary_identity,
+        declarations_digest,
+        machines,
+        abi_rev_offsets,
+        abi_rev_callers,
+        body_rev_offsets,
+        body_rev_callers,
+        build_companion,
+        seals,
+        payload_bytes,
+        out_suffix
+    )
+}
+
+// Section 6 `PSIALN\0\0` revision 4 aligned stdlib mapped suffix emission.
+public machine append_canonical_stdlib_proof_ledger_v4(
+    psiart_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    source_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult {
+    |proof_ledger|::encode_stdlib_mapped(
+        psiart_bytes,
+        module,
+        compiler_binary_identity,
+        declarations_digest,
+        source_digest,
+        machines,
+        abi_rev_offsets,
+        abi_rev_callers,
+        body_rev_offsets,
+        body_rev_callers,
+        build_companion,
+        seals,
+        payload_bytes,
+        out_suffix
+    )
+}
+
+// Tier 6A `.psi`-native modular proof reuse backed directly by Section 6 rev 4
+// inside a prior `.psi` artifact (zero external caches).
+public machine plan_psi_native_proof_reuse_v4(
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_declarations_digest: [u8; 32],
+    next_machines: @[|proof_ledger|::MachineKey],
+    verdicts_out: @mutable [u8],
+    account: @mutable |closed_module|::LoadAccount
+) -> |proof_ledger|::ModularReusePlanResult {
+    |proof_ledger|::plan_modular_proof_reuse(
+        prior_artifact,
+        prior_prefix,
+        prior_semantic,
+        expected_compiler,
+        next_declarations_digest,
+        next_machines,
+        verdicts_out,
+        account
+    )
 }

@@ -1,0 +1,3262 @@
+// Compact direct ULEB128 Proposition / ScalarTerm / IntegerMathTerm arena and
+// codec matching `source-rust/.../callable-encoding/src/oracle_bitstream.rs`.
+//
+// All terms live in a flat, caller-owned ZII `CompactTermArena` with O(1)
+// checkpoint/rewind (`arena_mark` / `arena_rewind`) so per-seal oracle
+// validation reclaims temporary nodes after each seal in constant RAM.
+
+use verification/oracle_bitstream/bitstream.omg as bits;
+use {psi_packed_tables}/varint.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+use {psi_declaration_encoding}/terms/integer_values.omg as int_values;
+
+public const INVALID_HANDLE: u32 = 4294967295u32;
+
+public const COMPACT_SCALAR_CAP: u64 = 8192u64;
+public const COMPACT_MATH_CAP: u64 = 8192u64;
+public const COMPACT_PROP_CAP: u64 = 8192u64;
+public const COMPACT_PROP_LIST_CAP: u64 = 8192u64;
+public const COMPACT_FALLBACK_CAP: u64 = 65536u64;
+
+const MAX_FIXED_INTEGER_WIDTH: u16 = 4096u16;
+const MAX_ADDRESS_INTEGER_WIDTH: u16 = 128u16;
+const MAX_BOOLEAN_WIDTH: u64 = 4096u64;
+const PARAMETERIZED_WIDTH_SENTINEL: u16 = 65535u16;
+const MAX_COMPARE_DEPTH: u64 = 34u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+// IntegerCarrier ordering matching Rust `IntegerCarrier`: Fixed < Address < Unbounded.
+public const CARRIER_FIXED: u8 = 0u8;
+public const CARRIER_ADDRESS: u8 = 1u8;
+public const CARRIER_UNBOUNDED: u8 = 2u8;
+
+// IntegerSign ordering matching Rust `IntegerSign`: Signed < Unsigned.
+public const SIGN_SIGNED: u8 = 0u8;
+public const SIGN_UNSIGNED: u8 = 1u8;
+
+// Compact ScalarTerm tags (0..=17, plus 255 for canonical DAG-table fallback).
+public const SCALAR_VALUE_INT: u8 = 0u8;
+public const SCALAR_INT_UNSIGNED: u8 = 1u8;
+public const SCALAR_INT_SIGNED: u8 = 2u8;
+public const SCALAR_BOOL_FALSE: u8 = 3u8;
+public const SCALAR_BOOL_TRUE: u8 = 4u8;
+public const SCALAR_VALUE_BOOL: u8 = 5u8;
+public const SCALAR_BOOL_NOT: u8 = 6u8;
+public const SCALAR_BOOL_EQUAL: u8 = 7u8;
+public const SCALAR_INT_EQUAL: u8 = 8u8;
+public const SCALAR_INT_LESS: u8 = 9u8;
+public const SCALAR_INT_LESS_OR_EQUAL: u8 = 10u8;
+public const SCALAR_EXACT_ADD: u8 = 11u8;
+public const SCALAR_EXACT_SUB: u8 = 12u8;
+public const SCALAR_EXACT_MUL: u8 = 13u8;
+public const SCALAR_EXACT_DIV: u8 = 14u8;
+public const SCALAR_EXACT_REM: u8 = 15u8;
+public const SCALAR_INT_WIDEN: u8 = 16u8;
+public const SCALAR_INT_EXACT_CAST: u8 = 17u8;
+public const SCALAR_TABLE_FALLBACK: u8 = 255u8;
+
+// Compact IntegerMathTerm tags (0..=9, plus 255 for canonical DAG-table fallback).
+public const MATH_VALUE: u8 = 0u8;
+public const MATH_LIT_POS: u8 = 1u8;
+public const MATH_LIT_NEG: u8 = 2u8;
+public const MATH_LIT_WIDE: u8 = 3u8;
+public const MATH_ADD: u8 = 4u8;
+public const MATH_SUB: u8 = 5u8;
+public const MATH_MUL: u8 = 6u8;
+public const MATH_SHL: u8 = 7u8;
+public const MATH_QUOT: u8 = 8u8;
+public const MATH_REM: u8 = 9u8;
+public const MATH_FALLBACK: u8 = 255u8;
+
+// Compact Proposition tags (0..=10, plus 255 for canonical DAG-table fallback).
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_EQUAL: u8 = 2u8;
+public const PROP_LESS: u8 = 3u8;
+public const PROP_LESS_OR_EQUAL: u8 = 4u8;
+public const PROP_MATH_EQUAL: u8 = 5u8;
+public const PROP_MATH_LESS: u8 = 6u8;
+public const PROP_MATH_LESS_OR_EQUAL: u8 = 7u8;
+public const PROP_CONJUNCTION: u8 = 8u8;
+public const PROP_DISJUNCTION: u8 = 9u8;
+public const PROP_IMPLICATION: u8 = 10u8;
+public const PROP_FALLBACK: u8 = 255u8;
+
+// DAG-table Proposition root tags used for `0xFF` fallback rule/judgment menus.
+public const TABLE_PROP_IEEE_FIELD: u8 = 11u8;
+public const TABLE_PROP_CASE_MEMBERSHIP: u8 = 13u8;
+public const TABLE_PROP_SCALAR_IEEE_FLOAT: u8 = 17u8;
+public const TABLE_PROP_FLOAT_INT_CONVERSION: u8 = 20u8;
+public const TABLE_PROP_IEEE_FLOAT_INT_EXACT: u8 = 21u8;
+public const TABLE_PROP_INT_IEEE_FLOAT_EXACT: u8 = 22u8;
+
+public data CompactIntType [copy] {
+    carrier: u8;
+    sign: u8;
+    bits: u16;
+}
+
+public data OptIntType [copy] {
+    present: bool8;
+    value: CompactIntType;
+}
+
+public data CompactScalarNode [copy] {
+    kind: u8;
+    has_int_type: bool8;
+    int_type: CompactIntType;
+    target_type: CompactIntType;
+    bool_width: u16;
+    left: u32;
+    right: u32;
+    value_u64: u64;
+    value_i64: i64;
+}
+
+public data CompactMathNode [copy] {
+    kind: u8;
+    negative: bool8;
+    source_type: CompactIntType;
+    left: u32;
+    right: u32;
+    mag_low: u64;
+    mag_high: u64;
+}
+
+public data CompactPropNode [copy] {
+    kind: u8;
+    fallback_root_tag: u8;
+    left: u32;
+    right: u32;
+}
+
+public data ArenaMark [copy] {
+    scalar_count: u32;
+    math_count: u32;
+    prop_count: u32;
+    prop_list_count: u32;
+    fallback_count: u32;
+}
+
+public data CompactTermArena {
+    scalars: [CompactScalarNode; COMPACT_SCALAR_CAP];
+    scalar_count: u32;
+    maths: [CompactMathNode; COMPACT_MATH_CAP];
+    math_count: u32;
+    props: [CompactPropNode; COMPACT_PROP_CAP];
+    prop_count: u32;
+    prop_lists: [u32; COMPACT_PROP_LIST_CAP];
+    prop_list_count: u32;
+    fallback_bytes: [u8; COMPACT_FALLBACK_CAP];
+    fallback_count: u32;
+}
+
+public data HandleReadResult [copy] {
+    ok: bool8;
+    handle: u32;
+    next: u64;
+}
+
+public data IntTypeReadResult [copy] {
+    ok: bool8;
+    int_type: CompactIntType;
+    next: u64;
+}
+
+public machine arena_reset(
+    arena: @mutable CompactTermArena
+) {
+    arena.scalar_count = 0u32;
+    arena.math_count = 0u32;
+    arena.prop_count = 0u32;
+    arena.prop_list_count = 0u32;
+    arena.fallback_count = 0u32;
+}
+
+public machine arena_mark(
+    arena: @CompactTermArena
+) -> ArenaMark {
+    ArenaMark {
+        scalar_count: arena.scalar_count,
+        math_count: arena.math_count,
+        prop_count: arena.prop_count,
+        prop_list_count: arena.prop_list_count,
+        fallback_count: arena.fallback_count
+    }
+}
+
+public machine arena_rewind(
+    arena: @mutable CompactTermArena,
+    mark: ArenaMark
+) {
+    arena.scalar_count = mark.scalar_count;
+    arena.math_count = mark.math_count;
+    arena.prop_count = mark.prop_count;
+    arena.prop_list_count = mark.prop_list_count;
+    arena.fallback_count = mark.fallback_count;
+}
+
+public machine arena_scalar_len(
+    arena: @CompactTermArena
+) -> u64
+    ensures result <= COMPACT_SCALAR_CAP
+{
+    let count: u64 = arena.scalar_count as u64;
+    transition count <= COMPACT_SCALAR_CAP {
+        true -> count,
+        false -> COMPACT_SCALAR_CAP
+    }
+}
+
+public machine arena_math_len(
+    arena: @CompactTermArena
+) -> u64
+    ensures result <= COMPACT_MATH_CAP
+{
+    let count: u64 = arena.math_count as u64;
+    transition count <= COMPACT_MATH_CAP {
+        true -> count,
+        false -> COMPACT_MATH_CAP
+    }
+}
+
+public machine arena_prop_len(
+    arena: @CompactTermArena
+) -> u64
+    ensures result <= COMPACT_PROP_CAP
+{
+    let count: u64 = arena.prop_count as u64;
+    transition count <= COMPACT_PROP_CAP {
+        true -> count,
+        false -> COMPACT_PROP_CAP
+    }
+}
+
+public machine arena_prop_list_len(
+    arena: @CompactTermArena
+) -> u64
+    ensures result <= COMPACT_PROP_LIST_CAP
+{
+    let count: u64 = arena.prop_list_count as u64;
+    transition count <= COMPACT_PROP_LIST_CAP {
+        true -> count,
+        false -> COMPACT_PROP_LIST_CAP
+    }
+}
+
+public machine arena_fallback_len(
+    arena: @CompactTermArena
+) -> u64
+    ensures result <= COMPACT_FALLBACK_CAP
+{
+    let count: u64 = arena.fallback_count as u64;
+    transition count <= COMPACT_FALLBACK_CAP {
+        true -> count,
+        false -> COMPACT_FALLBACK_CAP
+    }
+}
+
+// =========================================================================
+// IntegerType Helpers & Compact Codec
+// =========================================================================
+
+public machine int_type_fixed(
+    sign: u8,
+    bits: u16
+) -> CompactIntType {
+    CompactIntType { carrier: CARRIER_FIXED, sign: sign, bits: bits }
+}
+
+public machine int_type_address(
+    bits: u16
+) -> CompactIntType {
+    CompactIntType { carrier: CARRIER_ADDRESS, sign: SIGN_UNSIGNED, bits: bits }
+}
+
+public machine int_type_unbounded(
+    sign: u8
+) -> CompactIntType {
+    CompactIntType { carrier: CARRIER_UNBOUNDED, sign: sign, bits: 0u16 }
+}
+
+public machine int_type_valid(
+    int_type: CompactIntType
+) -> bool8 {
+    transition {
+        int_type.carrier == CARRIER_FIXED ->
+            (int_type.sign == SIGN_SIGNED || int_type.sign == SIGN_UNSIGNED) && int_type.bits >= 1u16 && int_type.bits <= MAX_FIXED_INTEGER_WIDTH,
+        int_type.carrier == CARRIER_ADDRESS -> int_type.sign == SIGN_UNSIGNED && int_type.bits >= 1u16 && int_type.bits <= MAX_ADDRESS_INTEGER_WIDTH,
+        int_type.carrier == CARRIER_UNBOUNDED -> (int_type.sign == SIGN_SIGNED || int_type.sign == SIGN_UNSIGNED) && int_type.bits == 0u16,
+        _ -> false
+    }
+}
+
+public machine int_type_is_computational(
+    int_type: CompactIntType
+) -> bool8 {
+    int_type.carrier == CARRIER_FIXED || int_type.carrier == CARRIER_UNBOUNDED
+}
+
+public machine int_type_equal(
+    left: CompactIntType,
+    right: CompactIntType
+) -> bool8 {
+    left.carrier == right.carrier && left.sign == right.sign && left.bits == right.bits
+}
+
+// Exact match to Rust `Ord for IntegerType`: (carrier, sign, width).
+public machine int_type_cmp(
+    left: CompactIntType,
+    right: CompactIntType
+) -> i8 {
+    let left_has_width: u8 = match left.carrier == CARRIER_UNBOUNDED {
+        true -> 0u8,
+        false -> 1u8
+    };
+    let right_has_width: u8 = match right.carrier == CARRIER_UNBOUNDED {
+        true -> 0u8,
+        false -> 1u8
+    };
+    transition {
+        left.carrier < right.carrier -> -1i8,
+        left.carrier > right.carrier -> 1i8,
+        left.sign < right.sign -> -1i8,
+        left.sign > right.sign -> 1i8,
+        left_has_width < right_has_width -> -1i8,
+        left_has_width > right_has_width -> 1i8,
+        left.bits < right.bits -> -1i8,
+        left.bits > right.bits -> 1i8,
+        _ -> 0i8
+    }
+}
+
+public machine int_type_admits_unsigned(
+    int_type: CompactIntType,
+    value: u64
+) -> bool8 {
+    let valid: bool8 = int_type_valid(int_type);
+    transition {
+        !valid || int_type.sign != SIGN_UNSIGNED -> false,
+        int_type.carrier == CARRIER_UNBOUNDED -> true,
+        int_type.bits >= 64u16 -> true,
+        _ -> value < (1u64 << (int_type.bits as u64))
+    }
+}
+
+public machine int_type_admits_signed(
+    int_type: CompactIntType,
+    value: i64
+) -> bool8 {
+    let outcome: bool8 = match {
+        !int_type_valid(int_type) || int_type.sign != SIGN_SIGNED -> false,
+        int_type.carrier == CARRIER_UNBOUNDED -> true,
+        int_type.bits >= 64u16 -> true,
+        int_type.bits <= 1u16 -> value == -1i64 || value == 0i64,
+        _ -> {
+            let half: u64 = 1u64 << ((int_type.bits - 1u16) as u64);
+            let half_signed: i64 = half as i64;
+            let minimum: i64 = 0i64 - half_signed;
+            let maximum: i64 = (half - 1u64) as i64;
+            value >= minimum && value <= maximum
+        }
+    };
+    outcome
+}
+
+public machine write_compact_integer_type(
+    int_type: CompactIntType,
+    output: @mutable [u8],
+    offset: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let outcome: |bits|::UlebWriteResult = match !int_type_valid(int_type) || offset >= output.length {
+        true -> |bits|::UlebWriteResult { ok: false, next: offset },
+        false ->
+            match {
+                int_type.carrier == CARRIER_FIXED ->
+                    match {
+                        int_type.sign == SIGN_UNSIGNED ->
+                            match int_type.bits {
+                                8u16 -> write_tag(0u8, output, offset),
+                                16u16 -> write_tag(1u8, output, offset),
+                                32u16 -> write_tag(2u8, output, offset),
+                                64u16 -> write_tag(3u8, output, offset),
+                                128u16 -> write_tag(4u8, output, offset),
+                                _ -> write_tag_and_bits(14u8, int_type.bits, output, offset)
+                            },
+                        int_type.sign == SIGN_SIGNED ->
+                            match int_type.bits {
+                                8u16 -> write_tag(5u8, output, offset),
+                                16u16 -> write_tag(6u8, output, offset),
+                                32u16 -> write_tag(7u8, output, offset),
+                                64u16 -> write_tag(8u8, output, offset),
+                                128u16 -> write_tag(9u8, output, offset),
+                                _ -> write_tag_and_bits(15u8, int_type.bits, output, offset)
+                            },
+                        _ -> |bits|::UlebWriteResult { ok: false, next: offset }
+                    },
+                int_type.carrier == CARRIER_ADDRESS ->
+                    match int_type.bits {
+                        64u16 -> write_tag(10u8, output, offset),
+                        32u16 -> write_tag(11u8, output, offset),
+                        _ -> write_tag_and_bits(16u8, int_type.bits, output, offset)
+                    },
+                int_type.carrier == CARRIER_UNBOUNDED ->
+                    match {
+                        int_type.sign == SIGN_UNSIGNED -> write_tag(12u8, output, offset),
+                        int_type.sign == SIGN_SIGNED -> write_tag(13u8, output, offset),
+                        _ -> |bits|::UlebWriteResult { ok: false, next: offset }
+                    },
+                _ -> |bits|::UlebWriteResult { ok: false, next: offset }
+            }
+    };
+    outcome
+
+    machine write_tag(
+        tag: u8,
+        output: @mutable [u8],
+        offset: u64
+    ) -> |bits|::UlebWriteResult
+        requires offset < output.length
+        ensures !result.ok || result.next <= output.length
+    {
+        output[offset] = tag;
+        |bits|::UlebWriteResult { ok: true, next: offset + 1u64 }
+    }
+
+    machine write_tag_and_bits(
+        tag: u8,
+        width_bits: u16,
+        output: @mutable [u8],
+        offset: u64
+    ) -> |bits|::UlebWriteResult
+        requires offset < output.length
+        ensures !result.ok || result.next <= output.length
+    {
+        output[offset] = tag;
+        |bits|::write_uleb128(output, offset + 1u64, width_bits as u64)
+    }
+}
+
+public machine read_compact_integer_type(
+    bytes: @[u8],
+    offset: u64
+) -> IntTypeReadResult {
+    let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let outcome: IntTypeReadResult = match offset >= bytes.length {
+        true -> IntTypeReadResult { ok: false, int_type: empty, next: offset },
+        false -> {
+            let tag: u8 = bytes[offset];
+            let after_tag: u64 = offset + 1u64;
+            match tag {
+                0u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_UNSIGNED, 8u16),
+                        next: after_tag
+                    },
+                1u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_UNSIGNED, 16u16),
+                        next: after_tag
+                    },
+                2u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_UNSIGNED, 32u16),
+                        next: after_tag
+                    },
+                3u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_UNSIGNED, 64u16),
+                        next: after_tag
+                    },
+                4u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_UNSIGNED, 128u16),
+                        next: after_tag
+                    },
+                5u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_SIGNED, 8u16),
+                        next: after_tag
+                    },
+                6u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_SIGNED, 16u16),
+                        next: after_tag
+                    },
+                7u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_SIGNED, 32u16),
+                        next: after_tag
+                    },
+                8u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_SIGNED, 64u16),
+                        next: after_tag
+                    },
+                9u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_fixed(SIGN_SIGNED, 128u16),
+                        next: after_tag
+                    },
+                10u8 -> IntTypeReadResult { ok: true, int_type: int_type_address(64u16), next: after_tag },
+                11u8 -> IntTypeReadResult { ok: true, int_type: int_type_address(32u16), next: after_tag },
+                12u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_unbounded(SIGN_UNSIGNED),
+                        next: after_tag
+                    },
+                13u8 -> IntTypeReadResult {
+                        ok: true,
+                        int_type: int_type_unbounded(SIGN_SIGNED),
+                        next: after_tag
+                    },
+                14u8 -> read_custom_fixed(SIGN_UNSIGNED, bytes, after_tag, offset),
+                15u8 -> read_custom_fixed(SIGN_SIGNED, bytes, after_tag, offset),
+                16u8 -> read_custom_address(bytes, after_tag, offset),
+                _ -> IntTypeReadResult { ok: false, int_type: empty, next: offset }
+            }
+        }
+    };
+    outcome
+
+    machine is_standard_fixed_width(
+        width_bits: u16
+    ) -> bool8 {
+        width_bits == 8u16 || width_bits == 16u16 || width_bits == 32u16 || width_bits == 64u16 || width_bits == 128u16
+    }
+
+    machine read_custom_fixed(
+        sign: u8,
+        bytes: @[u8],
+        cursor: u64,
+        fail_offset: u64
+    ) -> IntTypeReadResult {
+        let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+        let width_num: |varint|::Number = |bits|::read_uleb128(bytes, cursor);
+        let outcome: IntTypeReadResult = match {
+            !width_num.ok || width_num.value == 0u64 || width_num.value >(MAX_FIXED_INTEGER_WIDTH as u64) ->
+                IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
+            is_standard_fixed_width(width_num.value as u16) -> IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
+            _ -> IntTypeReadResult {
+                    ok: true,
+                    int_type: int_type_fixed(sign, width_num.value as u16),
+                    next: width_num.next
+                }
+        };
+        outcome
+    }
+
+    machine read_custom_address(
+        bytes: @[u8],
+        cursor: u64,
+        fail_offset: u64
+    ) -> IntTypeReadResult {
+        let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+        let width_num: |varint|::Number = |bits|::read_uleb128(bytes, cursor);
+        let outcome: IntTypeReadResult = match {
+            !width_num.ok || width_num.value == 0u64 || width_num.value >(MAX_ADDRESS_INTEGER_WIDTH as u64) ->
+                IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
+            width_num.value == 32u64 || width_num.value == 64u64 -> IntTypeReadResult { ok: false, int_type: empty, next: fail_offset },
+            _ -> IntTypeReadResult {
+                    ok: true,
+                    int_type: int_type_address(width_num.value as u16),
+                    next: width_num.next
+                }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Arena Allocation Helpers
+// =========================================================================
+
+public machine arena_push_scalar(
+    arena: @mutable CompactTermArena,
+    node: CompactScalarNode
+) -> u32 {
+    let index: u64 = arena_scalar_len(@$arena);
+    let outcome: u32 = match index >= COMPACT_SCALAR_CAP {
+        true -> INVALID_HANDLE,
+        false -> {
+            arena.scalars[index] = node;
+            arena.scalar_count = (index + 1u64) as u32;
+            index as u32
+        }
+    };
+    outcome
+}
+
+public machine arena_push_math(
+    arena: @mutable CompactTermArena,
+    node: CompactMathNode
+) -> u32 {
+    let index: u64 = arena_math_len(@$arena);
+    let outcome: u32 = match index >= COMPACT_MATH_CAP {
+        true -> INVALID_HANDLE,
+        false -> {
+            arena.maths[index] = node;
+            arena.math_count = (index + 1u64) as u32;
+            index as u32
+        }
+    };
+    outcome
+}
+
+public machine arena_push_prop(
+    arena: @mutable CompactTermArena,
+    node: CompactPropNode
+) -> u32 {
+    let index: u64 = arena_prop_len(@$arena);
+    let outcome: u32 = match index >= COMPACT_PROP_CAP {
+        true -> INVALID_HANDLE,
+        false -> {
+            arena.props[index] = node;
+            arena.prop_count = (index + 1u64) as u32;
+            index as u32
+        }
+    };
+    outcome
+}
+
+public machine arena_push_prop_list(
+    arena: @mutable CompactTermArena,
+    items: @[u32]
+) -> u32 {
+    let start: u64 = arena_prop_list_len(@$arena);
+    let outcome: u32 = match items.length > COMPACT_PROP_LIST_CAP || start > COMPACT_PROP_LIST_CAP - items.length {
+        true -> INVALID_HANDLE,
+        false -> {
+            copy_handles(@mutable arena.prop_lists[start..start + items.length], items, 0u64);
+            arena.prop_list_count = (start + items.length) as u32;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_handles(
+        destination: @mutable [u32],
+        source: @[u32],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_handles(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine arena_push_fallback_bytes(
+    arena: @mutable CompactTermArena,
+    raw: @[u8]
+) -> u32 {
+    let start: u64 = arena_fallback_len(@$arena);
+    let outcome: u32 = match raw.length > COMPACT_FALLBACK_CAP || start > COMPACT_FALLBACK_CAP - raw.length {
+        true -> INVALID_HANDLE,
+        false -> {
+            copy_bytes(@mutable arena.fallback_bytes[start..start + raw.length], raw, 0u64);
+            arena.fallback_count = (start + raw.length) as u32;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+// =========================================================================
+// Convenient Builders (used by term rewrites, synthesis, and evidence codecs)
+// =========================================================================
+
+public machine make_scalar_value_int(
+    arena: @mutable CompactTermArena,
+    int_type: CompactIntType,
+    value_id: u64
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let valid: bool8 = int_type_valid(int_type);
+    transition !valid || value_id == 0u64 {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_scalar(
+                arena,
+                CompactScalarNode {
+                    kind: SCALAR_VALUE_INT,
+                    has_int_type: true,
+                    int_type: int_type,
+                    target_type: empty_type,
+                    bool_width: 0u16,
+                    left: INVALID_HANDLE,
+                    right: INVALID_HANDLE,
+                    value_u64: value_id,
+                    value_i64: 0i64
+                }
+            )
+    }
+}
+
+public machine make_scalar_int_unsigned(
+    arena: @mutable CompactTermArena,
+    int_type: CompactIntType,
+    raw_value: u64
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let admitted: bool8 = int_type_admits_unsigned(int_type, raw_value);
+    transition !admitted {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_scalar(
+                arena,
+                CompactScalarNode {
+                    kind: SCALAR_INT_UNSIGNED,
+                    has_int_type: true,
+                    int_type: int_type,
+                    target_type: empty_type,
+                    bool_width: 0u16,
+                    left: INVALID_HANDLE,
+                    right: INVALID_HANDLE,
+                    value_u64: raw_value,
+                    value_i64: 0i64
+                }
+            )
+    }
+}
+
+public machine make_scalar_int_signed(
+    arena: @mutable CompactTermArena,
+    int_type: CompactIntType,
+    raw_value: i64
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let admitted: bool8 = int_type_admits_signed(int_type, raw_value);
+    transition !admitted {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_scalar(
+                arena,
+                CompactScalarNode {
+                    kind: SCALAR_INT_SIGNED,
+                    has_int_type: true,
+                    int_type: int_type,
+                    target_type: empty_type,
+                    bool_width: 0u16,
+                    left: INVALID_HANDLE,
+                    right: INVALID_HANDLE,
+                    value_u64: 0u64,
+                    value_i64: raw_value
+                }
+            )
+    }
+}
+
+public machine make_scalar_bool(
+    arena: @mutable CompactTermArena,
+    flag: bool8
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let kind: u8 = match flag {
+        true -> SCALAR_BOOL_TRUE,
+        false -> SCALAR_BOOL_FALSE
+    };
+    arena_push_scalar(
+        arena,
+        CompactScalarNode {
+            kind: kind,
+            has_int_type: false,
+            int_type: empty_type,
+            target_type: empty_type,
+            bool_width: 0u16,
+            left: INVALID_HANDLE,
+            right: INVALID_HANDLE,
+            value_u64: 0u64,
+            value_i64: 0i64
+        }
+    )
+}
+
+public machine make_scalar_binary_typed(
+    arena: @mutable CompactTermArena,
+    kind: u8,
+    int_type: CompactIntType,
+    left: u32,
+    right: u32
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let returns_int: bool8 = kind >= SCALAR_EXACT_ADD && kind <= SCALAR_EXACT_REM;
+    let valid: bool8 = int_type_valid(int_type);
+    transition !valid || left == INVALID_HANDLE || right == INVALID_HANDLE {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_scalar(
+                arena,
+                CompactScalarNode {
+                    kind: kind,
+                    has_int_type: returns_int,
+                    int_type: int_type,
+                    target_type: empty_type,
+                    bool_width: 0u16,
+                    left: left,
+                    right: right,
+                    value_u64: 0u64,
+                    value_i64: 0i64
+                }
+            )
+    }
+}
+
+public machine make_scalar_cast(
+    arena: @mutable CompactTermArena,
+    kind: u8,
+    source_type: CompactIntType,
+    target_type: CompactIntType,
+    operand: u32
+) -> u32 {
+    let valid: bool8 = int_type_valid(source_type) && int_type_valid(target_type);
+    transition !valid || operand == INVALID_HANDLE {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_scalar(
+                arena,
+                CompactScalarNode {
+                    kind: kind,
+                    has_int_type: true,
+                    int_type: source_type,
+                    target_type: target_type,
+                    bool_width: 0u16,
+                    left: operand,
+                    right: INVALID_HANDLE,
+                    value_u64: 0u64,
+                    value_i64: 0i64
+                }
+            )
+    }
+}
+
+public machine make_math_value(
+    arena: @mutable CompactTermArena,
+    source_type: CompactIntType,
+    value_id: u64
+) -> u32 {
+    let valid: bool8 = int_type_valid(source_type);
+    transition !valid || value_id == 0u64 {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_math(
+                arena,
+                CompactMathNode {
+                    kind: MATH_VALUE,
+                    negative: false,
+                    source_type: source_type,
+                    left: INVALID_HANDLE,
+                    right: INVALID_HANDLE,
+                    mag_low: value_id,
+                    mag_high: 0u64
+                }
+            )
+    }
+}
+
+public machine make_math_literal(
+    arena: @mutable CompactTermArena,
+    negative: bool8,
+    mag_low: u64,
+    mag_high: u64
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let is_neg_zero: bool8 = negative && mag_low == 0u64 && mag_high == 0u64;
+    let kind: u8 = match {
+        mag_high > 0u64 -> MATH_LIT_WIDE,
+        negative -> MATH_LIT_NEG,
+        _ -> MATH_LIT_POS
+    };
+    transition is_neg_zero {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_math(
+                arena,
+                CompactMathNode {
+                    kind: kind,
+                    negative: negative,
+                    source_type: empty_type,
+                    left: INVALID_HANDLE,
+                    right: INVALID_HANDLE,
+                    mag_low: mag_low,
+                    mag_high: mag_high
+                }
+            )
+    }
+}
+
+public machine make_math_binary(
+    arena: @mutable CompactTermArena,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u32 {
+    let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    transition left == INVALID_HANDLE || right == INVALID_HANDLE {
+        true -> INVALID_HANDLE,
+        false ->
+            arena_push_math(
+                arena,
+                CompactMathNode {
+                    kind: kind,
+                    negative: false,
+                    source_type: empty_type,
+                    left: left,
+                    right: right,
+                    mag_low: 0u64,
+                    mag_high: 0u64
+                }
+            )
+    }
+}
+
+public machine make_prop_nullary(
+    arena: @mutable CompactTermArena,
+    kind: u8
+) -> u32 {
+    arena_push_prop(arena, CompactPropNode { kind: kind, fallback_root_tag: 0u8, left: INVALID_HANDLE, right: INVALID_HANDLE })
+}
+
+public machine make_prop_binary(
+    arena: @mutable CompactTermArena,
+    kind: u8,
+    left: u32,
+    right: u32
+) -> u32 {
+    transition left == INVALID_HANDLE || right == INVALID_HANDLE {
+        true -> INVALID_HANDLE,
+        false -> arena_push_prop(arena, CompactPropNode { kind: kind, fallback_root_tag: 0u8, left: left, right: right })
+    }
+}
+
+public machine make_prop_list(
+    arena: @mutable CompactTermArena,
+    kind: u8,
+    items: @[u32]
+) -> u32 {
+    let start: u32 = arena_push_prop_list(arena, items);
+    transition start == INVALID_HANDLE || items.length > COMPACT_PROP_LIST_CAP {
+        true -> INVALID_HANDLE,
+        false -> arena_push_prop(arena, CompactPropNode { kind: kind, fallback_root_tag: 0u8, left: start, right: items.length as u32 })
+    }
+}
+
+// Returns the integer type of a scalar term (`ScalarTerm::scalar_type().as_integer()`).
+public machine scalar_integer_type(
+    arena: @CompactTermArena,
+    handle: u32
+) -> OptIntType {
+    let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let index: u64 = handle as u64;
+    let outcome: OptIntType = match index >= arena_scalar_len(arena) {
+        true -> OptIntType { present: false, value: empty },
+        false -> {
+            let node: CompactScalarNode = arena.scalars[index];
+            match {
+                node.kind == SCALAR_VALUE_INT || node.kind == SCALAR_INT_UNSIGNED || node.kind == SCALAR_INT_SIGNED || node.kind == SCALAR_EXACT_ADD || node.kind == SCALAR_EXACT_SUB || node.kind == SCALAR_EXACT_MUL || node.kind == SCALAR_EXACT_DIV || node.kind == SCALAR_EXACT_REM ->
+                    OptIntType { present: true, value: node.int_type },
+                node.kind == SCALAR_INT_WIDEN || node.kind == SCALAR_INT_EXACT_CAST -> OptIntType { present: true, value: node.target_type },
+                node.kind == SCALAR_TABLE_FALLBACK -> OptIntType { present: node.has_int_type, value: node.int_type },
+                _ -> OptIntType { present: false, value: empty }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Structural Equality and Canonical `IntegerMathTerm` Ordering
+// =========================================================================
+
+machine fallback_bytes_equal(
+    arena: @CompactTermArena,
+    left_start: u32,
+    left_len: u32,
+    right_start: u32,
+    right_len: u32
+) -> bool8 {
+    let left_offset: u64 = left_start as u64;
+    let left_length: u64 = left_len as u64;
+    let right_offset: u64 = right_start as u64;
+    let right_length: u64 = right_len as u64;
+    let capacity: u64 = arena_fallback_len(arena);
+    transition {
+        left_length != right_length -> false,
+        left_length > capacity || left_length > COMPACT_FALLBACK_CAP || left_offset > capacity - left_length || left_offset > COMPACT_FALLBACK_CAP - left_length || right_offset > capacity - right_length || right_offset > COMPACT_FALLBACK_CAP - right_length ->
+            false,
+        _ ->
+            |slice|::bytes_equal(
+                @arena.fallback_bytes[left_offset..left_offset + left_length],
+                @arena.fallback_bytes[right_offset..right_offset + right_length]
+            )
+    }
+}
+
+data PairWorkItem [copy] {
+    left: u32;
+    right: u32;
+    budget: u64;
+}
+
+public machine scalar_equal(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32
+) -> bool8 {
+    mutable stack: [PairWorkItem; 128];
+    stack[0u64] = PairWorkItem {
+        left: left_handle,
+        right: right_handle,
+        budget: MAX_COMPARE_DEPTH
+    };
+    walk(arena, @mutable stack, 1u64, 4096u64)
+
+    machine walk(
+        arena: @CompactTermArena,
+        stack: @mutable [PairWorkItem; 128],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires stack_len <= 128u64
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: PairWorkItem = stack[top_idx];
+                let count: u64 = arena_scalar_len(arena);
+                let left_index: u64 = item.left as u64;
+                let right_index: u64 = item.right as u64;
+                match {
+                    left_index >= count || left_index >= COMPACT_SCALAR_CAP || right_index >= count || right_index >= COMPACT_SCALAR_CAP -> false,
+                    item.left == item.right -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                    item.budget == 0u64 -> false,
+                    _ -> {
+                        let left: CompactScalarNode = arena.scalars[left_index];
+                        let right: CompactScalarNode = arena.scalars[right_index];
+                        match left.kind != right.kind {
+                            true -> false,
+                            false ->
+                                match {
+                                    left.kind == SCALAR_VALUE_INT || left.kind == SCALAR_INT_UNSIGNED ->
+                                        match int_type_equal(left.int_type, right.int_type) && left.value_u64 == right.value_u64 {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left.kind == SCALAR_INT_SIGNED ->
+                                        match int_type_equal(left.int_type, right.int_type) && left.value_i64 == right.value_i64 {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left.kind == SCALAR_BOOL_FALSE || left.kind == SCALAR_BOOL_TRUE -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                    left.kind == SCALAR_VALUE_BOOL ->
+                                        match left.bool_width == right.bool_width && left.value_u64 == right.value_u64 {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left.kind == SCALAR_BOOL_NOT -> {
+                                        stack[top_idx] = PairWorkItem {
+                                            left: left.left,
+                                            right: right.left,
+                                            budget: item.budget - 1u64
+                                        };
+                                        walk(arena, stack, stack_len, remaining_steps - 1u64)
+                                    },
+                                    left.kind == SCALAR_INT_WIDEN || left.kind == SCALAR_INT_EXACT_CAST ->
+                                        match int_type_equal(left.int_type, right.int_type) && int_type_equal(left.target_type, right.target_type) {
+                                            false -> false,
+                                            true -> {
+                                                stack[top_idx] = PairWorkItem {
+                                                    left: left.left,
+                                                    right: right.left,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                walk(arena, stack, stack_len, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    left.kind == SCALAR_BOOL_EQUAL ->
+                                        match stack_len >= 128u64 {
+                                            true -> false,
+                                            false -> {
+                                                stack[top_idx] = PairWorkItem {
+                                                    left: left.right,
+                                                    right: right.right,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                stack[stack_len] = PairWorkItem {
+                                                    left: left.left,
+                                                    right: right.left,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                walk(arena, stack, stack_len + 1u64, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    left.kind == SCALAR_INT_EQUAL || left.kind == SCALAR_INT_LESS || left.kind == SCALAR_INT_LESS_OR_EQUAL || left.kind == SCALAR_EXACT_ADD || left.kind == SCALAR_EXACT_SUB || left.kind == SCALAR_EXACT_MUL || left.kind == SCALAR_EXACT_DIV || left.kind == SCALAR_EXACT_REM ->
+                                        match !int_type_equal(left.int_type, right.int_type) || stack_len >= 128u64 {
+                                            true -> false,
+                                            false -> {
+                                                stack[top_idx] = PairWorkItem {
+                                                    left: left.right,
+                                                    right: right.right,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                stack[stack_len] = PairWorkItem {
+                                                    left: left.left,
+                                                    right: right.left,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                walk(arena, stack, stack_len + 1u64, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    left.kind == SCALAR_TABLE_FALLBACK ->
+                                        match fallback_bytes_equal(arena, left.left, left.right, right.left, right.right) {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine math_rank(
+    kind: u8
+) -> u8 {
+    transition {
+        kind == MATH_LIT_POS || kind == MATH_LIT_NEG || kind == MATH_LIT_WIDE -> 0u8,
+        kind == MATH_VALUE -> 1u8,
+        kind == MATH_FALLBACK -> 2u8,
+        kind == MATH_ADD -> 3u8,
+        kind == MATH_SUB -> 4u8,
+        kind == MATH_MUL -> 5u8,
+        kind == MATH_SHL -> 6u8,
+        kind == MATH_QUOT -> 7u8,
+        kind == MATH_REM -> 8u8,
+        _ -> 255u8
+    }
+}
+
+public machine math_equal(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32
+) -> bool8 {
+    mutable stack: [PairWorkItem; 128];
+    stack[0u64] = PairWorkItem {
+        left: left_handle,
+        right: right_handle,
+        budget: MAX_COMPARE_DEPTH
+    };
+    walk(arena, @mutable stack, 1u64, 4096u64)
+
+    machine walk(
+        arena: @CompactTermArena,
+        stack: @mutable [PairWorkItem; 128],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires stack_len <= 128u64
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: PairWorkItem = stack[top_idx];
+                let count: u64 = arena_math_len(arena);
+                let left_index: u64 = item.left as u64;
+                let right_index: u64 = item.right as u64;
+                match {
+                    left_index >= count || left_index >= COMPACT_MATH_CAP || right_index >= count || right_index >= COMPACT_MATH_CAP -> false,
+                    item.left == item.right -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                    item.budget == 0u64 -> false,
+                    _ -> {
+                        let left: CompactMathNode = arena.maths[left_index];
+                        let right: CompactMathNode = arena.maths[right_index];
+                        let left_rank: u8 = math_rank(left.kind);
+                        let right_rank: u8 = math_rank(right.kind);
+                        match left_rank != right_rank {
+                            true -> false,
+                            false ->
+                                match {
+                                    left_rank == 0u8 ->
+                                        match left.negative == right.negative && left.mag_low == right.mag_low && left.mag_high == right.mag_high {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left_rank == 1u8 ->
+                                        match int_type_equal(left.source_type, right.source_type) && left.mag_low == right.mag_low {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left_rank == 2u8 ->
+                                        match fallback_bytes_equal(arena, left.left, left.right, right.left, right.right) {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left_rank >= 3u8 && left_rank <= 8u8 ->
+                                        match stack_len >= 128u64 {
+                                            true -> false,
+                                            false -> {
+                                                stack[top_idx] = PairWorkItem {
+                                                    left: left.right,
+                                                    right: right.right,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                stack[stack_len] = PairWorkItem {
+                                                    left: left.left,
+                                                    right: right.left,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                walk(arena, stack, stack_len + 1u64, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Exact match to Rust `Ord for IntegerMathTerm` (returns -1, 0, or 1).
+public machine math_cmp(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32
+) -> i8 {
+    mutable stack: [PairWorkItem; 128];
+    stack[0u64] = PairWorkItem {
+        left: left_handle,
+        right: right_handle,
+        budget: MAX_COMPARE_DEPTH
+    };
+    walk(arena, @mutable stack, 1u64, 4096u64)
+
+    machine walk(
+        arena: @CompactTermArena,
+        stack: @mutable [PairWorkItem; 128],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> i8
+        requires stack_len <= 128u64
+        terminates by remaining_steps
+    {
+        let outcome: i8 = match {
+            stack_len == 0u64 || remaining_steps == 0u64 -> 0i8,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: PairWorkItem = stack[top_idx];
+                let count: u64 = arena_math_len(arena);
+                let left_index: u64 = item.left as u64;
+                let right_index: u64 = item.right as u64;
+                match {
+                    left_index >= count || left_index >= COMPACT_MATH_CAP || right_index >= count || right_index >= COMPACT_MATH_CAP || item.budget == 0u64 ->
+                        0i8,
+                    item.left == item.right -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                    _ -> {
+                        let left: CompactMathNode = arena.maths[left_index];
+                        let right: CompactMathNode = arena.maths[right_index];
+                        let left_rank: u8 = math_rank(left.kind);
+                        let right_rank: u8 = math_rank(right.kind);
+                        match {
+                            left_rank < right_rank -> -1i8,
+                            left_rank > right_rank -> 1i8,
+                            left_rank == 0u8 -> {
+                                let left_neg: u8 = match left.negative {
+                                    false -> 0u8,
+                                    true -> 1u8
+                                };
+                                let right_neg: u8 = match right.negative {
+                                    false -> 0u8,
+                                    true -> 1u8
+                                };
+                                match {
+                                    left_neg < right_neg -> -1i8,
+                                    left_neg > right_neg -> 1i8,
+                                    left.mag_high < right.mag_high -> -1i8,
+                                    left.mag_high > right.mag_high -> 1i8,
+                                    left.mag_low < right.mag_low -> -1i8,
+                                    left.mag_low > right.mag_low -> 1i8,
+                                    _ -> walk(arena, stack, top_idx, remaining_steps - 1u64)
+                                }
+                            },
+                            left_rank == 1u8 -> {
+                                let type_order: i8 = int_type_cmp(left.source_type, right.source_type);
+                                match {
+                                    type_order != 0i8 -> type_order,
+                                    left.mag_low < right.mag_low -> -1i8,
+                                    left.mag_low > right.mag_low -> 1i8,
+                                    _ -> walk(arena, stack, top_idx, remaining_steps - 1u64)
+                                }
+                            },
+                            left_rank >= 3u8 && left_rank <= 8u8 ->
+                                match stack_len >= 128u64 || item.budget == 0u64 {
+                                    true -> 0i8,
+                                    false -> {
+                                        stack[top_idx] = PairWorkItem {
+                                            left: left.right,
+                                            right: right.right,
+                                            budget: item.budget - 1u64
+                                        };
+                                        stack[stack_len] = PairWorkItem {
+                                            left: left.left,
+                                            right: right.left,
+                                            budget: item.budget - 1u64
+                                        };
+                                        walk(arena, stack, stack_len + 1u64, remaining_steps - 1u64)
+                                    }
+                                },
+                            _ -> walk(arena, stack, top_idx, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine prop_equal(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32
+) -> bool8 {
+    mutable stack: [PairWorkItem; 512];
+    stack[0u64] = PairWorkItem {
+        left: left_handle,
+        right: right_handle,
+        budget: MAX_COMPARE_DEPTH
+    };
+    walk(arena, @mutable stack, 1u64, 8192u64)
+
+    machine push_list_pairs(
+        arena: @CompactTermArena,
+        stack: @mutable [PairWorkItem; 512],
+        base_len: u64,
+        left_start: u64,
+        right_start: u64,
+        length: u64,
+        index: u64,
+        child_budget: u64
+    )
+        requires index <= length
+            && length <= 256u64
+            && length <= COMPACT_PROP_LIST_CAP
+            && left_start <= COMPACT_PROP_LIST_CAP
+            && left_start <= COMPACT_PROP_LIST_CAP - length
+            && right_start <= COMPACT_PROP_LIST_CAP
+            && right_start <= COMPACT_PROP_LIST_CAP - length
+            && base_len <= 512u64
+            && length <= 512u64 - base_len
+        terminates by length - index
+    {
+        match index < length {
+            true -> {
+                let rev: u64 = (length - 1u64) - index;
+                let left_slot: u64 = left_start + rev;
+                let right_slot: u64 = right_start + rev;
+                match left_slot < COMPACT_PROP_LIST_CAP && right_slot < COMPACT_PROP_LIST_CAP {
+                    true -> {
+                        stack[base_len + index] = PairWorkItem {
+                            left: arena.prop_lists[left_slot],
+                            right: arena.prop_lists[right_slot],
+                            budget: child_budget
+                        };
+                    },
+                    false -> {}
+                };
+                push_list_pairs(arena, stack, base_len, left_start, right_start, length, index + 1u64, child_budget)
+            },
+            false -> {}
+        };
+    }
+
+    machine walk(
+        arena: @CompactTermArena,
+        stack: @mutable [PairWorkItem; 512],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires stack_len <= 512u64
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: PairWorkItem = stack[top_idx];
+                let count: u64 = arena_prop_len(arena);
+                let left_index: u64 = item.left as u64;
+                let right_index: u64 = item.right as u64;
+                match {
+                    left_index >= count || left_index >= COMPACT_PROP_CAP || right_index >= count || right_index >= COMPACT_PROP_CAP -> false,
+                    item.left == item.right -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                    item.budget == 0u64 -> false,
+                    _ -> {
+                        let left: CompactPropNode = arena.props[left_index];
+                        let right: CompactPropNode = arena.props[right_index];
+                        match left.kind != right.kind {
+                            true -> false,
+                            false ->
+                                match {
+                                    left.kind == PROP_TRUTH || left.kind == PROP_FALSEHOOD -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                    left.kind == PROP_EQUAL || left.kind == PROP_LESS || left.kind == PROP_LESS_OR_EQUAL ->
+                                        match scalar_equal(arena, left.left, right.left) && scalar_equal(arena, left.right, right.right) {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left.kind == PROP_MATH_EQUAL || left.kind == PROP_MATH_LESS || left.kind == PROP_MATH_LESS_OR_EQUAL ->
+                                        match math_equal(arena, left.left, right.left) && math_equal(arena, left.right, right.right) {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    left.kind == PROP_CONJUNCTION || left.kind == PROP_DISJUNCTION -> {
+                                        let list_len: u64 = left.right as u64;
+                                        let left_start: u64 = left.left as u64;
+                                        let right_start: u64 = right.left as u64;
+                                        let list_cap: u64 = arena_prop_list_len(arena);
+                                        match left.right != right.right || list_len > 256u64 || list_len > list_cap || list_len > COMPACT_PROP_LIST_CAP
+                                                || left_start > list_cap - list_len || left_start > COMPACT_PROP_LIST_CAP || left_start > COMPACT_PROP_LIST_CAP - list_len
+                                                || right_start > list_cap - list_len || right_start > COMPACT_PROP_LIST_CAP || right_start > COMPACT_PROP_LIST_CAP - list_len
+                                                || list_len > 512u64 - top_idx {
+                                            true -> false,
+                                            false -> {
+                                                push_list_pairs(arena, stack, top_idx, left_start, right_start, list_len, 0u64, item.budget - 1u64);
+                                                walk(arena, stack, top_idx + list_len, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    left.kind == PROP_IMPLICATION ->
+                                        match stack_len >= 512u64 {
+                                            true -> false,
+                                            false -> {
+                                                stack[top_idx] = PairWorkItem {
+                                                    left: left.right,
+                                                    right: right.right,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                stack[stack_len] = PairWorkItem {
+                                                    left: left.left,
+                                                    right: right.left,
+                                                    budget: item.budget - 1u64
+                                                };
+                                                walk(arena, stack, stack_len + 1u64, remaining_steps - 1u64)
+                                            }
+                                        },
+                                    left.kind == PROP_FALLBACK ->
+                                        match fallback_bytes_equal(arena, left.left, left.right, right.left, right.right) {
+                                            true -> walk(arena, stack, top_idx, remaining_steps - 1u64),
+                                            false -> false
+                                        },
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Compact ScalarTerm / IntegerMathTerm / Proposition Encoders
+// =========================================================================
+
+machine write_fallback_slice(
+    arena: @CompactTermArena,
+    start: u32,
+    length: u32,
+    output: @mutable [u8],
+    offset: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let slice_start: u64 = start as u64;
+    let slice_length: u64 = length as u64;
+    let capacity: u64 = arena_fallback_len(arena);
+    let outcome: |bits|::UlebWriteResult = match {
+        slice_length > capacity || slice_length > COMPACT_FALLBACK_CAP || slice_start > COMPACT_FALLBACK_CAP || slice_start > capacity - slice_length || slice_start > COMPACT_FALLBACK_CAP - slice_length ->
+            |bits|::UlebWriteResult { ok: false, next: offset },
+        offset >= output.length -> |bits|::UlebWriteResult { ok: false, next: offset },
+        _ -> {
+            let after_tag: u64 = offset + 1u64;
+            match after_tag > output.length || after_tag > MAX_U64 - slice_length || slice_length > output.length - after_tag {
+                true -> |bits|::UlebWriteResult { ok: false, next: offset },
+                false -> {
+                    let out_end: u64 = after_tag + slice_length;
+                    let src_end: u64 = slice_start + slice_length;
+                    match out_end > output.length || src_end > COMPACT_FALLBACK_CAP {
+                        true -> |bits|::UlebWriteResult { ok: false, next: offset },
+                        false -> {
+                            output[offset] = |bits|::COMPACT_FALLBACK_TAG;
+                            copy_out(@mutable output[after_tag..out_end], @arena.fallback_bytes[slice_start..src_end], 0u64);
+                            |bits|::UlebWriteResult { ok: true, next: out_end }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_out(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_out(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+data WriteWorkItem [copy] {
+    handle: u32;
+    remaining_depth: u64;
+}
+
+public machine write_compact_scalar_term(
+    arena: @CompactTermArena,
+    handle: u32,
+    output: @mutable [u8],
+    offset: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    write_compact_scalar_with_depth(arena, handle, output, offset, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+}
+
+machine write_compact_scalar_with_depth(
+    arena: @CompactTermArena,
+    handle: u32,
+    output: @mutable [u8],
+    offset: u64,
+    initial_depth: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let outcome: |bits|::UlebWriteResult = match offset > output.length {
+        true -> |bits|::UlebWriteResult { ok: false, next: offset },
+        false -> {
+            mutable stack: [WriteWorkItem; 128];
+            stack[0u64] = WriteWorkItem { handle: handle, remaining_depth: initial_depth };
+            write_loop(arena, @mutable stack, 1u64, output, offset, 4096u64)
+        }
+    };
+    outcome
+
+    machine write_loop(
+        arena: @CompactTermArena,
+        stack: @mutable [WriteWorkItem; 128],
+        stack_len: u64,
+        output: @mutable [u8],
+        cursor: u64,
+        remaining_steps: u64
+    ) -> |bits|::UlebWriteResult
+        requires stack_len <= 128u64 && cursor <= output.length
+        ensures !result.ok || result.next <= output.length
+        terminates by remaining_steps
+    {
+        let fail: |bits|::UlebWriteResult = |bits|::UlebWriteResult { ok: false, next: cursor };
+        let outcome: |bits|::UlebWriteResult = match {
+            stack_len == 0u64 -> |bits|::UlebWriteResult { ok: true, next: cursor },
+            remaining_steps == 0u64 || cursor >= output.length -> fail,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: WriteWorkItem = stack[top_idx];
+                let index: u64 = item.handle as u64;
+                match index >= arena_scalar_len(arena) || index >= COMPACT_SCALAR_CAP {
+                    true -> fail,
+                    false -> {
+                        let node: CompactScalarNode = arena.scalars[index];
+                        match {
+                            node.kind == SCALAR_TABLE_FALLBACK -> {
+                                let fb_res: |bits|::UlebWriteResult = write_fallback_slice(arena, node.left, node.right, output, cursor);
+                                match !fb_res.ok {
+                                    true -> fail,
+                                    false -> write_loop(arena, stack, top_idx, output, fb_res.next, remaining_steps - 1u64)
+                                }
+                            },
+                            item.remaining_depth == 0u64 -> fail,
+                            node.kind == SCALAR_VALUE_INT -> {
+                                output[cursor] = 0u8;
+                                let after_type: |bits|::UlebWriteResult = write_compact_integer_type(node.int_type, output, cursor + 1u64);
+                                match !after_type.ok || node.value_u64 == 0u64 {
+                                    true -> fail,
+                                    false -> {
+                                        let after_id: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_type.next, node.value_u64);
+                                        match !after_id.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_id.next, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == SCALAR_INT_UNSIGNED -> {
+                                output[cursor] = 1u8;
+                                let after_type: |bits|::UlebWriteResult = write_compact_integer_type(node.int_type, output, cursor + 1u64);
+                                match !after_type.ok || !int_type_admits_unsigned(node.int_type, node.value_u64) {
+                                    true -> fail,
+                                    false -> {
+                                        let after_val: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_type.next, node.value_u64);
+                                        match !after_val.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_val.next, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == SCALAR_INT_SIGNED -> {
+                                output[cursor] = 2u8;
+                                let after_type: |bits|::UlebWriteResult = write_compact_integer_type(node.int_type, output, cursor + 1u64);
+                                match !after_type.ok || !int_type_admits_signed(node.int_type, node.value_i64) {
+                                    true -> fail,
+                                    false -> {
+                                        let after_val: |bits|::UlebWriteResult = |bits|::write_uleb128(
+                                            output,
+                                            after_type.next,
+                                            |bits|::zigzag_encode_i64(node.value_i64)
+                                        );
+                                        match !after_val.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_val.next, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == SCALAR_BOOL_FALSE -> {
+                                output[cursor] = 3u8;
+                                write_loop(arena, stack, top_idx, output, cursor + 1u64, remaining_steps - 1u64)
+                            },
+                            node.kind == SCALAR_BOOL_TRUE -> {
+                                output[cursor] = 4u8;
+                                write_loop(arena, stack, top_idx, output, cursor + 1u64, remaining_steps - 1u64)
+                            },
+                            node.kind == SCALAR_VALUE_BOOL -> {
+                                output[cursor] = 5u8;
+                                match node.bool_width == 0u16 || (node.bool_width as u64) > MAX_BOOLEAN_WIDTH || node.value_u64 == 0u64 {
+                                    true -> fail,
+                                    false -> {
+                                        let after_w: |bits|::UlebWriteResult = |bits|::write_uleb128(output, cursor + 1u64, node.bool_width as u64);
+                                        match !after_w.ok {
+                                            true -> fail,
+                                            false -> {
+                                                let after_id: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_w.next, node.value_u64);
+                                                match !after_id.ok {
+                                                    true -> fail,
+                                                    false -> write_loop(arena, stack, top_idx, output, after_id.next, remaining_steps - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == SCALAR_BOOL_NOT -> {
+                                output[cursor] = 6u8;
+                                stack[top_idx] = WriteWorkItem {
+                                    handle: node.left,
+                                    remaining_depth: item.remaining_depth - 1u64
+                                };
+                                write_loop(arena, stack, stack_len, output, cursor + 1u64, remaining_steps - 1u64)
+                            },
+                            node.kind == SCALAR_BOOL_EQUAL ->
+                                match stack_len >= 128u64 {
+                                    true -> fail,
+                                    false -> {
+                                        output[cursor] = 7u8;
+                                        stack[top_idx] = WriteWorkItem {
+                                            handle: node.right,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        stack[stack_len] = WriteWorkItem {
+                                            handle: node.left,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        write_loop(arena, stack, stack_len + 1u64, output, cursor + 1u64, remaining_steps - 1u64)
+                                    }
+                                },
+                            node.kind == SCALAR_INT_EQUAL || node.kind == SCALAR_INT_LESS || node.kind == SCALAR_INT_LESS_OR_EQUAL || node.kind == SCALAR_EXACT_ADD || node.kind == SCALAR_EXACT_SUB || node.kind == SCALAR_EXACT_MUL || node.kind == SCALAR_EXACT_DIV || node.kind == SCALAR_EXACT_REM -> {
+                                output[cursor] = node.kind;
+                                let after_type: |bits|::UlebWriteResult = write_compact_integer_type(node.int_type, output, cursor + 1u64);
+                                match !after_type.ok || stack_len >= 128u64 {
+                                    true -> fail,
+                                    false -> {
+                                        stack[top_idx] = WriteWorkItem {
+                                            handle: node.right,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        stack[stack_len] = WriteWorkItem {
+                                            handle: node.left,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        write_loop(arena, stack, stack_len + 1u64, output, after_type.next, remaining_steps - 1u64)
+                                    }
+                                }
+                            },
+                            node.kind == SCALAR_INT_WIDEN || node.kind == SCALAR_INT_EXACT_CAST -> {
+                                output[cursor] = node.kind;
+                                let after_src: |bits|::UlebWriteResult = write_compact_integer_type(node.int_type, output, cursor + 1u64);
+                                match !after_src.ok {
+                                    true -> fail,
+                                    false -> {
+                                        let after_dst: |bits|::UlebWriteResult = write_compact_integer_type(node.target_type, output, after_src.next);
+                                        match !after_dst.ok {
+                                            true -> fail,
+                                            false -> {
+                                                stack[top_idx] = WriteWorkItem {
+                                                    handle: node.left,
+                                                    remaining_depth: item.remaining_depth - 1u64
+                                                };
+                                                write_loop(arena, stack, stack_len, output, after_dst.next, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> fail
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine write_compact_math_term(
+    arena: @CompactTermArena,
+    handle: u32,
+    output: @mutable [u8],
+    offset: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    write_compact_math_with_depth(arena, handle, output, offset, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+}
+
+machine write_compact_math_with_depth(
+    arena: @CompactTermArena,
+    handle: u32,
+    output: @mutable [u8],
+    offset: u64,
+    initial_depth: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let outcome: |bits|::UlebWriteResult = match offset > output.length {
+        true -> |bits|::UlebWriteResult { ok: false, next: offset },
+        false -> {
+            mutable stack: [WriteWorkItem; 128];
+            stack[0u64] = WriteWorkItem { handle: handle, remaining_depth: initial_depth };
+            write_loop(arena, @mutable stack, 1u64, output, offset, 4096u64)
+        }
+    };
+    outcome
+
+    machine write_loop(
+        arena: @CompactTermArena,
+        stack: @mutable [WriteWorkItem; 128],
+        stack_len: u64,
+        output: @mutable [u8],
+        cursor: u64,
+        remaining_steps: u64
+    ) -> |bits|::UlebWriteResult
+        requires stack_len <= 128u64 && cursor <= output.length
+        ensures !result.ok || result.next <= output.length
+        terminates by remaining_steps
+    {
+        let fail: |bits|::UlebWriteResult = |bits|::UlebWriteResult { ok: false, next: cursor };
+        let outcome: |bits|::UlebWriteResult = match {
+            stack_len == 0u64 -> |bits|::UlebWriteResult { ok: true, next: cursor },
+            remaining_steps == 0u64 || cursor >= output.length -> fail,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: WriteWorkItem = stack[top_idx];
+                let index: u64 = item.handle as u64;
+                match index >= arena_math_len(arena) || index >= COMPACT_MATH_CAP {
+                    true -> fail,
+                    false -> {
+                        let node: CompactMathNode = arena.maths[index];
+                        match {
+                            node.kind == MATH_FALLBACK -> {
+                                let fb_res: |bits|::UlebWriteResult = write_fallback_slice(arena, node.left, node.right, output, cursor);
+                                match !fb_res.ok {
+                                    true -> fail,
+                                    false -> write_loop(arena, stack, top_idx, output, fb_res.next, remaining_steps - 1u64)
+                                }
+                            },
+                            item.remaining_depth == 0u64 -> fail,
+                            node.kind == MATH_VALUE -> {
+                                output[cursor] = 0u8;
+                                let after_type: |bits|::UlebWriteResult = write_compact_integer_type(node.source_type, output, cursor + 1u64);
+                                match !after_type.ok || node.mag_low == 0u64 {
+                                    true -> fail,
+                                    false -> {
+                                        let after_id: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_type.next, node.mag_low);
+                                        match !after_id.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_id.next, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == MATH_LIT_POS || node.kind == MATH_LIT_NEG || node.kind == MATH_LIT_WIDE -> {
+                                let is_neg_zero: bool8 = node.negative && node.mag_low == 0u64 && node.mag_high == 0u64;
+                                match {
+                                    is_neg_zero -> fail,
+                                    node.mag_high == 0u64 -> {
+                                        output[cursor] = match node.negative {
+                                            true -> 2u8,
+                                            false -> 1u8
+                                        };
+                                        let after_mag: |bits|::UlebWriteResult = |bits|::write_uleb128(output, cursor + 1u64, node.mag_low);
+                                        match !after_mag.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_mag.next, remaining_steps - 1u64)
+                                        }
+                                    },
+                                    cursor + 1u64 >= output.length -> fail,
+                                    _ -> {
+                                        output[cursor] = 3u8;
+                                        output[cursor + 1u64] = match node.negative {
+                                            true -> 1u8,
+                                            false -> 0u8
+                                        };
+                                        let after_low: |bits|::UlebWriteResult = |bits|::write_uleb128(output, cursor + 2u64, node.mag_low);
+                                        match !after_low.ok {
+                                            true -> fail,
+                                            false -> {
+                                                let after_high: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_low.next, node.mag_high);
+                                                match !after_high.ok {
+                                                    true -> fail,
+                                                    false -> write_loop(arena, stack, top_idx, output, after_high.next, remaining_steps - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == MATH_ADD || node.kind == MATH_SUB || node.kind == MATH_MUL || node.kind == MATH_SHL || node.kind == MATH_QUOT || node.kind == MATH_REM ->
+                                match stack_len >= 128u64 {
+                                    true -> fail,
+                                    false -> {
+                                        output[cursor] = node.kind;
+                                        stack[top_idx] = WriteWorkItem {
+                                            handle: node.right,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        stack[stack_len] = WriteWorkItem {
+                                            handle: node.left,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        write_loop(arena, stack, stack_len + 1u64, output, cursor + 1u64, remaining_steps - 1u64)
+                                    }
+                                },
+                            _ -> fail
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine write_compact_proposition(
+    arena: @CompactTermArena,
+    handle: u32,
+    output: @mutable [u8],
+    offset: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let outcome: |bits|::UlebWriteResult = match offset > output.length {
+        true -> |bits|::UlebWriteResult { ok: false, next: offset },
+        false -> {
+            mutable stack: [WriteWorkItem; 512];
+            stack[0u64] = WriteWorkItem {
+                handle: handle,
+                remaining_depth: |bits|::MAX_COMPACT_TERM_DEPTH + 1u64
+            };
+            write_loop(arena, @mutable stack, 1u64, output, offset, 8192u64)
+        }
+    };
+    outcome
+
+    machine push_prop_list(
+        arena: @CompactTermArena,
+        stack: @mutable [WriteWorkItem; 512],
+        base_len: u64,
+        list_start: u64,
+        item_count: u64,
+        index: u64,
+        child_depth: u64
+    )
+        requires index <= item_count
+            && item_count <= 256u64
+            && item_count <= COMPACT_PROP_LIST_CAP
+            && list_start <= COMPACT_PROP_LIST_CAP
+            && list_start <= COMPACT_PROP_LIST_CAP - item_count
+            && base_len <= 512u64
+            && item_count <= 512u64 - base_len
+        terminates by item_count - index
+    {
+        match index < item_count {
+            true -> {
+                let rev: u64 = (item_count - 1u64) - index;
+                let item_slot: u64 = list_start + rev;
+                match item_slot < COMPACT_PROP_LIST_CAP {
+                    true -> {
+                        stack[base_len + index] = WriteWorkItem {
+                            handle: arena.prop_lists[item_slot],
+                            remaining_depth: child_depth
+                        };
+                    },
+                    false -> {}
+                };
+                push_prop_list(arena, stack, base_len, list_start, item_count, index + 1u64, child_depth)
+            },
+            false -> {}
+        };
+    }
+
+    machine write_loop(
+        arena: @CompactTermArena,
+        stack: @mutable [WriteWorkItem; 512],
+        stack_len: u64,
+        output: @mutable [u8],
+        cursor: u64,
+        remaining_steps: u64
+    ) -> |bits|::UlebWriteResult
+        requires stack_len <= 512u64 && cursor <= output.length
+        ensures !result.ok || result.next <= output.length
+        terminates by remaining_steps
+    {
+        let fail: |bits|::UlebWriteResult = |bits|::UlebWriteResult { ok: false, next: cursor };
+        let outcome: |bits|::UlebWriteResult = match {
+            stack_len == 0u64 -> |bits|::UlebWriteResult { ok: true, next: cursor },
+            remaining_steps == 0u64 || cursor >= output.length -> fail,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let item: WriteWorkItem = stack[top_idx];
+                let index: u64 = item.handle as u64;
+                match index >= arena_prop_len(arena) || index >= COMPACT_PROP_CAP {
+                    true -> fail,
+                    false -> {
+                        let node: CompactPropNode = arena.props[index];
+                        match {
+                            node.kind == PROP_FALLBACK -> {
+                                let fb_res: |bits|::UlebWriteResult = write_fallback_slice(arena, node.left, node.right, output, cursor);
+                                match !fb_res.ok {
+                                    true -> fail,
+                                    false -> write_loop(arena, stack, top_idx, output, fb_res.next, remaining_steps - 1u64)
+                                }
+                            },
+                            item.remaining_depth == 0u64 -> fail,
+                            node.kind == PROP_TRUTH -> {
+                                output[cursor] = 0u8;
+                                write_loop(arena, stack, top_idx, output, cursor + 1u64, remaining_steps - 1u64)
+                            },
+                            node.kind == PROP_FALSEHOOD -> {
+                                output[cursor] = 1u8;
+                                write_loop(arena, stack, top_idx, output, cursor + 1u64, remaining_steps - 1u64)
+                            },
+                            node.kind == PROP_EQUAL || node.kind == PROP_LESS || node.kind == PROP_LESS_OR_EQUAL -> {
+                                output[cursor] = node.kind;
+                                let after_left: |bits|::UlebWriteResult = write_compact_scalar_with_depth(
+                                    arena,
+                                    node.left,
+                                    output,
+                                    cursor + 1u64,
+                                    item.remaining_depth - 1u64
+                                );
+                                match !after_left.ok {
+                                    true -> fail,
+                                    false -> {
+                                        let after_right: |bits|::UlebWriteResult = write_compact_scalar_with_depth(
+                                            arena,
+                                            node.right,
+                                            output,
+                                            after_left.next,
+                                            item.remaining_depth - 1u64
+                                        );
+                                        match !after_right.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_right.next, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == PROP_MATH_EQUAL || node.kind == PROP_MATH_LESS || node.kind == PROP_MATH_LESS_OR_EQUAL -> {
+                                output[cursor] = node.kind;
+                                let after_left: |bits|::UlebWriteResult = write_compact_math_with_depth(
+                                    arena,
+                                    node.left,
+                                    output,
+                                    cursor + 1u64,
+                                    item.remaining_depth - 1u64
+                                );
+                                match !after_left.ok {
+                                    true -> fail,
+                                    false -> {
+                                        let after_right: |bits|::UlebWriteResult = write_compact_math_with_depth(
+                                            arena,
+                                            node.right,
+                                            output,
+                                            after_left.next,
+                                            item.remaining_depth - 1u64
+                                        );
+                                        match !after_right.ok {
+                                            true -> fail,
+                                            false -> write_loop(arena, stack, top_idx, output, after_right.next, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION -> {
+                                output[cursor] = node.kind;
+                                let item_count: u64 = node.right as u64;
+                                let list_start: u64 = node.left as u64;
+                                let list_cap: u64 = arena_prop_list_len(arena);
+                                match item_count > 256u64 || item_count > list_cap || item_count > COMPACT_PROP_LIST_CAP || list_start > list_cap - item_count
+                                        || list_start > COMPACT_PROP_LIST_CAP || list_start > COMPACT_PROP_LIST_CAP - item_count || item_count > 512u64 - top_idx {
+                                    true -> fail,
+                                    false -> {
+                                        let after_len: |bits|::UlebWriteResult = |bits|::write_uleb128(output, cursor + 1u64, item_count);
+                                        match !after_len.ok {
+                                            true -> fail,
+                                            false -> {
+                                                push_prop_list(arena, stack, top_idx, list_start, item_count, 0u64, item.remaining_depth - 1u64);
+                                                write_loop(arena, stack, top_idx + item_count, output, after_len.next, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            node.kind == PROP_IMPLICATION ->
+                                match stack_len >= 512u64 {
+                                    true -> fail,
+                                    false -> {
+                                        output[cursor] = 10u8;
+                                        stack[top_idx] = WriteWorkItem {
+                                            handle: node.right,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        stack[stack_len] = WriteWorkItem {
+                                            handle: node.left,
+                                            remaining_depth: item.remaining_depth - 1u64
+                                        };
+                                        write_loop(arena, stack, stack_len + 1u64, output, cursor + 1u64, remaining_steps - 1u64)
+                                    }
+                                },
+                            _ -> fail
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Compact ScalarTerm / IntegerMathTerm / Proposition Decoders (with 0xFF fallback)
+// =========================================================================
+
+machine scalar_type_wire_to_compact(
+    wire_type: |places|::ScalarTypeWire
+) -> OptIntType {
+    let empty: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let outcome: OptIntType = match {
+        wire_type.tag != |places|::SCALAR_INTEGER -> OptIntType { present: false, value: empty },
+        wire_type.sub_tag == |places|::INT_WIRE_SIGNED && wire_type.width_bits >= 1u16 && wire_type.width_bits <= MAX_FIXED_INTEGER_WIDTH ->
+            OptIntType {
+                present: true,
+                value: int_type_fixed(SIGN_SIGNED, wire_type.width_bits)
+            },
+        wire_type.sub_tag == |places|::INT_WIRE_UNSIGNED && wire_type.width_bits >= 1u16 && wire_type.width_bits <= MAX_FIXED_INTEGER_WIDTH ->
+            OptIntType {
+                present: true,
+                value: int_type_fixed(SIGN_UNSIGNED, wire_type.width_bits)
+            },
+        wire_type.sub_tag == |places|::INT_WIRE_ADDRESS && wire_type.width_bits >= 1u16 && wire_type.width_bits <= MAX_ADDRESS_INTEGER_WIDTH ->
+            OptIntType { present: true, value: int_type_address(wire_type.width_bits) },
+        wire_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED -> OptIntType { present: true, value: int_type_unbounded(SIGN_SIGNED) },
+        wire_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> OptIntType { present: true, value: int_type_unbounded(SIGN_UNSIGNED) },
+        _ -> OptIntType { present: false, value: empty }
+    };
+    outcome
+}
+
+// Checks whether a 1-row scalar DAG table could have been encoded directly in
+// compact form (used to reject non-canonical `0xFF` fallbacks at depth <= 32).
+machine single_row_scalar_fallback_is_compact(
+    table_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match table_bytes.length < 5u64 {
+        true -> false,
+        false -> {
+            let row_count: u32 = |byte_obs|::load_u32_le(table_bytes, 0u64);
+            let root_tag: u8 = table_bytes[4u64];
+            match row_count != 1u32 {
+                true -> false,
+                false ->
+                    match root_tag {
+                        2u8 -> true,
+                        1u8 -> {
+                            mutable reader: |wire|::WireReader;
+                            reader.offset = 5u64;
+                            let id_res: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, table_bytes);
+                            let ty_res: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, table_bytes);
+                            match id_res.status != |codec|::CODEC_OK || ty_res.status != |codec|::CODEC_OK {
+                                true -> false,
+                                false ->
+                                    match {
+                                        ty_res.value.tag == |places|::SCALAR_BOOLEAN || ty_res.value.tag == |places|::SCALAR_BOOLEAN_BITS -> true,
+                                        ty_res.value.tag == |places|::SCALAR_INTEGER -> scalar_type_wire_to_compact(ty_res.value).present,
+                                        _ -> false
+                                    }
+                            }
+                        },
+                        3u8 -> {
+                            mutable reader: |wire|::WireReader;
+                            reader.offset = 5u64;
+                            let ty_res: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, table_bytes);
+                            mutable lit: |int_values|::IntegerValue;
+                            let val_status: u8 = |int_values|::read_value(@mutable reader, table_bytes, @mutable lit);
+                            match ty_res.status != |codec|::CODEC_OK || val_status != |codec|::CODEC_OK || !scalar_type_wire_to_compact(ty_res.value).present {
+                                true -> false,
+                                false ->
+                                    match lit.sign_tag == 1u8 {
+                                        false -> lit.high == 0u64,
+                                        true -> {
+                                            // Signed i128 fits in i64 iff high == 0 with low <= i64::MAX
+                                            // or high == u64::MAX with low >= 2^63 (two's complement).
+                                            let non_neg_fits: bool8 = lit.high == 0u64 && lit.low <= 9223372036854775807u64;
+                                            let neg_fits: bool8 = lit.high == MAX_U64 && lit.low >= 9223372036854775808u64;
+                                            non_neg_fits || neg_fits
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+data ScalarReadFrame [copy] {
+    kind: u8;
+    int_type: CompactIntType;
+    target_type: CompactIntType;
+    need_right: bool8;
+    has_left: bool8;
+    left_handle: u32;
+}
+
+public machine read_compact_scalar_term(
+    arena: @mutable CompactTermArena,
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable |prop_reader|::PropositionScratch
+) -> HandleReadResult {
+    read_compact_scalar_with_depth(arena, bytes, offset, scratch, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+}
+
+machine read_compact_scalar_with_depth(
+    arena: @mutable CompactTermArena,
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable |prop_reader|::PropositionScratch,
+    max_depth: u64
+) -> HandleReadResult {
+    let outcome: HandleReadResult = match offset > bytes.length {
+        true -> HandleReadResult { ok: false, handle: INVALID_HANDLE, next: offset },
+        false -> {
+            mutable frames: [ScalarReadFrame; 64];
+            read_loop(arena, bytes, scratch, @mutable frames, 0u64, offset, false, INVALID_HANDLE, max_depth, 4096u64)
+        }
+    };
+    outcome
+
+    machine read_loop(
+        arena: @mutable CompactTermArena,
+        bytes: @[u8],
+        scratch: @mutable |prop_reader|::PropositionScratch,
+        frames: @mutable [ScalarReadFrame; 64],
+        frame_len: u64,
+        cursor: u64,
+        has_child: bool8,
+        child_handle: u32,
+        max_depth: u64,
+        remaining_steps: u64
+    ) -> HandleReadResult
+        requires frame_len <= 64u64 && cursor <= bytes.length
+        terminates by remaining_steps
+    {
+        let fail: HandleReadResult = HandleReadResult { ok: false, handle: INVALID_HANDLE, next: cursor };
+        let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+        let outcome: HandleReadResult = match remaining_steps == 0u64 {
+            true -> fail,
+            false ->
+                match has_child {
+                    true ->
+                        match {
+                            child_handle == INVALID_HANDLE -> fail,
+                            frame_len == 0u64 -> HandleReadResult { ok: true, handle: child_handle, next: cursor },
+                            _ -> {
+                                let top_idx: u64 = frame_len - 1u64;
+                                let frame: ScalarReadFrame = frames[top_idx];
+                                match {
+                                    !frame.need_right && frame.kind == SCALAR_BOOL_NOT -> {
+                                        let built: u32 = arena_push_scalar(
+                                            arena,
+                                            CompactScalarNode {
+                                                kind: SCALAR_BOOL_NOT,
+                                                has_int_type: false,
+                                                int_type: empty_type,
+                                                target_type: empty_type,
+                                                bool_width: 0u16,
+                                                left: child_handle,
+                                                right: INVALID_HANDLE,
+                                                value_u64: 0u64,
+                                                value_i64: 0i64
+                                            }
+                                        );
+                                        read_loop(arena, bytes, scratch, frames, top_idx, cursor, true, built, max_depth, remaining_steps - 1u64)
+                                    },
+                                    !frame.need_right -> {
+                                        let built: u32 = make_scalar_cast(arena, frame.kind, frame.int_type, frame.target_type, child_handle);
+                                        read_loop(arena, bytes, scratch, frames, top_idx, cursor, true, built, max_depth, remaining_steps - 1u64)
+                                    },
+                                    !frame.has_left -> {
+                                        frames[top_idx].has_left = true;
+                                        frames[top_idx].left_handle = child_handle;
+                                        read_loop(arena, bytes, scratch, frames, frame_len, cursor, false, INVALID_HANDLE, max_depth, remaining_steps - 1u64)
+                                    },
+                                    frame.kind == SCALAR_BOOL_EQUAL -> {
+                                        let built: u32 = arena_push_scalar(
+                                            arena,
+                                            CompactScalarNode {
+                                                kind: SCALAR_BOOL_EQUAL,
+                                                has_int_type: false,
+                                                int_type: empty_type,
+                                                target_type: empty_type,
+                                                bool_width: 0u16,
+                                                left: frame.left_handle,
+                                                right: child_handle,
+                                                value_u64: 0u64,
+                                                value_i64: 0i64
+                                            }
+                                        );
+                                        read_loop(arena, bytes, scratch, frames, top_idx, cursor, true, built, max_depth, remaining_steps - 1u64)
+                                    },
+                                    _ -> {
+                                        let built: u32 = make_scalar_binary_typed(arena, frame.kind, frame.int_type, frame.left_handle, child_handle);
+                                        read_loop(arena, bytes, scratch, frames, top_idx, cursor, true, built, max_depth, remaining_steps - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match cursor >= bytes.length {
+                            true -> fail,
+                            false -> {
+                                let tag: u8 = bytes[cursor];
+                                let after_tag: u64 = cursor + 1u64;
+                                let depth_left: u64 = match frame_len <= max_depth {
+                                    true -> max_depth - frame_len,
+                                    false -> 0u64
+                                };
+                                match {
+                                    tag == |bits|::COMPACT_FALLBACK_TAG -> {
+                                        mutable reader: |wire|::WireReader;
+                                        reader.offset = after_tag;
+                                        mutable wire_type: |places|::ScalarTypeWire;
+                                        let status: u8 = |prop_table|::read_scalar_term_with_scratch(
+                                            @mutable reader,
+                                            bytes,
+                                            @mutable wire_type,
+                                            @mutable scratch.scalar_stack
+                                        );
+                                        let table_end: u64 = reader.offset;
+                                        match status != |codec|::CODEC_OK || table_end <= after_tag || table_end > bytes.length || table_end - after_tag > COMPACT_FALLBACK_CAP {
+                                            true -> fail,
+                                            false -> {
+                                                let table_slice: @[u8] = @bytes[after_tag..table_end];
+                                                let non_canonical: bool8 = depth_left > 0u64 && single_row_scalar_fallback_is_compact(table_slice);
+                                                match non_canonical {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let fb_start: u32 = arena_push_fallback_bytes(arena, table_slice);
+                                                        let opt_int: OptIntType = scalar_type_wire_to_compact(wire_type);
+                                                        let built: u32 = match fb_start == INVALID_HANDLE {
+                                                            true -> INVALID_HANDLE,
+                                                            false ->
+                                                                arena_push_scalar(
+                                                                    arena,
+                                                                    CompactScalarNode {
+                                                                        kind: SCALAR_TABLE_FALLBACK,
+                                                                        has_int_type: opt_int.present,
+                                                                        int_type: opt_int.value,
+                                                                        target_type: empty_type,
+                                                                        bool_width: 0u16,
+                                                                        left: fb_start,
+                                                                        right: (table_end - after_tag) as u32,
+                                                                        value_u64: 0u64,
+                                                                        value_i64: 0i64
+                                                                    }
+                                                                )
+                                                        };
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            table_end,
+                                                            true,
+                                                            built,
+                                                            max_depth,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    depth_left == 0u64 -> fail,
+                                    tag == 0u8 -> {
+                                        let ty: IntTypeReadResult = read_compact_integer_type(bytes, after_tag);
+                                        let id_num: |varint|::Number = |bits|::read_uleb128(bytes, ty.next);
+                                        match !ty.ok || !id_num.ok || id_num.value == 0u64 || id_num.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let built: u32 = make_scalar_value_int(arena, ty.int_type, id_num.value);
+                                                read_loop(arena, bytes, scratch, frames, frame_len, id_num.next, true, built, max_depth, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    tag == 1u8 -> {
+                                        let ty: IntTypeReadResult = read_compact_integer_type(bytes, after_tag);
+                                        let raw: |varint|::Number = |bits|::read_uleb128(bytes, ty.next);
+                                        match !ty.ok || !raw.ok || !int_type_admits_unsigned(ty.int_type, raw.value) || raw.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let built: u32 = make_scalar_int_unsigned(arena, ty.int_type, raw.value);
+                                                read_loop(arena, bytes, scratch, frames, frame_len, raw.next, true, built, max_depth, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    tag == 2u8 -> {
+                                        let ty: IntTypeReadResult = read_compact_integer_type(bytes, after_tag);
+                                        let raw: |varint|::Number = |bits|::read_uleb128(bytes, ty.next);
+                                        match !ty.ok || !raw.ok || raw.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let decoded_signed: i64 = |bits|::zigzag_decode_i64(raw.value);
+                                                match !int_type_admits_signed(ty.int_type, decoded_signed) {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let built: u32 = make_scalar_int_signed(arena, ty.int_type, decoded_signed);
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            raw.next,
+                                                            true,
+                                                            built,
+                                                            max_depth,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    tag == 3u8 -> {
+                                        let built: u32 = make_scalar_bool(arena, false);
+                                        read_loop(arena, bytes, scratch, frames, frame_len, after_tag, true, built, max_depth, remaining_steps - 1u64)
+                                    },
+                                    tag == 4u8 -> {
+                                        let built: u32 = make_scalar_bool(arena, true);
+                                        read_loop(arena, bytes, scratch, frames, frame_len, after_tag, true, built, max_depth, remaining_steps - 1u64)
+                                    },
+                                    tag == 5u8 -> {
+                                        let width_num: |varint|::Number = |bits|::read_uleb128(bytes, after_tag);
+                                        let id_num: |varint|::Number = |bits|::read_uleb128(bytes, width_num.next);
+                                        match !width_num.ok || width_num.value == 0u64 || width_num.value > MAX_BOOLEAN_WIDTH || !id_num.ok || id_num.value == 0u64
+                                                || id_num.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let built: u32 = arena_push_scalar(
+                                                    arena,
+                                                    CompactScalarNode {
+                                                        kind: SCALAR_VALUE_BOOL,
+                                                        has_int_type: false,
+                                                        int_type: empty_type,
+                                                        target_type: empty_type,
+                                                        bool_width: width_num.value as u16,
+                                                        left: INVALID_HANDLE,
+                                                        right: INVALID_HANDLE,
+                                                        value_u64: id_num.value,
+                                                        value_i64: 0i64
+                                                    }
+                                                );
+                                                read_loop(arena, bytes, scratch, frames, frame_len, id_num.next, true, built, max_depth, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    tag == 6u8 ->
+                                        match frame_len >= 64u64 {
+                                            true -> fail,
+                                            false -> {
+                                                frames[frame_len] = ScalarReadFrame {
+                                                    kind: SCALAR_BOOL_NOT,
+                                                    int_type: empty_type,
+                                                    target_type: empty_type,
+                                                    need_right: false,
+                                                    has_left: false,
+                                                    left_handle: INVALID_HANDLE
+                                                };
+                                                read_loop(
+                                                    arena,
+                                                    bytes,
+                                                    scratch,
+                                                    frames,
+                                                    frame_len + 1u64,
+                                                    after_tag,
+                                                    false,
+                                                    INVALID_HANDLE,
+                                                    max_depth,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        },
+                                    tag == 7u8 ->
+                                        match frame_len >= 64u64 {
+                                            true -> fail,
+                                            false -> {
+                                                frames[frame_len] = ScalarReadFrame {
+                                                    kind: SCALAR_BOOL_EQUAL,
+                                                    int_type: empty_type,
+                                                    target_type: empty_type,
+                                                    need_right: true,
+                                                    has_left: false,
+                                                    left_handle: INVALID_HANDLE
+                                                };
+                                                read_loop(
+                                                    arena,
+                                                    bytes,
+                                                    scratch,
+                                                    frames,
+                                                    frame_len + 1u64,
+                                                    after_tag,
+                                                    false,
+                                                    INVALID_HANDLE,
+                                                    max_depth,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        },
+                                    tag >= 8u8 && tag <= 15u8 -> {
+                                        let ty: IntTypeReadResult = read_compact_integer_type(bytes, after_tag);
+                                        match !ty.ok || ty.next > bytes.length || frame_len >= 64u64 {
+                                            true -> fail,
+                                            false -> {
+                                                frames[frame_len] = ScalarReadFrame {
+                                                    kind: tag,
+                                                    int_type: ty.int_type,
+                                                    target_type: empty_type,
+                                                    need_right: true,
+                                                    has_left: false,
+                                                    left_handle: INVALID_HANDLE
+                                                };
+                                                read_loop(
+                                                    arena,
+                                                    bytes,
+                                                    scratch,
+                                                    frames,
+                                                    frame_len + 1u64,
+                                                    ty.next,
+                                                    false,
+                                                    INVALID_HANDLE,
+                                                    max_depth,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    tag == 16u8 || tag == 17u8 -> {
+                                        let src_ty: IntTypeReadResult = read_compact_integer_type(bytes, after_tag);
+                                        let dst_ty: IntTypeReadResult = read_compact_integer_type(bytes, src_ty.next);
+                                        match !src_ty.ok || !dst_ty.ok || dst_ty.next > bytes.length || frame_len >= 64u64 {
+                                            true -> fail,
+                                            false -> {
+                                                frames[frame_len] = ScalarReadFrame {
+                                                    kind: tag,
+                                                    int_type: src_ty.int_type,
+                                                    target_type: dst_ty.int_type,
+                                                    need_right: false,
+                                                    has_left: false,
+                                                    left_handle: INVALID_HANDLE
+                                                };
+                                                read_loop(
+                                                    arena,
+                                                    bytes,
+                                                    scratch,
+                                                    frames,
+                                                    frame_len + 1u64,
+                                                    dst_ty.next,
+                                                    false,
+                                                    INVALID_HANDLE,
+                                                    max_depth,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ -> fail
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+// For `IntegerMathTerm`, at depth <= 32 only `Embed` (1-row tag 7) or
+// `MathValue` with parameterized width (1-row tag 2, non-compact width) may
+// legally use `0xFF` fallback.
+machine math_fallback_is_canonical_at_compact_depth(
+    table_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match table_bytes.length < 5u64 {
+        true -> false,
+        false -> {
+            let row_count: u32 = |byte_obs|::load_u32_le(table_bytes, 0u64);
+            let root_tag: u8 = table_bytes[4u64];
+            match {
+                row_count != 1u32 -> false,
+                root_tag == 7u8 -> true,
+                root_tag == 2u8 -> {
+                    mutable reader: |wire|::WireReader;
+                    reader.offset = 5u64;
+                    let ty_res: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, table_bytes);
+                    ty_res.status == |codec|::CODEC_OK && ty_res.value.width_bits == PARAMETERIZED_WIDTH_SENTINEL
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+data MathReadFrame [copy] {
+    kind: u8;
+    has_left: bool8;
+    left_handle: u32;
+}
+
+public machine read_compact_math_term(
+    arena: @mutable CompactTermArena,
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable |prop_reader|::PropositionScratch
+) -> HandleReadResult {
+    read_compact_math_with_depth(arena, bytes, offset, scratch, |bits|::MAX_COMPACT_TERM_DEPTH + 1u64)
+}
+
+machine read_compact_math_with_depth(
+    arena: @mutable CompactTermArena,
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable |prop_reader|::PropositionScratch,
+    max_depth: u64
+) -> HandleReadResult {
+    let outcome: HandleReadResult = match offset > bytes.length {
+        true -> HandleReadResult { ok: false, handle: INVALID_HANDLE, next: offset },
+        false -> {
+            mutable frames: [MathReadFrame; 64];
+            read_loop(arena, bytes, scratch, @mutable frames, 0u64, offset, false, INVALID_HANDLE, max_depth, 4096u64)
+        }
+    };
+    outcome
+
+    machine read_loop(
+        arena: @mutable CompactTermArena,
+        bytes: @[u8],
+        scratch: @mutable |prop_reader|::PropositionScratch,
+        frames: @mutable [MathReadFrame; 64],
+        frame_len: u64,
+        cursor: u64,
+        has_child: bool8,
+        child_handle: u32,
+        max_depth: u64,
+        remaining_steps: u64
+    ) -> HandleReadResult
+        requires frame_len <= 64u64 && cursor <= bytes.length
+        terminates by remaining_steps
+    {
+        let fail: HandleReadResult = HandleReadResult { ok: false, handle: INVALID_HANDLE, next: cursor };
+        let empty_type: CompactIntType = CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+        let outcome: HandleReadResult = match remaining_steps == 0u64 {
+            true -> fail,
+            false ->
+                match has_child {
+                    true ->
+                        match {
+                            child_handle == INVALID_HANDLE -> fail,
+                            frame_len == 0u64 -> HandleReadResult { ok: true, handle: child_handle, next: cursor },
+                            _ -> {
+                                let top_idx: u64 = frame_len - 1u64;
+                                let frame: MathReadFrame = frames[top_idx];
+                                match !frame.has_left {
+                                    true -> {
+                                        frames[top_idx].has_left = true;
+                                        frames[top_idx].left_handle = child_handle;
+                                        read_loop(arena, bytes, scratch, frames, frame_len, cursor, false, INVALID_HANDLE, max_depth, remaining_steps - 1u64)
+                                    },
+                                    false -> {
+                                        let built: u32 = make_math_binary(arena, frame.kind, frame.left_handle, child_handle);
+                                        read_loop(arena, bytes, scratch, frames, top_idx, cursor, true, built, max_depth, remaining_steps - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match cursor >= bytes.length {
+                            true -> fail,
+                            false -> {
+                                let tag: u8 = bytes[cursor];
+                                let after_tag: u64 = cursor + 1u64;
+                                let depth_left: u64 = match frame_len <= max_depth {
+                                    true -> max_depth - frame_len,
+                                    false -> 0u64
+                                };
+                                match {
+                                    tag == |bits|::COMPACT_FALLBACK_TAG -> {
+                                        mutable reader: |wire|::WireReader;
+                                        reader.offset = after_tag;
+                                        let status: u8 = |prop_table|::decode_integer_math_term_with_scratch(
+                                            @mutable reader,
+                                            bytes,
+                                            @mutable scratch.math_stack,
+                                            @mutable scratch.scalar_stack
+                                        );
+                                        let table_end: u64 = reader.offset;
+                                        match status != |codec|::CODEC_OK || table_end <= after_tag || table_end > bytes.length || table_end - after_tag > COMPACT_FALLBACK_CAP {
+                                            true -> fail,
+                                            false -> {
+                                                let table_slice: @[u8] = @bytes[after_tag..table_end];
+                                                let non_canonical: bool8 = depth_left > 0u64 && !math_fallback_is_canonical_at_compact_depth(table_slice);
+                                                match non_canonical {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let fb_start: u32 = arena_push_fallback_bytes(arena, table_slice);
+                                                        let built: u32 = match fb_start == INVALID_HANDLE {
+                                                            true -> INVALID_HANDLE,
+                                                            false ->
+                                                                arena_push_math(
+                                                                    arena,
+                                                                    CompactMathNode {
+                                                                        kind: MATH_FALLBACK,
+                                                                        negative: false,
+                                                                        source_type: empty_type,
+                                                                        left: fb_start,
+                                                                        right: (table_end - after_tag) as u32,
+                                                                        mag_low: 0u64,
+                                                                        mag_high: 0u64
+                                                                    }
+                                                                )
+                                                        };
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            table_end,
+                                                            true,
+                                                            built,
+                                                            max_depth,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    depth_left == 0u64 -> fail,
+                                    tag == 0u8 -> {
+                                        let ty: IntTypeReadResult = read_compact_integer_type(bytes, after_tag);
+                                        let id_num: |varint|::Number = |bits|::read_uleb128(bytes, ty.next);
+                                        match !ty.ok || !id_num.ok || id_num.value == 0u64 || id_num.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let built: u32 = make_math_value(arena, ty.int_type, id_num.value);
+                                                read_loop(arena, bytes, scratch, frames, frame_len, id_num.next, true, built, max_depth, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    tag == 1u8 -> {
+                                        let mag: |varint|::Number = |bits|::read_uleb128(bytes, after_tag);
+                                        match !mag.ok || mag.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let built: u32 = make_math_literal(arena, false, mag.value, 0u64);
+                                                read_loop(arena, bytes, scratch, frames, frame_len, mag.next, true, built, max_depth, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    tag == 2u8 -> {
+                                        let mag: |varint|::Number = |bits|::read_uleb128(bytes, after_tag);
+                                        match !mag.ok || mag.value == 0u64 || mag.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let built: u32 = make_math_literal(arena, true, mag.value, 0u64);
+                                                read_loop(arena, bytes, scratch, frames, frame_len, mag.next, true, built, max_depth, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    tag == 3u8 ->
+                                        match after_tag >= bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let neg_raw: u8 = bytes[after_tag];
+                                                let low_num: |varint|::Number = |bits|::read_uleb128(bytes, after_tag + 1u64);
+                                                let high_num: |varint|::Number = |bits|::read_uleb128(bytes, low_num.next);
+                                                match (neg_raw != 0u8 && neg_raw != 1u8) || !low_num.ok || !high_num.ok || high_num.value == 0u64
+                                                        || high_num.next > bytes.length {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let built: u32 = make_math_literal(arena, neg_raw == 1u8, low_num.value, high_num.value);
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            high_num.next,
+                                                            true,
+                                                            built,
+                                                            max_depth,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    tag >= 4u8 && tag <= 9u8 ->
+                                        match frame_len >= 64u64 {
+                                            true -> fail,
+                                            false -> {
+                                                frames[frame_len] = MathReadFrame { kind: tag, has_left: false, left_handle: INVALID_HANDLE };
+                                                read_loop(
+                                                    arena,
+                                                    bytes,
+                                                    scratch,
+                                                    frames,
+                                                    frame_len + 1u64,
+                                                    after_tag,
+                                                    false,
+                                                    INVALID_HANDLE,
+                                                    max_depth,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        },
+                                    _ -> fail
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+data FallbackPropDecodeResult [copy] {
+    ok: bool8;
+    root_tag: u8;
+    next: u64;
+}
+
+machine is_compact_table_prop_tag(
+    table_tag: u8
+) -> bool8 {
+    table_tag == |prop_table|::TRUTH || table_tag == |prop_table|::FALSEHOOD || table_tag == |prop_table|::EQUAL || table_tag == |prop_table|::LESS
+        || table_tag == |prop_table|::LESS_OR_EQUAL || table_tag == |prop_table|::CONJUNCTION || table_tag == |prop_table|::IMPLICATION || table_tag == |prop_table|::DISJUNCTION
+        || table_tag == |prop_table|::MATH_EQUAL || table_tag == |prop_table|::MATH_LESS || table_tag == |prop_table|::MATH_LESS_OR_EQUAL
+}
+
+machine decode_fallback_proposition_table(
+    bytes: @[u8],
+    start_offset: u64,
+    scratch: @mutable |prop_reader|::PropositionScratch
+) -> FallbackPropDecodeResult {
+    mutable reader: |wire|::WireReader;
+    reader.offset = start_offset;
+    let status: u8 = |term_table|::term_table_begin_min1_into(@mutable scratch.prop_stack, @mutable reader, bytes);
+    let outcome: FallbackPropDecodeResult = match status != |codec|::CODEC_OK || scratch.prop_stack.row_count == 0u32 {
+        true -> FallbackPropDecodeResult { ok: false, root_tag: 0u8, next: start_offset },
+        false -> walk_rows(@mutable reader, bytes, scratch, scratch.prop_stack.row_count, 0u8)
+    };
+    outcome
+
+    machine walk_rows(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        scratch: @mutable |prop_reader|::PropositionScratch,
+        remaining: u32,
+        last_tag: u8
+    ) -> FallbackPropDecodeResult
+        terminates by remaining
+    {
+        let tag_offset: u64 = reader.offset;
+        let outcome: FallbackPropDecodeResult = match remaining == 0u32 || tag_offset >= bytes.length {
+            true -> FallbackPropDecodeResult { ok: false, root_tag: 0u8, next: tag_offset },
+            false -> {
+                let row_tag: u8 = bytes[tag_offset];
+                let row_status: u8 = |prop_table|::decode_proposition_row_framed(
+                    reader,
+                    bytes,
+                    @mutable scratch.prop_stack,
+                    @mutable scratch.math_stack,
+                    @mutable scratch.scalar_stack
+                );
+                match row_status != |codec|::CODEC_OK {
+                    true -> FallbackPropDecodeResult { ok: false, root_tag: 0u8, next: tag_offset },
+                    false -> {
+                        let pushed: u8 = |term_table|::term_table_push_row(@mutable scratch.prop_stack);
+                        match {
+                            pushed != |codec|::CODEC_OK -> FallbackPropDecodeResult { ok: false, root_tag: 0u8, next: tag_offset },
+                            remaining > 1u32 -> walk_rows(reader, bytes, scratch, remaining - 1u32, row_tag),
+                            |term_table|::term_table_finish_single_root(@scratch.prop_stack) != |codec|::CODEC_OK ->
+                                FallbackPropDecodeResult { ok: false, root_tag: 0u8, next: tag_offset },
+                            _ -> FallbackPropDecodeResult { ok: true, root_tag: row_tag, next: reader.offset }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data PropReadFrame [copy] {
+    kind: u8;
+    total_items: u32;
+    filled_items: u32;
+    pool_start: u32;
+}
+
+public machine read_compact_proposition(
+    arena: @mutable CompactTermArena,
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable |prop_reader|::PropositionScratch
+) -> HandleReadResult {
+    let outcome: HandleReadResult = match offset > bytes.length {
+        true -> HandleReadResult { ok: false, handle: INVALID_HANDLE, next: offset },
+        false -> {
+            mutable frames: [PropReadFrame; 64];
+            mutable item_pool: [u32; 512];
+            mutable item_pool_len: u64 = 0u64;
+            read_loop(arena, bytes, scratch, @mutable frames, 0u64, @mutable item_pool, @mutable item_pool_len, offset, false, INVALID_HANDLE, 8192u64)
+        }
+    };
+    outcome
+
+    machine read_loop(
+        arena: @mutable CompactTermArena,
+        bytes: @[u8],
+        scratch: @mutable |prop_reader|::PropositionScratch,
+        frames: @mutable [PropReadFrame; 64],
+        frame_len: u64,
+        item_pool: @mutable [u32; 512],
+        item_pool_len: @mutable u64,
+        cursor: u64,
+        has_child: bool8,
+        child_handle: u32,
+        remaining_steps: u64
+    ) -> HandleReadResult
+        requires frame_len <= 64u64 && cursor <= bytes.length
+        terminates by remaining_steps
+    {
+        let fail: HandleReadResult = HandleReadResult { ok: false, handle: INVALID_HANDLE, next: cursor };
+        let max_depth: u64 = |bits|::MAX_COMPACT_TERM_DEPTH + 1u64;
+        let outcome: HandleReadResult = match remaining_steps == 0u64 {
+            true -> fail,
+            false ->
+                match has_child {
+                    true ->
+                        match {
+                            child_handle == INVALID_HANDLE -> fail,
+                            frame_len == 0u64 -> HandleReadResult { ok: true, handle: child_handle, next: cursor },
+                            _ -> {
+                                let top_idx: u64 = frame_len - 1u64;
+                                let frame: PropReadFrame = frames[top_idx];
+                                let p_start: u64 = frame.pool_start as u64;
+                                let filled: u64 = frame.filled_items as u64;
+                                let total: u64 = frame.total_items as u64;
+                                match filled >= total || p_start >= 512u64 || filled >= 512u64 || total > 512u64 || p_start > 512u64 - total {
+                                    true -> fail,
+                                    false -> {
+                                        let write_slot: u64 = p_start + filled;
+                                        match write_slot >= 512u64 {
+                                            true -> fail,
+                                            false -> {
+                                                item_pool[write_slot] = child_handle;
+                                                let next_filled: u64 = filled + 1u64;
+                                                match next_filled < total {
+                                                    true -> {
+                                                        frames[top_idx].filled_items = next_filled as u32;
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            item_pool,
+                                                            item_pool_len,
+                                                            cursor,
+                                                            false,
+                                                            INVALID_HANDLE,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    },
+                                                    false -> {
+                                                        let built: u32 = match {
+                                                            frame.kind == PROP_IMPLICATION && total == 2u64 && p_start + 1u64 < 512u64 ->
+                                                                make_prop_binary(arena, PROP_IMPLICATION, item_pool[p_start], item_pool[p_start + 1u64]),
+                                                            frame.kind == PROP_CONJUNCTION || frame.kind == PROP_DISJUNCTION ->
+                                                                make_prop_list(arena, frame.kind, @item_pool[p_start..p_start + total]),
+                                                            _ -> INVALID_HANDLE
+                                                        };
+                                                        $item_pool_len = p_start;
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            top_idx,
+                                                            item_pool,
+                                                            item_pool_len,
+                                                            cursor,
+                                                            true,
+                                                            built,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match cursor >= bytes.length {
+                            true -> fail,
+                            false -> {
+                                let tag: u8 = bytes[cursor];
+                                let after_tag: u64 = cursor + 1u64;
+                                let depth_left: u64 = match frame_len <= max_depth {
+                                    true -> max_depth - frame_len,
+                                    false -> 0u64
+                                };
+                                match {
+                                    tag == |bits|::COMPACT_FALLBACK_TAG -> {
+                                        let fb: FallbackPropDecodeResult = decode_fallback_proposition_table(bytes, after_tag, scratch);
+                                        match !fb.ok || fb.next <= after_tag || fb.next > bytes.length || fb.next - after_tag > COMPACT_FALLBACK_CAP {
+                                            true -> fail,
+                                            false -> {
+                                                let non_canonical: bool8 = depth_left > 0u64 && is_compact_table_prop_tag(fb.root_tag);
+                                                match non_canonical {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let fb_start: u32 = arena_push_fallback_bytes(arena, @bytes[after_tag..fb.next]);
+                                                        let built: u32 = match fb_start == INVALID_HANDLE {
+                                                            true -> INVALID_HANDLE,
+                                                            false ->
+                                                                arena_push_prop(
+                                                                    arena,
+                                                                    CompactPropNode {
+                                                                        kind: PROP_FALLBACK,
+                                                                        fallback_root_tag: fb.root_tag,
+                                                                        left: fb_start,
+                                                                        right: (fb.next - after_tag) as u32
+                                                                    }
+                                                                )
+                                                        };
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            item_pool,
+                                                            item_pool_len,
+                                                            fb.next,
+                                                            true,
+                                                            built,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    depth_left == 0u64 -> fail,
+                                    tag == 0u8 -> {
+                                        let built: u32 = make_prop_nullary(arena, PROP_TRUTH);
+                                        read_loop(
+                                            arena,
+                                            bytes,
+                                            scratch,
+                                            frames,
+                                            frame_len,
+                                            item_pool,
+                                            item_pool_len,
+                                            after_tag,
+                                            true,
+                                            built,
+                                            remaining_steps - 1u64
+                                        )
+                                    },
+                                    tag == 1u8 -> {
+                                        let built: u32 = make_prop_nullary(arena, PROP_FALSEHOOD);
+                                        read_loop(
+                                            arena,
+                                            bytes,
+                                            scratch,
+                                            frames,
+                                            frame_len,
+                                            item_pool,
+                                            item_pool_len,
+                                            after_tag,
+                                            true,
+                                            built,
+                                            remaining_steps - 1u64
+                                        )
+                                    },
+                                    tag >= 2u8 && tag <= 4u8 -> {
+                                        let child_depth: u64 = depth_left - 1u64;
+                                        let left_res: HandleReadResult = read_compact_scalar_with_depth(arena, bytes, after_tag, scratch, child_depth);
+                                        match !left_res.ok || left_res.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let right_res: HandleReadResult = read_compact_scalar_with_depth(
+                                                    arena,
+                                                    bytes,
+                                                    left_res.next,
+                                                    scratch,
+                                                    child_depth
+                                                );
+                                                match !right_res.ok || right_res.next > bytes.length {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let built: u32 = make_prop_binary(arena, tag, left_res.handle, right_res.handle);
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            item_pool,
+                                                            item_pool_len,
+                                                            right_res.next,
+                                                            true,
+                                                            built,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    tag >= 5u8 && tag <= 7u8 -> {
+                                        let child_depth: u64 = depth_left - 1u64;
+                                        let left_res: HandleReadResult = read_compact_math_with_depth(arena, bytes, after_tag, scratch, child_depth);
+                                        match !left_res.ok || left_res.next > bytes.length {
+                                            true -> fail,
+                                            false -> {
+                                                let right_res: HandleReadResult = read_compact_math_with_depth(
+                                                    arena,
+                                                    bytes,
+                                                    left_res.next,
+                                                    scratch,
+                                                    child_depth
+                                                );
+                                                match !right_res.ok || right_res.next > bytes.length {
+                                                    true -> fail,
+                                                    false -> {
+                                                        let built: u32 = make_prop_binary(arena, tag, left_res.handle, right_res.handle);
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            item_pool,
+                                                            item_pool_len,
+                                                            right_res.next,
+                                                            true,
+                                                            built,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    tag == 8u8 || tag == 9u8 -> {
+                                        let count_res: |varint|::Number = |bits|::read_bounded_count(bytes, after_tag, 1u64);
+                                        match !count_res.ok || count_res.value > 256u64 || count_res.next > bytes.length {
+                                            true -> fail,
+                                            false ->
+                                                match count_res.value == 0u64 {
+                                                    true -> {
+                                                        let empty_items: [u32; 0] = [];
+                                                        let built: u32 = make_prop_list(arena, tag, @empty_items[..]);
+                                                        read_loop(
+                                                            arena,
+                                                            bytes,
+                                                            scratch,
+                                                            frames,
+                                                            frame_len,
+                                                            item_pool,
+                                                            item_pool_len,
+                                                            count_res.next,
+                                                            true,
+                                                            built,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    },
+                                                    false -> {
+                                                        let cur_pool: u64 = $item_pool_len;
+                                                        match frame_len >= 64u64 || cur_pool > 512u64 || count_res.value > 512u64 - cur_pool {
+                                                            true -> fail,
+                                                            false -> {
+                                                                $item_pool_len = cur_pool + count_res.value;
+                                                                frames[frame_len] = PropReadFrame {
+                                                                    kind: tag,
+                                                                    total_items: count_res.value as u32,
+                                                                    filled_items: 0u32,
+                                                                    pool_start: cur_pool as u32
+                                                                };
+                                                                read_loop(
+                                                                    arena,
+                                                                    bytes,
+                                                                    scratch,
+                                                                    frames,
+                                                                    frame_len + 1u64,
+                                                                    item_pool,
+                                                                    item_pool_len,
+                                                                    count_res.next,
+                                                                    false,
+                                                                    INVALID_HANDLE,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    tag == 10u8 -> {
+                                        let cur_pool: u64 = $item_pool_len;
+                                        match frame_len >= 64u64 || cur_pool > 510u64 {
+                                            true -> fail,
+                                            false -> {
+                                                $item_pool_len = cur_pool + 2u64;
+                                                frames[frame_len] = PropReadFrame {
+                                                    kind: PROP_IMPLICATION,
+                                                    total_items: 2u32,
+                                                    filled_items: 0u32,
+                                                    pool_start: cur_pool as u32
+                                                };
+                                                read_loop(
+                                                    arena,
+                                                    bytes,
+                                                    scratch,
+                                                    frames,
+                                                    frame_len + 1u64,
+                                                    item_pool,
+                                                    item_pool_len,
+                                                    after_tag,
+                                                    false,
+                                                    INVALID_HANDLE,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ -> fail
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}

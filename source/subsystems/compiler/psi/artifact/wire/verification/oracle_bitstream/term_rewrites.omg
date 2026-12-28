@@ -1,0 +1,1341 @@
+// Deterministic term lifting, lowering, equality rewriting, and endpoint
+// substitution helpers for Oracle-Based PCC conclusion synthesis.
+// 1:1 Omega port of `source-rust/.../callable-encoding/src/oracle_bitstream.rs`.
+
+use verification/oracle_bitstream/compact_terms.omg as terms;
+
+const MAX_REWRITE_DEPTH: u64 = 33u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const I64_MIN_ABS: u64 = 9223372036854775808u64;
+const I64_MAX_U64: u64 = 9223372036854775807u64;
+const I64_MIN_VAL: i64 = -9223372036854775808i64;
+const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+public const ORDER_HINT_NONE: u8 = 0u8;
+public const ORDER_HINT_SCALAR: u8 = 1u8;
+public const ORDER_HINT_MATH: u8 = 2u8;
+
+public data KnownOrderEndpoint [copy] {
+    kind: u8;
+    strict: bool8;
+    endpoint: u64;
+    term_handle: u32;
+}
+
+public data OrderParts [copy] {
+    ok: bool8;
+    strict: bool8;
+    left: u32;
+    right: u32;
+}
+
+public machine order_hint_none(
+) -> KnownOrderEndpoint {
+    KnownOrderEndpoint {
+        kind: ORDER_HINT_NONE,
+        strict: false,
+        endpoint: 0u64,
+        term_handle: |terms|::INVALID_HANDLE
+    }
+}
+
+public machine scalar_order_parts(
+    arena: @|terms|::CompactTermArena,
+    proposition: u32
+) -> OrderParts {
+    let index: u64 = proposition as u64;
+    let outcome: OrderParts = match index >= |terms|::arena_prop_len(arena) {
+        true -> OrderParts {
+                ok: false,
+                strict: false,
+                left: |terms|::INVALID_HANDLE,
+                right: |terms|::INVALID_HANDLE
+            },
+        false -> {
+            let node: |terms|::CompactPropNode = arena.props[index];
+            match {
+                node.kind == |terms|::PROP_LESS -> OrderParts { ok: true, strict: true, left: node.left, right: node.right },
+                node.kind == |terms|::PROP_LESS_OR_EQUAL -> OrderParts { ok: true, strict: false, left: node.left, right: node.right },
+                _ -> OrderParts {
+                        ok: false,
+                        strict: false,
+                        left: |terms|::INVALID_HANDLE,
+                        right: |terms|::INVALID_HANDLE
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine math_order_parts(
+    arena: @|terms|::CompactTermArena,
+    proposition: u32
+) -> OrderParts {
+    let index: u64 = proposition as u64;
+    let outcome: OrderParts = match index >= |terms|::arena_prop_len(arena) {
+        true -> OrderParts {
+                ok: false,
+                strict: false,
+                left: |terms|::INVALID_HANDLE,
+                right: |terms|::INVALID_HANDLE
+            },
+        false -> {
+            let node: |terms|::CompactPropNode = arena.props[index];
+            match {
+                node.kind == |terms|::PROP_MATH_LESS -> OrderParts { ok: true, strict: true, left: node.left, right: node.right },
+                node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL -> OrderParts { ok: true, strict: false, left: node.left, right: node.right },
+                _ -> OrderParts {
+                        ok: false,
+                        strict: false,
+                        left: |terms|::INVALID_HANDLE,
+                        right: |terms|::INVALID_HANDLE
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts the endpoint of `parent` unchanged by `IntegerOrderSubstitution`.
+public machine extract_unchanged_endpoint(
+    arena: @|terms|::CompactTermArena,
+    parent: u32,
+    substituted_endpoint: u64
+) -> KnownOrderEndpoint {
+    let outcome: KnownOrderEndpoint = match substituted_endpoint > 1u64 {
+        true -> order_hint_none(),
+        false -> {
+            let unchanged: u64 = 1u64 - substituted_endpoint;
+            let scalar_parts: OrderParts = scalar_order_parts(arena, parent);
+            match scalar_parts.ok {
+                true ->
+                    KnownOrderEndpoint {
+                        kind: ORDER_HINT_SCALAR,
+                        strict: scalar_parts.strict,
+                        endpoint: unchanged,
+                        term_handle: match unchanged == 0u64 {
+                            true -> scalar_parts.left,
+                            false -> scalar_parts.right
+                        }
+                    },
+                false -> {
+                    let math_parts: OrderParts = math_order_parts(arena, parent);
+                    match math_parts.ok {
+                        true ->
+                            KnownOrderEndpoint {
+                                kind: ORDER_HINT_MATH,
+                                strict: math_parts.strict,
+                                endpoint: unchanged,
+                                term_handle: match unchanged == 0u64 {
+                                    true -> math_parts.left,
+                                    false -> math_parts.right
+                                }
+                            },
+                        false -> order_hint_none()
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts the shared addend from `Add(left, addend) <=/< Add(right, addend)`.
+public machine infer_translation_addend(
+    arena: @|terms|::CompactTermArena,
+    parent: u32
+) -> u32 {
+    let parts: OrderParts = math_order_parts(arena, parent);
+    let math_count: u64 = |terms|::arena_math_len(arena);
+    let left_index: u64 = parts.left as u64;
+    let right_index: u64 = parts.right as u64;
+    let outcome: u32 = match !parts.ok || left_index >= math_count || right_index >= math_count {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let left_node: |terms|::CompactMathNode = arena.maths[left_index];
+            let right_node: |terms|::CompactMathNode = arena.maths[right_index];
+            match left_node.kind == |terms|::MATH_ADD && right_node.kind == |terms|::MATH_ADD {
+                false -> |terms|::INVALID_HANDLE,
+                true ->
+                    match {
+                        |terms|::math_equal(arena, left_node.right, right_node.right) -> left_node.right,
+                        |terms|::math_equal(arena, left_node.left, right_node.left) -> left_node.left,
+                        _ -> |terms|::INVALID_HANDLE
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+data LiftFrame [copy] {
+    scalar_handle: u32;
+    math_kind: u8;
+    stage: u8;
+    lifted_left: u32;
+    depth: u64;
+}
+
+public machine lift_fixed_integer_term_local(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_handle: u32
+) -> u32 {
+    mutable stack: [LiftFrame; 64];
+    stack[0u64] = LiftFrame {
+        scalar_handle: scalar_handle,
+        math_kind: 0u8,
+        stage: 0u8,
+        lifted_left: |terms|::INVALID_HANDLE,
+        depth: MAX_REWRITE_DEPTH
+    };
+    lift_loop(arena, @mutable stack, 1u64, false, |terms|::INVALID_HANDLE, 4096u64)
+
+    machine lift_loop(
+        arena: @mutable |terms|::CompactTermArena,
+        stack: @mutable [LiftFrame; 64],
+        stack_len: u64,
+        has_result: bool8,
+        child_result: u32,
+        remaining_steps: u64
+    ) -> u32
+        requires stack_len <= 64u64
+        terminates by remaining_steps
+    {
+        let outcome: u32 = match remaining_steps == 0u64 {
+            true -> |terms|::INVALID_HANDLE,
+            false ->
+                match has_result {
+                    true ->
+                        match {
+                            child_result == |terms|::INVALID_HANDLE -> |terms|::INVALID_HANDLE,
+                            stack_len == 0u64 -> child_result,
+                            _ -> {
+                                let top_idx: u64 = stack_len - 1u64;
+                                let frame: LiftFrame = stack[top_idx];
+                                match frame.stage == 1u8 {
+                                    true -> {
+                                        let src_idx: u64 = frame.scalar_handle as u64;
+                                        match src_idx >= |terms|::arena_scalar_len(@$arena) || src_idx >= |terms|::COMPACT_SCALAR_CAP || stack_len >= 64u64
+                                                || frame.depth == 0u64 {
+                                            true -> |terms|::INVALID_HANDLE,
+                                            false -> {
+                                                let node: |terms|::CompactScalarNode = arena.scalars[src_idx];
+                                                stack[top_idx].stage = 2u8;
+                                                stack[top_idx].lifted_left = child_result;
+                                                stack[stack_len] = LiftFrame {
+                                                    scalar_handle: node.right,
+                                                    math_kind: 0u8,
+                                                    stage: 0u8,
+                                                    lifted_left: |terms|::INVALID_HANDLE,
+                                                    depth: frame.depth - 1u64
+                                                };
+                                                lift_loop(arena, stack, stack_len + 1u64, false, |terms|::INVALID_HANDLE, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        let built: u32 = |terms|::make_math_binary(arena, frame.math_kind, frame.lifted_left, child_result);
+                                        lift_loop(arena, stack, top_idx, true, built, remaining_steps - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match stack_len == 0u64 {
+                            true -> |terms|::INVALID_HANDLE,
+                            false -> {
+                                let top_idx: u64 = stack_len - 1u64;
+                                let frame: LiftFrame = stack[top_idx];
+                                let index: u64 = frame.scalar_handle as u64;
+                                match frame.depth == 0u64 || index >= |terms|::arena_scalar_len(@$arena) || index >= |terms|::COMPACT_SCALAR_CAP {
+                                    true -> |terms|::INVALID_HANDLE,
+                                    false -> {
+                                        let opt_int: |terms|::OptIntType = |terms|::scalar_integer_type(@$arena, frame.scalar_handle);
+                                        match !opt_int.present || !|terms|::int_type_is_computational(opt_int.value) {
+                                            true -> |terms|::INVALID_HANDLE,
+                                            false -> {
+                                                let node: |terms|::CompactScalarNode = arena.scalars[index];
+                                                match {
+                                                    node.kind == |terms|::SCALAR_VALUE_INT -> {
+                                                        let built: u32 = |terms|::make_math_value(arena, node.int_type, node.value_u64);
+                                                        lift_loop(arena, stack, top_idx, true, built, remaining_steps - 1u64)
+                                                    },
+                                                    node.kind == |terms|::SCALAR_INT_UNSIGNED -> {
+                                                        let built: u32 = |terms|::make_math_literal(arena, false, node.value_u64, 0u64);
+                                                        lift_loop(arena, stack, top_idx, true, built, remaining_steps - 1u64)
+                                                    },
+                                                    node.kind == |terms|::SCALAR_INT_SIGNED -> {
+                                                        let built: u32 = match {
+                                                            node.value_i64 >= 0i64 -> |terms|::make_math_literal(arena, false, node.value_i64 as u64, 0u64),
+                                                            node.value_i64 == I64_MIN_VAL -> |terms|::make_math_literal(arena, true, I64_MIN_ABS, 0u64),
+                                                            _ -> |terms|::make_math_literal(arena, true, (0i64 - node.value_i64) as u64, 0u64)
+                                                        };
+                                                        lift_loop(arena, stack, top_idx, true, built, remaining_steps - 1u64)
+                                                    },
+                                                    node.kind == |terms|::SCALAR_INT_WIDEN || node.kind == |terms|::SCALAR_INT_EXACT_CAST -> {
+                                                        stack[top_idx].scalar_handle = node.left;
+                                                        stack[top_idx].depth = frame.depth - 1u64;
+                                                        lift_loop(arena, stack, stack_len, false, |terms|::INVALID_HANDLE, remaining_steps - 1u64)
+                                                    },
+                                                    node.kind == |terms|::SCALAR_EXACT_ADD || node.kind == |terms|::SCALAR_EXACT_SUB || node.kind == |terms|::SCALAR_EXACT_MUL || node.kind == |terms|::SCALAR_EXACT_DIV || node.kind == |terms|::SCALAR_EXACT_REM ->
+                                                        match stack_len >= 64u64 {
+                                                            true -> |terms|::INVALID_HANDLE,
+                                                            false -> {
+                                                                let math_kind: u8 = match {
+                                                                    node.kind == |terms|::SCALAR_EXACT_ADD -> |terms|::MATH_ADD,
+                                                                    node.kind == |terms|::SCALAR_EXACT_SUB -> |terms|::MATH_SUB,
+                                                                    node.kind == |terms|::SCALAR_EXACT_MUL -> |terms|::MATH_MUL,
+                                                                    node.kind == |terms|::SCALAR_EXACT_DIV -> |terms|::MATH_QUOT,
+                                                                    _ -> |terms|::MATH_REM
+                                                                };
+                                                                stack[top_idx].math_kind = math_kind;
+                                                                stack[top_idx].stage = 1u8;
+                                                                stack[stack_len] = LiftFrame {
+                                                                    scalar_handle: node.left,
+                                                                    math_kind: 0u8,
+                                                                    stage: 0u8,
+                                                                    lifted_left: |terms|::INVALID_HANDLE,
+                                                                    depth: frame.depth - 1u64
+                                                                };
+                                                                lift_loop(
+                                                                    arena,
+                                                                    stack,
+                                                                    stack_len + 1u64,
+                                                                    false,
+                                                                    |terms|::INVALID_HANDLE,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        },
+                                                    _ -> |terms|::INVALID_HANDLE
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+public machine lift_fixed_integer_relation_local(
+    arena: @mutable |terms|::CompactTermArena,
+    proposition: u32
+) -> u32 {
+    let index: u64 = proposition as u64;
+    let outcome: u32 = match index >= |terms|::arena_prop_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let node: |terms|::CompactPropNode = arena.props[index];
+            match node.kind == |terms|::PROP_EQUAL || node.kind == |terms|::PROP_LESS || node.kind == |terms|::PROP_LESS_OR_EQUAL {
+                false -> |terms|::INVALID_HANDLE,
+                true -> {
+                    let lifted_left: u32 = lift_fixed_integer_term_local(arena, node.left);
+                    match lifted_left == |terms|::INVALID_HANDLE {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let lifted_right: u32 = lift_fixed_integer_term_local(arena, node.right);
+                            match lifted_right == |terms|::INVALID_HANDLE {
+                                true -> |terms|::INVALID_HANDLE,
+                                false ->
+                                    match {
+                                        node.kind == |terms|::PROP_EQUAL ->
+                                            match |terms|::math_cmp(@$arena, lifted_left, lifted_right) > 0i8 {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, lifted_right, lifted_left),
+                                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, lifted_left, lifted_right)
+                                            },
+                                        node.kind == |terms|::PROP_LESS -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, lifted_left, lifted_right),
+                                        _ -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, lifted_left, lifted_right)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine lower_integer_math_term_local(
+    arena: @mutable |terms|::CompactTermArena,
+    math_handle: u32,
+    integer_type: |terms|::CompactIntType
+) -> u32 {
+    let index: u64 = math_handle as u64;
+    let outcome: u32 = match index >= |terms|::arena_math_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let node: |terms|::CompactMathNode = arena.maths[index];
+            match {
+                node.kind == |terms|::MATH_VALUE ->
+                    match |terms|::int_type_equal(node.source_type, integer_type) {
+                        true -> |terms|::make_scalar_value_int(arena, node.source_type, node.mag_low),
+                        false -> |terms|::INVALID_HANDLE
+                    },
+                node.kind == |terms|::MATH_LIT_POS || node.kind == |terms|::MATH_LIT_NEG || node.kind == |terms|::MATH_LIT_WIDE ->
+                    match node.mag_high > 0u64 {
+                        true -> |terms|::INVALID_HANDLE,
+                        false ->
+                            match {
+                                integer_type.sign == |terms|::SIGN_UNSIGNED ->
+                                    match node.negative {
+                                        true -> |terms|::INVALID_HANDLE,
+                                        false -> |terms|::make_scalar_int_unsigned(arena, integer_type, node.mag_low)
+                                    },
+                                integer_type.sign == |terms|::SIGN_SIGNED ->
+                                    match node.negative {
+                                        true ->
+                                            match {
+                                                node.mag_low == I64_MIN_ABS -> |terms|::make_scalar_int_signed(arena, integer_type, I64_MIN_VAL),
+                                                node.mag_low < I64_MIN_ABS -> |terms|::make_scalar_int_signed(arena, integer_type, 0i64 - (node.mag_low as i64)),
+                                                _ -> |terms|::INVALID_HANDLE
+                                            },
+                                        false ->
+                                            match node.mag_low <= I64_MAX_U64 {
+                                                true -> |terms|::make_scalar_int_signed(arena, integer_type, node.mag_low as i64),
+                                                false -> |terms|::INVALID_HANDLE
+                                            }
+                                    },
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                    },
+                _ -> |terms|::INVALID_HANDLE
+            }
+        }
+    };
+    outcome
+}
+
+public machine lower_integer_math_relation_with_carrier_local(
+    arena: @mutable |terms|::CompactTermArena,
+    proposition: u32,
+    has_carrier: bool8,
+    carrier: |terms|::CompactIntType
+) -> u32 {
+    let index: u64 = proposition as u64;
+    let outcome: u32 = match index >= |terms|::arena_prop_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let node: |terms|::CompactPropNode = arena.props[index];
+            let is_math_rel: bool8 = node.kind == |terms|::PROP_MATH_EQUAL || node.kind == |terms|::PROP_MATH_LESS || node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL;
+            let math_count: u64 = |terms|::arena_math_len(@$arena);
+            let left_idx: u64 = node.left as u64;
+            let right_idx: u64 = node.right as u64;
+            match !is_math_rel || left_idx >= math_count || right_idx >= math_count {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let left_math: |terms|::CompactMathNode = arena.maths[left_idx];
+                    let right_math: |terms|::CompactMathNode = arena.maths[right_idx];
+                    let chosen: |terms|::OptIntType = match {
+                        left_math.kind == |terms|::MATH_VALUE -> |terms|::OptIntType { present: true, value: left_math.source_type },
+                        right_math.kind == |terms|::MATH_VALUE -> |terms|::OptIntType { present: true, value: right_math.source_type },
+                        has_carrier -> |terms|::OptIntType { present: true, value: carrier },
+                        _ -> |terms|::OptIntType { present: false, value: carrier }
+                    };
+                    match !chosen.present {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let lowered_left: u32 = lower_integer_math_term_local(arena, node.left, chosen.value);
+                            match lowered_left == |terms|::INVALID_HANDLE {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> {
+                                    let lowered_right: u32 = lower_integer_math_term_local(arena, node.right, chosen.value);
+                                    match lowered_right == |terms|::INVALID_HANDLE {
+                                        true -> |terms|::INVALID_HANDLE,
+                                        false ->
+                                            match {
+                                                node.kind == |terms|::PROP_MATH_EQUAL ->
+                                                    |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, lowered_left, lowered_right),
+                                                node.kind == |terms|::PROP_MATH_LESS ->
+                                                    |terms|::make_prop_binary(arena, |terms|::PROP_LESS, lowered_left, lowered_right),
+                                                _ -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, lowered_left, lowered_right)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine lower_integer_math_relation_local(
+    arena: @mutable |terms|::CompactTermArena,
+    proposition: u32
+) -> u32 {
+    let empty: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    lower_integer_math_relation_with_carrier_local(arena, proposition, false, empty)
+}
+
+machine find_equality_target(
+    arena: @|terms|::CompactTermArena,
+    term: u32,
+    eq_lefts: @[u32],
+    eq_rights: @[u32],
+    index: u64
+) -> u32
+    requires index <= eq_lefts.length && eq_lefts.length == eq_rights.length
+    terminates by eq_lefts.length - index
+{
+    let outcome: u32 = match {
+        index == eq_lefts.length -> |terms|::INVALID_HANDLE,
+        |terms|::scalar_equal(arena, term, eq_lefts[index]) -> eq_rights[index],
+        _ -> find_equality_target(arena, term, eq_lefts, eq_rights, index + 1u64)
+    };
+    outcome
+}
+
+data RewriteFrame [copy] {
+    handle: u32;
+    stage: u8;
+    new_left: u32;
+    depth: u64;
+}
+
+machine rewrite_scalar_with_equalities(
+    arena: @mutable |terms|::CompactTermArena,
+    term: u32,
+    eq_lefts: @[u32],
+    eq_rights: @[u32],
+    budget: u64
+) -> u32
+    requires eq_lefts.length == eq_rights.length
+{
+    mutable stack: [RewriteFrame; 64];
+    stack[0u64] = RewriteFrame {
+        handle: term,
+        stage: 0u8,
+        new_left: |terms|::INVALID_HANDLE,
+        depth: budget
+    };
+    rewrite_scalar_loop(arena, eq_lefts, eq_rights, @mutable stack, 1u64, false, |terms|::INVALID_HANDLE, 4096u64)
+
+    machine rewrite_scalar_loop(
+        arena: @mutable |terms|::CompactTermArena,
+        eq_lefts: @[u32],
+        eq_rights: @[u32],
+        stack: @mutable [RewriteFrame; 64],
+        stack_len: u64,
+        has_result: bool8,
+        child_result: u32,
+        remaining_steps: u64
+    ) -> u32
+        requires eq_lefts.length == eq_rights.length && stack_len <= 64u64
+        terminates by remaining_steps
+    {
+        let outcome: u32 = match remaining_steps == 0u64 {
+            true -> |terms|::INVALID_HANDLE,
+            false ->
+                match has_result {
+                    true ->
+                        match {
+                            child_result == |terms|::INVALID_HANDLE -> |terms|::INVALID_HANDLE,
+                            stack_len == 0u64 -> child_result,
+                            _ -> {
+                                let top_idx: u64 = stack_len - 1u64;
+                                let frame: RewriteFrame = stack[top_idx];
+                                let orig_idx: u64 = frame.handle as u64;
+                                match orig_idx >= |terms|::arena_scalar_len(@$arena) || orig_idx >= |terms|::COMPACT_SCALAR_CAP {
+                                    true -> |terms|::INVALID_HANDLE,
+                                    false -> {
+                                        let node: |terms|::CompactScalarNode = arena.scalars[orig_idx];
+                                        match {
+                                            frame.stage == 1u8 && node.kind == |terms|::SCALAR_BOOL_NOT -> {
+                                                let built: u32 = |terms|::arena_push_scalar(
+                                                    arena,
+                                                    |terms|::CompactScalarNode {
+                                                        kind: node.kind,
+                                                        has_int_type: node.has_int_type,
+                                                        int_type: node.int_type,
+                                                        target_type: node.target_type,
+                                                        bool_width: node.bool_width,
+                                                        left: child_result,
+                                                        right: |terms|::INVALID_HANDLE,
+                                                        value_u64: 0u64,
+                                                        value_i64: 0i64
+                                                    }
+                                                );
+                                                rewrite_scalar_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, built, remaining_steps - 1u64)
+                                            },
+                                            frame.stage == 1u8 && (node.kind == |terms|::SCALAR_INT_WIDEN || node.kind == |terms|::SCALAR_INT_EXACT_CAST) -> {
+                                                let built: u32 = |terms|::make_scalar_cast(arena, node.kind, node.int_type, node.target_type, child_result);
+                                                rewrite_scalar_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, built, remaining_steps - 1u64)
+                                            },
+                                            frame.stage == 1u8 ->
+                                                match stack_len >= 64u64 || frame.depth == 0u64 {
+                                                    true -> |terms|::INVALID_HANDLE,
+                                                    false -> {
+                                                        stack[top_idx].stage = 2u8;
+                                                        stack[top_idx].new_left = child_result;
+                                                        stack[stack_len] = RewriteFrame {
+                                                            handle: node.right,
+                                                            stage: 0u8,
+                                                            new_left: |terms|::INVALID_HANDLE,
+                                                            depth: frame.depth - 1u64
+                                                        };
+                                                        rewrite_scalar_loop(
+                                                            arena,
+                                                            eq_lefts,
+                                                            eq_rights,
+                                                            stack,
+                                                            stack_len + 1u64,
+                                                            false,
+                                                            |terms|::INVALID_HANDLE,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            node.kind == |terms|::SCALAR_BOOL_EQUAL -> {
+                                                let built: u32 = |terms|::arena_push_scalar(
+                                                    arena,
+                                                    |terms|::CompactScalarNode {
+                                                        kind: |terms|::SCALAR_BOOL_EQUAL,
+                                                        has_int_type: false,
+                                                        int_type: node.int_type,
+                                                        target_type: node.target_type,
+                                                        bool_width: 0u16,
+                                                        left: frame.new_left,
+                                                        right: child_result,
+                                                        value_u64: 0u64,
+                                                        value_i64: 0i64
+                                                    }
+                                                );
+                                                rewrite_scalar_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, built, remaining_steps - 1u64)
+                                            },
+                                            _ -> {
+                                                let built: u32 = |terms|::make_scalar_binary_typed(
+                                                    arena,
+                                                    node.kind,
+                                                    node.int_type,
+                                                    frame.new_left,
+                                                    child_result
+                                                );
+                                                rewrite_scalar_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, built, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match stack_len == 0u64 {
+                            true -> |terms|::INVALID_HANDLE,
+                            false -> {
+                                let top_idx: u64 = stack_len - 1u64;
+                                let frame: RewriteFrame = stack[top_idx];
+                                let index: u64 = frame.handle as u64;
+                                match frame.depth == 0u64 || index >= |terms|::arena_scalar_len(@$arena) || index >= |terms|::COMPACT_SCALAR_CAP {
+                                    true -> |terms|::INVALID_HANDLE,
+                                    false -> {
+                                        let direct_target: u32 = find_equality_target(@$arena, frame.handle, eq_lefts, eq_rights, 0u64);
+                                        match direct_target != |terms|::INVALID_HANDLE {
+                                            true -> {
+                                                stack[top_idx].handle = direct_target;
+                                                stack[top_idx].depth = frame.depth - 1u64;
+                                                rewrite_scalar_loop(
+                                                    arena,
+                                                    eq_lefts,
+                                                    eq_rights,
+                                                    stack,
+                                                    stack_len,
+                                                    false,
+                                                    |terms|::INVALID_HANDLE,
+                                                    remaining_steps - 1u64
+                                                )
+                                            },
+                                            false -> {
+                                                let node: |terms|::CompactScalarNode = arena.scalars[index];
+                                                let has_child: bool8 = node.kind == |terms|::SCALAR_BOOL_NOT || node.kind == |terms|::SCALAR_INT_WIDEN
+                                                    || node.kind == |terms|::SCALAR_INT_EXACT_CAST || node.kind == |terms|::SCALAR_BOOL_EQUAL
+                                                    || node.kind == |terms|::SCALAR_INT_EQUAL || node.kind == |terms|::SCALAR_INT_LESS || node.kind == |terms|::SCALAR_INT_LESS_OR_EQUAL
+                                                    || node.kind == |terms|::SCALAR_EXACT_ADD || node.kind == |terms|::SCALAR_EXACT_SUB || node.kind == |terms|::SCALAR_EXACT_MUL
+                                                    || node.kind == |terms|::SCALAR_EXACT_DIV || node.kind == |terms|::SCALAR_EXACT_REM;
+                                                match has_child {
+                                                    false ->
+                                                        rewrite_scalar_loop(
+                                                            arena,
+                                                            eq_lefts,
+                                                            eq_rights,
+                                                            stack,
+                                                            top_idx,
+                                                            true,
+                                                            frame.handle,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    true ->
+                                                        match stack_len >= 64u64 {
+                                                            true -> |terms|::INVALID_HANDLE,
+                                                            false -> {
+                                                                stack[top_idx].stage = 1u8;
+                                                                stack[stack_len] = RewriteFrame {
+                                                                    handle: node.left,
+                                                                    stage: 0u8,
+                                                                    new_left: |terms|::INVALID_HANDLE,
+                                                                    depth: frame.depth - 1u64
+                                                                };
+                                                                rewrite_scalar_loop(
+                                                                    arena,
+                                                                    eq_lefts,
+                                                                    eq_rights,
+                                                                    stack,
+                                                                    stack_len + 1u64,
+                                                                    false,
+                                                                    |terms|::INVALID_HANDLE,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine rewrite_math_with_equalities(
+    arena: @mutable |terms|::CompactTermArena,
+    term: u32,
+    eq_lefts: @[u32],
+    eq_rights: @[u32],
+    budget: u64
+) -> u32
+    requires eq_lefts.length == eq_rights.length
+{
+    mutable stack: [RewriteFrame; 64];
+    stack[0u64] = RewriteFrame {
+        handle: term,
+        stage: 0u8,
+        new_left: |terms|::INVALID_HANDLE,
+        depth: budget
+    };
+    rewrite_math_loop(arena, eq_lefts, eq_rights, @mutable stack, 1u64, false, |terms|::INVALID_HANDLE, 4096u64)
+
+    machine rewrite_math_loop(
+        arena: @mutable |terms|::CompactTermArena,
+        eq_lefts: @[u32],
+        eq_rights: @[u32],
+        stack: @mutable [RewriteFrame; 64],
+        stack_len: u64,
+        has_result: bool8,
+        child_result: u32,
+        remaining_steps: u64
+    ) -> u32
+        requires eq_lefts.length == eq_rights.length && stack_len <= 64u64
+        terminates by remaining_steps
+    {
+        let outcome: u32 = match remaining_steps == 0u64 {
+            true -> |terms|::INVALID_HANDLE,
+            false ->
+                match has_result {
+                    true ->
+                        match {
+                            child_result == |terms|::INVALID_HANDLE -> |terms|::INVALID_HANDLE,
+                            stack_len == 0u64 -> child_result,
+                            _ -> {
+                                let top_idx: u64 = stack_len - 1u64;
+                                let frame: RewriteFrame = stack[top_idx];
+                                let orig_idx: u64 = frame.handle as u64;
+                                match orig_idx >= |terms|::arena_math_len(@$arena) || orig_idx >= |terms|::COMPACT_MATH_CAP {
+                                    true -> |terms|::INVALID_HANDLE,
+                                    false -> {
+                                        let node: |terms|::CompactMathNode = arena.maths[orig_idx];
+                                        match frame.stage == 1u8 {
+                                            true ->
+                                                match stack_len >= 64u64 || frame.depth == 0u64 {
+                                                    true -> |terms|::INVALID_HANDLE,
+                                                    false -> {
+                                                        stack[top_idx].stage = 2u8;
+                                                        stack[top_idx].new_left = child_result;
+                                                        stack[stack_len] = RewriteFrame {
+                                                            handle: node.right,
+                                                            stage: 0u8,
+                                                            new_left: |terms|::INVALID_HANDLE,
+                                                            depth: frame.depth - 1u64
+                                                        };
+                                                        rewrite_math_loop(
+                                                            arena,
+                                                            eq_lefts,
+                                                            eq_rights,
+                                                            stack,
+                                                            stack_len + 1u64,
+                                                            false,
+                                                            |terms|::INVALID_HANDLE,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            false -> {
+                                                let built: u32 = |terms|::make_math_binary(arena, node.kind, frame.new_left, child_result);
+                                                rewrite_math_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, built, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match stack_len == 0u64 {
+                            true -> |terms|::INVALID_HANDLE,
+                            false -> {
+                                let top_idx: u64 = stack_len - 1u64;
+                                let frame: RewriteFrame = stack[top_idx];
+                                let index: u64 = frame.handle as u64;
+                                match frame.depth == 0u64 || index >= |terms|::arena_math_len(@$arena) || index >= |terms|::COMPACT_MATH_CAP {
+                                    true -> |terms|::INVALID_HANDLE,
+                                    false -> {
+                                        let node: |terms|::CompactMathNode = arena.maths[index];
+                                        match {
+                                            node.kind == |terms|::MATH_VALUE -> {
+                                                let as_scalar: u32 = |terms|::make_scalar_value_int(arena, node.source_type, node.mag_low);
+                                                let resolved: u32 = match as_scalar == |terms|::INVALID_HANDLE {
+                                                    true -> |terms|::INVALID_HANDLE,
+                                                    false -> {
+                                                        let rewritten: u32 = rewrite_scalar_with_equalities(
+                                                            arena,
+                                                            as_scalar,
+                                                            eq_lefts,
+                                                            eq_rights,
+                                                            frame.depth - 1u64
+                                                        );
+                                                        match {
+                                                            rewritten == |terms|::INVALID_HANDLE -> |terms|::INVALID_HANDLE,
+                                                            |terms|::scalar_equal(@$arena, rewritten, as_scalar) -> frame.handle,
+                                                            _ -> {
+                                                                let lifted: u32 = lift_fixed_integer_term_local(arena, rewritten);
+                                                                match lifted == |terms|::INVALID_HANDLE {
+                                                                    true -> frame.handle,
+                                                                    false -> lifted
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                };
+                                                rewrite_math_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, resolved, remaining_steps - 1u64)
+                                            },
+                                            node.kind == |terms|::MATH_ADD || node.kind == |terms|::MATH_SUB || node.kind == |terms|::MATH_MUL || node.kind == |terms|::MATH_SHL || node.kind == |terms|::MATH_QUOT || node.kind == |terms|::MATH_REM ->
+                                                match stack_len >= 64u64 {
+                                                    true -> |terms|::INVALID_HANDLE,
+                                                    false -> {
+                                                        stack[top_idx].stage = 1u8;
+                                                        stack[stack_len] = RewriteFrame {
+                                                            handle: node.left,
+                                                            stage: 0u8,
+                                                            new_left: |terms|::INVALID_HANDLE,
+                                                            depth: frame.depth - 1u64
+                                                        };
+                                                        rewrite_math_loop(
+                                                            arena,
+                                                            eq_lefts,
+                                                            eq_rights,
+                                                            stack,
+                                                            stack_len + 1u64,
+                                                            false,
+                                                            |terms|::INVALID_HANDLE,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            _ -> rewrite_math_loop(arena, eq_lefts, eq_rights, stack, top_idx, true, frame.handle, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine apply_equalities_to_proposition(
+    arena: @mutable |terms|::CompactTermArena,
+    parent: u32,
+    eq_lefts: @[u32],
+    eq_rights: @[u32]
+) -> u32
+    requires eq_lefts.length == eq_rights.length
+{
+    let index: u64 = parent as u64;
+    let outcome: u32 = match index >= |terms|::arena_prop_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let node: |terms|::CompactPropNode = arena.props[index];
+            match {
+                node.kind == |terms|::PROP_EQUAL || node.kind == |terms|::PROP_LESS || node.kind == |terms|::PROP_LESS_OR_EQUAL -> {
+                    let new_left: u32 = rewrite_scalar_with_equalities(arena, node.left, eq_lefts, eq_rights, MAX_REWRITE_DEPTH);
+                    match new_left == |terms|::INVALID_HANDLE {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let new_right: u32 = rewrite_scalar_with_equalities(arena, node.right, eq_lefts, eq_rights, MAX_REWRITE_DEPTH);
+                            match new_right == |terms|::INVALID_HANDLE {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> |terms|::make_prop_binary(arena, node.kind, new_left, new_right)
+                            }
+                        }
+                    }
+                },
+                node.kind == |terms|::PROP_MATH_EQUAL || node.kind == |terms|::PROP_MATH_LESS || node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL -> {
+                    let new_left: u32 = rewrite_math_with_equalities(arena, node.left, eq_lefts, eq_rights, MAX_REWRITE_DEPTH);
+                    match new_left == |terms|::INVALID_HANDLE {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let new_right: u32 = rewrite_math_with_equalities(arena, node.right, eq_lefts, eq_rights, MAX_REWRITE_DEPTH);
+                            match new_right == |terms|::INVALID_HANDLE {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> |terms|::make_prop_binary(arena, node.kind, new_left, new_right)
+                            }
+                        }
+                    }
+                },
+                _ -> |terms|::INVALID_HANDLE
+            }
+        }
+    };
+    outcome
+}
+
+public machine synthesize_value_transport_premise(
+    arena: @mutable |terms|::CompactTermArena,
+    parent: u32,
+    equality_props: @[u32]
+) -> u32 {
+    let outcome: u32 = match equality_props.length > 64u64 {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            mutable left_terms: [u32; 64];
+            mutable right_terms: [u32; 64];
+            let extracted: bool8 = extract_pairs(
+                @$arena,
+                equality_props,
+                @mutable left_terms[..equality_props.length],
+                @mutable right_terms[..equality_props.length],
+                0u64
+            );
+            match !extracted {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let forward: u32 = apply_equalities_to_proposition(
+                        arena,
+                        parent,
+                        @left_terms[..equality_props.length],
+                        @right_terms[..equality_props.length]
+                    );
+                    match {
+                        forward == |terms|::INVALID_HANDLE -> |terms|::INVALID_HANDLE,
+                        !|terms|::prop_equal(@$arena, forward, parent) -> forward,
+                        _ -> apply_equalities_to_proposition(arena, parent, @right_terms[..equality_props.length], @left_terms[..equality_props.length])
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine extract_pairs(
+        arena: @|terms|::CompactTermArena,
+        props: @[u32],
+        out_lefts: @mutable [u32],
+        out_rights: @mutable [u32],
+        index: u64
+    ) -> bool8
+        requires index <= props.length && props.length == out_lefts.length && props.length == out_rights.length
+        terminates by props.length - index
+    {
+        let outcome: bool8 = match index == props.length {
+            true -> true,
+            false -> {
+                let prop_idx: u64 = props[index] as u64;
+                match prop_idx >= |terms|::arena_prop_len(arena) || prop_idx >= |terms|::COMPACT_PROP_CAP {
+                    true -> false,
+                    false -> {
+                        let node: |terms|::CompactPropNode = arena.props[prop_idx];
+                        match node.kind != |terms|::PROP_EQUAL {
+                            true -> false,
+                            false -> {
+                                out_lefts[index] = node.left;
+                                out_rights[index] = node.right;
+                                extract_pairs(arena, props, out_lefts, out_rights, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine synthesize_predicate_denotation(
+    arena: @mutable |terms|::CompactTermArena,
+    premise: u32
+) -> u32 {
+    let prop_idx: u64 = premise as u64;
+    let outcome: u32 = match prop_idx >= |terms|::arena_prop_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let prop_node: |terms|::CompactPropNode = arena.props[prop_idx];
+            let scalar_count: u64 = |terms|::arena_scalar_len(@$arena);
+            let left_idx: u64 = prop_node.left as u64;
+            let right_idx: u64 = prop_node.right as u64;
+            match prop_node.kind != |terms|::PROP_EQUAL || left_idx >= scalar_count || right_idx >= scalar_count {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let left_node: |terms|::CompactScalarNode = arena.scalars[left_idx];
+                    let right_node: |terms|::CompactScalarNode = arena.scalars[right_idx];
+                    match {
+                        left_node.kind == |terms|::SCALAR_BOOL_FALSE -> peel_and_denote(arena, prop_node.right, false, MAX_REWRITE_DEPTH),
+                        left_node.kind == |terms|::SCALAR_BOOL_TRUE -> peel_and_denote(arena, prop_node.right, true, MAX_REWRITE_DEPTH),
+                        right_node.kind == |terms|::SCALAR_BOOL_FALSE -> peel_and_denote(arena, prop_node.left, false, MAX_REWRITE_DEPTH),
+                        right_node.kind == |terms|::SCALAR_BOOL_TRUE -> peel_and_denote(arena, prop_node.left, true, MAX_REWRITE_DEPTH),
+                        _ -> |terms|::INVALID_HANDLE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine peel_and_denote(
+        arena: @mutable |terms|::CompactTermArena,
+        predicate: u32,
+        expected_truth: bool8,
+        budget: u64
+    ) -> u32
+        terminates by budget
+    {
+        let idx: u64 = predicate as u64;
+        let outcome: u32 = match budget == 0u64 || idx >= |terms|::arena_scalar_len(@$arena) {
+            true -> |terms|::INVALID_HANDLE,
+            false -> {
+                let node: |terms|::CompactScalarNode = arena.scalars[idx];
+                match {
+                    node.kind == |terms|::SCALAR_BOOL_NOT -> peel_and_denote(arena, node.left, !expected_truth, budget - 1u64),
+                    node.kind == |terms|::SCALAR_INT_EQUAL || node.kind == |terms|::SCALAR_BOOL_EQUAL ->
+                        match expected_truth {
+                            true -> |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, node.left, node.right),
+                            false -> |terms|::INVALID_HANDLE
+                        },
+                    node.kind == |terms|::SCALAR_INT_LESS ->
+                        match expected_truth {
+                            true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, node.left, node.right),
+                            false -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, node.right, node.left)
+                        },
+                    node.kind == |terms|::SCALAR_INT_LESS_OR_EQUAL ->
+                        match expected_truth {
+                            true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, node.left, node.right),
+                            false -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, node.right, node.left)
+                        },
+                    _ -> |terms|::INVALID_HANDLE
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine synthesize_substituted_relation(
+    arena: @mutable |terms|::CompactTermArena,
+    parent: u32,
+    equality: u32,
+    endpoint: u64
+) -> u32 {
+    let prop_count: u64 = |terms|::arena_prop_len(@$arena);
+    let parent_idx: u64 = parent as u64;
+    let eq_idx: u64 = equality as u64;
+    let outcome: u32 = match endpoint > 1u64 || parent_idx >= prop_count || eq_idx >= prop_count {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let parent_node: |terms|::CompactPropNode = arena.props[parent_idx];
+            let eq_node: |terms|::CompactPropNode = arena.props[eq_idx];
+            match {
+                (parent_node.kind == |terms|::PROP_LESS_OR_EQUAL || parent_node.kind == |terms|::PROP_LESS) && eq_node.kind == |terms|::PROP_EQUAL -> {
+                    let target: u32 = match endpoint == 0u64 {
+                        true -> parent_node.left,
+                        false -> parent_node.right
+                    };
+                    let swapped: u32 = match {
+                        |terms|::scalar_equal(@$arena, target, eq_node.right) -> eq_node.left,
+                        |terms|::scalar_equal(@$arena, target, eq_node.left) -> eq_node.right,
+                        _ -> |terms|::INVALID_HANDLE
+                    };
+                    match swapped == |terms|::INVALID_HANDLE {
+                        true -> |terms|::INVALID_HANDLE,
+                        false ->
+                            match endpoint == 0u64 {
+                                true -> |terms|::make_prop_binary(arena, parent_node.kind, swapped, parent_node.right),
+                                false -> |terms|::make_prop_binary(arena, parent_node.kind, parent_node.left, swapped)
+                            }
+                    }
+                },
+                (parent_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL || parent_node.kind == |terms|::PROP_MATH_LESS) && eq_node.kind == |terms|::PROP_MATH_EQUAL -> {
+                    let target: u32 = match endpoint == 0u64 {
+                        true -> parent_node.left,
+                        false -> parent_node.right
+                    };
+                    let swapped: u32 = match {
+                        |terms|::math_equal(@$arena, target, eq_node.right) -> eq_node.left,
+                        |terms|::math_equal(@$arena, target, eq_node.left) -> eq_node.right,
+                        _ -> |terms|::INVALID_HANDLE
+                    };
+                    match swapped == |terms|::INVALID_HANDLE {
+                        true -> |terms|::INVALID_HANDLE,
+                        false ->
+                            match endpoint == 0u64 {
+                                true -> |terms|::make_prop_binary(arena, parent_node.kind, swapped, parent_node.right),
+                                false -> |terms|::make_prop_binary(arena, parent_node.kind, parent_node.left, swapped)
+                            }
+                    }
+                },
+                _ -> |terms|::INVALID_HANDLE
+            }
+        }
+    };
+    outcome
+}
+
+public machine synthesize_substituted_equality(
+    arena: @mutable |terms|::CompactTermArena,
+    parent: u32,
+    relation: u32,
+    endpoint: u64,
+    reverse: bool8
+) -> u32 {
+    let outcome: u32 = match endpoint > 1u64 {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let rel_math: OrderParts = math_order_parts(@$arena, relation);
+            match rel_math.ok {
+                true -> {
+                    let direct_parent: OrderParts = math_order_parts(@$arena, parent);
+                    let parent_math: OrderParts = match direct_parent.ok {
+                        true -> direct_parent,
+                        false -> {
+                            let lifted: u32 = lift_fixed_integer_relation_local(arena, parent);
+                            math_order_parts(@$arena, lifted)
+                        }
+                    };
+                    match !parent_math.ok || parent_math.strict != rel_math.strict {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let unchanged_ok: bool8 = match endpoint == 0u64 {
+                                true -> |terms|::math_equal(@$arena, rel_math.right, parent_math.right),
+                                false -> |terms|::math_equal(@$arena, rel_math.left, parent_math.left)
+                            };
+                            let old_ep: u32 = match endpoint == 0u64 {
+                                true -> rel_math.left,
+                                false -> rel_math.right
+                            };
+                            let new_ep: u32 = match endpoint == 0u64 {
+                                true -> parent_math.left,
+                                false -> parent_math.right
+                            };
+                            match !unchanged_ok || (reverse && |terms|::math_equal(@$arena, old_ep, new_ep)) {
+                                true -> |terms|::INVALID_HANDLE,
+                                false ->
+                                    match reverse {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, new_ep, old_ep),
+                                        false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, old_ep, new_ep)
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let rel_scalar: OrderParts = scalar_order_parts(@$arena, relation);
+                    match !rel_scalar.ok {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let direct_parent: OrderParts = scalar_order_parts(@$arena, parent);
+                            let parent_scalar: OrderParts = match direct_parent.ok {
+                                true -> direct_parent,
+                                false -> {
+                                    let opt_carrier: |terms|::OptIntType = |terms|::scalar_integer_type(@$arena, rel_scalar.left);
+                                    let lowered: u32 = lower_integer_math_relation_with_carrier_local(arena, parent, opt_carrier.present, opt_carrier.value);
+                                    scalar_order_parts(@$arena, lowered)
+                                }
+                            };
+                            match !parent_scalar.ok || parent_scalar.strict != rel_scalar.strict {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> {
+                                    let unchanged_ok: bool8 = match endpoint == 0u64 {
+                                        true -> |terms|::scalar_equal(@$arena, rel_scalar.right, parent_scalar.right),
+                                        false -> |terms|::scalar_equal(@$arena, rel_scalar.left, parent_scalar.left)
+                                    };
+                                    let old_ep: u32 = match endpoint == 0u64 {
+                                        true -> rel_scalar.left,
+                                        false -> rel_scalar.right
+                                    };
+                                    let new_ep: u32 = match endpoint == 0u64 {
+                                        true -> parent_scalar.left,
+                                        false -> parent_scalar.right
+                                    };
+                                    match !unchanged_ok || (reverse && |terms|::scalar_equal(@$arena, old_ep, new_ep)) {
+                                        true -> |terms|::INVALID_HANDLE,
+                                        false ->
+                                            match reverse {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, new_ep, old_ep),
+                                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, old_ep, new_ep)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine synthesize_substituted_equality_from_hint(
+    arena: @mutable |terms|::CompactTermArena,
+    hint: KnownOrderEndpoint,
+    relation: u32,
+    endpoint: u64,
+    reverse: bool8
+) -> u32 {
+    let outcome: u32 = match hint.kind == ORDER_HINT_NONE || hint.endpoint != endpoint || endpoint > 1u64 {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let rel_math: OrderParts = math_order_parts(@$arena, relation);
+            match rel_math.ok {
+                true -> {
+                    let new_ep: u32 = match {
+                        hint.kind == ORDER_HINT_MATH -> hint.term_handle,
+                        hint.kind == ORDER_HINT_SCALAR -> lift_fixed_integer_term_local(arena, hint.term_handle),
+                        _ -> |terms|::INVALID_HANDLE
+                    };
+                    let old_ep: u32 = match endpoint == 0u64 {
+                        true -> rel_math.left,
+                        false -> rel_math.right
+                    };
+                    match rel_math.strict != hint.strict || new_ep == |terms|::INVALID_HANDLE || (reverse && |terms|::math_equal(@$arena, old_ep, new_ep)) {
+                        true -> |terms|::INVALID_HANDLE,
+                        false ->
+                            match reverse {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, new_ep, old_ep),
+                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, old_ep, new_ep)
+                            }
+                    }
+                },
+                false -> {
+                    let rel_scalar: OrderParts = scalar_order_parts(@$arena, relation);
+                    match !rel_scalar.ok {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let new_ep: u32 = match {
+                                hint.kind == ORDER_HINT_SCALAR -> hint.term_handle,
+                                hint.kind == ORDER_HINT_MATH -> {
+                                    let opt_carrier: |terms|::OptIntType = |terms|::scalar_integer_type(@$arena, rel_scalar.left);
+                                    match !opt_carrier.present {
+                                        true -> |terms|::INVALID_HANDLE,
+                                        false -> lower_integer_math_term_local(arena, hint.term_handle, opt_carrier.value)
+                                    }
+                                },
+                                _ -> |terms|::INVALID_HANDLE
+                            };
+                            let old_ep: u32 = match endpoint == 0u64 {
+                                true -> rel_scalar.left,
+                                false -> rel_scalar.right
+                            };
+                            match rel_scalar.strict != hint.strict || new_ep == |terms|::INVALID_HANDLE || (reverse && |terms|::scalar_equal(
+                                    @$arena,
+                                    old_ep,
+                                    new_ep
+                                )) {
+                                true -> |terms|::INVALID_HANDLE,
+                                false ->
+                                    match reverse {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, new_ep, old_ep),
+                                        false -> |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, old_ep, new_ep)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine shift_integer_literal(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_handle: u32,
+    delta: i64
+) -> u32 {
+    let idx: u64 = scalar_handle as u64;
+    let outcome: u32 = match idx >= |terms|::arena_scalar_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let node: |terms|::CompactScalarNode = arena.scalars[idx];
+            match {
+                node.kind == |terms|::SCALAR_INT_UNSIGNED ->
+                    match delta >= 0i64 {
+                        true -> {
+                            let add_u64: u64 = delta as u64;
+                            match node.value_u64 > MAX_U64 - add_u64 {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> |terms|::make_scalar_int_unsigned(arena, node.int_type, node.value_u64 + add_u64)
+                            }
+                        },
+                        false -> {
+                            let sub_u64: u64 = match delta == I64_MIN_VAL {
+                                true -> I64_MIN_ABS,
+                                false -> (0i64 - delta) as u64
+                            };
+                            match node.value_u64 < sub_u64 {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> |terms|::make_scalar_int_unsigned(arena, node.int_type, node.value_u64 - sub_u64)
+                            }
+                        }
+                    },
+                node.kind == |terms|::SCALAR_INT_SIGNED ->
+                    match delta >= 0i64 {
+                        true ->
+                            match node.value_i64 > I64_MAX_VAL - delta {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> |terms|::make_scalar_int_signed(arena, node.int_type, node.value_i64 + delta)
+                            },
+                        false ->
+                            match node.value_i64 < I64_MIN_VAL - delta {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> |terms|::make_scalar_int_signed(arena, node.int_type, node.value_i64 + delta)
+                            }
+                    },
+                _ -> |terms|::INVALID_HANDLE
+            }
+        }
+    };
+    outcome
+}
+
+public machine synthesize_bottom_up_implication(
+    arena: @mutable |terms|::CompactTermArena,
+    premise: u32
+) -> u32 {
+    let lifted: u32 = lift_fixed_integer_relation_local(arena, premise);
+    let converted: u32 = match lifted != |terms|::INVALID_HANDLE {
+        true -> lifted,
+        false -> lower_integer_math_relation_local(arena, premise)
+    };
+    transition converted == |terms|::INVALID_HANDLE {
+        true -> |terms|::INVALID_HANDLE,
+        false -> |terms|::make_prop_binary(arena, |terms|::PROP_IMPLICATION, premise, converted)
+    }
+}
