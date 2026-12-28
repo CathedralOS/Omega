@@ -35,5 +35,8 @@ machine build(
     let samples_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../samples" });
     _ = |dependency|::add(builder, samples_dependency, @allowed[..]);
 
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @allowed[..]);
+
     _ = builder.tests.group::<|tests|::StatusPackTests::run>();
 }

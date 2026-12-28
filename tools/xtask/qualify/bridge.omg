@@ -1,17 +1,15 @@
 use arithmetic.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg;
-use {xtask_samples}/foundation/host_io.omg;
-use {xtask_samples}/foundation/json_codec.omg;
-use {xtask_samples}/foundation/page_arena.omg;
-use {xtask_samples}/foundation/process_runner.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg as shared_host_io;
+use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/text_list.omg;
 
 // Bridge qualification suites (`tools/xtask/src/qualification/bridge.rs`):
 // runs `arithmetic` differential verification plus all 15 Omega compiler/optimizer
@@ -28,11 +26,17 @@ public data OmegaCompareSuite [copy] {
     filter_group: bool8;
 }
 
+data RosterMaskOutcome [copy] {
+    valid: bool8;
+    updated_mask: u128;
+}
+
 public machine bridge_suite_at(
     suite_index: u64
 ) -> OmegaCompareSuite
     requires suite_index < BRIDGE_SUITE_COUNT
-    reaches none {
+    reaches none
+{
     transition suite_index {
         0u64 ->
             OmegaCompareSuite {
@@ -161,7 +165,9 @@ public machine suite_roster_count(
     suite_index: u64
 ) -> u64
     requires suite_index < BRIDGE_SUITE_COUNT
-    reaches none {
+    ensures result <= 64u64
+    reaches none
+{
     transition suite_index {
         0u64 -> 4u64,
         1u64 -> 3u64,
@@ -186,7 +192,8 @@ public machine suite_roster_group(
     test_index: u64
 ) -> @[u8]
     requires suite_index < BRIDGE_SUITE_COUNT
-    reaches none {
+    reaches none
+{
     let outcome: @[u8] = match suite_index {
         0u64 ->
             match test_index < 3u64 {
@@ -208,7 +215,8 @@ public machine suite_roster_test(
     test_index: u64
 ) -> @[u8]
     requires suite_index < BRIDGE_SUITE_COUNT
-    reaches none {
+    reaches none
+{
     transition suite_index {
         0u64 -> scalar_proofs_test(test_index),
         1u64 -> integer_pub_test(test_index),
@@ -230,7 +238,8 @@ public machine suite_roster_test(
     machine scalar_proofs_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_canonical_goal_arith_and_cast_shapes",
             1u64 -> "test_canonical_goal_shift_and_division_shapes",
@@ -242,7 +251,8 @@ public machine suite_roster_test(
     machine integer_pub_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_division_seal_uses_checked_divisor",
             1u64 -> "test_exact_shift_obligations",
@@ -253,7 +263,8 @@ public machine suite_roster_test(
     machine integer_seals_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_arithmetic_evidence_matches_rust",
             1u64 -> "test_canonical_publish_psioevd_seals_roundtrip_and_tamper",
@@ -267,7 +278,8 @@ public machine suite_roster_test(
     machine scalar_wire_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "codecs::machines::test_checked_rust_machine",
             1u64 -> "codecs::machines::test_dispatch_arrival",
@@ -286,7 +298,8 @@ public machine suite_roster_test(
     machine selections_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "optimization-selections::test_authoritative_vocabulary",
             1u64 -> "optimization-selections::test_catalog_order_duplicates_and_identity",
@@ -299,7 +312,8 @@ public machine suite_roster_test(
     machine bridge_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_algebra_values_polynomials_bounds_and_rewrites",
             1u64 -> "test_bindings_and_arguments_audit",
@@ -336,7 +350,8 @@ public machine suite_roster_test(
     machine extraction_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_bounded_budget_and_shared_literal_extraction",
             1u64 -> "test_byte_cost_baseline_key_and_operand_binding",
@@ -362,7 +377,8 @@ public machine suite_roster_test(
     machine selected_instr_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_effect_catalog_roster_validation",
             1u64 -> "test_foreign_argument_register_ordering",
@@ -374,7 +390,8 @@ public machine suite_roster_test(
     machine selector_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_branch_keeps_cross_block_boolean",
             1u64 -> "test_fused_inclusive_comparison_keeps_rewritten_operands",
@@ -390,7 +407,8 @@ public machine suite_roster_test(
     machine rewrite_pipeline_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index < 30u64 {
             true -> rewrite_first_half(test_index),
             false -> rewrite_second_half(test_index - 30u64)
@@ -399,7 +417,8 @@ public machine suite_roster_test(
         machine rewrite_first_half(
             offset_index: u64
         ) -> @[u8]
-            reaches none {
+            reaches none
+        {
             transition offset_index {
                 0u64 -> "test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith",
                 1u64 -> "test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains",
@@ -437,7 +456,8 @@ public machine suite_roster_test(
         machine rewrite_second_half(
             offset_index: u64
         ) -> @[u8]
-            reaches none {
+            reaches none
+        {
             transition offset_index {
                 0u64 -> "test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates",
                 1u64 -> "test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri",
@@ -473,7 +493,8 @@ public machine suite_roster_test(
     machine aegraph_egraph_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_acyclic_union_and_cycle_rejection",
             1u64 -> "test_add_equivalent_fast_path_and_cycle_guard",
@@ -496,7 +517,8 @@ public machine suite_roster_test(
     machine aegraph_rewrites_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_aegraph_rewrites_parity_and_fail_closed",
             1u64 -> "test_bitwise_shifts_ranges_and_select",
@@ -514,7 +536,8 @@ public machine suite_roster_test(
     machine allocation_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_allocate_aarch64_darwin_registers_calls_and_custody",
             1u64 -> "test_allocate_branch_with_crash_terminator",
@@ -540,7 +563,8 @@ public machine suite_roster_test(
     machine shift_images_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_aarch64_shifted_alu_image_words",
             _ -> "test_aarch64_trapping_shift_image_words"
@@ -550,7 +574,8 @@ public machine suite_roster_test(
     machine published_objects_test(
         test_index: u64
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition test_index {
             0u64 -> "test_allocation_and_source_sites",
             1u64 -> "test_backing_geometry_and_cleanup_sites",
@@ -571,32 +596,33 @@ public machine suite_roster_test(
 public machine count_non_empty_lines(
     text: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     step_lines(text, 0u64, 0u64)
 
     machine step_lines(
         bytes: @[u8],
-        offset: u64,
-        count: u64
+        cursor: u64,
+        non_empty_count: u64
     ) -> u64
-        requires offset <= bytes.length
-        terminates by bytes.length - offset
-        reaches none {
-        let outcome: u64 = match offset >= bytes.length {
-            true -> count,
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none
+    {
+        let outcome: u64 = match cursor >= bytes.length {
+            true -> non_empty_count,
             false -> {
-                let line_end: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
-                let next_offset: u64 = match line_end < bytes.length {
+                let line_end: u64 = |byte_buffer|::find_byte_from(bytes, 10u8, cursor);
+                let next_cursor: u64 = match line_end < bytes.length {
                     true -> line_end + 1u64,
                     false -> line_end
                 };
-                let line_slice: @[u8] = @bytes[offset..line_end];
-                let trimmed_ok: bool8 = |byte_text|::is_trimmed_non_empty(line_slice);
-                let next_count: u64 = match trimmed_ok {
-                    true -> count +% 1u64,
-                    false -> count
+                let trimmed_line: @[u8] = |byte_buffer|::trim_ascii_bytes(@bytes[cursor..line_end]);
+                let next_count: u64 = match trimmed_line.length > 0u64 {
+                    true -> non_empty_count +% 1u64,
+                    false -> non_empty_count
                 };
-                step_lines(bytes, next_offset, next_count)
+                step_lines(bytes, next_cursor, next_count)
             }
         };
         outcome
@@ -609,113 +635,11 @@ public machine compare_roster_report(
     host_name: @[u8]
 ) -> bool8
     requires suite_index < BRIDGE_SUITE_COUNT
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches none
+{
     let expected_count: u64 = suite_roster_count(suite_index);
-    let bit_bytes: u64 = |page_arena|::checked_add_u64(expected_count, 8u64);
-    let outcome: bool8 = match |page_arena|::open_arena(bit_bytes) {
-        |page_arena|::ArenaOpenOutcome::Failed -> false,
-        |page_arena|::ArenaOpenOutcome::Ready { arena as planned_arena } ->
-            match |page_arena|::open_arena(bit_bytes) {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move planned_arena);
-                    false
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as passed_arena } -> {
-                    mutable planned_flags: |page_arena|::PageArena = move planned_arena;
-                    mutable passed_flags: |page_arena|::PageArena = move passed_arena;
-                    let complete: bool8 = check_flags_and_scan(
-                        suite_index,
-                        expected_count,
-                        report_bytes,
-                        host_name,
-                        @mutable planned_flags,
-                        @mutable passed_flags
-                    );
-                    |page_arena|::arena_close(move planned_flags);
-                    |page_arena|::arena_close(move passed_flags);
-                    complete
-                }
-            }
-    };
-    outcome
-
-    machine check_flags_and_scan(
-        suite_index: u64,
-        expected_count: u64,
-        report_bytes: @[u8],
-        host_name: @[u8],
-        planned_flags: @mutable |page_arena|::PageArena,
-        passed_flags: @mutable |page_arena|::PageArena
-    ) -> bool8
-        requires suite_index < BRIDGE_SUITE_COUNT
-        terminates?
-        reaches none {
-        let outcome: bool8 = match fill_zero_flags(planned_flags, 0u64, expected_count) {
-            false -> false,
-            true ->
-                match fill_zero_flags(passed_flags, 0u64, expected_count) {
-                    false -> false,
-                    true ->
-                        match scan_report_lines(suite_index, expected_count, report_bytes, host_name, 0u64, false, false, planned_flags, passed_flags) {
-                            false -> false,
-                            true ->
-                                match all_flags_set(planned_flags, 0u64, expected_count) {
-                                    false -> false,
-                                    true -> all_flags_set(passed_flags, 0u64, expected_count)
-                                }
-                        }
-                }
-        };
-        outcome
-    }
-
-    machine fill_zero_flags(
-        arena: @mutable |page_arena|::PageArena,
-        position: u64,
-        count: u64
-    ) -> bool8
-        requires position <= count
-        terminates by count - position
-        reaches none {
-        let outcome: bool8 = match position >= count {
-            true -> true,
-            false -> {
-                let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
-                match position < slice.length {
-                    false -> false,
-                    true -> {
-                        slice[position] = 0u8;
-                        fill_zero_flags(arena, position + 1u64, count)
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine all_flags_set(
-        arena: @|page_arena|::PageArena,
-        position: u64,
-        count: u64
-    ) -> bool8
-        requires position <= count
-        terminates by count - position
-        reaches none {
-        let outcome: bool8 = match position >= count {
-            true -> true,
-            false -> {
-                let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-                match position < slice.length && slice[position] == 1u8 {
-                    false -> false,
-                    true -> all_flags_set(arena, position + 1u64, count)
-                }
-            }
-        };
-        outcome
-    }
+    let expected_mask: u128 = (1u128 <<% (expected_count as u128)) -% 1u128;
+    scan_report_lines(suite_index, expected_count, expected_mask, report_bytes, host_name, 0u64, false, 0u128, 0u128)
 
     machine find_roster_slot(
         suite_index: u64,
@@ -726,11 +650,12 @@ public machine compare_roster_report(
     ) -> u64
         requires suite_index < BRIDGE_SUITE_COUNT, slot_index <= expected_count
         terminates by expected_count - slot_index
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match slot_index >= expected_count {
             true -> expected_count,
             false ->
-                match |byte_text|::bytes_equal(suite_roster_group(suite_index, slot_index), group_slice) && |byte_text|::bytes_equal(
+                match |byte_buffer|::bytes_equal(suite_roster_group(suite_index, slot_index), group_slice) && |byte_buffer|::bytes_equal(
                         suite_roster_test(suite_index, slot_index),
                         test_slice
                     ) {
@@ -744,85 +669,105 @@ public machine compare_roster_report(
     machine scan_report_lines(
         suite_index: u64,
         expected_count: u64,
+        expected_mask: u128,
         report: @[u8],
         host_name: @[u8],
-        offset: u64,
+        cursor: u64,
         saw_target: bool8,
-        target_matched: bool8,
-        planned_flags: @mutable |page_arena|::PageArena,
-        passed_flags: @mutable |page_arena|::PageArena
+        planned_mask: u128,
+        passed_mask: u128
     ) -> bool8
-        requires suite_index < BRIDGE_SUITE_COUNT, offset <= report.length
-        terminates by report.length - offset
-        reaches none {
-        let outcome: bool8 = match offset >= report.length {
-            true -> saw_target && target_matched,
+        requires suite_index < BRIDGE_SUITE_COUNT, expected_count <= 64u64, cursor <= report.length
+        terminates by report.length - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= report.length {
+            true -> saw_target && planned_mask == expected_mask && passed_mask == expected_mask,
             false -> {
-                let newline_pos: u64 = |byte_text|::find_byte(report, 10u8, offset);
-                let line_end: u64 = match newline_pos > offset && report[newline_pos - 1u64] == 13u8 {
-                    true -> newline_pos - 1u64,
-                    false -> newline_pos
+                let newline_offset: u64 = |byte_buffer|::find_byte_from(report, 10u8, cursor);
+                let line_end: u64 = match newline_offset > cursor && report[newline_offset - 1u64] == 13u8 {
+                    true -> newline_offset - 1u64,
+                    false -> newline_offset
                 };
-                let next_offset: u64 = match newline_pos < report.length {
-                    true -> newline_pos + 1u64,
-                    false -> newline_pos
+                let next_cursor: u64 = match newline_offset < report.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
                 };
-                let line: @[u8] = @report[offset..line_end];
-                match |byte_text|::starts_with(line, "target: ") && line.length >= 8u64 {
+                let line_slice: @[u8] = @report[cursor..line_end];
+                match |byte_buffer|::bytes_starts_with(line_slice, "target: ") && line_slice.length >= 8u64 {
                     true -> {
-                        let actual_target: @[u8] = @line[8..line.length];
-                        match saw_target || !|byte_text|::bytes_equal(actual_target, host_name) {
+                        let actual_target: @[u8] = @line_slice[8..line_slice.length];
+                        match saw_target || !|byte_buffer|::bytes_equal(actual_target, host_name) {
                             true -> false,
-                            false -> scan_report_lines(suite_index, expected_count, report, host_name, next_offset, true, true, planned_flags, passed_flags)
+                            false ->
+                                scan_report_lines(suite_index, expected_count, expected_mask, report, host_name, next_cursor, true, planned_mask, passed_mask)
                         }
                     },
                     false ->
-                        match |byte_text|::starts_with(line, "test plan for `") && line.length >= 15u64 {
-                            true ->
-                                match record_roster_line(suite_index, expected_count, @line[15..line.length], host_name, true, planned_flags) {
+                        match |byte_buffer|::bytes_starts_with(line_slice, "test plan for `") && line_slice.length >= 15u64 {
+                            true -> {
+                                let planned_step: RosterMaskOutcome = record_roster_line(
+                                    suite_index,
+                                    expected_count,
+                                    @line_slice[15..line_slice.length],
+                                    host_name,
+                                    true,
+                                    planned_mask
+                                );
+                                match planned_step.valid {
                                     false -> false,
                                     true ->
                                         scan_report_lines(
                                             suite_index,
                                             expected_count,
+                                            expected_mask,
                                             report,
                                             host_name,
-                                            next_offset,
+                                            next_cursor,
                                             saw_target,
-                                            target_matched,
-                                            planned_flags,
-                                            passed_flags
+                                            planned_step.updated_mask,
+                                            passed_mask
                                         )
-                                },
+                                }
+                            },
                             false ->
-                                match |byte_text|::starts_with(line, "test `") && line.length >= 6u64 {
-                                    true ->
-                                        match record_roster_line(suite_index, expected_count, @line[6..line.length], host_name, false, passed_flags) {
+                                match |byte_buffer|::bytes_starts_with(line_slice, "test `") && line_slice.length >= 6u64 {
+                                    true -> {
+                                        let passed_step: RosterMaskOutcome = record_roster_line(
+                                            suite_index,
+                                            expected_count,
+                                            @line_slice[6..line_slice.length],
+                                            host_name,
+                                            false,
+                                            passed_mask
+                                        );
+                                        match passed_step.valid {
                                             false -> false,
                                             true ->
                                                 scan_report_lines(
                                                     suite_index,
                                                     expected_count,
+                                                    expected_mask,
                                                     report,
                                                     host_name,
-                                                    next_offset,
+                                                    next_cursor,
                                                     saw_target,
-                                                    target_matched,
-                                                    planned_flags,
-                                                    passed_flags
+                                                    planned_mask,
+                                                    passed_step.updated_mask
                                                 )
-                                        },
+                                        }
+                                    },
                                     false ->
                                         scan_report_lines(
                                             suite_index,
                                             expected_count,
+                                            expected_mask,
                                             report,
                                             host_name,
-                                            next_offset,
+                                            next_cursor,
                                             saw_target,
-                                            target_matched,
-                                            planned_flags,
-                                            passed_flags
+                                            planned_mask,
+                                            passed_mask
                                         )
                                 }
                         }
@@ -835,126 +780,94 @@ public machine compare_roster_report(
     machine record_roster_line(
         suite_index: u64,
         expected_count: u64,
-        rest: @[u8],
+        remainder: @[u8],
         host_name: @[u8],
         is_plan: bool8,
-        flags: @mutable |page_arena|::PageArena
-    ) -> bool8
-        requires suite_index < BRIDGE_SUITE_COUNT
-        reaches none {
-        let group_sep: u64 = |byte_text|::find_subslice(rest, "` in group `", 0u64);
-        let outcome: bool8 = match group_sep >= rest.length || group_sep == 0u64 || rest.length - group_sep < 12u64 {
-            true -> false,
-            false -> {
-                let test_slice: @[u8] = @rest[0..group_sep];
-                let after_sep: u64 = group_sep + 12u64;
-                let rest_group: @[u8] = @rest[after_sep..rest.length];
-                let target_sep: u64 = |byte_text|::find_subslice(rest_group, "` (target `", 0u64);
-                record_roster_group(suite_index, expected_count, test_slice, rest_group, target_sep, host_name, is_plan, flags)
-            }
-        };
-        outcome
-    }
-
-    machine record_roster_group(
-        suite_index: u64,
-        expected_count: u64,
-        test_slice: @[u8],
-        rest_group: @[u8],
-        target_sep: u64,
-        host_name: @[u8],
-        is_plan: bool8,
-        flags: @mutable |page_arena|::PageArena
-    ) -> bool8
-        requires suite_index < BRIDGE_SUITE_COUNT
-        reaches none {
-        let outcome: bool8 = match target_sep >= rest_group.length {
-            true -> false,
-            false -> {
-                match rest_group.length < 11u64 {
-                    true -> false,
+        current_mask: u128
+    ) -> RosterMaskOutcome
+        requires suite_index < BRIDGE_SUITE_COUNT, expected_count <= 64u64
+        reaches none
+    {
+        let invalid_outcome: RosterMaskOutcome = RosterMaskOutcome { valid: false, updated_mask: current_mask };
+        let group_separator: u64 = |byte_buffer|::find_bytes(remainder, "` in group `");
+        let after_separator: u64 = group_separator +| 12u64;
+        let outcome: RosterMaskOutcome = match group_separator == 0u64 {
+            true -> invalid_outcome,
+            false ->
+                match after_separator > remainder.length {
+                    true -> invalid_outcome,
                     false -> {
-                        match target_sep > rest_group.length - 11u64 {
-                            true -> false,
-                            false -> {
-                                let group_slice: @[u8] = @rest_group[0..target_sep];
-                                let after_target_prefix: u64 = target_sep + 11u64;
-                                let tail: @[u8] = @rest_group[after_target_prefix..rest_group.length];
-                                let close_pos: u64 = |byte_text|::find_subslice(tail, "`): ", 0u64);
-                                record_roster_tail(suite_index, expected_count, test_slice, group_slice, tail, close_pos, host_name, is_plan, flags)
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine record_roster_tail(
-        suite_index: u64,
-        expected_count: u64,
-        test_slice: @[u8],
-        group_slice: @[u8],
-        tail: @[u8],
-        close_pos: u64,
-        host_name: @[u8],
-        is_plan: bool8,
-        flags: @mutable |page_arena|::PageArena
-    ) -> bool8
-        requires suite_index < BRIDGE_SUITE_COUNT
-        reaches none {
-        let outcome: bool8 = match close_pos >= tail.length {
-            true -> false,
-            false -> {
-                match tail.length < 4u64 {
-                    true -> false,
-                    false -> {
-                        match close_pos > tail.length - 4u64 {
-                            true -> false,
-                            false -> {
-                                let line_host: @[u8] = @tail[0..close_pos];
-                                let after_close: u64 = close_pos + 4u64;
-                                let status_slice: @[u8] = @tail[after_close..tail.length];
-                                let status_ok: bool8 = match is_plan {
-                                    true ->
-                                        |byte_text|::bytes_equal(
-                                            status_slice,
-                                            "Psi interpreter scheduled (required); native scheduled (required); bindings: none"
-                                        ),
-                                    false -> |byte_text|::bytes_equal(status_slice, "passed on Psi interpreter, native; native/Psi comparison agrees")
-                                };
-                                match !status_ok || !|byte_text|::bytes_equal(line_host, host_name) {
-                                    true -> false,
+                        let test_slice: @[u8] = @remainder[0..group_separator];
+                        let group_remainder: @[u8] = @remainder[after_separator..remainder.length];
+                        let target_separator: u64 = |byte_buffer|::find_bytes(group_remainder, "` (target `");
+                        let tail_start: u64 = target_separator +| 11u64;
+                        match target_separator >= group_remainder.length {
+                            true -> invalid_outcome,
+                            false ->
+                                match tail_start > group_remainder.length {
+                                    true -> invalid_outcome,
                                     false -> {
-                                        let matched_slot: u64 = find_roster_slot(suite_index, expected_count, group_slice, test_slice, 0u64);
-                                        match matched_slot >= expected_count {
-                                            true -> false,
-                                            false -> {
-                                                let flag_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
-                                                match matched_slot < flag_bytes.length && flag_bytes[matched_slot] == 0u8 {
-                                                    false -> false,
-                                                    true -> {
-                                                        flag_bytes[matched_slot] = 1u8;
-                                                        true
+                                        let group_slice: @[u8] = @group_remainder[0..target_separator];
+                                        let tail_slice: @[u8] = @group_remainder[tail_start..group_remainder.length];
+                                        let close_offset: u64 = |byte_buffer|::find_bytes(tail_slice, "`): ");
+                                        let status_start: u64 = close_offset +| 4u64;
+                                        match close_offset >= tail_slice.length {
+                                            true -> invalid_outcome,
+                                            false ->
+                                                match status_start > tail_slice.length {
+                                                    true -> invalid_outcome,
+                                                    false -> {
+                                                        let line_host: @[u8] = @tail_slice[0..close_offset];
+                                                        let status_slice: @[u8] = @tail_slice[status_start..tail_slice.length];
+                                                        let status_ok: bool8 = match is_plan {
+                                                            true ->
+                                                                |byte_buffer|::bytes_equal(
+                                                                    status_slice,
+                                                                    "Psi interpreter scheduled (required); native scheduled (required); bindings: none"
+                                                                ),
+                                                            false ->
+                                                                |byte_buffer|::bytes_equal(
+                                                                    status_slice,
+                                                                    "passed on Psi interpreter, native; native/Psi comparison agrees"
+                                                                )
+                                                        };
+                                                        match !status_ok || !|byte_buffer|::bytes_equal(line_host, host_name) {
+                                                            true -> invalid_outcome,
+                                                            false -> {
+                                                                let matched_slot: u64 = find_roster_slot(
+                                                                    suite_index,
+                                                                    expected_count,
+                                                                    group_slice,
+                                                                    test_slice,
+                                                                    0u64
+                                                                );
+                                                                match matched_slot >= expected_count {
+                                                                    true -> invalid_outcome,
+                                                                    false -> {
+                                                                        let slot_bit: u128 = 1u128 <<% (matched_slot as u128);
+                                                                        match (current_mask & slot_bit) != 0u128 {
+                                                                            true -> invalid_outcome,
+                                                                            false -> RosterMaskOutcome { valid: true, updated_mask: current_mask | slot_bit }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
-                                            }
                                         }
                                     }
                                 }
-                            }
                         }
                     }
                 }
-            }
         };
         outcome
     }
 }
 
 public machine run_bridge_suites(
-    repo_root: @[u8],
+    repository_root: @[u8],
     omega_executable: @[u8],
     library_root: @[u8],
     output_directory: @[u8],
@@ -964,7 +877,8 @@ public machine run_bridge_suites(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let arithmetic_code: i32 = blocks? |arithmetic|::run_arithmetic_qualification(
         omega_executable,
         library_root,
@@ -974,11 +888,11 @@ public machine run_bridge_suites(
     );
     transition arithmetic_code != 0i32 {
         true -> 1i32,
-        false -> blocks? run_suite_step(repo_root, omega_executable, library_root, output_directory, host_name, 0u64)
+        false -> blocks? run_suite_step(repository_root, omega_executable, library_root, output_directory, host_name, 0u64)
     }
 
     machine run_suite_step(
-        repo_root: @[u8],
+        repository_root: @[u8],
         omega_executable: @[u8],
         library_root: @[u8],
         output_directory: @[u8],
@@ -990,16 +904,17 @@ public machine run_bridge_suites(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: i32 = match suite_index >= BRIDGE_SUITE_COUNT {
             true -> {
                 |console|::Console::write_line("qualify bridge: all 15 Omega suites + arithmetic passed");
                 0i32
             },
             false -> {
-                let suite_passed: bool8 = blocks? invoke_omega_suite(repo_root, omega_executable, library_root, output_directory, host_name, suite_index);
+                let suite_passed: bool8 = blocks? invoke_omega_suite(repository_root, omega_executable, library_root, output_directory, host_name, suite_index);
                 match suite_passed {
-                    true -> blocks? run_suite_step(repo_root, omega_executable, library_root, output_directory, host_name, suite_index + 1u64),
+                    true -> blocks? run_suite_step(repository_root, omega_executable, library_root, output_directory, host_name, suite_index + 1u64),
                     false -> 1i32
                 }
             }
@@ -1008,7 +923,7 @@ public machine run_bridge_suites(
     }
 
     machine invoke_omega_suite(
-        repo_root: @[u8],
+        repository_root: @[u8],
         omega_executable: @[u8],
         library_root: @[u8],
         output_directory: @[u8],
@@ -1018,160 +933,94 @@ public machine run_bridge_suites(
         requires suite_index < BRIDGE_SUITE_COUNT
         blocks?
         terminates?
-        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let suite: OmegaCompareSuite = bridge_suite_at(suite_index);
-        let path_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, |page_arena|::checked_add_u64(suite.label.length, 32u64));
-        let outcome: bool8 = match |page_arena|::open_arena(path_reserve) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as report_base_arena } ->
-                match |arithmetic|::push_arena_slice_checked(|host_io|::path_join_into(move report_base_arena, output_directory, suite.label), ".txt") {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as report_arena } ->
-                        match |page_arena|::open_arena(path_reserve) {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move report_arena);
-                                false
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as build_dir_base_arena } ->
-                                match |arithmetic|::push_arena_slice_checked(
-                                        |host_io|::path_join_into(move build_dir_base_arena, output_directory, suite.label),
-                                        "-build"
-                                    ) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        |page_arena|::arena_close(move report_arena);
-                                        false
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as build_dir_arena } -> {
-                                        let report_full: @[u8] = |pages|::as_slice::<u8>(@report_arena.run);
-                                        let report_used: u64 = |page_arena|::minimum_u64(report_arena.used_bytes, report_full.length);
-                                        let build_dir_full: @[u8] = |pages|::as_slice::<u8>(@build_dir_arena.run);
-                                        let build_dir_used: u64 = |page_arena|::minimum_u64(build_dir_arena.used_bytes, build_dir_full.length);
-                                        let suite_passed: bool8 = blocks? spawn_omega_suite(
-                                            repo_root,
-                                            omega_executable,
-                                            library_root,
-                                            output_directory,
-                                            host_name,
-                                            suite_index,
-                                            @report_full[0..report_used],
-                                            @build_dir_full[0..build_dir_used]
-                                        );
-                                        |page_arena|::arena_close(move report_arena);
-                                        |page_arena|::arena_close(move build_dir_arena);
-                                        suite_passed
-                                    }
-                                }
-                        }
-                }
-        };
-        outcome
+        let report_path_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(|shared_host_io|::path_join(output_directory, suite.label), ".txt");
+        let build_directory_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            |shared_host_io|::path_join(output_directory, suite.label),
+            "-build"
+        );
+        let suite_passed: bool8 = blocks? spawn_omega_suite(
+            repository_root,
+            omega_executable,
+            library_root,
+            output_directory,
+            host_name,
+            suite_index,
+            |byte_buffer|::buffer_as_bytes(@report_path_buffer),
+            |byte_buffer|::buffer_as_bytes(@build_directory_buffer)
+        );
+        |byte_buffer|::buffer_release(move report_path_buffer);
+        |byte_buffer|::buffer_release(move build_directory_buffer);
+        suite_passed
     }
 
     machine spawn_omega_suite(
-        repo_root: @[u8],
+        repository_root: @[u8],
         omega_executable: @[u8],
         library_root: @[u8],
         output_directory: @[u8],
         host_name: @[u8],
         suite_index: u64,
         report_path: @[u8],
-        build_dir_path: @[u8]
+        build_directory_path: @[u8]
     ) -> bool8
         requires suite_index < BRIDGE_SUITE_COUNT
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let suite: OmegaCompareSuite = bridge_suite_at(suite_index);
-        let outcome: bool8 = match |page_arena|::text_list_open() {
-            |page_arena|::TextListOpenOutcome::Failed -> false,
-            |page_arena|::TextListOpenOutcome::Ready { list as args } ->
-                match |page_arena|::text_list_open() {
-                    |page_arena|::TextListOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move args);
-                        false
-                    },
-                    |page_arena|::TextListOpenOutcome::Ready { list as env_list } -> {
-                        let arg_build: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move args, "build");
-                        let arg_target_flag: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move arg_build, "--target");
-                        let arg_target_name: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move arg_target_flag, host_name);
-                        let arg_compare: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move arg_target_name, "--compare-tests");
-                        let arg_groups: |page_arena|::TextListOutcome = push_group_filters(
-                            move arg_compare,
-                            suite.filter_group,
-                            suite.primary_group,
-                            suite.secondary_group
-                        );
-                        let arg_report: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(move arg_groups, "--report-file"),
-                            report_path
-                        );
-                        let build_dir_argument: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(move arg_report, "--build-dir"),
-                            build_dir_path
-                        );
-                        let arg_entry: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move build_dir_argument, suite.build_path);
-                        match arg_entry {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                |page_arena|::text_list_close(move env_list);
+        let with_build: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "build");
+        let with_target_flag: |text_list|::TextList = |text_list|::text_list_push(move with_build, "--target");
+        let with_target_name: |text_list|::TextList = |text_list|::text_list_push(move with_target_flag, host_name);
+        let with_compare: |text_list|::TextList = |text_list|::text_list_push(move with_target_name, "--compare-tests");
+        let with_groups: |text_list|::TextList = push_group_filters(move with_compare, suite.filter_group, suite.primary_group, suite.secondary_group);
+        let with_report: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_push(move with_groups, "--report-file"), report_path);
+        let with_build_dir: |text_list|::TextList = |text_list|::text_list_push(
+            |text_list|::text_list_push(move with_report, "--build-dir"),
+            build_directory_path
+        );
+        let command_arguments: |text_list|::TextList = |text_list|::text_list_push(move with_build_dir, suite.build_path);
+        let command_environment: |text_list|::TextList = |arithmetic|::make_lib_env(library_root);
+
+        let captured: |arithmetic|::CapturedProcess = blocks? |arithmetic|::run_captured_process(
+            omega_executable,
+            @command_arguments,
+            repository_root,
+            @command_environment,
+            600000u64
+        );
+        |text_list|::text_list_release(move command_arguments);
+        |text_list|::text_list_release(move command_environment);
+        let process_succeeded: bool8 = |arithmetic|::captured_process_succeeded(@captured);
+        |arithmetic|::captured_process_release(move captured);
+
+        let outcome: bool8 = match !process_succeeded {
+            true -> {
+                |stderr|::ErrorConsole::write("qualify bridge suite failed: ");
+                |stderr|::ErrorConsole::write_line(suite.label);
+                false
+            },
+            false ->
+                match blocks? |shared_host_io|::read_whole_file(report_path) {
+                    |shared_host_io|::FileReadOutcome::Missing -> false,
+                    |shared_host_io|::FileReadOutcome::Failed { kind as _ } -> false,
+                    |shared_host_io|::FileReadOutcome::Ok { contents } -> {
+                        let matched: bool8 = compare_roster_report(suite_index, |byte_buffer|::buffer_as_bytes(@contents), host_name);
+                        |byte_buffer|::buffer_release(move contents);
+                        match !matched {
+                            true -> {
+                                |stderr|::ErrorConsole::write("qualify bridge roster mismatch: ");
+                                |stderr|::ErrorConsole::write_line(suite.label);
                                 false
                             },
-                            |page_arena|::TextListOutcome::Ready { list as ready_args } ->
-                                match |arithmetic|::make_lib_env(library_root, move env_list) {
-                                    |page_arena|::TextListOutcome::Failed { list as kept_env } -> {
-                                        |page_arena|::text_list_close(move kept_env);
-                                        |page_arena|::text_list_close(move ready_args);
-                                        false
-                                    },
-                                    |page_arena|::TextListOutcome::Ready { list as ready_env } -> {
-                                        let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
-                                            omega_executable,
-                                            @ready_args,
-                                            repo_root,
-                                            @ready_env,
-                                            "",
-                                            600000u64,
-                                            0u32
-                                        );
-                                        |page_arena|::text_list_close(move ready_args);
-                                        |page_arena|::text_list_close(move ready_env);
-                                        let process_succeeded: bool8 = |process_runner|::command_capture_succeeded(@capture);
-                                        |process_runner|::command_capture_close(move capture);
-                                        match !process_succeeded {
-                                            true -> {
-                                                |stderr|::ErrorConsole::write("qualify bridge suite failed: ");
-                                                |stderr|::ErrorConsole::write_line(suite.label);
-                                                false
-                                            },
-                                            false ->
-                                                match blocks? |host_io|::read_file_exact(report_path) {
-                                                    |host_io|::FileReadOutcome::Failed { kind as _unused_read } -> false,
-                                                    |host_io|::FileReadOutcome::Ready { arena as report_arena } -> {
-                                                        let report_full: @[u8] = |pages|::as_slice::<u8>(@report_arena.run);
-                                                        let report_used: u64 = |page_arena|::minimum_u64(report_arena.used_bytes, report_full.length);
-                                                        let matched: bool8 = compare_roster_report(suite_index, @report_full[0..report_used], host_name);
-                                                        |page_arena|::arena_close(move report_arena);
-                                                        match !matched {
-                                                            true -> {
-                                                                |stderr|::ErrorConsole::write("qualify bridge roster mismatch: ");
-                                                                |stderr|::ErrorConsole::write_line(suite.label);
-                                                                false
-                                                            },
-                                                            false -> blocks? write_suite_passed_receipt(output_directory, suite.label, host_name, suite_index)
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
+                            false -> blocks? write_suite_passed_receipt(output_directory, suite.label, host_name, suite_index)
                         }
                     }
                 }
@@ -1188,115 +1037,65 @@ public machine run_bridge_suites(
         requires suite_index < BRIDGE_SUITE_COUNT
         blocks?
         terminates?
-        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let filename_reserve: u64 = |page_arena|::checked_add_u64(label.length, 16u64);
-        let outcome: bool8 = match |page_arena|::open_arena(filename_reserve) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as name_arena } ->
-                match |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move name_arena, label), "-passed.json") {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_filename } -> {
-                        let name_full: @[u8] = |pages|::as_slice::<u8>(@ready_filename.run);
-                        let name_used: u64 = |page_arena|::minimum_u64(ready_filename.used_bytes, name_full.length);
-                        let wrote: bool8 = match |page_arena|::open_arena(1024u64) {
-                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } -> {
-                                let with_host_prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move body_arena, "{\"host\":");
-                                let with_host: |page_arena|::ArenaGrowOutcome = push_json_string_part(move with_host_prefix, host_name);
-                                let with_tests_open: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_host, ",\"tests\":[");
-                                let expected_count: u64 = suite_roster_count(suite_index);
-                                let with_tests: |page_arena|::ArenaGrowOutcome = push_roster_tests_json(move with_tests_open, suite_index, 0u64, expected_count);
-                                let completed: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_tests, "]}\n");
-                                match completed {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        false
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_body } -> {
-                                        let write_succeeded: bool8 = blocks? |arithmetic|::write_rel_file(
-                                            output_directory,
-                                            @name_full[0..name_used],
-                                            @ready_body
-                                        );
-                                        |page_arena|::arena_close(move ready_body);
-                                        write_succeeded
-                                    }
-                                }
-                            }
-                        };
-                        |page_arena|::arena_close(move ready_filename);
-                        wrote
-                    }
-                }
-        };
-        outcome
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let body_open: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("{");
+        let with_host: |byte_buffer|::ByteBuffer = |json_codec|::json_push_string_field(move body_open, "host", host_name, false);
+        let with_tests_open: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(|json_codec|::json_push_key(move with_host, "tests", true), 91u8);
+        let expected_count: u64 = suite_roster_count(suite_index);
+        let with_tests: |byte_buffer|::ByteBuffer = push_roster_tests_json(move with_tests_open, suite_index, 0u64, expected_count);
+        let completed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move with_tests, "]}\n");
+        let wrote: bool8 = blocks? |arithmetic|::write_labeled_bytes(output_directory, label, "-passed.json", |byte_buffer|::buffer_as_bytes(@completed));
+        |byte_buffer|::buffer_release(move completed);
+        wrote
 
         machine push_roster_tests_json(
-            outcome: |page_arena|::ArenaGrowOutcome,
+            working: |byte_buffer|::ByteBuffer,
             suite_index: u64,
             slot_index: u64,
             expected_count: u64
-        ) -> |page_arena|::ArenaGrowOutcome
+        ) -> |byte_buffer|::ByteBuffer
             requires suite_index < BRIDGE_SUITE_COUNT, slot_index <= expected_count
             terminates by expected_count - slot_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match slot_index >= expected_count {
-                true -> move outcome,
+            crashes? Abort
+        {
+            let updated: |byte_buffer|::ByteBuffer = match slot_index >= expected_count {
+                true -> move working,
                 false -> {
                     let test_name: @[u8] = suite_roster_test(suite_index, slot_index);
-                    let with_comma: |page_arena|::ArenaGrowOutcome = match slot_index > 0u64 {
-                        true -> |arithmetic|::push_arena_slice_checked(move outcome, ","),
-                        false -> |arithmetic|::push_arena_slice_checked(move outcome, "")
+                    let with_comma: |byte_buffer|::ByteBuffer = match slot_index > 0u64 {
+                        true -> |byte_buffer|::buffer_push_byte(move working, 44u8),
+                        false -> move working
                     };
-                    push_roster_tests_json(push_json_string_part(move with_comma, test_name), suite_index, slot_index + 1u64, expected_count)
+                    let with_name: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_json_escaped(move with_comma, test_name);
+                    push_roster_tests_json(move with_name, suite_index, slot_index + 1u64, expected_count)
                 }
             };
-            selected_outcome
-        }
-
-        machine push_json_string_part(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            text_bytes: @[u8]
-        ) -> |page_arena|::ArenaGrowOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition outcome {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |json_codec|::json_push_escaped_string(move ready, text_bytes)
-            }
+            move updated
         }
     }
 
     machine push_group_filters(
-        outcome: |page_arena|::TextListOutcome,
+        arguments: |text_list|::TextList,
         filter_group: bool8,
         primary_group: @[u8],
         secondary_group: @[u8]
-    ) -> |page_arena|::TextListOutcome
+    ) -> |text_list|::TextList
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let selected_outcome: |page_arena|::TextListOutcome = match !filter_group {
-            true -> move outcome,
+        crashes? Abort
+    {
+        let updated: |text_list|::TextList = match !filter_group {
+            true -> move arguments,
             false -> {
-                let with_primary: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                    |arithmetic|::push_list_step(move outcome, "--group"),
-                    primary_group
-                );
+                let with_primary: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_push(move arguments, "--group"), primary_group);
                 match secondary_group.length > 0u64 {
-                    true -> |arithmetic|::push_list_step(|arithmetic|::push_list_step(move with_primary, "--group"), secondary_group),
+                    true -> |text_list|::text_list_push(|text_list|::text_list_push(move with_primary, "--group"), secondary_group),
                     false -> move with_primary
                 }
             }
         };
-        selected_outcome
+        move updated
     }
 }

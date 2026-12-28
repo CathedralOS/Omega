@@ -1,22 +1,23 @@
 // Strict bootstrap source closure validator & concatenator (`source-closure` subcommand).
 // V2 lists members in assembly order. Verify each length and the combined bytes.
 
-use foundation/bytes.omg;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
+use foundation/bytes.omg as legacy_bytes;
 use foundation/platform.omg as host_platform;
 use foundation/string_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/sha256.omg;
+use {xtask_shared}/text_list.omg;
 
-public data HeaderKind [copy] {
+data HeaderKind [copy] {
     case Gamma;
     case Delta;
     case Epsilon;
@@ -36,9 +37,21 @@ data LineSplit [copy] {
     next_offset: u64;
 }
 
-public data ClosureVerifyOutcome {
-    case Ok(packed: |bytes|::DynamicBytes, suffix_kind: HeaderKind);
-    case Error(packed: |bytes|::DynamicBytes);
+data MemberFieldsOutcome<'view> [copy] {
+    case Malformed;
+    case Parsed(length_text: @'view [u8], spelling: @'view [u8]);
+}
+
+data ClosureVerifyResult [linear] {
+    succeeded: bool8;
+    suffix_kind: HeaderKind;
+    packed: |byte_buffer|::ByteBuffer;
+}
+
+data TempAttemptOutcome [copy] {
+    case Ok;
+    case Retry;
+    case Failed;
 }
 
 machine header_suffix(
@@ -59,54 +72,48 @@ machine classify_header(
 ) -> HeaderKind
     reaches none
 {
-    let outcome: HeaderKind = match |bytes|::slice_equal(line, "GammaSourceClosureV2") {
-        true -> HeaderKind::Gamma,
-        false ->
-            match |bytes|::slice_equal(line, "DeltaSourceClosureV2") {
-                true -> HeaderKind::Delta,
-                false ->
-                    match |bytes|::slice_equal(line, "EpsilonSourceClosureV2") {
-                        true -> HeaderKind::Epsilon,
-                        false -> HeaderKind::Invalid
-                    }
-            }
+    let outcome: HeaderKind = match {
+        |byte_buffer|::bytes_equal(line, "GammaSourceClosureV2") -> HeaderKind::Gamma,
+        |byte_buffer|::bytes_equal(line, "DeltaSourceClosureV2") -> HeaderKind::Delta,
+        |byte_buffer|::bytes_equal(line, "EpsilonSourceClosureV2") -> HeaderKind::Epsilon,
+        _ -> HeaderKind::Invalid
     };
     outcome
 }
 
 machine is_allowed_source_byte(
-    byte: u8
+    byte_value: u8
 ) -> bool8
     reaches none
 {
-    byte == 9 || byte == 10 || byte == 13 || (byte >= 32 && byte <= 126)
+    byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || (byte_value >= 32u8 && byte_value <= 126u8)
 }
 
 public machine find_forbidden_byte(
     bytes: @[u8]
-) -> |bytes|::FindOutcome
+) -> |legacy_bytes|::FindOutcome
     reaches none
 {
-    scan(bytes, 0, bytes.length)
+    scan_bytes(bytes, 0u64, bytes.length)
 
-    machine scan(
-        bytes: @[u8],
-        index: u64,
+    machine scan_bytes(
+        source: @[u8],
+        byte_index: u64,
         remaining: u64
-    ) -> |bytes|::FindOutcome
-        requires remaining <= bytes.length && index == bytes.length - remaining
-        reaches none
+    ) -> |legacy_bytes|::FindOutcome
+        requires remaining <= source.length && byte_index == source.length - remaining
         terminates by remaining
+        reaches none
     {
-        let outcome: |bytes|::FindOutcome = match remaining > 0 {
-            false -> |bytes|::FindOutcome::NotFound,
-            true ->
-                match is_allowed_source_byte(bytes[index]) {
-                    false -> |bytes|::FindOutcome::Found { index: index },
-                    true -> scan(bytes, index + 1, remaining - 1)
-                }
+        let byte_allowed: bool8 = match remaining > 0u64 {
+            false -> true,
+            true -> is_allowed_source_byte(source[byte_index])
         };
-        outcome
+        transition {
+            remaining == 0u64 -> |legacy_bytes|::FindOutcome::NotFound,
+            !byte_allowed -> |legacy_bytes|::FindOutcome::Found { index: byte_index },
+            _ -> scan_bytes(source, byte_index + 1u64, remaining - 1u64)
+        }
     }
 }
 
@@ -115,26 +122,26 @@ public machine all_ascii_bytes(
 ) -> bool8
     reaches none
 {
-    scan(bytes, 0, bytes.length)
+    scan_bytes(bytes, 0u64, bytes.length)
 
-    machine scan(
-        bytes: @[u8],
-        index: u64,
+    machine scan_bytes(
+        source: @[u8],
+        byte_index: u64,
         remaining: u64
     ) -> bool8
-        requires remaining <= bytes.length && index == bytes.length - remaining
-        reaches none
+        requires remaining <= source.length && byte_index == source.length - remaining
         terminates by remaining
+        reaches none
     {
-        let outcome: bool8 = match remaining > 0 {
+        let byte_is_ascii: bool8 = match remaining > 0u64 {
             false -> true,
-            true ->
-                match bytes[index] <= 127 {
-                    false -> false,
-                    true -> scan(bytes, index + 1, remaining - 1)
-                }
+            true -> source[byte_index] <= 127u8
         };
-        outcome
+        transition {
+            remaining == 0u64 -> true,
+            !byte_is_ascii -> false,
+            _ -> scan_bytes(source, byte_index + 1u64, remaining - 1u64)
+        }
     }
 }
 
@@ -143,7 +150,34 @@ public machine is_identity_hex(
 ) -> bool8
     reaches none
 {
-    text.length == 64 && |bytes|::is_lowercase_hex_slice(text)
+    let outcome: bool8 = match text.length == 64u64 {
+        false -> false,
+        true -> check_lowercase_hex(text, 0u64, text.length)
+    };
+    outcome
+
+    machine check_lowercase_hex(
+        source: @[u8],
+        byte_index: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= source.length && byte_index == source.length - remaining
+        terminates by remaining
+        reaches none
+    {
+        let is_lower_hex: bool8 = match remaining > 0u64 {
+            false -> true,
+            true -> {
+                let current_byte: u8 = source[byte_index];
+                (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8)
+            }
+        };
+        transition {
+            remaining == 0u64 -> true,
+            !is_lower_hex -> false,
+            _ -> check_lowercase_hex(source, byte_index + 1u64, remaining - 1u64)
+        }
+    }
 }
 
 public machine is_canonical_decimal(
@@ -151,39 +185,127 @@ public machine is_canonical_decimal(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match text.length == 0 {
+    let outcome: bool8 = match text.length == 0u64 {
         true -> false,
         false ->
-            match text[0] == 48 {
-                true -> text.length == 1,
+            match text[0] == 48u8 {
+                true -> text.length == 1u64,
                 false ->
-                    match text[0] >= 49 && text[0] <= 57 {
+                    match text[0] >= 49u8 && text[0] <= 57u8 {
                         false -> false,
-                        true -> check_digits(text, 1, text.length - 1)
+                        true -> check_digits(text, 1u64, text.length - 1u64)
                     }
             }
     };
     outcome
 
     machine check_digits(
-        text: @[u8],
-        index: u64,
+        source: @[u8],
+        byte_index: u64,
         remaining: u64
     ) -> bool8
-        requires remaining <= text.length && index == text.length - remaining
-        reaches none
+        requires remaining <= source.length && byte_index == source.length - remaining
         terminates by remaining
+        reaches none
     {
-        let outcome: bool8 = match remaining > 0 {
+        let is_digit: bool8 = match remaining > 0u64 {
             false -> true,
-            true ->
-                match |bytes|::is_ascii_digit(text[index]) {
-                    true -> check_digits(text, index + 1, remaining - 1),
-                    false -> false
-                }
+            true -> |byte_buffer|::is_ascii_digit(source[byte_index])
         };
-        outcome
+        transition {
+            remaining == 0u64 -> true,
+            !is_digit -> false,
+            _ -> check_digits(source, byte_index + 1u64, remaining - 1u64)
+        }
     }
+}
+
+public machine is_canonical_posix_member_path(
+    spelling: @[u8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match spelling.length == 0u64 {
+        true -> false,
+        false ->
+            match spelling[0] == 47u8 || spelling[spelling.length - 1u64] == 47u8 {
+                true -> false,
+                false -> scan_segments(spelling, 0u64, spelling.length)
+            }
+    };
+    outcome
+
+    machine scan_segments(
+        source: @[u8],
+        segment_start: u64,
+        limit: u64
+    ) -> bool8
+        requires segment_start <= limit && limit == source.length
+        terminates by limit - segment_start
+        reaches none
+    {
+        let slash_offset: u64 = match segment_start < limit {
+            false -> limit,
+            true -> |byte_buffer|::find_byte_from(source, 47u8, segment_start)
+        };
+        let segment_valid: bool8 = match segment_start < limit && slash_offset >= segment_start && slash_offset <= source.length {
+            false -> true,
+            true -> {
+                let segment: @[u8] = @source[segment_start..slash_offset];
+                segment.length > 0u64 && !|byte_buffer|::bytes_equal(segment, ".") && !|byte_buffer|::bytes_equal(segment, "..") && valid_segment_chars(
+                    segment,
+                    0u64,
+                    segment.length
+                )
+            }
+        };
+        transition {
+            segment_start >= limit -> true,
+            !segment_valid -> false,
+            slash_offset >= limit -> true,
+            _ -> scan_segments(source, slash_offset + 1u64, limit)
+        }
+    }
+
+    machine valid_segment_chars(
+        segment: @[u8],
+        byte_index: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= segment.length && byte_index == segment.length - remaining
+        terminates by remaining
+        reaches none
+    {
+        let char_allowed: bool8 = match remaining > 0u64 {
+            false -> true,
+            true -> {
+                let current_byte: u8 = segment[byte_index];
+                !(current_byte == 92u8 || current_byte == 58u8 || current_byte < 33u8 || current_byte > 126u8)
+            }
+        };
+        transition {
+            remaining == 0u64 -> true,
+            !char_allowed -> false,
+            _ -> valid_segment_chars(segment, byte_index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine find_last_separator(
+    path_bytes: @[u8]
+) -> u64
+    ensures result <= path_bytes.length
+    reaches none
+{
+    let slash_offset: u64 = |byte_buffer|::rfind_byte(path_bytes, 47u8);
+    let backslash_offset: u64 = |byte_buffer|::rfind_byte(path_bytes, 92u8);
+    let outcome: u64 = match {
+        slash_offset == path_bytes.length -> backslash_offset,
+        backslash_offset == path_bytes.length -> slash_offset,
+        slash_offset >= backslash_offset -> slash_offset,
+        _ -> backslash_offset
+    };
+    outcome
 }
 
 machine next_line(
@@ -198,146 +320,91 @@ machine next_line(
         && result.next_offset <= text.length
     reaches none
 {
-    let end: u64 = find_eol(text, offset);
-    let next: u64 = match end < text.length {
-        false -> end,
+    let line_end: u64 = find_end_of_line(text, offset);
+    let next_offset: u64 = match line_end < text.length {
+        false -> line_end,
         true ->
-            match text[end] == 13 && (end + 1) < text.length && text[end + 1] == 10 {
-                true -> end + 2,
-                false -> end + 1
+            match text[line_end] == 13u8 && (line_end + 1u64) < text.length && text[line_end + 1u64] == 10u8 {
+                true -> line_end + 2u64,
+                false -> line_end + 1u64
             }
     };
-    LineSplit { line_start: offset, line_end: end, next_offset: next }
+    LineSplit {
+        line_start: offset,
+        line_end: line_end,
+        next_offset: next_offset
+    }
 
-    machine find_eol(
-        text: @[u8],
-        position: u64
+    machine find_end_of_line(
+        source: @[u8],
+        cursor: u64
     ) -> u64
-        requires position <= text.length
-        ensures result >= position && result <= text.length
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        terminates by source.length - cursor
         reaches none
-        terminates by text.length - position
     {
-        let outcome: u64 = match position < text.length {
-            false -> position,
-            true ->
-                match text[position] == 10 || text[position] == 13 {
-                    true -> position,
-                    false -> find_eol(text, position + 1)
-                }
+        let at_eol: bool8 = match cursor < source.length {
+            false -> true,
+            true -> source[cursor] == 10u8 || source[cursor] == 13u8
         };
-        outcome
+        transition {
+            cursor >= source.length -> cursor,
+            at_eol -> cursor,
+            _ -> find_end_of_line(source, cursor + 1u64)
+        }
     }
 }
 
-machine path_extension<'a>(
-    path: @'a [u8]
-) -> @'a [u8]
+machine path_extension<'view>(
+    path_bytes: @'view [u8]
+) -> @'view [u8]
     reaches none
 {
-    let file_name_bounds: |bytes|::ByteSpan = |bytes|::path_file_name_span(path);
-    let name: @'a [u8] = @path[file_name_bounds.start..file_name_bounds.end];
-    let outcome: @'a [u8] = match |bytes|::rfind_byte(name, 46) {
-        |bytes|::FindOutcome::NotFound -> @name[0..0],
-        |bytes|::FindOutcome::Found { index } -> {
-            match name.length > 0 && index > 0 && index < name.length - 1 {
-                false -> @name[0..0],
-                true -> {
-                    match index <= name.length {
-                        true -> @name[index..name.length],
-                        false -> @name[0..0]
-                    }
-                }
-            }
-        }
+    let separator_offset: u64 = find_last_separator(path_bytes);
+    let file_name: @'view [u8] = match separator_offset < path_bytes.length {
+        false -> path_bytes,
+        true -> @path_bytes[(separator_offset + 1u64)..path_bytes.length]
+    };
+    let dot_offset: u64 = |byte_buffer|::rfind_byte(file_name, 46u8);
+    let outcome: @'view [u8] = match file_name.length > 0u64 && dot_offset > 0u64 && dot_offset < file_name.length - 1u64 {
+        false -> @file_name[0..0],
+        true -> @file_name[dot_offset..file_name.length]
     };
     outcome
 }
 
 machine is_source_inventory_suffix(
-    ext: @[u8]
+    extension_bytes: @[u8]
 ) -> bool8
     reaches none
 {
-    |bytes|::slice_equal(ext, ".beta") || |bytes|::slice_equal(ext, ".gamma") || |bytes|::slice_equal(ext, ".delta") || |bytes|::slice_equal(ext, ".epsilon")
-        || |bytes|::slice_equal(ext, ".omg")
+    |byte_buffer|::bytes_equal(extension_bytes, ".beta") || |byte_buffer|::bytes_equal(extension_bytes, ".gamma") || |byte_buffer|::bytes_equal(
+        extension_bytes,
+        ".delta"
+    ) || |byte_buffer|::bytes_equal(extension_bytes, ".epsilon") || |byte_buffer|::bytes_equal(extension_bytes, ".omg")
 }
 
-public machine is_canonical_posix_member_path(
-    spelling: @[u8]
-) -> bool8
-    reaches none
+machine join_platform_path(
+    base_path: @[u8],
+    child_path: @[u8],
+    use_backslash: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
-    let outcome: bool8 = match spelling.length == 0 {
-        true -> false,
-        false ->
-            match spelling[0] == 47 || spelling[spelling.length - 1] == 47 {
-                true -> false,
-                false -> scan_segments(spelling, 0, spelling.length)
-            }
+    let separator_byte: u8 = match use_backslash {
+        true -> 92u8,
+        false -> 47u8
     };
-    outcome
-
-    machine scan_segments(
-        spelling: @[u8],
-        start: u64,
-        limit: u64
-    ) -> bool8
-        requires start <= limit && limit == spelling.length
-        reaches none
-        terminates by limit - start
-    {
-        let outcome: bool8 = match start < limit {
-            false -> true,
-            true -> {
-                let slash_pos: u64 = match |bytes|::find_byte_from(spelling, 47, start) {
-                    |bytes|::FindOutcome::Found { index } -> index,
-                    |bytes|::FindOutcome::NotFound -> limit
-                };
-                match start <= slash_pos && slash_pos <= limit {
-                    false -> false,
-                    true -> {
-                        let segment: @[u8] = @spelling[start..slash_pos];
-                        match segment.length == 0 || |bytes|::slice_equal(segment, ".") || |bytes|::slice_equal(segment, "..") || !valid_chars(
-                                segment,
-                                0,
-                                segment.length
-                            ) {
-                            true -> false,
-                            false ->
-                                match slash_pos < limit {
-                                    true -> scan_segments(spelling, slash_pos + 1, limit),
-                                    false -> true
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine valid_chars(
-        segment: @[u8],
-        index: u64,
-        remaining: u64
-    ) -> bool8
-        requires remaining <= segment.length && index == segment.length - remaining
-        reaches none
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining > 0 {
-            false -> true,
-            true -> {
-                let byte: u8 = segment[index];
-                match byte == 92 || byte == 58 || byte < 33 || byte > 126 {
-                    true -> false,
-                    false -> valid_chars(segment, index + 1, remaining - 1)
-                }
-            }
-        };
-        outcome
-    }
+    mutable joined: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(base_path.length +| child_path.length +| 2u64);
+    |byte_buffer|::buffer_append_bytes(@mutable joined, base_path);
+    let needs_separator: bool8 = base_path.length > 0u64 && child_path.length > 0u64 && base_path[base_path.length - 1u64] != 47u8 && base_path[base_path.length - 1u64] != 92u8;
+    let with_separator: |byte_buffer|::ByteBuffer = match needs_separator {
+        true -> |byte_buffer|::buffer_push_byte(move joined, separator_byte),
+        false -> move joined
+    };
+    |byte_buffer|::buffer_push_bytes(move with_separator, child_path)
 }
 
 machine refuse_write(
@@ -360,30 +427,102 @@ machine refuse_write_with(
     |stderr|::ErrorConsole::write_line(detail);
 }
 
+machine is_regular_file_kind(
+    kind: |filesystem|::FileKind
+) -> bool8
+    reaches none
+{
+    transition kind {
+        |filesystem|::FileKind::File -> true,
+        |filesystem|::FileKind::Other -> false,
+        |filesystem|::FileKind::Directory -> false,
+        |filesystem|::FileKind::Symlink -> false,
+        |filesystem|::FileKind::CharacterDevice -> false,
+        |filesystem|::FileKind::BlockDevice -> false,
+        |filesystem|::FileKind::Fifo -> false,
+        |filesystem|::FileKind::Socket -> false
+    }
+}
+
+machine is_directory_kind(
+    kind: |filesystem|::FileKind
+) -> bool8
+    reaches none
+{
+    transition kind {
+        |filesystem|::FileKind::Directory -> true,
+        |filesystem|::FileKind::Other -> false,
+        |filesystem|::FileKind::File -> false,
+        |filesystem|::FileKind::Symlink -> false,
+        |filesystem|::FileKind::CharacterDevice -> false,
+        |filesystem|::FileKind::BlockDevice -> false,
+        |filesystem|::FileKind::Fifo -> false,
+        |filesystem|::FileKind::Socket -> false
+    }
+}
+
+machine is_symlink_kind(
+    kind: |filesystem|::FileKind
+) -> bool8
+    reaches none
+{
+    transition kind {
+        |filesystem|::FileKind::Symlink -> true,
+        |filesystem|::FileKind::Other -> false,
+        |filesystem|::FileKind::File -> false,
+        |filesystem|::FileKind::Directory -> false,
+        |filesystem|::FileKind::CharacterDevice -> false,
+        |filesystem|::FileKind::BlockDevice -> false,
+        |filesystem|::FileKind::Fifo -> false,
+        |filesystem|::FileKind::Socket -> false
+    }
+}
+
+machine is_not_found_error(
+    kind: |filesystem|::ErrorKind
+) -> bool8
+    reaches none
+{
+    transition kind {
+        |filesystem|::ErrorKind::NotFound -> true,
+        |filesystem|::ErrorKind::Other -> false,
+        |filesystem|::ErrorKind::PermissionDenied -> false,
+        |filesystem|::ErrorKind::AlreadyExists -> false,
+        |filesystem|::ErrorKind::BadDescriptor -> false,
+        |filesystem|::ErrorKind::IsADirectory -> false,
+        |filesystem|::ErrorKind::WouldBlock -> false,
+        |filesystem|::ErrorKind::Unsupported -> false,
+        |filesystem|::ErrorKind::InvalidInput -> false,
+        |filesystem|::ErrorKind::WriteZero -> false,
+        |filesystem|::ErrorKind::BrokenPipe -> false,
+        |filesystem|::ErrorKind::Interrupted -> false
+    }
+}
+
 machine ensure_regular_file(
-    path: @[u8],
-    label: @[u8]
+    target_path: @[u8],
+    role_label: @[u8]
 ) -> bool8
     blocks?
     reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery
 {
-    let outcome: bool8 = match |byte_observation|::no_nul(path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(target_path) {
         false -> {
-            refuse_write_with(label, " is not a regular file");
+            refuse_write_with(role_label, " is not a regular file");
             false
         },
         true ->
-            match blocks? |filesystem|::Filesystem::symlink_metadata(path as + |filesystem_paths|::Path) {
+            match blocks? |filesystem|::Filesystem::symlink_metadata(target_path as + |filesystem_paths|::Path) {
                 |filesystem|::MetadataResult::Ok { meta } ->
-                    match meta.kind {
-                        |filesystem|::FileKind::File -> true,
-                        _ -> {
-                            refuse_write_with(label, " is not a regular file");
+                    match is_regular_file_kind(meta.kind) {
+                        true -> true,
+                        false -> {
+                            refuse_write_with(role_label, " is not a regular file");
                             false
                         }
                     },
                 |filesystem|::MetadataResult::Error { kind as _ } -> {
-                    refuse_write_with(label, " is not a regular file");
+                    refuse_write_with(role_label, " is not a regular file");
                     false
                 }
             }
@@ -391,58 +530,16 @@ machine ensure_regular_file(
     outcome
 }
 
-data MemberPassOutcome {
-    verify: ClosureVerifyOutcome;
-    members: |string_list|::DynamicStringList;
-}
-
-data WalkOutcome {
-    ok: bool8;
-    inventory: |string_list|::DynamicStringList;
-    dir_stack: |string_list|::DynamicStringList;
-}
-
-data PopDirOutcome {
-    ok: bool8;
-    dir_stack: |string_list|::DynamicStringList;
-    rel_dir: |bytes|::DynamicBytes;
-}
-
-machine pop_dir_stack(
-    dir_stack: |string_list|::DynamicStringList,
-    rel_out: |bytes|::DynamicBytes
-) -> PopDirOutcome
-    requires dir_stack.count > 0u64
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let last_index: u64 = dir_stack.count - 1u64;
-    let raw_text: @[u8] = |pages|::as_slice::<u8>(@dir_stack.text.run);
-    let safe_len: u64 = |bytes|::min_u64(dir_stack.text.length, raw_text.length);
-    let span: |string_list|::StringSpanRange = |string_list|::list_span(@dir_stack, last_index, safe_len);
-    let appended: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move rel_out, @raw_text[span.start..span.end]);
-    mutable next_stack: |string_list|::DynamicStringList = move dir_stack;
-    next_stack.count = last_index;
-    next_stack.text.length = span.start;
-    next_stack.spans.length = last_index *| 16u64;
-    transition appended {
-        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> PopDirOutcome { ok: false, dir_stack: move next_stack, rel_dir: move failed },
-        |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> PopDirOutcome { ok: true, dir_stack: move next_stack, rel_dir: move ready }
-    }
-}
-
 machine verify_member_path_no_symlinks(
-    root_dir: @[u8],
+    root_directory: @[u8],
     spelling: @[u8],
     expected_suffix: @[u8],
-    is_win: bool8
+    is_windows: bool8
 ) -> bool8
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
     reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
     let outcome: bool8 = match is_canonical_posix_member_path(spelling) {
         false -> {
@@ -450,7 +547,7 @@ machine verify_member_path_no_symlinks(
             false
         },
         true ->
-            match |bytes|::slice_equal(path_extension(spelling), expected_suffix) {
+            match |byte_buffer|::bytes_equal(path_extension(spelling), expected_suffix) {
                 false -> {
                     |stderr|::ErrorConsole::write("source closure: member suffix is not ");
                     |stderr|::ErrorConsole::write(expected_suffix);
@@ -458,164 +555,83 @@ machine verify_member_path_no_symlinks(
                     |stderr|::ErrorConsole::write_line(spelling);
                     false
                 },
-                true ->
-                    match |bytes|::buffer_allocate(4096) {
-                        |bytes|::BufferCreateOutcome::Failed -> false,
-                        |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } -> {
-                            let ok: bool8 = blocks? walk_components(root_dir, spelling, 0, is_win, move path_storage);
-                            ok
-                        }
-                    }
+                true -> {
+                    mutable prefix_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(root_directory);
+                    let verified: bool8 = blocks? walk_components(spelling, 0u64, is_windows, @mutable prefix_buffer);
+                    |byte_buffer|::buffer_release(move prefix_buffer);
+                    verified
+                }
             }
     };
     outcome
 
     machine walk_components(
-        root_dir: @[u8],
-        spelling: @[u8],
+        member_spelling: @[u8],
         segment_start: u64,
-        is_win: bool8,
-        candidate_buffer: |bytes|::DynamicBytes
+        use_backslash: bool8,
+        prefix_buffer: @mutable |byte_buffer|::ByteBuffer
     ) -> bool8
+        requires segment_start <= member_spelling.length
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match segment_start == 0 {
-            false -> blocks? walk_from_prefix(root_dir, spelling, segment_start, is_win, move candidate_buffer),
-            true ->
-                match |bytes|::buffer_append_bytes(move candidate_buffer, root_dir) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        false
-                    },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as prefix_buffer } ->
-                        blocks? walk_from_prefix(root_dir, spelling, segment_start, is_win, move prefix_buffer)
-                }
-        };
-        outcome
-    }
-
-    machine walk_from_prefix(
-        root_dir: @[u8],
-        spelling: @[u8],
-        segment_start: u64,
-        is_win: bool8,
-        prefix_buffer: |bytes|::DynamicBytes
-    ) -> bool8
-        blocks?
-        terminates?
-        crashes? Trap
         crashes? Abort
-        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match segment_start < spelling.length {
-            false -> {
-                let final_path: @[u8] = |bytes|::buffer_slice(@prefix_buffer);
-                let is_reg: bool8 = blocks? path_is_symlink_regular_file(final_path);
-                |bytes|::buffer_release(move prefix_buffer);
-                match is_reg {
+        let final_ok: bool8 = match segment_start < member_spelling.length {
+            true -> false,
+            false ->
+                match blocks? path_is_symlink_regular_file(|byte_buffer|::buffer_as_bytes(prefix_buffer)) {
                     true -> true,
                     false -> {
-                        refuse_write_with("member is not a regular file: ", spelling);
+                        refuse_write_with("member is not a regular file: ", member_spelling);
                         false
                     }
                 }
-            },
+        };
+        let slash_offset: u64 = match segment_start < member_spelling.length {
+            false -> member_spelling.length,
+            true -> |byte_buffer|::find_byte_from(member_spelling, 47u8, segment_start)
+        };
+        let step_ok: bool8 = match segment_start < member_spelling.length && slash_offset >= segment_start && slash_offset <= member_spelling.length {
+            false -> false,
             true -> {
-                let slash: u64 = match |bytes|::find_byte_from(spelling, 47, segment_start) {
-                    |bytes|::FindOutcome::Found { index } -> index,
-                    |bytes|::FindOutcome::NotFound -> spelling.length
+                let segment_part: @[u8] = @member_spelling[segment_start..slash_offset];
+                let separator_byte: u8 = match use_backslash {
+                    true -> 92u8,
+                    false -> 47u8
                 };
-                match segment_start <= slash && slash <= spelling.length {
-                    false -> {
-                        |bytes|::buffer_release(move prefix_buffer);
-                        false
-                    },
-                    true -> {
-                        let part: @[u8] = @spelling[segment_start..slash];
-                        let sep: u8 = match is_win {
-                            true -> 92,
-                            false -> 47
-                        };
-                        let prev_slice: @[u8] = |bytes|::buffer_slice(@prefix_buffer);
-                        let need_sep: bool8 = prev_slice.length > 0 && !|bytes|::is_path_separator(prev_slice[prev_slice.length - 1]);
-                        match need_sep {
-                            false -> blocks? append_part_and_check(root_dir, spelling, slash, part, is_win, move prefix_buffer),
-                            true ->
-                                match |bytes|::buffer_append_byte(move prefix_buffer, sep) {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                        |bytes|::buffer_release(move failed);
-                                        false
-                                    },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as joined_prefix } ->
-                                        blocks? append_part_and_check(root_dir, spelling, slash, part, is_win, move joined_prefix)
-                                }
-                        }
-                    }
-                }
+                let previous_slice: @[u8] = |byte_buffer|::buffer_as_bytes(prefix_buffer);
+                let needs_separator: bool8 = previous_slice.length > 0u64 && previous_slice[previous_slice.length - 1u64] != 47u8 && previous_slice[previous_slice.length - 1u64] != 92u8;
+                match needs_separator {
+                    true -> |byte_buffer|::buffer_append_byte(prefix_buffer, separator_byte),
+                    false -> {}
+                };
+                |byte_buffer|::buffer_append_bytes(prefix_buffer, segment_part);
+                blocks? check_no_symlink_at_path(|byte_buffer|::buffer_as_bytes(prefix_buffer), member_spelling)
             }
         };
-        outcome
-    }
-
-    machine append_part_and_check(
-        root_dir: @[u8],
-        spelling: @[u8],
-        slash: u64,
-        part: @[u8],
-        is_win: bool8,
-        prefix_buffer: |bytes|::DynamicBytes
-    ) -> bool8
-        blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match |bytes|::buffer_append_bytes(move prefix_buffer, part) {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                |bytes|::buffer_release(move failed);
-                false
-            },
-            |bytes|::BufferAppendOutcome::Ok { buffer as next_storage } -> {
-                let current_path: @[u8] = |bytes|::buffer_slice(@next_storage);
-                let sym_ok: bool8 = blocks? check_no_symlink_at_path(current_path, spelling);
-                match sym_ok {
-                    false -> {
-                        |bytes|::buffer_release(move next_storage);
-                        false
-                    },
-                    true -> {
-                        let next_start: u64 = match slash < spelling.length {
-                            true -> slash + 1,
-                            false -> spelling.length
-                        };
-                        blocks? walk_components(root_dir, spelling, next_start, is_win, move next_storage)
-                    }
-                }
-            }
+        let next_start: u64 = match slash_offset < member_spelling.length {
+            true -> slash_offset + 1u64,
+            false -> member_spelling.length
         };
-        outcome
+        transition {
+            segment_start >= member_spelling.length -> final_ok,
+            !step_ok -> false,
+            _ -> blocks? walk_components(member_spelling, next_start, use_backslash, prefix_buffer)
+        }
     }
 
     machine path_is_symlink_regular_file(
-        path: @[u8]
+        candidate_path: @[u8]
     ) -> bool8
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery
     {
-        let outcome: bool8 = match |byte_observation|::no_nul(path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(candidate_path) {
             false -> false,
             true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(path as + |filesystem_paths|::Path) {
-                    |filesystem|::MetadataResult::Ok { meta } ->
-                        match meta.kind {
-                            |filesystem|::FileKind::File -> true,
-                            _ -> false
-                        },
+                match blocks? |filesystem|::Filesystem::symlink_metadata(candidate_path as + |filesystem_paths|::Path) {
+                    |filesystem|::MetadataResult::Ok { meta } -> is_regular_file_kind(meta.kind),
                     |filesystem|::MetadataResult::Error { kind as _ } -> false
                 }
         };
@@ -623,49 +639,49 @@ machine verify_member_path_no_symlinks(
     }
 
     machine check_no_symlink_at_path(
-        cur_path: @[u8],
-        spelling: @[u8]
+        current_path: @[u8],
+        member_spelling: @[u8]
     ) -> bool8
         blocks?
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery
     {
-        let outcome: bool8 = match |byte_observation|::no_nul(cur_path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(current_path) {
             false -> false,
             true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(cur_path as + |filesystem_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::symlink_metadata(current_path as + |filesystem_paths|::Path) {
                     |filesystem|::MetadataResult::Ok { meta } ->
                         match meta.kind {
                             |filesystem|::FileKind::Symlink -> {
-                                refuse_write_with("member path traverses a symbolic link: ", spelling);
+                                refuse_write_with("member path traverses a symbolic link: ", member_spelling);
                                 false
                             },
                             |filesystem|::FileKind::Directory -> true,
                             |filesystem|::FileKind::File -> true,
                             |filesystem|::FileKind::Other -> {
-                                refuse_write_with("member path traverses unsupported entry: ", spelling);
+                                refuse_write_with("member path traverses unsupported entry: ", member_spelling);
                                 false
                             },
                             |filesystem|::FileKind::CharacterDevice -> {
-                                refuse_write_with("member path traverses unsupported entry: ", spelling);
+                                refuse_write_with("member path traverses unsupported entry: ", member_spelling);
                                 false
                             },
                             |filesystem|::FileKind::BlockDevice -> {
-                                refuse_write_with("member path traverses unsupported entry: ", spelling);
+                                refuse_write_with("member path traverses unsupported entry: ", member_spelling);
                                 false
                             },
                             |filesystem|::FileKind::Fifo -> {
-                                refuse_write_with("member path traverses unsupported entry: ", spelling);
+                                refuse_write_with("member path traverses unsupported entry: ", member_spelling);
                                 false
                             },
                             |filesystem|::FileKind::Socket -> {
-                                refuse_write_with("member path traverses unsupported entry: ", spelling);
+                                refuse_write_with("member path traverses unsupported entry: ", member_spelling);
                                 false
                             }
                         },
                     |filesystem|::MetadataResult::Error { kind } ->
-                        match kind {
-                            |filesystem|::ErrorKind::NotFound -> true,
-                            _ -> {
+                        match is_not_found_error(kind) {
+                            true -> true,
+                            false -> {
                                 refuse_write("failed inspecting member path");
                                 false
                             }
@@ -677,1142 +693,751 @@ machine verify_member_path_no_symlinks(
 }
 
 machine collect_and_check_inventory(
-    root_dir: @[u8],
-    members: |string_list|::DynamicStringList,
-    is_win: bool8
+    root_directory: @[u8],
+    members: |text_list|::TextList,
+    is_windows: bool8
 ) -> bool8
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
     reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
-    let outcome: bool8 = match |string_list|::list_allocate() {
-        |string_list|::StringListCreateOutcome::Failed -> {
-            |string_list|::list_release(move members);
-            refuse_write("source inventory allocation failed");
+    mutable inventory: |text_list|::TextList = |text_list|::text_list_create();
+    mutable directory_stack: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable directory_stack, "");
+    let walk_ok: bool8 = blocks? walk_directories(root_directory, @mutable inventory, @mutable directory_stack, is_windows);
+    |text_list|::text_list_release(move directory_stack);
+    let exact_match: bool8 = match walk_ok {
+        false -> {
+            |text_list|::text_list_release(move inventory);
+            |text_list|::text_list_release(move members);
             false
         },
-        |string_list|::StringListCreateOutcome::Ok { list as inventory_empty } ->
-            match |string_list|::list_allocate() {
-                |string_list|::StringListCreateOutcome::Failed -> {
-                    |string_list|::list_release(move inventory_empty);
-                    |string_list|::list_release(move members);
-                    refuse_write("directory stack allocation failed");
-                    false
-                },
-                |string_list|::StringListCreateOutcome::Ok { list as dir_stack_empty } ->
-                    match |string_list|::list_push(move dir_stack_empty, "") {
-                        |string_list|::StringListAppendOutcome::Failed { list as failed_stack } -> {
-                            |string_list|::list_release(move failed_stack);
-                            |string_list|::list_release(move inventory_empty);
-                            |string_list|::list_release(move members);
-                            refuse_write("directory stack overflow");
-                            false
-                        },
-                        |string_list|::StringListAppendOutcome::Ok { list as dir_stack_init } -> {
-                            let walked: WalkOutcome = blocks? walk_dirs(root_dir, move inventory_empty, move dir_stack_init, is_win);
-                            let WalkOutcome {
-                                ok as walk_ok,
-                                inventory as walked_inv,
-                                dir_stack as walked_stack
-                            } = move walked;
-                            |string_list|::list_release(move walked_stack);
-                            match walk_ok {
-                                false -> {
-                                    |string_list|::list_release(move walked_inv);
-                                    |string_list|::list_release(move members);
-                                    false
-                                },
-                                true -> {
-                                    mutable mut_members: |string_list|::DynamicStringList = move members;
-                                    mutable mut_inventory: |string_list|::DynamicStringList = move walked_inv;
-                                    |string_list|::list_sort_lexicographical(@mutable mut_members);
-                                    |string_list|::list_sort_lexicographical(@mutable mut_inventory);
-                                    let exact: bool8 = compare_sorted_inventories(@mut_members, @mut_inventory);
-                                    |string_list|::list_release(move mut_inventory);
-                                    |string_list|::list_release(move mut_members);
-                                    exact
-                                }
-                            }
-                        }
-                    }
-            }
+        true -> {
+            let sorted_members: |text_list|::TextList = |text_list|::text_list_sort(move members);
+            let sorted_inventory: |text_list|::TextList = |text_list|::text_list_sort(move inventory);
+            let matched: bool8 = compare_sorted_inventories(@sorted_members, @sorted_inventory);
+            |text_list|::text_list_release(move sorted_inventory);
+            |text_list|::text_list_release(move sorted_members);
+            matched
+        }
     };
-    outcome
+    exact_match
 
-    machine walk_dirs(
-        root_dir: @[u8],
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList,
-        is_win: bool8
-    ) -> WalkOutcome
+    machine walk_directories(
+        base_directory: @[u8],
+        inventory_list: @mutable |text_list|::TextList,
+        pending_stack: @mutable |text_list|::TextList,
+        use_backslash: bool8
+    ) -> bool8
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: WalkOutcome = match dir_stack.count > 0 {
-            false -> WalkOutcome {
-                    ok: true,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                },
-            true ->
-                match |bytes|::buffer_allocate(4096) {
-                    |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
-                            ok: false,
-                            inventory: move inventory,
-                            dir_stack: move dir_stack
-                        },
-                    |bytes|::BufferCreateOutcome::Ok { buffer as rel_empty } -> {
-                        let popped: PopDirOutcome = pop_dir_stack(move dir_stack, move rel_empty);
-                        let PopDirOutcome {
-                            ok as pop_ok,
-                            dir_stack as popped_stack,
-                            rel_dir as rel_buffer
-                        } = move popped;
-                        match pop_ok {
-                            false -> {
-                                |bytes|::buffer_release(move rel_buffer);
-                                WalkOutcome {
-                                    ok: false,
-                                    inventory: move inventory,
-                                    dir_stack: move popped_stack
-                                }
-                            },
-                            true -> {
-                                let rel_slice: @[u8] = |bytes|::buffer_slice(@rel_buffer);
-                                match |bytes|::buffer_allocate(4096) {
-                                    |bytes|::BufferCreateOutcome::Failed -> {
-                                        |bytes|::buffer_release(move rel_buffer);
-                                        WalkOutcome {
-                                            ok: false,
-                                            inventory: move inventory,
-                                            dir_stack: move popped_stack
-                                        }
-                                    },
-                                    |bytes|::BufferCreateOutcome::Ok { buffer as dir_buffer } -> {
-                                        let built_dir: |bytes|::BufferAppendOutcome = match rel_slice.length == 0 {
-                                            true -> |bytes|::buffer_append_bytes(move dir_buffer, root_dir),
-                                            false -> |bytes|::path_join_to_buffer(move dir_buffer, root_dir, rel_slice, is_win)
-                                        };
-                                        match built_dir {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                                |bytes|::buffer_release(move failed);
-                                                |bytes|::buffer_release(move rel_buffer);
-                                                WalkOutcome {
-                                                    ok: false,
-                                                    inventory: move inventory,
-                                                    dir_stack: move popped_stack
-                                                }
-                                            },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as full_dir_buffer } ->
-                                                blocks? scan_built_dir(
-                                                    root_dir,
-                                                    move rel_buffer,
-                                                    move inventory,
-                                                    move popped_stack,
-                                                    is_win,
-                                                    move full_dir_buffer
-                                                )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine scan_built_dir(
-        root_dir: @[u8],
-        rel_buffer: |bytes|::DynamicBytes,
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList,
-        is_win: bool8,
-        full_dir_buffer: |bytes|::DynamicBytes
-    ) -> WalkOutcome
-        blocks?
-        terminates?
-        crashes? Trap
         crashes? Abort
-        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let rel_slice: @[u8] = |bytes|::buffer_slice(@rel_buffer);
-        let full_dir: @[u8] = |bytes|::buffer_slice(@full_dir_buffer);
-        let walked: WalkOutcome = match blocks? open_dir_if_valid(full_dir) {
-            |filesystem|::OpenDirResult::Error { kind as _ } -> {
-                refuse_write("failed opening manifest directory");
-                WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                }
-            },
-            |filesystem|::OpenDirResult::Ok { directory as mut_dir } -> {
-                mutable dir_handle: |filesystem|::ReadDir = move mut_dir;
-                let scanned: WalkOutcome = blocks? scan_dir_entries(full_dir, rel_slice, @mutable dir_handle, move inventory, move dir_stack, is_win);
-                _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
-                scanned
+        let pending_count: u64 = |text_list|::text_list_count(pending_stack);
+        let scan_ok: bool8 = match pending_count == 0u64 {
+            true -> true,
+            false -> {
+                let relative_directory: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(
+                    pending_stack,
+                    pending_count - 1u64
+                ));
+                |text_list|::text_list_pop(pending_stack);
+                let relative_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@relative_directory);
+                let full_directory: |byte_buffer|::ByteBuffer = match relative_slice.length == 0u64 {
+                    true -> |byte_buffer|::buffer_from_bytes(base_directory),
+                    false -> join_platform_path(base_directory, relative_slice, use_backslash)
+                };
+                let step_ok: bool8 = blocks? open_and_scan_directory(
+                    |byte_buffer|::buffer_as_bytes(@full_directory),
+                    relative_slice,
+                    inventory_list,
+                    pending_stack,
+                    use_backslash
+                );
+                |byte_buffer|::buffer_release(move full_directory);
+                |byte_buffer|::buffer_release(move relative_directory);
+                step_ok
             }
         };
-        |bytes|::buffer_release(move rel_buffer);
-        |bytes|::buffer_release(move full_dir_buffer);
-        let WalkOutcome {
-            ok as scan_ok,
-            inventory as next_inv,
-            dir_stack as next_stack
-        } = move walked;
-        transition scan_ok {
-            false -> WalkOutcome {
-                    ok: false,
-                    inventory: move next_inv,
-                    dir_stack: move next_stack
-                },
-            true -> blocks? walk_dirs(root_dir, move next_inv, move next_stack, is_win)
+        transition {
+            pending_count == 0u64 -> true,
+            !scan_ok -> false,
+            _ -> blocks? walk_directories(base_directory, inventory_list, pending_stack, use_backslash)
         }
     }
 
-    machine open_dir_if_valid(
-        full_dir: @[u8]
-    ) -> |filesystem|::OpenDirResult
+    machine open_and_scan_directory(
+        full_directory: @[u8],
+        relative_directory: @[u8],
+        inventory_list: @mutable |text_list|::TextList,
+        pending_stack: @mutable |text_list|::TextList,
+        use_backslash: bool8
+    ) -> bool8
         blocks?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+        terminates?
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: |filesystem|::OpenDirResult = match |byte_observation|::no_nul(full_dir) {
-            false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-            true -> blocks? |filesystem|::Filesystem::open_dir(full_dir as + |filesystem_paths|::Path)
+        let outcome: bool8 = match |byte_observation|::no_nul(full_directory) {
+            false -> {
+                refuse_write("failed opening manifest directory");
+                false
+            },
+            true ->
+                match blocks? |filesystem|::Filesystem::open_dir(full_directory as + |filesystem_paths|::Path) {
+                    |filesystem|::OpenDirResult::Error { kind as _ } -> {
+                        refuse_write("failed opening manifest directory");
+                        false
+                    },
+                    |filesystem|::OpenDirResult::Ok { directory } -> {
+                        mutable directory_handle: |filesystem|::ReadDir = move directory;
+                        let scanned_ok: bool8 = blocks? scan_directory_entries(
+                            full_directory,
+                            relative_directory,
+                            @mutable directory_handle,
+                            inventory_list,
+                            pending_stack,
+                            use_backslash
+                        );
+                        _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
+                        scanned_ok
+                    }
+                }
         };
         outcome
     }
 
-    machine scan_dir_entries(
-        full_dir: @[u8],
-        rel_dir: @[u8],
-        dir_handle: @mutable |filesystem|::ReadDir,
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList,
-        is_win: bool8
-    ) -> WalkOutcome
+    machine scan_directory_entries(
+        full_directory: @[u8],
+        relative_directory: @[u8],
+        directory_handle: @mutable |filesystem|::ReadDir,
+        inventory_list: @mutable |text_list|::TextList,
+        pending_stack: @mutable |text_list|::TextList,
+        use_backslash: bool8
+    ) -> bool8
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: WalkOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
-            |filesystem|::DirEntryResult::End -> WalkOutcome {
-                    ok: true,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                },
+        let step_outcome: TempAttemptOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(directory_handle) {
+            |filesystem|::DirEntryResult::End -> TempAttemptOutcome::Ok,
             |filesystem|::DirEntryResult::Error { kind as _ } -> {
                 refuse_write("failed reading directory entry");
-                WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                }
+                TempAttemptOutcome::Failed
             },
             |filesystem|::DirEntryResult::Ok { entry } -> {
-                let name_len: u64 = |bytes|::min_u64(entry.name_len, 765);
-                let entry_name: @[u8] = @entry.name[0..name_len];
-                match |bytes|::slice_equal(entry_name, ".") || |bytes|::slice_equal(entry_name, "..") {
-                    true -> blocks? scan_dir_entries(full_dir, rel_dir, dir_handle, move inventory, move dir_stack, is_win),
+                let entry_name: @[u8] = @entry.name[0..|byte_buffer|::min_u64(entry.name_len, 765u64)];
+                match |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..") {
+                    true -> TempAttemptOutcome::Retry,
                     false -> {
-                        let handled: WalkOutcome = blocks? classify_and_record(full_dir, rel_dir, entry_name, move inventory, move dir_stack, is_win);
-                        let WalkOutcome {
-                            ok as step_ok,
-                            inventory as next_inv,
-                            dir_stack as next_stack
-                        } = move handled;
-                        match step_ok {
-                            true -> blocks? scan_dir_entries(full_dir, rel_dir, dir_handle, move next_inv, move next_stack, is_win),
-                            false -> WalkOutcome {
-                                    ok: false,
-                                    inventory: move next_inv,
-                                    dir_stack: move next_stack
-                                }
+                        let entry_path_buffer: |byte_buffer|::ByteBuffer = join_platform_path(full_directory, entry_name, use_backslash);
+                        let entry_ok: bool8 = blocks? inspect_and_record_entry(
+                            |byte_buffer|::buffer_as_bytes(@entry_path_buffer),
+                            relative_directory,
+                            entry_name,
+                            inventory_list,
+                            pending_stack
+                        );
+                        |byte_buffer|::buffer_release(move entry_path_buffer);
+                        match entry_ok {
+                            false -> TempAttemptOutcome::Failed,
+                            true -> TempAttemptOutcome::Retry
                         }
                     }
                 }
             }
         };
-        outcome
+        transition step_outcome {
+            TempAttemptOutcome::Ok -> true,
+            TempAttemptOutcome::Failed -> false,
+            TempAttemptOutcome::Retry ->
+                blocks? scan_directory_entries(full_directory, relative_directory, directory_handle, inventory_list, pending_stack, use_backslash)
+        }
     }
 
-    machine classify_and_record(
-        full_dir: @[u8],
-        rel_dir: @[u8],
+    machine inspect_and_record_entry(
+        full_entry_path: @[u8],
+        relative_directory: @[u8],
         entry_name: @[u8],
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList,
-        is_win: bool8
-    ) -> WalkOutcome
+        inventory_list: @mutable |text_list|::TextList,
+        pending_stack: @mutable |text_list|::TextList
+    ) -> bool8
         blocks?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: WalkOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                },
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
-                match |bytes|::path_join_to_buffer(move path_buffer, full_dir, entry_name, is_win) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        WalkOutcome {
-                            ok: false,
-                            inventory: move inventory,
-                            dir_stack: move dir_stack
-                        }
-                    },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as full_entry_buffer } -> {
-                        let full_entry: @[u8] = |bytes|::buffer_slice(@full_entry_buffer);
-                        let entry_outcome: WalkOutcome = blocks? check_entry_metadata(full_entry, rel_dir, entry_name, move inventory, move dir_stack);
-                        |bytes|::buffer_release(move full_entry_buffer);
-                        entry_outcome
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine check_entry_metadata(
-        full_entry: @[u8],
-        rel_dir: @[u8],
-        entry_name: @[u8],
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList
-    ) -> WalkOutcome
-        blocks?
-        crashes? Trap
         crashes? Abort
-        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: WalkOutcome = match |byte_observation|::no_nul(full_entry) {
-            false -> WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                },
-            true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(full_entry as + |filesystem_paths|::Path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(full_entry_path) {
+            false -> false,
+            true -> {
+                let valid_entry_path: @[u8] in |filesystem_paths|::Path = full_entry_path as + |filesystem_paths|::Path;
+                match blocks? |filesystem|::Filesystem::symlink_metadata(valid_entry_path) {
                     |filesystem|::MetadataResult::Error { kind as _ } -> {
                         refuse_write_with("failed inspecting directory entry: ", entry_name);
-                        WalkOutcome {
-                            ok: false,
-                            inventory: move inventory,
-                            dir_stack: move dir_stack
-                        }
+                        false
                     },
                     |filesystem|::MetadataResult::Ok { meta } -> {
-                        let is_symlink: bool8 = match meta.kind {
-                            |filesystem|::FileKind::Symlink -> true,
-                            _ -> false
-                        };
-                        let is_dir: bool8 = match is_symlink {
-                            false ->
-                                match meta.kind {
-                                    |filesystem|::FileKind::Directory -> true,
-                                    _ -> false
-                                },
+                        let is_symlink: bool8 = is_symlink_kind(meta.kind);
+                        let is_directory: bool8 = match is_symlink {
+                            false -> is_directory_kind(meta.kind),
                             true ->
-                                match blocks? |filesystem|::Filesystem::metadata_path(full_entry as + |filesystem_paths|::Path) {
-                                    |filesystem|::MetadataResult::Ok { meta as followed } ->
-                                        match followed.kind {
-                                            |filesystem|::FileKind::Directory -> true,
-                                            _ -> false
-                                        },
+                                match blocks? |filesystem|::Filesystem::metadata_path(valid_entry_path) {
+                                    |filesystem|::MetadataResult::Ok { meta as followed } -> is_directory_kind(followed.kind),
                                     |filesystem|::MetadataResult::Error { kind as _ } -> false
                                 }
                         };
-                        match is_dir {
+                        match is_directory {
                             true ->
                                 match is_symlink {
                                     true -> {
                                         refuse_write_with("source inventory traverses a symbolic link: ", entry_name);
-                                        WalkOutcome {
-                                            ok: false,
-                                            inventory: move inventory,
-                                            dir_stack: move dir_stack
-                                        }
+                                        false
                                     },
-                                    false -> record_subdir(rel_dir, entry_name, move inventory, move dir_stack)
+                                    false -> {
+                                        append_relative_posix_entry(pending_stack, relative_directory, entry_name);
+                                        true
+                                    }
                                 },
-                            false ->
+                            false -> {
                                 match is_source_inventory_suffix(path_extension(entry_name)) {
-                                    false -> WalkOutcome {
-                                            ok: true,
-                                            inventory: move inventory,
-                                            dir_stack: move dir_stack
-                                        },
-                                    true -> record_inventory_file(rel_dir, entry_name, move inventory, move dir_stack)
-                                }
+                                    true -> append_relative_posix_entry(inventory_list, relative_directory, entry_name),
+                                    false -> {}
+                                };
+                                true
+                            }
                         }
                     }
                 }
-        };
-        outcome
-    }
-
-    machine record_subdir(
-        rel_dir: @[u8],
-        entry_name: @[u8],
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList
-    ) -> WalkOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-    {
-        let outcome: WalkOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                },
-            |bytes|::BufferCreateOutcome::Ok { buffer as rel_buffer } -> {
-                let built: |bytes|::BufferAppendOutcome = match rel_dir.length == 0 {
-                    true -> |bytes|::buffer_append_bytes(move rel_buffer, entry_name),
-                    false -> |bytes|::path_join_to_buffer(move rel_buffer, rel_dir, entry_name, false)
-                };
-                match built {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        WalkOutcome {
-                            ok: false,
-                            inventory: move inventory,
-                            dir_stack: move dir_stack
-                        }
-                    },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as next_rel } -> push_subdir_rel(move inventory, move dir_stack, move next_rel)
-                }
             }
         };
         outcome
     }
 
-    machine push_subdir_rel(
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList,
-        next_rel: |bytes|::DynamicBytes
-    ) -> WalkOutcome
-        crashes? Trap
+    machine append_relative_posix_entry(
+        target_list: @mutable |text_list|::TextList,
+        relative_directory: @[u8],
+        entry_name: @[u8]
+    )
+        reaches |virtual_memory|::OsPageMemory
         crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
     {
-        let rel_slice: @[u8] = |bytes|::buffer_slice(@next_rel);
-        let pushed: |string_list|::StringListAppendOutcome = |string_list|::list_push(move dir_stack, rel_slice);
-        |bytes|::buffer_release(move next_rel);
-        let outcome: WalkOutcome = match pushed {
-            |string_list|::StringListAppendOutcome::Ok { list as next_stack } -> WalkOutcome {
-                    ok: true,
-                    inventory: move inventory,
-                    dir_stack: move next_stack
-                },
-            |string_list|::StringListAppendOutcome::Failed { list as failed_stack } -> {
-                refuse_write("directory stack overflow");
-                WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move failed_stack
-                }
-            }
+        let joined: |byte_buffer|::ByteBuffer = match relative_directory.length == 0u64 {
+            true -> |byte_buffer|::buffer_from_bytes(entry_name),
+            false -> join_platform_path(relative_directory, entry_name, false)
         };
-        outcome
-    }
-
-    machine record_inventory_file(
-        rel_dir: @[u8],
-        entry_name: @[u8],
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList
-    ) -> WalkOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-    {
-        let outcome: WalkOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
-                    ok: false,
-                    inventory: move inventory,
-                    dir_stack: move dir_stack
-                },
-            |bytes|::BufferCreateOutcome::Ok { buffer as rel_buffer } -> {
-                let built: |bytes|::BufferAppendOutcome = match rel_dir.length == 0 {
-                    true -> |bytes|::buffer_append_bytes(move rel_buffer, entry_name),
-                    false -> |bytes|::path_join_to_buffer(move rel_buffer, rel_dir, entry_name, false)
-                };
-                match built {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        WalkOutcome {
-                            ok: false,
-                            inventory: move inventory,
-                            dir_stack: move dir_stack
-                        }
-                    },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as next_rel } -> push_inv_rel(move inventory, move dir_stack, move next_rel)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine push_inv_rel(
-        inventory: |string_list|::DynamicStringList,
-        dir_stack: |string_list|::DynamicStringList,
-        next_rel: |bytes|::DynamicBytes
-    ) -> WalkOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-    {
-        let rel_slice: @[u8] = |bytes|::buffer_slice(@next_rel);
-        let pushed: |string_list|::StringListAppendOutcome = |string_list|::list_push(move inventory, rel_slice);
-        |bytes|::buffer_release(move next_rel);
-        let outcome: WalkOutcome = match pushed {
-            |string_list|::StringListAppendOutcome::Ok { list as next_inv } -> WalkOutcome {
-                    ok: true,
-                    inventory: move next_inv,
-                    dir_stack: move dir_stack
-                },
-            |string_list|::StringListAppendOutcome::Failed { list as failed_inv } -> {
-                refuse_write("source inventory exceeds capacity");
-                WalkOutcome {
-                    ok: false,
-                    inventory: move failed_inv,
-                    dir_stack: move dir_stack
-                }
-            }
-        };
-        outcome
+        |text_list|::text_list_append(target_list, |byte_buffer|::buffer_as_bytes(@joined));
+        |byte_buffer|::buffer_release(move joined);
     }
 
     machine compare_sorted_inventories(
-        members: @|string_list|::DynamicStringList,
-        inventory: @|string_list|::DynamicStringList
+        sorted_members: @|text_list|::TextList,
+        sorted_inventory: @|text_list|::TextList
     ) -> bool8
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let inv_count: u64 = inventory.count;
-        let mem_count: u64 = members.count;
-        let raw_inv_text: @[u8] = |pages|::as_slice::<u8>(@inventory.text.run);
-        let inv_text_len: u64 = |bytes|::min_u64(inventory.text.length, raw_inv_text.length);
-        let raw_mem_text: @[u8] = |pages|::as_slice::<u8>(@members.text.run);
-        let mem_text_len: u64 = |bytes|::min_u64(members.text.length, raw_mem_text.length);
-        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> false,
-            |bytes|::BufferCreateOutcome::Ok { buffer as diff_buffer } -> {
-                let total_rem: u64 = inv_count +| mem_count;
-                match diff_step(
-                        members,
-                        raw_mem_text,
-                        mem_text_len,
-                        inventory,
-                        raw_inv_text,
-                        inv_text_len,
-                        0u64,
-                        inv_count,
-                        0u64,
-                        mem_count,
-                        true,
-                        move diff_buffer,
-                        total_rem
-                    ) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        false
-                    },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as finished_diff } -> {
-                        let diff_slice: @[u8] = |bytes|::buffer_slice(@finished_diff);
-                        let exact_match: bool8 = diff_slice.length == 0;
-                        match exact_match {
-                            true -> {},
-                            false -> {
-                                |stderr|::ErrorConsole::write("source closure: source inventory differs from manifest: [");
-                                |stderr|::ErrorConsole::write(diff_slice);
-                                |stderr|::ErrorConsole::write_line("]");
-                            }
-                        };
-                        |bytes|::buffer_release(move finished_diff);
-                        exact_match
-                    }
-                }
+        let inventory_count: u64 = |text_list|::text_list_count(sorted_inventory);
+        let member_count: u64 = |text_list|::text_list_count(sorted_members);
+        mutable diff_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
+        append_inventory_differences(
+            sorted_members,
+            sorted_inventory,
+            0u64,
+            inventory_count,
+            0u64,
+            member_count,
+            true,
+            @mutable diff_buffer,
+            inventory_count +| member_count
+        );
+        let diff_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@diff_buffer);
+        let exact_match: bool8 = diff_slice.length == 0u64;
+        match exact_match {
+            true -> {},
+            false -> {
+                |stderr|::ErrorConsole::write("source closure: source inventory differs from manifest: [");
+                |stderr|::ErrorConsole::write(diff_slice);
+                |stderr|::ErrorConsole::write_line("]");
             }
         };
-        outcome
+        |byte_buffer|::buffer_release(move diff_buffer);
+        exact_match
     }
 
-    machine diff_step(
-        members: @|string_list|::DynamicStringList,
-        mem_text: @[u8],
-        mem_text_len: u64,
-        inventory: @|string_list|::DynamicStringList,
-        inv_text: @[u8],
-        inv_text_len: u64,
+    machine append_inventory_differences(
+        sorted_members: @|text_list|::TextList,
+        sorted_inventory: @|text_list|::TextList,
         inventory_index: u64,
-        inv_count: u64,
+        inventory_count: u64,
         member_index: u64,
-        mem_count: u64,
-        first_item: bool8,
-        diff_buffer: |bytes|::DynamicBytes,
+        member_count: u64,
+        is_first_item: bool8,
+        diff_buffer: @mutable |byte_buffer|::ByteBuffer,
         remaining: u64
-    ) -> |bytes|::BufferAppendOutcome
-        requires inventory_index <= inv_count && member_index <= mem_count && inv_text_len <= inv_text.length && mem_text_len <= mem_text.length
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
+    )
+        requires inventory_index <= inventory_count && member_index <= member_count
         terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: |bytes|::BufferAppendOutcome = match inventory_index < inv_count || member_index < mem_count {
-            false -> |bytes|::BufferAppendOutcome::Ok { buffer: move diff_buffer },
+        mutable should_continue: bool8 = false;
+        mutable next_inventory_index: u64 = inventory_index;
+        mutable next_member_index: u64 = member_index;
+        mutable next_is_first: bool8 = is_first_item;
+        mutable next_remaining: u64 = remaining;
+        match inventory_index < inventory_count || member_index < member_count {
+            false -> {},
             true ->
-                match inventory_index < inv_count && member_index < mem_count && remaining >= 2 {
+                match inventory_index < inventory_count && member_index < member_count && remaining >= 2u64 {
                     true -> {
-                        let inv_s: |string_list|::StringSpanRange = |string_list|::list_span(inventory, inventory_index, inv_text_len);
-                        let mem_s: |string_list|::StringSpanRange = |string_list|::list_span(members, member_index, mem_text_len);
-                        let inv_path: @[u8] = @inv_text[inv_s.start..inv_s.end];
-                        let mem_path: @[u8] = @mem_text[mem_s.start..mem_s.end];
-                        let cmp: i8 = |bytes|::slice_compare_lex(inv_path, mem_path);
-                        match cmp == 0 {
-                            true ->
-                                diff_step(
-                                    members,
-                                    mem_text,
-                                    mem_text_len,
-                                    inventory,
-                                    inv_text,
-                                    inv_text_len,
-                                    inventory_index + 1,
-                                    inv_count,
-                                    member_index + 1,
-                                    mem_count,
-                                    first_item,
-                                    move diff_buffer,
-                                    remaining - 2
-                                ),
+                        let inventory_path: @[u8] = |text_list|::text_list_at(sorted_inventory, inventory_index);
+                        let member_path: @[u8] = |text_list|::text_list_at(sorted_members, member_index);
+                        let ordering: i8 = |byte_buffer|::bytes_compare(inventory_path, member_path);
+                        match ordering == 0i8 {
+                            true -> {
+                                should_continue = true;
+                                next_inventory_index = inventory_index + 1u64;
+                                next_member_index = member_index + 1u64;
+                                next_remaining = remaining - 2u64;
+                            },
                             false ->
-                                match cmp < 0 {
-                                    true ->
-                                        match append_quoted_item(move diff_buffer, inv_path, first_item) {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } ->
-                                                diff_step(
-                                                    members,
-                                                    mem_text,
-                                                    mem_text_len,
-                                                    inventory,
-                                                    inv_text,
-                                                    inv_text_len,
-                                                    inventory_index + 1,
-                                                    inv_count,
-                                                    member_index,
-                                                    mem_count,
-                                                    false,
-                                                    move next_buffer,
-                                                    remaining - 1
-                                                )
-                                        },
-                                    false ->
-                                        match append_quoted_item(move diff_buffer, mem_path, first_item) {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } ->
-                                                diff_step(
-                                                    members,
-                                                    mem_text,
-                                                    mem_text_len,
-                                                    inventory,
-                                                    inv_text,
-                                                    inv_text_len,
-                                                    inventory_index,
-                                                    inv_count,
-                                                    member_index + 1,
-                                                    mem_count,
-                                                    false,
-                                                    move next_buffer,
-                                                    remaining - 1
-                                                )
-                                        }
-                                }
-                        }
-                    },
-                    false ->
-                        match remaining > 0 {
-                            false -> |bytes|::BufferAppendOutcome::Ok { buffer: move diff_buffer },
-                            true ->
-                                match inventory_index < inv_count {
+                                match ordering < 0i8 {
                                     true -> {
-                                        let inv_s: |string_list|::StringSpanRange = |string_list|::list_span(inventory, inventory_index, inv_text_len);
-                                        match append_quoted_item(move diff_buffer, @inv_text[inv_s.start..inv_s.end], first_item) {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } ->
-                                                diff_step(
-                                                    members,
-                                                    mem_text,
-                                                    mem_text_len,
-                                                    inventory,
-                                                    inv_text,
-                                                    inv_text_len,
-                                                    inventory_index + 1,
-                                                    inv_count,
-                                                    member_index,
-                                                    mem_count,
-                                                    false,
-                                                    move next_buffer,
-                                                    remaining - 1
-                                                )
-                                        }
+                                        append_quoted_item(diff_buffer, inventory_path, is_first_item);
+                                        should_continue = true;
+                                        next_inventory_index = inventory_index + 1u64;
+                                        next_is_first = false;
+                                        next_remaining = remaining - 1u64;
                                     },
                                     false -> {
-                                        let mem_s: |string_list|::StringSpanRange = |string_list|::list_span(members, member_index, mem_text_len);
-                                        match append_quoted_item(move diff_buffer, @mem_text[mem_s.start..mem_s.end], first_item) {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } ->
-                                                diff_step(
-                                                    members,
-                                                    mem_text,
-                                                    mem_text_len,
-                                                    inventory,
-                                                    inv_text,
-                                                    inv_text_len,
-                                                    inventory_index,
-                                                    inv_count,
-                                                    member_index + 1,
-                                                    mem_count,
-                                                    false,
-                                                    move next_buffer,
-                                                    remaining - 1
-                                                )
-                                        }
+                                        append_quoted_item(diff_buffer, member_path, is_first_item);
+                                        should_continue = true;
+                                        next_member_index = member_index + 1u64;
+                                        next_is_first = false;
+                                        next_remaining = remaining - 1u64;
+                                    }
+                                }
+                        };
+                    },
+                    false ->
+                        match remaining > 0u64 {
+                            false -> {},
+                            true ->
+                                match inventory_index < inventory_count {
+                                    true -> {
+                                        append_quoted_item(diff_buffer, |text_list|::text_list_at(sorted_inventory, inventory_index), is_first_item);
+                                        should_continue = true;
+                                        next_inventory_index = inventory_index + 1u64;
+                                        next_is_first = false;
+                                        next_remaining = remaining - 1u64;
+                                    },
+                                    false -> {
+                                        append_quoted_item(diff_buffer, |text_list|::text_list_at(sorted_members, member_index), is_first_item);
+                                        should_continue = true;
+                                        next_member_index = member_index + 1u64;
+                                        next_is_first = false;
+                                        next_remaining = remaining - 1u64;
                                     }
                                 }
                         }
                 }
         };
-        outcome
+        let snap_continue: bool8 = should_continue;
+        let snap_inventory: u64 = next_inventory_index;
+        let snap_member: u64 = next_member_index;
+        let snap_first: bool8 = next_is_first;
+        let snap_remaining: u64 = next_remaining;
+        transition {
+            !snap_continue -> {},
+            snap_inventory > inventory_count -> {},
+            snap_member > member_count -> {},
+            snap_remaining >= remaining -> {},
+            _ ->
+                append_inventory_differences(
+                    sorted_members,
+                    sorted_inventory,
+                    snap_inventory,
+                    inventory_count,
+                    snap_member,
+                    member_count,
+                    snap_first,
+                    diff_buffer,
+                    snap_remaining
+                )
+        }
     }
 
     machine append_quoted_item(
-        buffer: |bytes|::DynamicBytes,
-        item: @[u8],
-        first_item: bool8
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
+        diff_buffer: @mutable |byte_buffer|::ByteBuffer,
+        item_path: @[u8],
+        is_first_item: bool8
+    )
         reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::BufferAppendOutcome = match first_item {
-            true -> append_quoted_body(move buffer, item),
-            false ->
-                match |bytes|::buffer_append_bytes(move buffer, ", ") {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as opened } -> append_quoted_body(move opened, item)
-                }
-        };
-        outcome
-    }
-
-    machine append_quoted_body(
-        buffer: |bytes|::DynamicBytes,
-        item: @[u8]
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_byte(move buffer, 39) {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as quoted } ->
-                match |bytes|::buffer_append_bytes(move quoted, item) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as filled } -> |bytes|::buffer_append_byte(move filled, 39)
-                }
+        match is_first_item {
+            true -> {},
+            false -> |byte_buffer|::buffer_append_bytes(diff_buffer, ", ")
         };
-        outcome
+        |byte_buffer|::buffer_append_byte(diff_buffer, 39u8);
+        |byte_buffer|::buffer_append_bytes(diff_buffer, item_path);
+        |byte_buffer|::buffer_append_byte(diff_buffer, 39u8);
     }
 }
 
-data MemberFieldsOutcome<'a> {
-    case Malformed;
-    case Parsed(length_text: @'a [u8], spelling: @'a [u8]);
-}
-
-public machine materialize_manifest(
+machine materialize_manifest(
     manifest_path: @[u8],
-    manifest_bytes: @[u8],
-    packed_out: |bytes|::DynamicBytes
-) -> ClosureVerifyOutcome
+    manifest_bytes: @[u8]
+) -> ClosureVerifyResult
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
     reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
-    mutable cleared_out: |bytes|::DynamicBytes = move packed_out;
-    |bytes|::buffer_clear(@mutable cleared_out);
-    let outcome: ClosureVerifyOutcome = match all_ascii_bytes(manifest_bytes) {
-        false -> {
-            refuse_write("manifest is not ASCII");
-            ClosureVerifyOutcome::Error { packed: move cleared_out }
-        },
-        true ->
-            match find_forbidden_byte(manifest_bytes) {
-                |bytes|::FindOutcome::Found { index as _ } -> {
-                    refuse_write("manifest contains a forbidden byte");
-                    ClosureVerifyOutcome::Error { packed: move cleared_out }
-                },
-                |bytes|::FindOutcome::NotFound ->
-                    match manifest_bytes.length == 0 {
-                        true -> {
-                            refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
-                            ClosureVerifyOutcome::Error { packed: move cleared_out }
-                        },
-                        false -> {
-                            let header_split: LineSplit = next_line(manifest_bytes, 0);
-                            let header_line: @[u8] = @manifest_bytes[header_split.line_start..header_split.line_end];
-                            let header_kind: HeaderKind = classify_header(header_line);
-                            match header_kind {
-                                HeaderKind::Invalid -> {
-                                    refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
-                                    ClosureVerifyOutcome::Error { packed: move cleared_out }
-                                },
-                                _ -> blocks? materialize_with_header(manifest_path, manifest_bytes, header_split.next_offset, header_kind, move cleared_out)
-                            }
-                        }
-                    }
-            }
+    mutable packed_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(65536u64);
+    let verified_kind: HeaderKind = blocks? verify_and_pack(manifest_path, manifest_bytes, @mutable packed_buffer);
+    let succeeded: bool8 = match verified_kind {
+        HeaderKind::Invalid -> false,
+        HeaderKind::Gamma -> true,
+        HeaderKind::Delta -> true,
+        HeaderKind::Epsilon -> true
     };
-    outcome
+    ClosureVerifyResult {
+        succeeded: succeeded,
+        suffix_kind: verified_kind,
+        packed: move packed_buffer
+    }
 
-    machine materialize_with_header(
-        manifest_path: @[u8],
-        manifest_bytes: @[u8],
-        after_header: u64,
-        header_kind: HeaderKind,
-        packed_out: |bytes|::DynamicBytes
-    ) -> ClosureVerifyOutcome
-        requires after_header <= manifest_bytes.length
+    machine verify_and_pack(
+        source_manifest_path: @[u8],
+        source_manifest_bytes: @[u8],
+        packed_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> HeaderKind
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let has_second_line: bool8 = after_header < manifest_bytes.length;
+        let outcome: HeaderKind = match all_ascii_bytes(source_manifest_bytes) {
+            false -> {
+                refuse_write("manifest is not ASCII");
+                HeaderKind::Invalid
+            },
+            true ->
+                match find_forbidden_byte(source_manifest_bytes) {
+                    |legacy_bytes|::FindOutcome::Found { index as _ } -> {
+                        refuse_write("manifest contains a forbidden byte");
+                        HeaderKind::Invalid
+                    },
+                    |legacy_bytes|::FindOutcome::NotFound ->
+                        match source_manifest_bytes.length == 0u64 {
+                            true -> {
+                                refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
+                                HeaderKind::Invalid
+                            },
+                            false -> {
+                                let header_split: LineSplit = next_line(source_manifest_bytes, 0u64);
+                                let header_line: @[u8] = @source_manifest_bytes[header_split.line_start..header_split.line_end];
+                                let header_kind: HeaderKind = classify_header(header_line);
+                                match header_kind {
+                                    HeaderKind::Invalid -> {
+                                        refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
+                                        HeaderKind::Invalid
+                                    },
+                                    HeaderKind::Gamma ->
+                                        blocks? verify_with_header(
+                                            source_manifest_path,
+                                            source_manifest_bytes,
+                                            header_split.next_offset,
+                                            HeaderKind::Gamma,
+                                            packed_buffer
+                                        ),
+                                    HeaderKind::Delta ->
+                                        blocks? verify_with_header(
+                                            source_manifest_path,
+                                            source_manifest_bytes,
+                                            header_split.next_offset,
+                                            HeaderKind::Delta,
+                                            packed_buffer
+                                        ),
+                                    HeaderKind::Epsilon ->
+                                        blocks? verify_with_header(
+                                            source_manifest_path,
+                                            source_manifest_bytes,
+                                            header_split.next_offset,
+                                            HeaderKind::Epsilon,
+                                            packed_buffer
+                                        )
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine verify_with_header(
+        source_manifest_path: @[u8],
+        source_manifest_bytes: @[u8],
+        after_header: u64,
+        header_kind: HeaderKind,
+        packed_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> HeaderKind
+        requires after_header <= source_manifest_bytes.length
+        blocks?
+        terminates?
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let has_second_line: bool8 = after_header < source_manifest_bytes.length;
         let second_split: LineSplit = match has_second_line {
-            true -> next_line(manifest_bytes, after_header),
+            true -> next_line(source_manifest_bytes, after_header),
             false -> LineSplit {
                     line_start: after_header,
                     line_end: after_header,
                     next_offset: after_header
                 }
         };
-        let second_line: @[u8] = @manifest_bytes[second_split.line_start..second_split.line_end];
-        let outcome: ClosureVerifyOutcome = match has_second_line && |bytes|::starts_with(second_line, "# packed ") && second_line.length >= 9 {
+        let second_line: @[u8] = @source_manifest_bytes[second_split.line_start..second_split.line_end];
+        let outcome: HeaderKind = match has_second_line && |byte_buffer|::bytes_starts_with(second_line, "# packed ") && second_line.length >= 9u64 {
             false -> {
                 refuse_write("missing or malformed packed identity");
-                ClosureVerifyOutcome::Error { packed: move packed_out }
+                HeaderKind::Invalid
             },
             true -> {
-                let fields_start: u64 = second_split.line_start + 9;
-                match |bytes|::find_byte_from(@manifest_bytes[0..second_split.line_end], 32, fields_start) {
-                    |bytes|::FindOutcome::NotFound -> {
+                let fields_start: u64 = second_split.line_start + 9u64;
+                let second_prefix: @[u8] = @source_manifest_bytes[0..second_split.line_end];
+                let space_offset: u64 = |byte_buffer|::find_byte_from(second_prefix, 32u8, fields_start);
+                match space_offset < second_split.line_end {
+                    false -> {
                         refuse_write("missing or malformed packed identity");
-                        ClosureVerifyOutcome::Error { packed: move packed_out }
+                        HeaderKind::Invalid
                     },
-                    |bytes|::FindOutcome::Found { index as space_pos } ->
-                        match space_pos >= fields_start && space_pos < second_split.line_end {
-                            false -> {
-                                refuse_write("missing or malformed packed identity");
-                                ClosureVerifyOutcome::Error { packed: move packed_out }
-                            },
+                    true -> {
+                        let length_text: @[u8] = @source_manifest_bytes[fields_start..space_offset];
+                        let digest_text: @[u8] = @source_manifest_bytes[(space_offset + 1u64)..second_split.line_end];
+                        match !is_canonical_decimal(length_text) || |byte_buffer|::bytes_equal(length_text, "0") || !is_identity_hex(digest_text) {
                             true -> {
-                                let len_text: @[u8] = @manifest_bytes[fields_start..space_pos];
-                                let digest_text: @[u8] = @manifest_bytes[(space_pos + 1)..second_split.line_end];
-                                match !is_canonical_decimal(len_text) || |bytes|::slice_equal(len_text, "0") || !is_identity_hex(digest_text) {
-                                    true -> {
-                                        refuse_write("invalid packed length or digest");
-                                        ClosureVerifyOutcome::Error { packed: move packed_out }
+                                refuse_write("invalid packed length or digest");
+                                HeaderKind::Invalid
+                            },
+                            false ->
+                                blocks? parse_and_pack_members(
+                                    source_manifest_path,
+                                    source_manifest_bytes,
+                                    second_split.next_offset,
+                                    header_kind,
+                                    PackedPin {
+                                        length_start: fields_start,
+                                        length_end: space_offset,
+                                        digest_start: space_offset + 1u64,
+                                        digest_end: second_split.line_end
                                     },
-                                    false ->
-                                        blocks? parse_and_pack(
-                                            manifest_path,
-                                            manifest_bytes,
-                                            second_split.next_offset,
-                                            header_kind,
-                                            PackedPin {
-                                                length_start: fields_start,
-                                                length_end: space_pos,
-                                                digest_start: space_pos + 1,
-                                                digest_end: second_split.line_end
-                                            },
-                                            move packed_out
-                                        )
-                                }
-                            }
+                                    packed_buffer
+                                )
                         }
+                    }
                 }
             }
         };
         outcome
     }
 
-    machine parse_and_pack(
-        manifest_path: @[u8],
-        manifest_bytes: @[u8],
+    machine parse_and_pack_members(
+        source_manifest_path: @[u8],
+        source_manifest_bytes: @[u8],
         members_offset: u64,
         header_kind: HeaderKind,
-        pin: PackedPin,
-        packed_out: |bytes|::DynamicBytes
-    ) -> ClosureVerifyOutcome
-        requires members_offset <= manifest_bytes.length
+        packed_pin: PackedPin,
+        packed_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> HeaderKind
+        requires members_offset <= source_manifest_bytes.length
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: ClosureVerifyOutcome = match members_offset >= manifest_bytes.length {
+        let outcome: HeaderKind = match members_offset >= source_manifest_bytes.length {
             true -> {
                 refuse_write("manifest has no members");
-                ClosureVerifyOutcome::Error { packed: move packed_out }
+                HeaderKind::Invalid
             },
-            false ->
-                match |string_list|::list_allocate() {
-                    |string_list|::StringListCreateOutcome::Failed -> ClosureVerifyOutcome::Error { packed: move packed_out },
-                    |string_list|::StringListCreateOutcome::Ok { list as members_empty } -> {
-                        let manifest_parent_source: @[u8] = manifest_path;
-                        let manifest_parent_bounds: |bytes|::ByteSpan = |bytes|::path_parent_span(manifest_parent_source);
-                        let manifest_parent_view: @[u8] = @manifest_parent_source[manifest_parent_bounds.start..manifest_parent_bounds.end];
-                        let raw_parent: @[u8] = manifest_parent_view;
-                        let manifest_dir: @[u8] = match raw_parent.length > 0 {
-                            true -> raw_parent,
-                            false -> "."
-                        };
-                        let first_line_number: u64 = 3;
-                        blocks? process_members_and_verify(
-                            manifest_dir,
-                            manifest_bytes,
-                            members_offset,
-                            first_line_number,
-                            header_kind,
-                            pin,
-                            move members_empty,
-                            move packed_out
-                        )
-                    }
-                }
+            false -> {
+                let separator_offset: u64 = find_last_separator(source_manifest_path);
+                let manifest_dir_buffer: |byte_buffer|::ByteBuffer = match separator_offset < source_manifest_path.length {
+                    false -> |byte_buffer|::buffer_from_bytes("."),
+                    true ->
+                        match separator_offset == 0u64 {
+                            true -> |byte_buffer|::buffer_from_bytes(@source_manifest_path[0..1]),
+                            false -> |byte_buffer|::buffer_from_bytes(@source_manifest_path[0..separator_offset])
+                        }
+                };
+                let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
+                let expected_suffix: @[u8] = header_suffix(header_kind);
+                mutable members_list: |text_list|::TextList = |text_list|::text_list_create();
+                let members_ok: bool8 = blocks? member_loop(
+                    |byte_buffer|::buffer_as_bytes(@manifest_dir_buffer),
+                    source_manifest_bytes,
+                    members_offset,
+                    3u64,
+                    expected_suffix,
+                    is_windows,
+                    @mutable members_list,
+                    packed_buffer
+                );
+                let checked_kind: HeaderKind = match members_ok {
+                    false -> {
+                        |text_list|::text_list_release(move members_list);
+                        HeaderKind::Invalid
+                    },
+                    true ->
+                        match blocks? collect_and_check_inventory(|byte_buffer|::buffer_as_bytes(@manifest_dir_buffer), move members_list, is_windows) {
+                            false -> HeaderKind::Invalid,
+                            true -> verify_packed_identity(source_manifest_bytes, packed_pin, header_kind, packed_buffer)
+                        }
+                };
+                |byte_buffer|::buffer_release(move manifest_dir_buffer);
+                checked_kind
+            }
         };
         outcome
     }
 
-    machine process_members_and_verify(
-        manifest_dir: @[u8],
-        manifest_bytes: @[u8],
-        members_offset: u64,
-        first_line_number: u64,
+    machine verify_packed_identity(
+        source_manifest_bytes: @[u8],
+        packed_pin: PackedPin,
         header_kind: HeaderKind,
-        pin: PackedPin,
-        members: |string_list|::DynamicStringList,
-        packed_out: |bytes|::DynamicBytes
-    ) -> ClosureVerifyOutcome
-        requires members_offset <= manifest_bytes.length
-        blocks?
-        terminates?
-        crashes? Trap
+        packed_buffer: @|byte_buffer|::ByteBuffer
+    ) -> HeaderKind
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
         crashes? Abort
-        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        let suffix: @[u8] = header_suffix(header_kind);
-        let member_pass: MemberPassOutcome = blocks? member_loop(
-            manifest_dir,
-            manifest_bytes,
-            members_offset,
-            first_line_number,
-            suffix,
-            is_win,
-            move members,
-            move packed_out,
-            header_kind
-        );
-        let MemberPassOutcome { verify as packed_res, members as filled_members } = move member_pass;
-        let outcome: ClosureVerifyOutcome = match packed_res {
-            ClosureVerifyOutcome::Error { packed as err_buffer } -> {
-                |string_list|::list_release(move filled_members);
-                ClosureVerifyOutcome::Error { packed: move err_buffer }
-            },
-            ClosureVerifyOutcome::Ok { packed as body_buffer, suffix_kind as verified_kind } -> {
-                let inv_ok: bool8 = blocks? collect_and_check_inventory(manifest_dir, move filled_members, is_win);
-                match inv_ok {
-                    false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
-                    true -> {
-                        let body_slice: @[u8] = |bytes|::buffer_slice(@body_buffer);
-                        mutable digest_hex: [u8; 64];
-                        |execution|::digest_bytes(body_slice, @mutable digest_hex[..]);
-                        mutable len_digits: [u8; 24];
-                        let len_count: u64 = |bytes|::format_u64(body_slice.length, @mutable len_digits[..]);
-                        match pin.length_start <= pin.length_end && pin.length_end <= manifest_bytes.length && pin.digest_start <= pin.digest_end
-                                && pin.digest_end <= manifest_bytes.length {
-                            false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
-                            true -> {
-                                let expected_len: @[u8] = @manifest_bytes[pin.length_start..pin.length_end];
-                                let expected_digest: @[u8] = @manifest_bytes[pin.digest_start..pin.digest_end];
-                                match |bytes|::slice_equal(@len_digits[0..len_count], expected_len) && |bytes|::slice_equal(@digest_hex[..], expected_digest) {
-                                    true -> ClosureVerifyOutcome::Ok { packed: move body_buffer, suffix_kind: verified_kind },
-                                    false -> {
-                                        |stderr|::ErrorConsole::write("source closure: packed identity changed: ");
-                                        |stderr|::ErrorConsole::write(@len_digits[0..len_count]);
-                                        |stderr|::ErrorConsole::write(" bytes, SHA-256 ");
-                                        |stderr|::ErrorConsole::write_line(@digest_hex[..]);
-                                        ClosureVerifyOutcome::Error { packed: move body_buffer }
-                                    }
-                                }
-                            }
-                        }
+        let body_slice: @[u8] = |byte_buffer|::buffer_as_bytes(packed_buffer);
+        let computed_digest_buffer: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex(body_slice);
+        let computed_digest: @[u8] = |byte_buffer|::buffer_as_bytes(@computed_digest_buffer);
+        mutable length_digits: [u8; 44];
+        let length_digit_count: u64 = |byte_buffer|::format_u128_decimal(body_slice.length as u128, @mutable length_digits[..]);
+        let outcome: HeaderKind = match packed_pin.length_start <= packed_pin.length_end && packed_pin.length_end <= source_manifest_bytes.length
+                && packed_pin.digest_start <= packed_pin.digest_end && packed_pin.digest_end <= source_manifest_bytes.length {
+            false -> HeaderKind::Invalid,
+            true -> {
+                let expected_length: @[u8] = @source_manifest_bytes[packed_pin.length_start..packed_pin.length_end];
+                let expected_digest: @[u8] = @source_manifest_bytes[packed_pin.digest_start..packed_pin.digest_end];
+                match |byte_buffer|::bytes_equal(@length_digits[0..length_digit_count], expected_length) && |byte_buffer|::bytes_equal(
+                        computed_digest,
+                        expected_digest
+                    ) {
+                    true -> header_kind,
+                    false -> {
+                        |stderr|::ErrorConsole::write("source closure: packed identity changed: ");
+                        |stderr|::ErrorConsole::write(@length_digits[0..length_digit_count]);
+                        |stderr|::ErrorConsole::write(" bytes, SHA-256 ");
+                        |stderr|::ErrorConsole::write_line(computed_digest);
+                        HeaderKind::Invalid
                     }
                 }
             }
         };
+        |byte_buffer|::buffer_release(move computed_digest_buffer);
         outcome
     }
 
     machine member_loop(
-        manifest_dir: @[u8],
-        manifest_bytes: @[u8],
-        offset: u64,
+        manifest_directory: @[u8],
+        source_manifest_bytes: @[u8],
+        byte_offset: u64,
         line_number: u64,
-        suffix: @[u8],
-        is_win: bool8,
-        members: |string_list|::DynamicStringList,
-        packed_out: |bytes|::DynamicBytes,
-        header_kind: HeaderKind
-    ) -> MemberPassOutcome
-        requires offset <= manifest_bytes.length
+        expected_suffix: @[u8],
+        is_windows: bool8,
+        members_list: @mutable |text_list|::TextList,
+        packed_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
+        requires byte_offset <= source_manifest_bytes.length
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: MemberPassOutcome = match offset < manifest_bytes.length {
-            false -> MemberPassOutcome {
-                    verify: ClosureVerifyOutcome::Ok { packed: move packed_out, suffix_kind: header_kind },
-                    members: move members
+        let line_split: LineSplit = match byte_offset < source_manifest_bytes.length {
+            false -> LineSplit {
+                    line_start: byte_offset,
+                    line_end: byte_offset,
+                    next_offset: byte_offset
                 },
+            true -> next_line(source_manifest_bytes, byte_offset)
+        };
+        let row_ok: bool8 = match byte_offset < source_manifest_bytes.length && line_split.line_start <= line_split.line_end && line_split.line_end <= source_manifest_bytes.length {
+            false -> true,
             true -> {
-                let split: LineSplit = next_line(manifest_bytes, offset);
-                let line: @[u8] = @manifest_bytes[split.line_start..split.line_end];
-                // Parse exact `member <len> <path>` with single ASCII space separators.
+                let line: @[u8] = @source_manifest_bytes[line_split.line_start..line_split.line_end];
                 match parse_member_fields(line, line_number) {
-                    MemberFieldsOutcome::Malformed ->
-                        MemberPassOutcome {
-                            verify: ClosureVerifyOutcome::Error { packed: move packed_out },
-                            members: move members
-                        },
+                    MemberFieldsOutcome::Malformed -> false,
                     MemberFieldsOutcome::Parsed { length_text, spelling } ->
-                        match check_member_row_fields(length_text, spelling, line_number, @members) {
-                            false -> MemberPassOutcome {
-                                    verify: ClosureVerifyOutcome::Error { packed: move packed_out },
-                                    members: move members
-                                },
+                        match check_member_row_fields(length_text, spelling, line_number, members_list) {
+                            false -> false,
                             true -> {
-                                match |string_list|::list_push(move members, spelling) {
-                                    |string_list|::StringListAppendOutcome::Failed { list as failed_members } -> {
-                                        refuse_write("member list exceeds capacity");
-                                        MemberPassOutcome {
-                                            verify: ClosureVerifyOutcome::Error { packed: move packed_out },
-                                            members: move failed_members
-                                        }
-                                    },
-                                    |string_list|::StringListAppendOutcome::Ok { list as next_members } ->
-                                        match blocks? verify_member_path_no_symlinks(manifest_dir, spelling, suffix, is_win) {
-                                            false ->
-                                                MemberPassOutcome {
-                                                    verify: ClosureVerifyOutcome::Error { packed: move packed_out },
-                                                    members: move next_members
-                                                },
-                                            true ->
-                                                match blocks? load_and_verify_member(manifest_dir, spelling, length_text, is_win, move packed_out) {
-                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                        MemberPassOutcome {
-                                                            verify: ClosureVerifyOutcome::Error { packed: move failed },
-                                                            members: move next_members
-                                                        },
-                                                    |bytes|::BufferAppendOutcome::Ok { buffer as next_packed } ->
-                                                        blocks? member_loop(
-                                                            manifest_dir,
-                                                            manifest_bytes,
-                                                            split.next_offset,
-                                                            line_number +| 1,
-                                                            suffix,
-                                                            is_win,
-                                                            move next_members,
-                                                            move next_packed,
-                                                            header_kind
-                                                        )
-                                                }
-                                        }
+                                |text_list|::text_list_append(members_list, spelling);
+                                match blocks? verify_member_path_no_symlinks(manifest_directory, spelling, expected_suffix, is_windows) {
+                                    false -> false,
+                                    true -> blocks? load_and_verify_member(manifest_directory, spelling, length_text, is_windows, packed_buffer)
                                 }
                             }
                         }
                 }
             }
         };
-        outcome
+        transition {
+            byte_offset >= source_manifest_bytes.length -> true,
+            !row_ok -> false,
+            _ ->
+                blocks? member_loop(
+                    manifest_directory,
+                    source_manifest_bytes,
+                    line_split.next_offset,
+                    line_number +| 1u64,
+                    expected_suffix,
+                    is_windows,
+                    members_list,
+                    packed_buffer
+                )
+        }
     }
 
-    machine parse_member_fields<'a>(
-        line: @'a [u8],
+    machine parse_member_fields<'view>(
+        line: @'view [u8],
         line_number: u64
-    ) -> MemberFieldsOutcome<'a>
+    ) -> MemberFieldsOutcome<'view>
         reaches |process_authority|::StandardError
     {
-        let outcome: MemberFieldsOutcome<'a> = match line.length >= 7 && |bytes|::starts_with(line, "member ") {
+        let outcome: MemberFieldsOutcome<'view> = match line.length >= 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") {
             false -> fail_malformed(line_number),
-            true ->
-                match |bytes|::find_byte_from(line, 32, 7) {
-                    |bytes|::FindOutcome::NotFound -> fail_malformed(line_number),
-                    |bytes|::FindOutcome::Found { index as split } ->
-                        match split > 7 && split < line.length - 1 {
-                            false -> fail_malformed(line_number),
-                            true ->
-                                match |bytes|::find_byte_from(line, 32, split + 1) {
-                                    |bytes|::FindOutcome::Found { index as _ } -> fail_malformed(line_number),
-                                    |bytes|::FindOutcome::NotFound ->
-                                        MemberFieldsOutcome::Parsed {
-                                            length_text: @line[7..split],
-                                            spelling: @line[(split + 1)..line.length]
-                                        }
+            true -> {
+                let first_space: u64 = |byte_buffer|::find_byte_from(line, 32u8, 7u64);
+                match first_space > 7u64 && first_space < line.length - 1u64 {
+                    false -> fail_malformed(line_number),
+                    true ->
+                        match |byte_buffer|::find_byte_from(line, 32u8, first_space + 1u64) < line.length {
+                            true -> fail_malformed(line_number),
+                            false -> MemberFieldsOutcome::Parsed {
+                                    length_text: @line[7..first_space],
+                                    spelling: @line[(first_space + 1u64)..line.length]
                                 }
                         }
                 }
+            }
         };
         outcome
 
         machine fail_malformed(
-            line_number: u64
-        ) -> MemberFieldsOutcome<'a>
+            row_number: u64
+        ) -> MemberFieldsOutcome<'view>
             reaches |process_authority|::StandardError
         {
-            mutable digits: [u8; 24];
-            let count: u64 = |bytes|::format_u64(line_number, @mutable digits[..]);
-            refuse_write_with("malformed member row at line ", @digits[0..count]);
+            mutable line_digits: [u8; 44];
+            let digit_count: u64 = |byte_buffer|::format_u128_decimal(row_number as u128, @mutable line_digits[..]);
+            refuse_write_with("malformed member row at line ", @line_digits[0..digit_count]);
             MemberFieldsOutcome::Malformed
         }
     }
@@ -1821,22 +1446,22 @@ public machine materialize_manifest(
         length_text: @[u8],
         spelling: @[u8],
         line_number: u64,
-        members: @|string_list|::DynamicStringList
+        members_list: @|text_list|::TextList
     ) -> bool8
         reaches |process_authority|::StandardError
     {
-        mutable digits: [u8; 24];
-        let count: u64 = |bytes|::format_u64(line_number, @mutable digits[..]);
-        let line_str: @[u8] = @digits[0..count];
+        mutable line_digits: [u8; 44];
+        let digit_count: u64 = |byte_buffer|::format_u128_decimal(line_number as u128, @mutable line_digits[..]);
+        let line_text: @[u8] = @line_digits[0..digit_count];
         let outcome: bool8 = match is_canonical_decimal(length_text) {
             false -> {
-                refuse_write_with("noncanonical member length at line ", line_str);
+                refuse_write_with("noncanonical member length at line ", line_text);
                 false
             },
             true ->
-                match |string_list|::list_contains(members, spelling) {
+                match |text_list|::text_list_contains(members_list, spelling) {
                     true -> {
-                        refuse_write_with("duplicate member path at line ", line_str);
+                        refuse_write_with("duplicate member path at line ", line_text);
                         false
                     },
                     false -> true
@@ -1846,106 +1471,193 @@ public machine materialize_manifest(
     }
 
     machine load_and_verify_member(
-        manifest_dir: @[u8],
+        manifest_directory: @[u8],
         spelling: @[u8],
         length_text: @[u8],
-        is_win: bool8,
-        packed_out: |bytes|::DynamicBytes
-    ) -> |bytes|::BufferAppendOutcome
+        is_windows: bool8,
+        packed_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out },
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-                match |bytes|::path_join_to_buffer(move path_storage, manifest_dir, spelling, is_win) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
+        let member_path_buffer: |byte_buffer|::ByteBuffer = join_platform_path(manifest_directory, spelling, is_windows);
+        let full_member_path: @[u8] = |byte_buffer|::buffer_as_bytes(@member_path_buffer);
+        let outcome: bool8 = match |byte_observation|::no_nul(full_member_path) {
+            false -> {
+                refuse_write_with("invalid member path: ", spelling);
+                false
+            },
+            true ->
+                match blocks? |host_io|::read_whole_file(full_member_path) {
+                    |host_io|::FileReadOutcome::Missing -> {
+                        refuse_write_with("failed reading member: ", spelling);
+                        false
                     },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as member_path_buffer } -> {
-                        let full_member_path: @[u8] = |bytes|::buffer_slice(@member_path_buffer);
-                        match |bytes|::buffer_allocate(16384) {
-                            |bytes|::BufferCreateOutcome::Failed -> {
-                                |bytes|::buffer_release(move member_path_buffer);
-                                |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
-                            },
-                            |bytes|::BufferCreateOutcome::Ok { buffer as src_buffer } -> {
-                                let src_read: |filesystem_helpers|::BytesReadOutcome = blocks? |filesystem_helpers|::read_entire_file_exact(
-                                    full_member_path,
-                                    move src_buffer
-                                );
-                                |bytes|::buffer_release(move member_path_buffer);
-                                match src_read {
-                                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as byte_buffer } -> {
-                                        |bytes|::buffer_release(move byte_buffer);
-                                        refuse_write_with("member too large: ", spelling);
-                                        |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
-                                    },
-                                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as byte_buffer } -> {
-                                        |bytes|::buffer_release(move byte_buffer);
-                                        refuse_write_with("invalid member path: ", spelling);
-                                        |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
-                                    },
-                                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as byte_buffer } -> {
-                                        |bytes|::buffer_release(move byte_buffer);
-                                        refuse_write_with("failed reading member: ", spelling);
-                                        |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
-                                    },
-                                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_src } -> {
-                                        let src_slice: @[u8] = |bytes|::buffer_slice(@loaded_src);
-                                        let appended: |bytes|::BufferAppendOutcome = verify_and_append(src_slice, spelling, length_text, move packed_out);
-                                        |bytes|::buffer_release(move loaded_src);
-                                        appended
-                                    }
-                                }
-                            }
-                        }
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                        refuse_write_with("failed reading member: ", spelling);
+                        false
+                    },
+                    |host_io|::FileReadOutcome::Ok { contents as loaded_member } -> {
+                        let verified: bool8 = verify_and_append(|byte_buffer|::buffer_as_bytes(@loaded_member), spelling, length_text, packed_buffer);
+                        |byte_buffer|::buffer_release(move loaded_member);
+                        verified
                     }
                 }
         };
+        |byte_buffer|::buffer_release(move member_path_buffer);
         outcome
     }
 
     machine verify_and_append(
-        source_bytes: @[u8],
+        member_bytes: @[u8],
         spelling: @[u8],
         length_text: @[u8],
-        packed_out: |bytes|::DynamicBytes
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
+        packed_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: |bytes|::BufferAppendOutcome = match find_forbidden_byte(source_bytes) {
-            |bytes|::FindOutcome::Found { index as offset } -> {
-                mutable off_digits: [u8; 24];
-                let off_count: u64 = |bytes|::format_u64(offset, @mutable off_digits[..]);
+        let outcome: bool8 = match find_forbidden_byte(member_bytes) {
+            |legacy_bytes|::FindOutcome::Found { index as forbidden_offset } -> {
+                mutable offset_digits: [u8; 44];
+                let offset_digit_count: u64 = |byte_buffer|::format_u128_decimal(forbidden_offset as u128, @mutable offset_digits[..]);
                 |stderr|::ErrorConsole::write("source closure: forbidden byte in ");
                 |stderr|::ErrorConsole::write(spelling);
                 |stderr|::ErrorConsole::write(" at offset ");
-                |stderr|::ErrorConsole::write_line(@off_digits[0..off_count]);
-                |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
+                |stderr|::ErrorConsole::write_line(@offset_digits[0..offset_digit_count]);
+                false
             },
-            |bytes|::FindOutcome::NotFound -> {
-                mutable len_digits: [u8; 24];
-                let len_count: u64 = |bytes|::format_u64(source_bytes.length, @mutable len_digits[..]);
-                match |bytes|::slice_equal(@len_digits[0..len_count], length_text) {
+            |legacy_bytes|::FindOutcome::NotFound -> {
+                mutable length_digits: [u8; 44];
+                let length_digit_count: u64 = |byte_buffer|::format_u128_decimal(member_bytes.length as u128, @mutable length_digits[..]);
+                match |byte_buffer|::bytes_equal(@length_digits[0..length_digit_count], length_text) {
                     false -> {
                         |stderr|::ErrorConsole::write("source closure: member length changed for ");
                         |stderr|::ErrorConsole::write(spelling);
                         |stderr|::ErrorConsole::write(": expected ");
                         |stderr|::ErrorConsole::write(length_text);
                         |stderr|::ErrorConsole::write(", found ");
-                        |stderr|::ErrorConsole::write_line(@len_digits[0..len_count]);
-                        |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
+                        |stderr|::ErrorConsole::write_line(@length_digits[0..length_digit_count]);
+                        false
                     },
-                    true -> |bytes|::buffer_append_bytes(move packed_out, source_bytes)
+                    true -> {
+                        |byte_buffer|::buffer_append_bytes(packed_buffer, member_bytes);
+                        true
+                    }
                 }
             }
+        };
+        outcome
+    }
+}
+
+machine atomic_write_file(
+    destination_path: @[u8],
+    payload_bytes: @[u8],
+    tag_prefix: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(destination_path) {
+        false -> false,
+        true ->
+            match blocks? ensure_parent_directory(destination_path) {
+                false -> false,
+                true -> {
+                    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                    blocks? try_write_temp(destination_path, destination_path as + |filesystem_paths|::Path, payload_bytes, tag_prefix, ticks, 0u64)
+                }
+            }
+    };
+    outcome
+
+    machine ensure_parent_directory(
+        target_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let separator_offset: u64 = find_last_separator(target_path);
+        let outcome: bool8 = match separator_offset == 0u64 || separator_offset >= target_path.length {
+            true -> true,
+            false -> {
+                let parent_slice: @[u8] = @target_path[0..separator_offset];
+                match |byte_buffer|::bytes_equal(parent_slice, ".") {
+                    true -> true,
+                    false -> blocks? |host_io|::ensure_directory(parent_slice)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_write_temp(
+        destination_text: @[u8],
+        destination: @[u8] in |filesystem_paths|::Path,
+        contents: @[u8],
+        tag_text: @[u8],
+        ticks: u64,
+        attempt: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let attempt_result: TempAttemptOutcome = match attempt >= 32u64 {
+            true -> TempAttemptOutcome::Failed,
+            false -> {
+                let with_tag: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(destination_text, tag_text);
+                let with_ticks: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move with_tag, ticks);
+                let with_dot: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(move with_ticks, 46u8);
+                let temp_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move with_dot, attempt);
+                let step_result: TempAttemptOutcome = blocks? write_and_rename(|byte_buffer|::buffer_as_bytes(@temp_path), destination, contents);
+                |byte_buffer|::buffer_release(move temp_path);
+                step_result
+            }
+        };
+        transition attempt_result {
+            TempAttemptOutcome::Ok -> true,
+            TempAttemptOutcome::Failed -> false,
+            TempAttemptOutcome::Retry -> blocks? try_write_temp(destination_text, destination, contents, tag_text, ticks, attempt +| 1u64)
+        }
+    }
+
+    machine write_and_rename(
+        temp_slice: @[u8],
+        destination: @[u8] in |filesystem_paths|::Path,
+        contents: @[u8]
+    ) -> TempAttemptOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: TempAttemptOutcome = match |byte_observation|::no_nul(temp_slice) {
+            false -> TempAttemptOutcome::Failed,
+            true ->
+                match blocks? |host_io|::path_exists(temp_slice) {
+                    true -> TempAttemptOutcome::Retry,
+                    false ->
+                        match blocks? |host_io|::write_whole_file(temp_slice, contents) {
+                            |host_io|::FileWriteOutcome::Failed { kind as _ } -> TempAttemptOutcome::Failed,
+                            |host_io|::FileWriteOutcome::Ok -> {
+                                let temp_path: @[u8] in |filesystem_paths|::Path = temp_slice as + |filesystem_paths|::Path;
+                                match blocks? |filesystem|::Filesystem::rename(temp_path, destination) {
+                                    |filesystem|::UnitResult::Ok -> TempAttemptOutcome::Ok,
+                                    |filesystem|::UnitResult::Error { kind as _ } -> {
+                                        _ = blocks? |filesystem|::Filesystem::remove(temp_path);
+                                        TempAttemptOutcome::Failed
+                                    }
+                                }
+                            }
+                        }
+                }
         };
         outcome
     }
@@ -1961,56 +1673,23 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let sub_count: u64 = match arg_start <= arguments.count {
+    let argument_count: u64 = match arg_start <= arguments.count {
         true -> arguments.count - arg_start,
         false -> 0u64
     };
-    let outcome: i32 = match sub_count {
-        2 -> {
-            let manifest_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-            let manifest_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start, manifest_argument_list_bytes.length);
-            let manifest_argument_view: @[u8] = @manifest_argument_list_bytes[manifest_argument_bounds.start..manifest_argument_bounds.end];
-            let output_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-            let output_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                arguments,
-                arg_start +| 1u64,
-                output_argument_list_bytes.length
-            );
-            let output_argument_view: @[u8] = @output_argument_list_bytes[output_argument_bounds.start..output_argument_bounds.end];
-            blocks? publish_closure(manifest_argument_view, output_argument_view, false, "")
-        },
-        4 -> {
-            let prefix_flag_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-            let prefix_flag_bounds: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start +| 2u64, prefix_flag_list_bytes.length);
-            let prefix_flag_view: @[u8] = @prefix_flag_list_bytes[prefix_flag_bounds.start..prefix_flag_bounds.end];
-            match |bytes|::slice_equal(prefix_flag_view, "--prefix") {
-                true -> {
-                    let prefixed_manifest_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                    let prefixed_manifest_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                        arguments,
-                        arg_start,
-                        prefixed_manifest_list_bytes.length
-                    );
-                    let prefixed_manifest_view: @[u8] = @prefixed_manifest_list_bytes[prefixed_manifest_bounds.start..prefixed_manifest_bounds.end];
-                    let prefixed_output_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                    let prefixed_output_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                        arguments,
-                        arg_start +| 1u64,
-                        prefixed_output_list_bytes.length
-                    );
-                    let prefixed_output_view: @[u8] = @prefixed_output_list_bytes[prefixed_output_bounds.start..prefixed_output_bounds.end];
-                    let prefix_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                    let prefix_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                        arguments,
-                        arg_start +| 3u64,
-                        prefix_argument_list_bytes.length
-                    );
-                    let prefix_argument_view: @[u8] = @prefix_argument_list_bytes[prefix_argument_bounds.start..prefix_argument_bounds.end];
-                    blocks? publish_closure(prefixed_manifest_view, prefixed_output_view, true, prefix_argument_view)
-                },
+    let outcome: i32 = match argument_count {
+        2u64 -> blocks? publish_closure(|string_list|::list_get(arguments, arg_start), |string_list|::list_get(arguments, arg_start +| 1u64), false, ""),
+        4u64 ->
+            match |byte_buffer|::bytes_equal(|string_list|::list_get(arguments, arg_start +| 2u64), "--prefix") {
+                true ->
+                    blocks? publish_closure(
+                        |string_list|::list_get(arguments, arg_start),
+                        |string_list|::list_get(arguments, arg_start +| 1u64),
+                        true,
+                        |string_list|::list_get(arguments, arg_start +| 3u64)
+                    ),
                 false -> print_usage()
-            }
-        },
+            },
         _ -> print_usage()
     };
     outcome
@@ -2020,7 +1699,7 @@ public machine run_cli(
         reaches |process_authority|::StandardError
     {
         refuse_write("usage: ./target/release/xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]");
-        1
+        1i32
     }
 
     machine publish_closure(
@@ -2031,39 +1710,41 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
         let outcome: i32 = match blocks? ensure_regular_file(manifest_path, "manifest") {
-            false -> 1,
+            false -> 1i32,
             true ->
-                match |bytes|::buffer_allocate(65536) {
-                    |bytes|::BufferCreateOutcome::Failed -> 1,
-                    |bytes|::BufferCreateOutcome::Ok { buffer as man_buffer } ->
-                        match blocks? |filesystem_helpers|::read_entire_file_exact(manifest_path, move man_buffer) {
-                            |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as byte_buffer } -> fail_release("manifest too large", move byte_buffer),
-                            |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as byte_buffer } ->
-                                fail_release("invalid manifest path", move byte_buffer),
-                            |filesystem_helpers|::BytesReadOutcome::Failed { buffer as byte_buffer } ->
-                                fail_release("failed to read manifest", move byte_buffer),
-                            |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_man } -> {
-                                let command_status: i32 = match |bytes|::buffer_allocate(65536) {
-                                    |bytes|::BufferCreateOutcome::Failed -> 1,
-                                    |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } -> {
-                                        let man_slice: @[u8] = |bytes|::buffer_slice(@loaded_man);
-                                        match blocks? materialize_manifest(manifest_path, man_slice, move out_buffer) {
-                                            ClosureVerifyOutcome::Error { packed as err_buffer } -> {
-                                                |bytes|::buffer_release(move err_buffer);
-                                                1
-                                            },
-                                            ClosureVerifyOutcome::Ok { packed as body_buffer, suffix_kind } ->
-                                                blocks? maybe_prepend_and_write(move body_buffer, suffix_kind, output_path, has_prefix, prefix_path)
-                                        }
-                                    }
-                                };
-                                |bytes|::buffer_release(move loaded_man);
-                                command_status
+                match |byte_observation|::no_nul(manifest_path) {
+                    false -> {
+                        refuse_write("invalid manifest path");
+                        1i32
+                    },
+                    true ->
+                        match blocks? |host_io|::read_whole_file(manifest_path) {
+                            |host_io|::FileReadOutcome::Missing -> {
+                                refuse_write("failed to read manifest");
+                                1i32
+                            },
+                            |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                refuse_write("failed to read manifest");
+                                1i32
+                            },
+                            |host_io|::FileReadOutcome::Ok { contents as loaded_manifest } -> {
+                                let verified: ClosureVerifyResult = blocks? materialize_manifest(
+                                    manifest_path,
+                                    |byte_buffer|::buffer_as_bytes(@loaded_manifest)
+                                );
+                                |byte_buffer|::buffer_release(move loaded_manifest);
+                                let ClosureVerifyResult { succeeded, suffix_kind, packed as body_buffer } = move verified;
+                                match succeeded {
+                                    false -> {
+                                        |byte_buffer|::buffer_release(move body_buffer);
+                                        1i32
+                                    },
+                                    true -> blocks? maybe_prepend_and_write(move body_buffer, suffix_kind, output_path, has_prefix, prefix_path)
+                                }
                             }
                         }
                 }
@@ -2072,7 +1753,7 @@ public machine run_cli(
     }
 
     machine maybe_prepend_and_write(
-        body_buffer: |bytes|::DynamicBytes,
+        body_buffer: |byte_buffer|::ByteBuffer,
         suffix_kind: HeaderKind,
         output_path: @[u8],
         has_prefix: bool8,
@@ -2080,87 +1761,72 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
         let outcome: i32 = match has_prefix {
             false -> blocks? write_output_atomic(output_path, move body_buffer),
             true -> {
                 let expected_suffix: @[u8] = header_suffix(suffix_kind);
-                match |bytes|::slice_equal(path_extension(prefix_path), expected_suffix) {
+                match |byte_buffer|::bytes_equal(path_extension(prefix_path), expected_suffix) {
                     false -> {
                         |stderr|::ErrorConsole::write("source closure: prefix suffix is not ");
                         |stderr|::ErrorConsole::write(expected_suffix);
                         |stderr|::ErrorConsole::write(": ");
                         |stderr|::ErrorConsole::write_line(prefix_path);
-                        |bytes|::buffer_release(move body_buffer);
-                        1
+                        |byte_buffer|::buffer_release(move body_buffer);
+                        1i32
                     },
                     true ->
                         match blocks? ensure_regular_file(prefix_path, "prefix") {
                             false -> {
-                                |bytes|::buffer_release(move body_buffer);
-                                1
+                                |byte_buffer|::buffer_release(move body_buffer);
+                                1i32
                             },
                             true ->
-                                match |bytes|::buffer_allocate(65536) {
-                                    |bytes|::BufferCreateOutcome::Failed -> {
-                                        |bytes|::buffer_release(move body_buffer);
-                                        1
+                                match |byte_observation|::no_nul(prefix_path) {
+                                    false -> {
+                                        |byte_buffer|::buffer_release(move body_buffer);
+                                        refuse_write("invalid prefix path");
+                                        1i32
                                     },
-                                    |bytes|::BufferCreateOutcome::Ok { buffer as prefix_buffer } ->
-                                        match blocks? |filesystem_helpers|::read_entire_file_exact(prefix_path, move prefix_buffer) {
-                                            |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as byte_buffer } -> {
-                                                |bytes|::buffer_release(move byte_buffer);
-                                                |bytes|::buffer_release(move body_buffer);
-                                                refuse_write("prefix too large");
-                                                1
-                                            },
-                                            |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as byte_buffer } -> {
-                                                |bytes|::buffer_release(move byte_buffer);
-                                                |bytes|::buffer_release(move body_buffer);
-                                                refuse_write("invalid prefix path");
-                                                1
-                                            },
-                                            |filesystem_helpers|::BytesReadOutcome::Failed { buffer as byte_buffer } -> {
-                                                |bytes|::buffer_release(move byte_buffer);
-                                                |bytes|::buffer_release(move body_buffer);
+                                    true ->
+                                        match blocks? |host_io|::read_whole_file(prefix_path) {
+                                            |host_io|::FileReadOutcome::Missing -> {
+                                                |byte_buffer|::buffer_release(move body_buffer);
                                                 refuse_write("failed reading prefix");
-                                                1
+                                                1i32
                                             },
-                                            |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_prefix } -> {
-                                                let pfx_slice: @[u8] = |bytes|::buffer_slice(@loaded_prefix);
-                                                match find_forbidden_byte(pfx_slice) {
-                                                    |bytes|::FindOutcome::Found { index as offset } -> {
-                                                        mutable off_digits: [u8; 24];
-                                                        let off_count: u64 = |bytes|::format_u64(offset, @mutable off_digits[..]);
+                                            |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                                |byte_buffer|::buffer_release(move body_buffer);
+                                                refuse_write("failed reading prefix");
+                                                1i32
+                                            },
+                                            |host_io|::FileReadOutcome::Ok { contents as loaded_prefix } ->
+                                                match find_forbidden_byte(|byte_buffer|::buffer_as_bytes(@loaded_prefix)) {
+                                                    |legacy_bytes|::FindOutcome::Found { index as forbidden_offset } -> {
+                                                        mutable offset_digits: [u8; 44];
+                                                        let offset_digit_count: u64 = |byte_buffer|::format_u128_decimal(
+                                                            forbidden_offset as u128,
+                                                            @mutable offset_digits[..]
+                                                        );
                                                         |stderr|::ErrorConsole::write("source closure: forbidden byte in ");
                                                         |stderr|::ErrorConsole::write(prefix_path);
                                                         |stderr|::ErrorConsole::write(" at offset ");
-                                                        |stderr|::ErrorConsole::write_line(@off_digits[0..off_count]);
-                                                        |bytes|::buffer_release(move loaded_prefix);
-                                                        |bytes|::buffer_release(move body_buffer);
-                                                        1
+                                                        |stderr|::ErrorConsole::write_line(@offset_digits[0..offset_digit_count]);
+                                                        |byte_buffer|::buffer_release(move loaded_prefix);
+                                                        |byte_buffer|::buffer_release(move body_buffer);
+                                                        1i32
                                                     },
-                                                    |bytes|::FindOutcome::NotFound -> {
-                                                        let body_slice: @[u8] = |bytes|::buffer_slice(@body_buffer);
-                                                        let combined_res: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(
+                                                    |legacy_bytes|::FindOutcome::NotFound -> {
+                                                        let combined: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                                                             move loaded_prefix,
-                                                            body_slice
+                                                            |byte_buffer|::buffer_as_bytes(@body_buffer)
                                                         );
-                                                        |bytes|::buffer_release(move body_buffer);
-                                                        match combined_res {
-                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> {
-                                                                |bytes|::buffer_release(move failed_bytes_buffer);
-                                                                1
-                                                            },
-                                                            |bytes|::BufferAppendOutcome::Ok { buffer as combined } ->
-                                                                blocks? write_output_atomic(output_path, move combined)
-                                                        }
+                                                        |byte_buffer|::buffer_release(move body_buffer);
+                                                        blocks? write_output_atomic(output_path, move combined)
                                                     }
                                                 }
-                                            }
                                         }
                                 }
                         }
@@ -2172,46 +1838,21 @@ public machine run_cli(
 
     machine write_output_atomic(
         output_path: @[u8],
-        payload: |bytes|::DynamicBytes
+        payload: |byte_buffer|::ByteBuffer
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-    {
-        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        let write_status: i32 = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> 1,
-            |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> {
-                let pay_slice: @[u8] = |bytes|::buffer_slice(@payload);
-                match blocks? |filesystem_helpers|::atomic_write_bytes(output_path, pay_slice, is_win, ".closure.", move scratch) {
-                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as slice_text } -> {
-                        |bytes|::buffer_release(move slice_text);
-                        refuse_write("failed writing packed output");
-                        1
-                    },
-                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as slice_text } -> {
-                        |bytes|::buffer_release(move slice_text);
-                        0
-                    }
-                }
-            }
-        };
-        |bytes|::buffer_release(move payload);
-        write_status
-    }
-
-    machine fail_release(
-        message: @[u8],
-        buffer: |bytes|::DynamicBytes
-    ) -> i32
-        crashes? Trap
         crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
     {
-        |bytes|::buffer_release(move buffer);
-        refuse_write(message);
-        1
+        let write_status: i32 = match blocks? atomic_write_file(output_path, |byte_buffer|::buffer_as_bytes(@payload), ".closure.") {
+            false -> {
+                refuse_write("failed writing packed output");
+                1i32
+            },
+            true -> 0i32
+        };
+        |byte_buffer|::buffer_release(move payload);
+        write_status
     }
 }

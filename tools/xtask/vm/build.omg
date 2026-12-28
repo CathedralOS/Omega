@@ -30,11 +30,11 @@ machine build(
     let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dependency, @allowed[..]);
 
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @allowed[..]);
+
     let samples_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../samples" });
     _ = |dependency|::add(builder, samples_dependency, @allowed[..]);
-
-    let qualify_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../qualify" });
-    _ = |dependency|::add(builder, qualify_dependency, @allowed[..]);
 
     _ = builder.tests.group::<|tests|::VmTests::run>();
     let host_group: TestGroup = builder.tests.group::<|tests|::HostSuite::run>();
