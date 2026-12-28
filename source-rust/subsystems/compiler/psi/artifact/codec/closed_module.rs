@@ -391,6 +391,8 @@ impl ClosedTerminalModule {
                 .module
                 .set(Arc::new(module))
                 .expect("new streamed image");
+        } else {
+            drop_terminal_module_parallel(module);
         }
         closed
     }
@@ -734,6 +736,26 @@ impl ClosedTerminalModule {
             seals: seals.into(),
         }
     }
+}
+
+fn drop_terminal_module_parallel(mut module: TerminalModule) {
+    let machines = std::mem::take(&mut module.machines);
+    if machines.len() >= 512
+        && std::thread::available_parallelism().map_or(1, |workers| workers.get()) > 1
+    {
+        const DROP_BATCH_MACHINES: usize = 256;
+        let mut batches = Vec::with_capacity(machines.len().div_ceil(DROP_BATCH_MACHINES));
+        let mut drain = machines.into_iter();
+        loop {
+            let chunk: Vec<_> = drain.by_ref().take(DROP_BATCH_MACHINES).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            batches.push(chunk);
+        }
+        let _ = terminal_semantics::ordered_work::map_batches(batches, drop);
+    }
+    drop(module);
 }
 
 #[cfg(test)]

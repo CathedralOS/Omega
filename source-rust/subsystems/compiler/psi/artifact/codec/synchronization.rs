@@ -163,7 +163,87 @@ impl ClosedSynchronization {
             &mut observe_global,
         );
 
-        let ranges = weighted_sync_machine_ranges(&module.machines, 1);
+        let worker_count = if module.machines.len() >= 256 {
+            std::thread::available_parallelism().map_or(1, |workers| workers.get())
+        } else {
+            1
+        };
+        let ranges = weighted_sync_machine_ranges(&module.machines, worker_count);
+        let inspect_range = |range: std::ops::Range<usize>| {
+            let mut rows = 0usize;
+            let mut obligations = 0usize;
+            let mut first: Option<(usize, u8)> = None;
+            let mut native_reject: Option<(u64, u8)> = None;
+            let mut prep_reject: Option<(u64, u8)> = None;
+            let mut pub_reject: Option<(u64, u8)> = None;
+            for machine in &module.machines[range] {
+                emit_machine_rows(
+                    module,
+                    machine,
+                    false,
+                    false,
+                    || local,
+                    get_transfer,
+                    &mut |owner, row| {
+                        rows += 1;
+                        if row == SynchronizationRow::Other(0) {
+                            return;
+                        }
+                        let tag = row.tag();
+                        obligations += 1;
+                        if first.is_none() {
+                            first = Some((rows, tag));
+                        }
+                        if native_reject.is_none()
+                            && !review_sync_row(
+                                module,
+                                Some(owner),
+                                row,
+                                &native_policy,
+                                get_portable,
+                                get_dormant,
+                            )
+                        {
+                            native_reject = Some((owner.id.get(), tag));
+                        }
+                        if same_root
+                            && prep_reject.is_none()
+                            && !review_sync_row(
+                                module,
+                                Some(owner),
+                                row,
+                                &prep_policy,
+                                get_portable,
+                                get_dormant,
+                            )
+                        {
+                            prep_reject = Some((owner.id.get(), tag));
+                        }
+                        if same_root
+                            && pub_reject.is_none()
+                            && !review_sync_row(
+                                module,
+                                Some(owner),
+                                row,
+                                &pub_policy,
+                                get_portable,
+                                get_dormant,
+                            )
+                        {
+                            pub_reject = Some((owner.id.get(), tag));
+                        }
+                    },
+                );
+            }
+            (
+                rows,
+                obligations,
+                first,
+                native_reject,
+                prep_reject,
+                pub_reject,
+            )
+        };
         let chunks: Vec<(
             usize,
             usize,
@@ -171,84 +251,11 @@ impl ClosedSynchronization {
             Option<(u64, u8)>,
             Option<(u64, u8)>,
             Option<(u64, u8)>,
-        )> = ranges
-            .into_iter()
-            .map(|range| {
-                let mut rows = 0usize;
-                let mut obligations = 0usize;
-                let mut first: Option<(usize, u8)> = None;
-                let mut native_reject: Option<(u64, u8)> = None;
-                let mut prep_reject: Option<(u64, u8)> = None;
-                let mut pub_reject: Option<(u64, u8)> = None;
-                for machine in &module.machines[range] {
-                    emit_machine_rows(
-                        module,
-                        machine,
-                        false,
-                        false,
-                        || local,
-                        get_transfer,
-                        &mut |owner, row| {
-                            rows += 1;
-                            if row == SynchronizationRow::Other(0) {
-                                return;
-                            }
-                            let tag = row.tag();
-                            obligations += 1;
-                            if first.is_none() {
-                                first = Some((rows, tag));
-                            }
-                            if native_reject.is_none()
-                                && !review_sync_row(
-                                    module,
-                                    Some(owner),
-                                    row,
-                                    &native_policy,
-                                    get_portable,
-                                    get_dormant,
-                                )
-                            {
-                                native_reject = Some((owner.id.get(), tag));
-                            }
-                            if same_root
-                                && prep_reject.is_none()
-                                && !review_sync_row(
-                                    module,
-                                    Some(owner),
-                                    row,
-                                    &prep_policy,
-                                    get_portable,
-                                    get_dormant,
-                                )
-                            {
-                                prep_reject = Some((owner.id.get(), tag));
-                            }
-                            if same_root
-                                && pub_reject.is_none()
-                                && !review_sync_row(
-                                    module,
-                                    Some(owner),
-                                    row,
-                                    &pub_policy,
-                                    get_portable,
-                                    get_dormant,
-                                )
-                            {
-                                pub_reject = Some((owner.id.get(), tag));
-                            }
-                        },
-                    );
-                }
-                (
-                    rows,
-                    obligations,
-                    first,
-                    native_reject,
-                    prep_reject,
-                    pub_reject,
-                )
-            })
-            .collect();
+        )> = if worker_count > 1 && ranges.len() > 1 {
+            terminal_semantics::ordered_work::map_batches(ranges, inspect_range)
+        } else {
+            ranges.into_iter().map(inspect_range).collect()
+        };
 
         for (rows, obligations, first, native_reject, prep_reject, pub_reject) in chunks {
             let offset = result.report.rows;
