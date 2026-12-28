@@ -12832,7 +12832,18 @@ machine ordered_extra_holds(
                 positive,
                 negative
             );
-            direct_br || step_ok || iv_ok || inv_ok || rub_ok || caller_ord_ok || deref_ord_ok
+            let call_ensures_ord_ok: bool8 = !direct_br && !step_ok && !iv_ok && !inv_ok && !rub_ok && !caller_ord_ok && !deref_ord_ok && !lower.is_length
+                && !upper.is_length && upper.field != 0u32 && |entry_guards_ext|::eg_ordered_from_call_ensures(
+                program,
+                facts,
+                history,
+                verdict,
+                low_argument,
+                lower.field,
+                up_argument,
+                upper.field
+            );
+            direct_br || step_ok || iv_ok || inv_ok || rub_ok || caller_ord_ok || deref_ord_ok || call_ensures_ord_ok
         }
     };
     outcome
@@ -15779,7 +15790,18 @@ machine length_bound_extra_holds(
                 c_arg,
                 strict
             );
-            br_ok || caller_ok || iv_ok || pfb_ok || cast_br_ok
+            let rfi_ensures_ok: bool8 = !br_ok && !caller_ok && !iv_ok && !pfb_ok && !cast_br_ok && collection.field == 0u32 && |entry_guards_ext|::eg_length_bound_from_rfi_ensures(
+                program,
+                facts,
+                history,
+                verdict,
+                caller_machine_idx,
+                v_arg,
+                value.field,
+                c_arg,
+                strict
+            );
+            br_ok || caller_ok || iv_ok || pfb_ok || cast_br_ok || rfi_ensures_ok
         }
     };
     outcome
