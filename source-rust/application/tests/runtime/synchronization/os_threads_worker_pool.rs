@@ -7,9 +7,12 @@ mod build_manifest;
 mod project;
 
 use std::fmt::Write;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use std::process::{Command, Stdio};
 
 fn run_isolated_omega(working_directory: &Path, arguments: &[&str]) -> Output {
     project::omega_command(working_directory)

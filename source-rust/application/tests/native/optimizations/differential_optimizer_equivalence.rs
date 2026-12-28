@@ -23,6 +23,7 @@
 
 use optimization_selections::Optimization;
 use package_compilation::optimization_requests::OptimizationRollback;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fmt::Write as _;
 use target::TargetProfile;

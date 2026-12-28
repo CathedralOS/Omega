@@ -481,6 +481,7 @@ pub fn recheck_staged_source_rewrites(
     staged.product.root_binding_requests = &remapped_entries;
     staged.product.native_bindings.formations = &remapped_formations;
     staged.product.policy = ProductPolicyInputs {
+        include_core_runtime: staged.product.policy.include_core_runtime,
         activation_owner: staged.product.policy.activation_owner,
         activation_scope: staged.product.policy.activation_scope,
         activation: remapped_activation.as_ref(),

@@ -333,6 +333,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             calling_policy_specs,
             closed_native_specializations,
             seed_primary_file: matches!(scope, EntryScope::PrimaryFile),
+            seed_core_runtime: matches!(scope, EntryScope::StdlibInventory),
             prelude_snapshot: matched_prelude_declarations,
             allow_frozen_tail,
         },

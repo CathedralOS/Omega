@@ -2712,13 +2712,18 @@ pub(crate) fn finish_discharge_with_reuse(
     if let Some(collected) = &mut collected_facts {
         collected.sort_by_machine();
     }
+    let pass = if reuse_ref.is_some() { 2 } else { 1 };
+    if discharge_start.is_some()
+        && let Some(batch) = &batch
+    {
+        batch.report_stdlib_reuse(pass);
+    }
     let (reused, certificates) = batch.map_or((0, 0), ledger::Batch::finish);
     if let Some(started) = discharge_start {
         let total = module.machines.len();
         let reused = (reused + pass_hits.into_inner()).min(total);
         let rechecked = total.saturating_sub(reused);
         let decision = if reused == 0 { "FULL_RECHECK" } else { "REUSE" };
-        let pass = if reuse_ref.is_some() { 2 } else { 1 };
         eprintln!(
             "[tier6a] reused={reused} rechecked={rechecked} total={total} decision={decision} pass={pass} certificates={certificates} recheck_us={:.3} discharge_us={:.3}",
             recheck_ns.into_inner() as f64 / 1000.0,

@@ -282,6 +282,8 @@ fn assert_linux_x86_64_disassembly_and_arm64_validated_build(
     source: &str,
     expected_mnemonics: &[&str],
 ) {
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = expected_mnemonics;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         let scratch_directory = project_source(source);

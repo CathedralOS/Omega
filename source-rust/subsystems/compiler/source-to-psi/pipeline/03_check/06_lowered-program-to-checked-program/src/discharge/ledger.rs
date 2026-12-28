@@ -12,15 +12,36 @@ use wire::crypto::{blake3, sha256::Sha256};
 
 const MACHINE_IDENTITY_DOMAIN: &[u8] = b"omega-psi-machine-identity-v1\0";
 
-/// Flat sorted `(identity_hash, ledger_slot, machine_slot)` rows across every
-/// verified shipped stdlib ledger attached to one session.
-type StdlibIndex = Arc<[([u8; 32], u32, u32)]>;
+/// A nominal identity can appear in several packages or multiple times within
+/// one package (for example, nested machines with the same local name).
+/// Keep every span in ledger order. Only the live checker can select a proof.
+type StdlibIndex = Arc<[([u8; 32], Arc<MappedStdlibLedger>, usize)]>;
+
+struct StdlibCandidates {
+    index: StdlibIndex,
+    range: std::ops::Range<usize>,
+}
+
+impl StdlibCandidates {
+    fn decode(&self) -> Vec<ObligationEvidenceSeal> {
+        if let [(_, ledger, slot)] = &self.index[self.range.clone()] {
+            return ledger.decode_machine_seals(*slot).unwrap_or_default();
+        }
+        let mut seals = Vec::new();
+        for (_, ledger, slot) in &self.index[self.range.clone()] {
+            if let Some(mut records) = ledger.decode_machine_seals(*slot) {
+                seals.append(&mut records);
+            }
+        }
+        seals.sort_by_key(|seal| seal.obligation);
+        seals
+    }
+}
 
 pub struct ProofSession {
     compiler_binary_identity: [u8; 32],
     source_digest: [u8; 32], // Zero except when emitting an explicit shipped stdlib artifact.
     prior: Option<Arc<ProofLedger>>,
-    stdlib_ledgers: Arc<[Arc<MappedStdlibLedger>]>,
     stdlib_index: StdlibIndex,
     record_output: bool, // `false` only for read-only shipped stdlib reuse sessions.
     pass_one_clean: Mutex<Option<Arc<[bool]>>>,
@@ -33,7 +54,6 @@ impl ProofSession {
             compiler_binary_identity,
             source_digest: [0; 32],
             prior,
-            stdlib_ledgers: Arc::from([]),
             stdlib_index: Arc::from([]),
             record_output: true,
             pass_one_clean: Mutex::default(),
@@ -51,9 +71,7 @@ impl ProofSession {
     /// Attaches verified shipped stdlib ledgers for cross-program candidate
     /// lookup while still emitting this invocation's own ledger.
     pub fn with_stdlib_ledgers(mut self, stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>) -> Self {
-        let (ledgers, index) = build_stdlib_index(self.compiler_binary_identity, stdlib_ledgers);
-        self.stdlib_ledgers = ledgers;
-        self.stdlib_index = index;
+        self.stdlib_index = build_stdlib_index(self.compiler_binary_identity, stdlib_ledgers);
         self
     }
 
@@ -63,12 +81,9 @@ impl ProofSession {
         compiler_binary_identity: [u8; 32],
         stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>,
     ) -> Self {
-        let (ledgers, index) = build_stdlib_index(compiler_binary_identity, stdlib_ledgers);
         Self {
-            stdlib_ledgers: ledgers,
-            stdlib_index: index,
             record_output: false,
-            ..Self::new(compiler_binary_identity, None)
+            ..Self::new(compiler_binary_identity, None).with_stdlib_ledgers(stdlib_ledgers)
         }
     }
 
@@ -76,17 +91,17 @@ impl ProofSession {
         !self.stdlib_index.is_empty()
     }
 
-    fn lookup_stdlib(&self, identity_hash: [u8; 32]) -> Option<(Arc<MappedStdlibLedger>, usize)> {
-        if identity_hash == [0; 32] || self.stdlib_index.is_empty() {
+    fn lookup_stdlib(&self, identity_hash: [u8; 32]) -> Option<StdlibCandidates> {
+        let index = &self.stdlib_index;
+        if index.is_empty() || identity_hash == [0; 32] {
             return None;
         }
-        let found = self
-            .stdlib_index
-            .binary_search_by_key(&identity_hash, |entry| entry.0)
-            .ok()?;
-        let (_, ledger_slot, machine_slot) = self.stdlib_index[found];
-        let ledger = self.stdlib_ledgers.get(ledger_slot as usize)?;
-        Some((Arc::clone(ledger), machine_slot as usize))
+        let start = index.partition_point(|entry| entry.0 < identity_hash);
+        let count = index[start..].partition_point(|entry| entry.0 == identity_hash);
+        (count != 0).then(|| StdlibCandidates {
+            index: Arc::clone(index),
+            range: start..start + count,
+        })
     }
 
     pub fn take_output(&self) -> Option<ProofLedger> {
@@ -112,32 +127,22 @@ impl ProofSession {
 fn build_stdlib_index(
     expected_compiler: [u8; 32],
     raw_ledgers: Vec<Arc<MappedStdlibLedger>>,
-) -> (Arc<[Arc<MappedStdlibLedger>]>, StdlibIndex) {
-    let mut ledgers = Vec::with_capacity(raw_ledgers.len());
-    let mut entries: Vec<([u8; 32], u32, u32)> = Vec::new();
+) -> StdlibIndex {
+    let mut entries = Vec::new();
     for ledger in raw_ledgers {
         if ledger.compiler_binary_identity() != expected_compiler
             || ledger.source_digest() == [0; 32]
         {
             continue;
         }
-        let Ok(ledger_slot) = u32::try_from(ledgers.len()) else {
-            break;
-        };
-        for (machine_slot, span) in ledger.machines().iter().enumerate() {
-            if span.identity_hash == [0; 32] || span.seal_count == 0 {
-                continue;
-            }
-            if let Ok(machine_slot) = u32::try_from(machine_slot) {
-                entries.push((span.identity_hash, ledger_slot, machine_slot));
+        for (slot, span) in ledger.machines().iter().enumerate() {
+            if span.identity_hash != [0; 32] && span.seal_count != 0 {
+                entries.push((span.identity_hash, Arc::clone(&ledger), slot));
             }
         }
-        ledgers.push(ledger);
     }
-    entries.sort_unstable();
-    // Keep the first verified stdlib entry per canonical machine identity.
-    entries.dedup_by_key(|entry| entry.0);
-    (Arc::from(ledgers), Arc::from(entries))
+    entries.sort_by_key(|entry| entry.0);
+    entries.into()
 }
 
 fn slot(machine: MachineId) -> Option<usize> {
@@ -539,6 +544,30 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
+    /// Per-pass diagnostics distinguish candidate matches from machines that
+    /// actually used a certificate. A partial hit can still require search.
+    pub fn report_stdlib_reuse(&self, pass: u8) {
+        let mut candidates = 0usize;
+        let mut multiple_rows = 0usize;
+        let mut verified = 0usize;
+        let mut searches = 0usize;
+        for proofs in &self.machines {
+            if proofs.prior.is_none()
+                && let Some(rows) = &proofs.stdlib_prior
+            {
+                candidates += 1;
+                multiple_rows += usize::from(rows.range.len() > 1);
+                verified += usize::from(proofs.hits.load(Ordering::Relaxed) != 0);
+                searches += usize::from(proofs.rechecked());
+            }
+        }
+        if candidates != 0 {
+            eprintln!(
+                "[stdlib] pass={pass} candidates={candidates} multiple_rows={multiple_rows} with_verified_certificates={verified} required_search={searches}"
+            );
+        }
+    }
+
     pub fn finish(self) -> (usize, usize) {
         let mut reused = 0;
         let mut hits = 0;
@@ -550,7 +579,7 @@ impl<'a> Batch<'a> {
                     let Some(blob) = sealed else {
                         return (0, 0);
                     };
-                    if !machine.pass_reused() && !machine.rechecked() {
+                    if machine.reused() {
                         reused += 1;
                     }
                     hits += machine.hits.load(Ordering::Relaxed);
@@ -572,7 +601,7 @@ impl<'a> Batch<'a> {
             }
             BatchPhase::PassTwo | BatchPhase::StdlibOnly => {
                 for machine in self.machines {
-                    if !machine.pass_reused() && !machine.rechecked() {
+                    if machine.reused() {
                         reused += 1;
                     }
                     hits += machine.hits.load(Ordering::Relaxed);
@@ -588,7 +617,7 @@ pub(super) struct MachineProofs {
     prior: Option<Arc<ProofLedger>>,
     prior_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded on first lookup from compressed prior `ProofLedger`.
     prior_post_opt: Option<Arc<ProofLedger>>,
-    stdlib_prior: Option<(Arc<MappedStdlibLedger>, usize)>, // Verified shipped stdlib ledger and its machine slot.
+    stdlib_prior: Option<StdlibCandidates>,
     stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from the read-only `mmap` on first lookup.
     output: Mutex<Vec<ObligationEvidenceSeal>>,
     sealed_output: Mutex<Option<(u32, Vec<u8>)>>, // Compact compressed `PSIOEVD\0` blob sealed immediately when machine finishes Pass 1.
@@ -636,6 +665,14 @@ impl MachineProofs {
     }
     pub fn rechecked(&self) -> bool {
         self.searched.load(Ordering::Relaxed)
+    }
+
+    fn reused(&self) -> bool {
+        !self.pass_reused()
+            && !self.rechecked()
+            && (self.stdlib_prior.is_none()
+                || self.prior.is_some()
+                || self.hits.load(Ordering::Relaxed) != 0)
     }
 
     pub fn pass_reused(&self) -> bool {
@@ -718,29 +755,28 @@ impl MachineProofs {
             )?;
             (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)).then_some(seal)
         });
-        same_program.or_else(|| self.stdlib_candidate(obligation, goal))
+        same_program.or_else(|| {
+            self.stdlib_candidates(obligation)
+                .find(|seal| seal.goal_matches(goal).ok() == Some(true))
+        })
     }
 
-    /// Shipped stdlib seals carry the producer's dense machine and obligation
-    /// IDs, so match on the exact goal and re-seal any accepted certificate.
-    fn stdlib_candidate(
+    /// Prefer the same obligation ordinal. Specialization can shift that
+    /// ordinal, so an exact goal in another slot is also a candidate.
+    fn stdlib_candidates(
         &self,
         obligation: ObligationId,
-        goal: &Proposition,
-    ) -> Option<&ObligationEvidenceSeal> {
-        let (ledger, ledger_slot) = self.stdlib_prior.as_ref()?;
-        let records = self.stdlib_seals.get_or_init(|| {
-            ledger
-                .decode_machine_seals(*ledger_slot)
-                .unwrap_or_default()
+    ) -> impl Iterator<Item = &ObligationEvidenceSeal> {
+        let records = self.stdlib_prior.as_ref().map_or(&[][..], |candidates| {
+            self.stdlib_seals
+                .get_or_init(|| candidates.decode())
+                .as_slice()
         });
-        let matches = |seal: &&ObligationEvidenceSeal| seal.goal_matches(goal).ok() == Some(true);
-        records
-            .binary_search_by_key(&obligation, |seal| seal.obligation)
-            .ok()
-            .and_then(|position| records.get(position))
-            .filter(matches)
-            .or_else(|| records.iter().find(matches))
+        let start = records.partition_point(|seal| seal.obligation < obligation);
+        let (earlier, rest) = records.split_at(start);
+        let (exact, later) =
+            rest.split_at(rest.partition_point(|seal| seal.obligation == obligation));
+        exact.iter().chain(earlier).chain(later)
     }
 
     /// Whether `seal` is borrowed from this machine's decoded shipped stdlib seals.
@@ -748,6 +784,50 @@ impl MachineProofs {
         self.stdlib_seals
             .get()
             .is_some_and(|records| records.as_ptr_range().contains(&std::ptr::from_ref(seal)))
+    }
+
+    /// Search assigns the live obligation number to the proof envelope too.
+    /// A candidate at another ordinal must carry that same identity through
+    /// kernel verification and both kinds of published evidence.
+    fn bind_candidate<'seal>(
+        &self,
+        seal: &'seal ObligationEvidenceSeal,
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: &Proposition,
+    ) -> Option<std::borrow::Cow<'seal, ObligationEvidenceSeal>> {
+        use std::borrow::Cow;
+        if !seal.goal_matches(goal).ok()? {
+            return None;
+        }
+        if seal.machine == machine && seal.obligation == obligation {
+            return Some(Cow::Borrowed(seal));
+        }
+        if !self.is_stdlib_seal(seal) {
+            return None;
+        }
+        if seal.obligation == obligation {
+            return seal
+                .rebind_coordinates(machine, obligation)
+                .ok()
+                .map(Cow::Owned);
+        }
+        let mut parts = seal.decode_parts().ok()?;
+        if parts.proof_evidence.identity.get() != seal.obligation.get() {
+            return None;
+        }
+        parts.proof_evidence.identity =
+            semantic_vocabulary::EvidenceIdentity::new(obligation.get())?;
+        ObligationEvidenceSeal::seal(
+            machine,
+            obligation,
+            goal,
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+        )
+        .ok()
+        .map(Cow::Owned)
     }
 
     /// Look up a post-optimization candidate seal from the prior `.psi`
@@ -785,9 +865,49 @@ impl MachineProofs {
         replace_arrival: bool,
     ) -> Option<super::Discharged> {
         let from_stdlib = self.is_stdlib_seal(seal);
-        if (seal.machine != machine && !from_stdlib) || seal.goal_matches(goal).ok() != Some(true) {
-            return None;
-        }
+        let verify = |candidate| {
+            self.verify_seal(
+                context,
+                machine,
+                obligation,
+                goal,
+                candidate,
+                live,
+                shared_knowledge,
+                seal_mode,
+                verified,
+                replace_arrival,
+            )
+        };
+        verify(seal).or_else(|| {
+            if !from_stdlib {
+                return None;
+            }
+            // Another occurrence of the same nominal machine can have the
+            // same goal with different premises. Try it under this live cone.
+            self.stdlib_candidates(obligation)
+                .filter(|other| other.goal_bytes() == seal.goal_bytes())
+                .filter(|other| !std::ptr::eq(*other, seal))
+                .find_map(verify)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_seal(
+        &self,
+        context: &PropositionContext,
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        live: Option<&Hypotheses<&Proposition>>,
+        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        seal_mode: super::goals::EvidenceMode,
+        verified: Option<&super::VerifiedGoalTable>,
+        replace_arrival: bool,
+    ) -> Option<super::Discharged> {
+        let bound = self.bind_candidate(seal, machine, obligation, goal)?;
+        let seal = bound.as_ref();
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
@@ -798,6 +918,9 @@ impl MachineProofs {
             // directly through `proof-admission` in O(depth) constant RAM
             // without allocating a syntactic `ProofNode` AST.
             let decoded = seal.decode_hypotheses_and_oracle().ok()?;
+            if decoded.identity.get() != obligation.get() {
+                return None;
+            }
             match live {
                 None => {
                     if !decoded.assumptions.is_empty() || !decoded.axioms.is_empty() {
@@ -832,15 +955,6 @@ impl MachineProofs {
                 decoded.literal_bytes,
             )
             .ok()?;
-            // A shipped stdlib certificate is rebound to this program's own
-            // (machine, obligation) without reconstructing a `ProofNode` tree.
-            let rebound =
-                if from_stdlib && (seal.machine != machine || seal.obligation != obligation) {
-                    Some(seal.rebind_coordinates(machine, obligation).ok()?)
-                } else {
-                    None
-                };
-            let seal = rebound.as_ref().unwrap_or(seal);
             let discharged = match seal_mode {
                 super::goals::EvidenceMode::None => super::Discharged::Verified,
                 super::goals::EvidenceMode::OperationSafety => match observed_axioms {
@@ -878,6 +992,9 @@ impl MachineProofs {
             return Some(discharged);
         }
         let parts = seal.decode_parts().ok()?;
+        if parts.proof_evidence.identity.get() != obligation.get() {
+            return None;
+        }
         // Names in a certificate are untrusted. Resolve each premise in its original
         // role at the current program point before invoking the same kernel as search.
         let mut assumption_rows = Vec::new();
@@ -915,12 +1032,6 @@ impl MachineProofs {
             parts.proof_evidence.as_ref(),
         )
         .ok()?;
-        let rebound = if from_stdlib && (seal.machine != machine || seal.obligation != obligation) {
-            Some(seal.rebind_coordinates(machine, obligation).ok()?)
-        } else {
-            None
-        };
-        let seal = rebound.as_ref().unwrap_or(seal);
         let evidence = super::Evidence {
             goal: goal.clone(),
             assumptions: Arc::from(assumption_rows),
@@ -963,13 +1074,14 @@ impl MachineProofs {
         seal_mode: super::goals::EvidenceMode,
         verified: Option<&super::VerifiedGoalTable>,
     ) -> Option<super::Discharged> {
-        if self.record_output
-            || (seal.machine != machine && !self.is_stdlib_seal(seal))
-            || seal.goal_matches(goal).ok() != Some(true)
-        {
+        if self.record_output {
             return None;
         }
+        let seal = self.bind_candidate(seal, machine, obligation, goal)?;
         let parts = seal.decode_parts().ok()?;
+        if parts.proof_evidence.identity.get() != obligation.get() {
+            return None;
+        }
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
@@ -1175,41 +1287,197 @@ mod tests {
         assert_eq!(ledger.decode_machine_seals(0).unwrap(), vec![seal]);
     }
 
+    fn mapped_ledger(
+        compiler: [u8; 32],
+        source_digest: [u8; 32],
+        identity_hash: [u8; 32],
+        seal: ObligationEvidenceSeal,
+    ) -> Option<Arc<MappedStdlibLedger>> {
+        let prefix = b"stdlib-ledger-test";
+        let module = terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+        };
+        let ledger = ProofLedger::new(
+            ProofIndex {
+                compiler_binary_identity: compiler,
+                declarations_digest: [2; 32],
+                source_digest,
+                machines: vec![MachineKey {
+                    abi_hash: [3; 32],
+                    content_sha256: [4; 32],
+                    identity_hash,
+                }],
+                abi_rev: vec![Vec::new()],
+                body_rev: vec![Vec::new()],
+            },
+            vec![vec![seal]],
+        );
+        let mut full = prefix.to_vec();
+        full.extend(ledger.encode(&[prefix], module).unwrap());
+        MappedStdlibLedger::from_owned_verified(
+            Arc::from(full.as_slice()),
+            prefix.len(),
+            module,
+            compiler,
+            source_digest,
+        )
+        .map(Arc::new)
+    }
+
+    #[test]
+    fn stdlib_lookup_checks_each_matching_machine_at_the_live_obligation() {
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(input: bool8) -> bool8 { !input }",
+        );
+        let identity = machine_identity_hash(&lowered.module, &lowered.module.machines[0]);
+        let valid = truth_seal();
+        let mut evidence = valid.decode_parts().unwrap().proof_evidence;
+        evidence.proof.rule = terminal_psi::ProofRule::Assumption { index: 0 };
+        let needs_premise = ObligationEvidenceSeal::seal(
+            valid.machine,
+            valid.obligation,
+            &Proposition::Truth,
+            &[Proposition::Truth],
+            &[],
+            &evidence,
+        )
+        .unwrap();
+        let first = mapped_ledger([1; 32], [2; 32], identity, needs_premise).unwrap();
+        let second = mapped_ledger([1; 32], [3; 32], identity, valid.clone()).unwrap();
+
+        for (ledgers, expected) in [
+            (vec![Arc::clone(&first)], false),
+            (vec![first, second], true),
+        ] {
+            let session = ProofSession::new([1; 32], None).with_stdlib_ledgers(ledgers);
+            let batch = Batch::prepare_pass_one(
+                &session,
+                &lowered.module,
+                &lowered.tables,
+                &crate::ProofSearchActivity::default(),
+            )
+            .unwrap();
+            let proofs = &batch.machines[0];
+            let goal = Proposition::Truth;
+            let shifted = ObligationId::new(130).unwrap();
+            assert!(
+                proofs
+                    .candidate(valid.machine, shifted, &Proposition::Falsehood)
+                    .is_none()
+            );
+            for obligation in [valid.obligation, shifted] {
+                let candidate = proofs.candidate(valid.machine, obligation, &goal).unwrap();
+                let verified = proofs.verify_candidate(
+                    &PropositionContext::default(),
+                    valid.machine,
+                    obligation,
+                    &goal,
+                    candidate,
+                    None,
+                    None,
+                    super::super::goals::EvidenceMode::None,
+                    None,
+                    false,
+                );
+                assert_eq!(verified.is_some(), expected);
+            }
+            assert_eq!(batch.finish().1, 2 * usize::from(expected));
+            let accepted = session
+                .take_output()
+                .unwrap()
+                .decode_machine_seals(0)
+                .unwrap();
+            if expected {
+                assert_eq!(accepted.len(), 2);
+                assert_eq!(accepted[0], valid);
+                let shifted_seal = &accepted[1];
+                assert!(shifted_seal.intact().unwrap());
+                assert_eq!(shifted_seal.obligation, shifted);
+                assert_eq!(
+                    shifted_seal
+                        .decode_parts()
+                        .unwrap()
+                        .proof_evidence
+                        .identity
+                        .get(),
+                    shifted.get()
+                );
+            } else {
+                assert!(accepted.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn stdlib_rejects_an_unrelated_evidence_identity_before_rebinding() {
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(input: bool8) -> bool8 { !input }",
+        );
+        let identity = machine_identity_hash(&lowered.module, &lowered.module.machines[0]);
+        let valid = truth_seal();
+        let mut envelope = valid.decode_parts().unwrap().proof_evidence;
+        envelope.identity = semantic_vocabulary::EvidenceIdentity::new(130).unwrap();
+        let seal = ObligationEvidenceSeal::seal(
+            valid.machine,
+            valid.obligation,
+            &Proposition::Truth,
+            &[],
+            &[],
+            &envelope,
+        )
+        .unwrap();
+        let ledger = mapped_ledger([1; 32], [2; 32], identity, seal).unwrap();
+        let session = ProofSession::new([1; 32], None).with_stdlib_ledgers(vec![ledger]);
+        let batch = Batch::prepare_pass_one(
+            &session,
+            &lowered.module,
+            &lowered.tables,
+            &crate::ProofSearchActivity::default(),
+        )
+        .unwrap();
+        let proofs = &batch.machines[0];
+        for obligation in [valid.obligation, ObligationId::new(130).unwrap()] {
+            let goal = Proposition::Truth;
+            let candidate = proofs.candidate(valid.machine, obligation, &goal).unwrap();
+            for mode in [
+                super::super::goals::EvidenceMode::None,
+                super::super::goals::EvidenceMode::Retained,
+            ] {
+                assert!(
+                    proofs
+                        .verify_candidate(
+                            &PropositionContext::default(),
+                            valid.machine,
+                            obligation,
+                            &goal,
+                            candidate,
+                            None,
+                            None,
+                            mode,
+                            None,
+                            false,
+                        )
+                        .is_none()
+                );
+            }
+        }
+        assert_eq!(batch.finish().1, 0);
+        assert!(
+            session
+                .take_output()
+                .unwrap()
+                .decode_machine_seals(0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn stdlib_index_rejects_mismatched_compiler_or_zero_source_digest() {
         let identity = [0x42; 32];
-        let seal = truth_seal();
-        let mapped = |compiler: [u8; 32], source_digest: [u8; 32]| {
-            let prefix = b"stdlib-ledger-test";
-            let module = terminal_psi::TerminalPsiIdentity {
-                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
-                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
-            };
-            let ledger = ProofLedger::new(
-                ProofIndex {
-                    compiler_binary_identity: compiler,
-                    declarations_digest: [2; 32],
-                    source_digest,
-                    machines: vec![MachineKey {
-                        abi_hash: [3; 32],
-                        content_sha256: [4; 32],
-                        identity_hash: [0x22; 32],
-                    }],
-                    abi_rev: vec![Vec::new()],
-                    body_rev: vec![Vec::new()],
-                },
-                vec![vec![seal.clone()]],
-            );
-            let mut full = prefix.to_vec();
-            full.extend(ledger.encode(&[prefix], module).unwrap());
-            MappedStdlibLedger::from_owned_verified(
-                Arc::from(full.as_slice()),
-                prefix.len(),
-                module,
-                compiler,
-                source_digest,
-            )
-            .map(Arc::new)
+        let mapped = |compiler, source_digest| {
+            mapped_ledger(compiler, source_digest, [0x22; 32], truth_seal())
         };
 
         assert!(mapped(identity, [0; 32]).is_none());

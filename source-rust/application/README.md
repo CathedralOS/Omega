@@ -376,3 +376,29 @@ stats snapshot. It excludes frees, direct foreign allocations and children.
 The profiling binary updates an atomic on every request even without
 `--stats`. Rebuild without the feature for timing runs. Ordinary binaries
 use mimalloc directly.
+
+## Bundled Psi proofs
+
+[The emitter](src/stdlib_bundle.rs) builds a target-specific `core.psi` from
+[the runtime imports](src/stdlib_bundle/core.omg) and a supplementary
+`system.buffers.psi` from [the typed buffer roots](src/stdlib_bundle/buffers/main.omg)
+alongside each catalog package's Product. Programs can import core modules
+directly or instantiate `DynamicBuffer` across common primitive and
+word-aligned record widths while reusing verified proofs.
+
+Build the emitter and CLI together, then emit the bundle beside the CLI.
+Without a target argument the emitter uses the host target.
+
+```sh
+mbx build --release -p omega --bin omega --example emit_stdlib_psi
+target/release/examples/emit_stdlib_psi target/release/stdlib
+```
+
+A verified Build artifact skips compilation of that dependency's Build.
+The Build still executes. For the Product, the compiler checks the core and
+selected package ledgers against the compiler, target and captured sources.
+An unavailable or invalid required ledger sends the Product through cold
+checking. Each candidate saves proof search only after its premises and
+proof verify. Consumer specializations outside the inventory take the
+ordinary path. Use `OMEGA_STDLIB_PSI_DIR=off` for a cold comparison and
+choose a new `--emit-psi` destination for each run to exclude previous output.

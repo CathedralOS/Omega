@@ -102,6 +102,35 @@ pub fn stdlib_product_psi_path(
         .join(format!("{package_name}.psi"))
 }
 
+/// The release inventory is shared by emission and selection. Supplementary
+/// products are ordinary checked programs, bound to the same live source tree
+/// as their owner but with distinct file names and digest domains.
+#[derive(Clone, Copy)]
+pub enum StdlibProduct<'a> {
+    Package(&'a str),
+    Core,
+    Buffers,
+}
+
+impl<'a> StdlibProduct<'a> {
+    pub fn name(self) -> &'a str {
+        match self {
+            Self::Package(name) => name,
+            Self::Core => "core",
+            Self::Buffers => "system.buffers",
+        }
+    }
+}
+
+pub fn bundled_products(package: &str) -> impl Iterator<Item = StdlibProduct<'_>> {
+    let primary = if package == "core" {
+        StdlibProduct::Core
+    } else {
+        StdlibProduct::Package(package)
+    };
+    std::iter::once(primary).chain((package == "system").then_some(StdlibProduct::Buffers))
+}
+
 /// Reads `<library_root>/packages.tsv` into `(package_name, directory_name)` pairs.
 pub fn bundled_package_entries(library_root: &Path) -> Result<Vec<(String, String)>, String> {
     let catalog_path = library_root.join(super::toolchain_library::PACKAGE_CATALOG);
