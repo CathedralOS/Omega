@@ -1,6 +1,9 @@
-// Unit & parity tests for `source_files.omg`.
+// Unit & parity tests for `source_files.omg` (Tier 5 contiguous WorkspaceSourceSlab,
+// WorkspacePathSlab, SlabBytes/SlabStr cutover).
 
 use {bundled_declarations}/bundled_declarations.omg;
+use {compiler_foundation}/source-slab/source_slab.omg;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {source_admission}/custody.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use source_files.omg;
@@ -44,144 +47,156 @@ machine require_true(
     crashes? Trap
 {
     transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
 machine push_many(
-    sources: |source_files|::LoadedSources,
+    sources: @mutable |source_files|::LoadedSources,
     remaining: u64,
     next_id: u32,
     path: @[u8],
     text: @[u8]
-) -> |source_files|::LoadedSources
+)
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by remaining
 {
-    let outcome: |source_files|::LoadedSources = match remaining == 0u64 {
-        true -> move sources,
+    match remaining == 0u64 {
+        true -> {},
         false -> {
-            match |source_files|::loaded_sources_push(
-                    move sources,
-                    next_id,
-                    path,
-                    text,
-                    |source_files|::SOURCE_ORIGIN_USER,
-                    |source_files|::DEPENDENCY_SCOPE_PRODUCT
-                ) {
-                |source_files|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
-                    |source_files|::loaded_sources_release(move failed);
-                    crash Trap;
-                },
-                |source_files|::LoadedSourcesPushOutcome::Ok { sources as grown } -> push_many(move grown, remaining - 1u64, next_id +% 1u32, path, text)
-            }
+            let status: u8 = |source_files|::loaded_sources_push(
+                sources,
+                next_id,
+                path,
+                text,
+                |source_files|::SOURCE_ORIGIN_USER,
+                |source_files|::DEPENDENCY_SCOPE_PRODUCT
+            );
+            require_true(status == |source_slab|::SLAB_OK);
+            push_many(sources, remaining - 1u64, next_id +% 1u32, path, text)
         }
     };
-    outcome
 }
 
-public machine test_loaded_sources_and_origin_classification(
+public machine test_loaded_sources_contiguous_slab_and_fail_closed_utf8(
     bufs: @mutable SourceFilesTestBufs
 )
     satisfies SourceFilesTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // SourceOrigin::is_toolchain parity
-    require_true(!|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_NONE));
-    require_true(!|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_USER));
-    require_true(|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_TOOLCHAIN));
-    require_true(|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT));
-    require_true(|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
+    let origin_ok: bool8 = !|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_NONE) && !|source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_USER)
+        && |source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_TOOLCHAIN) && |source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT)
+        && |source_files|::source_origin_is_toolchain(|source_files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY);
+    require_true(origin_ok);
 
-    // LoadedSource default parity
-    let definition: |source_files|::LoadedSourceRecord = |source_files|::loaded_source_default();
-    require_true(definition.source_id == 0u32);
-    require_true(definition.path.len == 0u64);
-    require_true(definition.text.len == 0u64);
-    require_true(definition.origin == |source_files|::SOURCE_ORIGIN_NONE);
-    require_true(definition.scope == |source_files|::DEPENDENCY_SCOPE_PRODUCT);
+    let default_record: |source_files|::LoadedSourceRecord = |source_files|::loaded_source_default();
+    require_true(default_record.source_id == 0u32 && |source_slab|::slab_str_is_empty(default_record.text));
+    require_true(default_record.origin == |source_files|::SOURCE_ORIGIN_NONE && default_record.scope == |source_files|::DEPENDENCY_SCOPE_PRODUCT);
 
-    // LoadedSources batch assembly, lookup, and dynamic growth beyond legacy 64-item / 8 KiB caps.
-    let first_parameter: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
-    let t0: [u8; 4] = [100u8, 97u8, 116u8, 97u8];
-    let second_parameter: [u8; 8] = [99u8, 111u8, 114u8, 101u8, 46u8, 111u8, 109u8, 103u8];
-    let t1: [u8; 0] = [];
     |source_files|::loaded_sources_clear(@mutable bufs.sources);
-    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 0u64);
+    let path_zero: [u8; 8] = "main.omg";
+    let text_zero: [u8; 4] = "data";
+    let path_one: [u8; 9] = "build.omg";
+    let text_one: [u8; 7] = "machine";
 
-    match |source_files|::loaded_sources_create() {
-        |source_files|::LoadedSourcesCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |source_files|::LoadedSourcesCreateOutcome::Ok { sources as empty } -> {
-            match |source_files|::loaded_sources_push(
-                    move empty,
-                    1u32,
-                    @first_parameter[..],
-                    @t0[..],
-                    |source_files|::SOURCE_ORIGIN_USER,
-                    |source_files|::DEPENDENCY_SCOPE_PRODUCT
-                ) {
-                |source_files|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
-                    |source_files|::loaded_sources_release(move failed);
-                    crash Trap;
-                },
-                |source_files|::LoadedSourcesPushOutcome::Ok { sources as one } -> {
-                    match |source_files|::loaded_sources_push(
-                            move one,
-                            2u32,
-                            @second_parameter[..],
-                            @t1[..],
-                            |source_files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
-                            |source_files|::DEPENDENCY_SCOPE_BUILD
-                        ) {
-                        |source_files|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
-                            |source_files|::loaded_sources_release(move failed);
-                            crash Trap;
-                        },
-                        |source_files|::LoadedSourcesPushOutcome::Ok { sources as two } -> {
-                            require_true(two.batch.start == 0u64 && two.batch.len == 2u64);
-                            require_true(|source_files|::loaded_sources_find_by_id(@two, 1u32) == 0u64);
-                            require_true(|source_files|::loaded_sources_find_by_id(@two, 2u32) == 1u64);
-                            require_true(|source_files|::loaded_sources_find_by_id(@two, 9u32) == 2u64);
-                            require_true(|source_files|::loaded_sources_text_matches(@two, 0u64, @t0[..]));
-                            require_true(|source_files|::loaded_sources_text_matches(@two, 1u64, @t1[..]));
-                            require_true(!|source_files|::loaded_sources_text_matches(@two, 0u64, @t1[..]));
-                            let items: @[|source_files|::LoadedSourceRecord] = |source_files|::loaded_sources_items(@two);
-                            match items.length == 2u64 {
-                                false -> {
-                                    |source_files|::loaded_sources_release(move two);
-                                    crash Trap;
-                                },
-                                true -> {
-                                    require_true(!|source_files|::source_origin_is_toolchain(items[0].origin));
-                                    require_true(|source_files|::source_origin_is_toolchain(items[1].origin));
-                                    // Grow well past the retired 64-item cap.
-                                    let grown: |source_files|::LoadedSources = push_many(move two, 160u64, 100u32, @first_parameter[..], @t0[..]);
-                                    require_true(|source_files|::loaded_sources_len(@grown) == 162u64);
-                                    require_true(|source_files|::loaded_sources_find_by_id(@grown, 259u32) == 161u64);
-                                    require_true(|source_files|::loaded_sources_text_matches(@grown, 161u64, @t0[..]));
-                                    |source_files|::loaded_sources_release(move grown);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    require_true(|source_files|::loaded_sources_push(
+        @mutable bufs.sources,
+        1u32,
+        @path_zero[..],
+        @text_zero[..],
+        |source_files|::SOURCE_ORIGIN_USER,
+        |source_files|::DEPENDENCY_SCOPE_PRODUCT
+    ) == |source_slab|::SLAB_OK);
+
+    // Invalid UTF-8 fails closed and leaves LoadedSources lengths/bytes untouched.
+    let bad_utf8: [u8; 3] = [0x61u8, 0xFFu8, 0x62u8];
+    let bytes_before: u64 = |source_files|::workspace_source_slab_len(@bufs.sources.slab);
+    let paths_before: u64 = |source_files|::workspace_path_slab_len(@bufs.sources.paths);
+    require_true(|source_files|::loaded_sources_push(
+        @mutable bufs.sources,
+        99u32,
+        "broken.omg",
+        @bad_utf8[..],
+        |source_files|::SOURCE_ORIGIN_USER,
+        |source_files|::DEPENDENCY_SCOPE_PRODUCT
+    ) == |source_slab|::SLAB_ERR_INVALID_UTF8);
+    require_true(|source_files|::loaded_sources_len(@bufs.sources) == 1u64);
+    require_true(|source_files|::workspace_source_slab_len(@bufs.sources.slab) == bytes_before);
+    require_true(|source_files|::workspace_path_slab_len(@bufs.sources.paths) == paths_before);
+
+    // Direct batch slot reservation inside the SAME contiguous slab + O(1) SlabBytes -> SlabStr promotion.
+    let batch_lens: [u64; 2] = [7u64, 0u64];
+    mutable batch_slots: [|source_slab|::SlabWriteSlot; 2];
+    require_true(|source_files|::workspace_source_slab_reserve_batch(@mutable bufs.sources.slab, @batch_lens[..], @mutable batch_slots[..]) == |source_slab|::SLAB_OK);
+    let written: |source_slab|::SlabBytesOutcome = |source_files|::workspace_source_slab_write_slot(
+        @mutable bufs.sources.slab,
+        batch_slots[0u64],
+        @text_one[..],
+        true
+    );
+    require_true(written.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_utf8_state(written.bytes) == |source_slab|::UTF8_VALID);
+    require_true(|source_files|::loaded_sources_push_slab_bytes(
+        @mutable bufs.sources,
+        2u32,
+        @path_one[..],
+        written.bytes,
+        |source_files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
+        |source_files|::DEPENDENCY_SCOPE_BUILD
+    ) == |source_slab|::SLAB_OK);
+
+    // Foreign slab_id rejected fail-closed.
+    let foreign_bytes: |source_slab|::SlabBytes = |source_slab|::SlabBytes {
+        slab_id: 99u32,
+        offset: 0u32,
+        len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(4u32, |source_slab|::UTF8_VALID)
     };
+    require_true(|source_files|::loaded_sources_push_slab_bytes(
+        @mutable bufs.sources,
+        3u32,
+        "foreign.omg",
+        foreign_bytes,
+        |source_files|::SOURCE_ORIGIN_USER,
+        |source_files|::DEPENDENCY_SCOPE_PRODUCT
+    ) == |source_slab|::SLAB_ERR_SLAB_MISMATCH);
+
+    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 2u64);
+    require_true(|source_files|::loaded_sources_find_by_id(@bufs.sources, 1u32) == 0u64);
+    require_true(|source_files|::loaded_sources_find_by_id(@bufs.sources, 2u32) == 1u64);
+    require_true(|source_files|::loaded_sources_find_by_id(@bufs.sources, 9u32) == 2u64);
+    require_true(|source_files|::loaded_sources_text_matches(@bufs.sources, 0u64, @text_zero[..]));
+    require_true(|source_files|::loaded_sources_text_matches(@bufs.sources, 1u64, @text_one[..]));
+    require_true(!|source_files|::loaded_sources_text_matches(@bufs.sources, 0u64, @text_one[..]));
+    require_true(|slice_ops|::bytes_equal(|source_files|::loaded_sources_path_slice(@bufs.sources, 1u64), @path_one[..]));
+
+    let str_zero: |source_slab|::SlabStr = |source_files|::loaded_sources_slab_str(@bufs.sources, 0u64);
+    let str_one: |source_slab|::SlabStr = |source_files|::loaded_sources_slab_str(@bufs.sources, 1u64);
+    require_true(|source_slab|::slab_str_shares_slab(str_zero, str_one));
+    require_true(|source_slab|::slab_str_offset(str_zero) == 0u32 && |source_slab|::slab_str_offset(str_one) == 4u32);
+
+    // WorkspacePathSlab joined path operations.
+    let dir_range: |source_slab|::ByteRangeOutcome = |source_files|::workspace_path_slab_push_bytes(@mutable bufs.sources.paths, "src/ingest");
+    require_true(dir_range.status == |source_slab|::SLAB_OK);
+    let joined_child: |source_slab|::ByteRangeOutcome = |source_files|::workspace_path_slab_push_joined_child(
+        @mutable bufs.sources.paths,
+        dir_range.range,
+        "lexer.omg",
+        0x2Fu8
+    );
+    require_true(joined_child.status == |source_slab|::SLAB_OK);
+    require_true(|slice_ops|::bytes_equal(|source_files|::workspace_path_slab_slice(@bufs.sources.paths, joined_child.range), "src/ingest/lexer.omg"));
+
+    // Grow well past 160 units in the single contiguous workspace slab.
+    push_many(@mutable bufs.sources, 160u64, 100u32, @path_zero[..], @text_zero[..]);
+    require_true(|source_files|::loaded_sources_len(@bufs.sources) == 162u64);
+    require_true(|source_files|::loaded_sources_find_by_id(@bufs.sources, 259u32) == 161u64);
+    require_true(|source_files|::loaded_sources_text_matches(@bufs.sources, 161u64, @text_zero[..]));
+    let str_last: |source_slab|::SlabStr = |source_files|::loaded_sources_slab_str(@bufs.sources, 161u64);
+    require_true(|source_slab|::slab_str_shares_slab(str_zero, str_last));
 }
 
 public machine test_wired_bundled_declarations_and_custody_entrypoints(
@@ -190,7 +205,6 @@ public machine test_wired_bundled_declarations_and_custody_entrypoints(
     satisfies SourceFilesTests::run
     crashes? Trap
 {
-    // 1. bundled-declarations: exact bundled core file recognition (positive + tampered/wrong path fail-closed).
     let core_path: [u8; 20] = "proof/foundation.omg";
     let wrong_path: [u8; 9] = "other.omg";
     let wrong_source: [u8; 4] = "data";
@@ -206,7 +220,6 @@ public machine test_wired_bundled_declarations_and_custody_entrypoints(
         |bundled_declarations|::foundation_bytes()
     ).found);
 
-    // 2. custody: toolchain origin classification & build prelude path check.
     require_true(!|custody|::source_origin_is_toolchain(|custody|::SOURCE_ORIGIN_USER));
     require_true(|custody|::source_origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN));
     require_true(|custody|::source_origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
@@ -214,7 +227,6 @@ public machine test_wired_bundled_declarations_and_custody_entrypoints(
     let user_path: [u8; 12] = "src/main.omg";
     require_true(!|custody|::is_build_prelude_path(@user_path[..]));
 
-    // 3. direct modules `file_set`, `project_pool`, `source_files` via facade.
     require_true(|file_set|::file_set_words_needed(0u64) == 0u64);
     require_true(|file_set|::file_set_words_needed(1024u64) > 0u64);
     require_true(|project_pool|::pool_span_empty().len == 0u64);

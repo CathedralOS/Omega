@@ -4,6 +4,7 @@ use graphs/proof_dag_waves_test.omg as pdtest;
 use graphs/reach_test.omg as rtest;
 use optimization-selections/selections_test.omg as ostest;
 use source-provenance/source_provenance_test.omg as sptest;
+use source-slab/source_slab_test.omg as sslabtest;
 use declaration-scope/declaration_scope_test.omg as dstest;
 use numerics/numerics_test.omg as numtest;
 use numerics/float_facts_test.omg as fftest;
@@ -33,6 +34,7 @@ machine build(
     _ = builder.tests.group::<|rtest|::ReachTests::run, |rtest|::with_reach_workspace>();
     _ = builder.tests.group::<|ostest|::OptSelTests::run, |ostest|::with_opt_sel_bufs>();
     _ = builder.tests.group::<|sptest|::SourceProvenanceTests::run, |sptest|::with_prov_bufs>();
+    _ = builder.tests.group::<|sslabtest|::SourceSlabTests::run>();
     _ = builder.tests.group::<|dstest|::DeclarationScopeTests::run, |dstest|::with_scope_bufs>();
     _ = builder.tests.group::<|numtest|::NumericsTests::run, |numtest|::with_numerics_bufs>();
     _ = builder.tests.group::<|fftest|::FloatFactsTests::run>();

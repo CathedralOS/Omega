@@ -10,7 +10,7 @@ use the same names for the shared concepts.
 | Question | First place to look |
 | --- | --- |
 | Which compiler produced this? | [Compiler fingerprint inputs](compiler-identity/compiler_identity.omg) |
-| Which source and entry contract were used? | [Source provenance](source-provenance/source_provenance.omg) |
+| Which source and entry contract were used? | [Source provenance](source-provenance/source_provenance.omg) and [Source slab](source-slab/source_slab.omg) |
 | Which symbol does the program name? | [Symbols](declaration-identity/symbol.omg) and [builtins](declaration-identity/builtin.omg) |
 | May this package select the declaration? | [Direct permissions and custody](declaration-scope/declaration_scope.omg) |
 | Where did the compiler check it? | [Check site](check-site/check_site.omg) |

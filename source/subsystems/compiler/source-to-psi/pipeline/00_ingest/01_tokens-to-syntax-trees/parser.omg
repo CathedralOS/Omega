@@ -2,6 +2,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as dispatch_rules;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
+use {compiler_foundation}/source-slab/source_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 01. Append roots in source order. Each path refers to the same
 // identifier page, and every import is also addressable in import order.
@@ -572,11 +573,60 @@ public machine parse_into(
     outcome
 }
 
+// Parses a single `SlabStr` directly out of a contiguous workspace source slab,
+// retaining the exact `u32` slab offset in `roots.tables.text` (zero per-file
+// copy, fail-closed on unvalidated or out-of-bounds `SlabStr`).
+public machine parse_slab_unit_reusing(
+    slab_bytes: @[u8],
+    unit: |source_slab|::SlabStr,
+    stream: @|tokens|::CompactTokenStream,
+    source_id: u32,
+    generation: u32,
+    roots: @mutable ParsedRootItems,
+    scratch: @mutable ParseScratch
+) -> ParseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: ParseResult = match |source_slab|::slab_str_fits(slab_bytes, unit) {
+        true ->
+            parse_into_reusing_at_offset(
+                |source_slab|::slab_str_as_slice(slab_bytes, unit),
+                stream,
+                source_id,
+                generation,
+                |source_slab|::slab_str_offset(unit),
+                roots,
+                scratch
+            ),
+        false -> {
+            clear(roots);
+            ParseResult::Incomplete
+        }
+    };
+    outcome
+}
+
 public machine parse_into_reusing(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     source_id: u32,
     generation: u32,
+    roots: @mutable ParsedRootItems,
+    scratch: @mutable ParseScratch
+) -> ParseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    parse_into_reusing_at_offset(source, stream, source_id, generation, 0u32, roots, scratch)
+}
+
+machine parse_into_reusing_at_offset(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    source_id: u32,
+    generation: u32,
+    text_offset: u32,
     roots: @mutable ParsedRootItems,
     scratch: @mutable ParseScratch
 ) -> ParseResult
@@ -589,7 +639,7 @@ public machine parse_into_reusing(
         true -> {
             roots.tables.spellings.length = source.length;
             mutable cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);
-            let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
+            let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable roots.tables.text, generation, text_offset, stream.source_len);
             scratch.pending.count = 0;
             scratch.seq_stack.depth = 0;
             let parsed: ParseResult = match cursor.pos <= cursor.end {

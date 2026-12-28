@@ -1,0 +1,32 @@
+// Stage 01 contiguous workspace slab ingest unit descriptors (`SlabSourceUnit`)
+// and zero-copy `SlabStr` -> `ParsedRootItems` entrypoints.
+//
+// Mirrors Rust `01_tokens-to-syntax-trees/src/parallel_ingest.rs` cutover to
+// `SlabStr` (PR #29483) while respecting strict Stage 01 pipeline isolation
+// (consumes `tokens` + `compiler_foundation` only).
+
+use {compiler_foundation}/source-slab/source_slab.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {system}/virtual_memory/virtual_memory.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+
+// One source file submitted to Stage 01 slab-backed parsing (`source` is a
+// validated `SlabStr` referencing the shared contiguous workspace source slab).
+public data SlabSourceUnit [copy] {
+    source_id: u32;
+    generation: u32;
+    source: |source_slab|::SlabStr;
+}
+
+public machine parse_slab_source_unit_reusing(
+    slab_bytes: @[u8],
+    unit: SlabSourceUnit,
+    stream: @|tokens|::CompactTokenStream,
+    roots: @mutable |parser|::ParsedRootItems,
+    scratch: @mutable |parser|::ParseScratch
+) -> |parser|::ParseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |parser|::parse_slab_unit_reusing(slab_bytes, unit.source, stream, unit.source_id, unit.generation, roots, scratch)
+}

@@ -1,6 +1,7 @@
 // Stage 00. Fill the parser's compact stream in source order, as in
 // source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs::lex_unit_reusing.
 // Input is admitted UTF-8. The next token start (or EOF) closes each span.
+use {compiler_foundation}/source-slab/source_slab.omg;
 use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/integer.omg as int_ops;
@@ -31,6 +32,37 @@ public machine lex_unit_scalar(
     reaches |virtual_memory|::OsPageMemory
 {
     |scalar|::lex_unit_scalar(source, tokens)
+}
+
+public machine lex_slab_unit_scalar(
+    slab_bytes: @[u8],
+    unit: |source_slab|::SlabStr,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |scalar|::lex_slab_unit_scalar(slab_bytes, unit, tokens)
+}
+
+public machine lex_slab_unit_reusing(
+    slab_bytes: @[u8],
+    unit: |source_slab|::SlabStr,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LexResult = match |source_slab|::slab_str_fits(slab_bytes, unit) {
+        true -> lex_unit_reusing(|source_slab|::slab_str_as_slice(slab_bytes, unit), tokens),
+        false -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+            LexResult {
+                status: OUTSIDE_LEXICAL_PROFILE,
+                span_start: 0u64,
+                span_end: 0u64
+            }
+        }
+    };
+    outcome
 }
 
 public machine lex_unit_reusing(

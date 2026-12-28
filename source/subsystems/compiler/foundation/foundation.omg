@@ -17,6 +17,7 @@
 // - `optimization-selections/` — optimization selection policies
 // - `semantic-records/`        — proof, scalar, and storage semantic records
 // - `source-provenance/`       — source spans and provenance
+// - `source-slab/`             — contiguous workspace source and path slabs (`SlabBytes`/`SlabStr`)
 // - `test-selection/`          — test group/tag selection
 // - `worker-budget/`           — worker execution budgets
 
@@ -66,6 +67,7 @@ use worker-budget/worker_budget.omg as wbud;
 use declaration-identity/symbol.omg;
 use declaration-scope/declaration_scope.omg as dscope;
 use source-provenance/source_provenance.omg as sprov;
+use source-slab/source_slab.omg as sslab;
 use graphs/reach.omg as greach;
 use language-core/build_ops.omg as bops;
 use language-core/core_vocabulary.omg as cvocab;
@@ -913,6 +915,40 @@ public machine fe_symbol_name_source_slice(
     reaches none
 {
     |symbol|::symbol_name_source_slice(text_start, text_length, span)
+}
+
+public machine fe_symbol_name_from_slab_str(
+    slab_backing: @[u8],
+    source: |sslab|::SlabStr,
+    span: |symbol|::SourceSpan,
+    expected_spelling: @[u8]
+) -> |symbol|::SymbolName
+    reaches none
+{
+    |symbol|::symbol_name_from_slab_str(slab_backing, source, span, expected_spelling)
+}
+
+public machine fe_slab_bytes_empty(
+) -> |sslab|::SlabBytes
+    reaches none
+{
+    |sslab|::slab_bytes_empty()
+}
+
+public machine fe_slab_str_empty(
+) -> |sslab|::SlabStr
+    reaches none
+{
+    |sslab|::slab_str_empty()
+}
+
+public machine fe_slab_bytes_try_into_str(
+    backing: @[u8],
+    view: |sslab|::SlabBytes
+) -> |sslab|::SlabStrOutcome
+    reaches none
+{
+    |sslab|::slab_bytes_try_into_str(backing, view)
 }
 
 public machine fe_scope_find_package_slice(
