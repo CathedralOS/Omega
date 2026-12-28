@@ -4,12 +4,8 @@
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/repository.omg;
-use foundation/string_list.omg as legacy_list;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -20,7 +16,6 @@ use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 const LEASE_MINUTES: u64 = 120u64;
@@ -166,44 +161,7 @@ data RenewAccumulator {
     overlap_count: u64;
 }
 
-// --- Legacy argument list & process bridge helpers ---
-
-machine argument_at(
-    arguments: @|legacy_list|::DynamicStringList,
-    index: u64
-) -> @[u8]
-    reaches none
-{
-    let raw_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-    let bounded_text: @[u8] = @raw_text[0..|byte_buffer|::min_u64(arguments.text.length, raw_text.length)];
-    let span: |legacy_list|::StringSpanRange = |legacy_list|::list_span(arguments, index, bounded_text.length);
-    @bounded_text[span.start..span.end]
-}
-
-machine legacy_buffer_as_bytes(
-    buffer: @|legacy_bytes|::DynamicBytes
-) -> @[u8]
-    reaches none
-{
-    let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-    @raw_bytes[0..|byte_buffer|::min_u64(buffer.length, raw_bytes.length)]
-}
-
-machine allocate_legacy_buffer(
-    capacity: u64
-) -> |legacy_bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let allocated: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(capacity) {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    };
-    move allocated
-}
+// --- Shared process capture helpers ---
 
 machine capture_command(
     program: @[u8],
@@ -220,51 +178,24 @@ machine capture_command(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let raw_stdout: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(4096u64);
-    let raw_stderr: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(1024u64);
-    let output: |execution|::CommandOutput = match use_stdin {
-        true ->
-            blocks? |execution|::run_command_with_stdin(
-                program,
-                arguments,
-                working_directory,
-                extra_environment,
-                stdin_payload,
-                timeout_milliseconds,
-                move raw_stdout,
-                move raw_stderr
-            ),
-        false ->
-            blocks? |execution|::run_command_with_timeout(
-                program,
-                arguments,
-                working_directory,
-                extra_environment,
-                timeout_milliseconds,
-                move raw_stdout,
-                move raw_stderr
-            )
+    let output: |process|::CommandResult = match use_stdin {
+        true -> blocks? |process|::run_captured_with_stdin(program, arguments, working_directory, extra_environment, stdin_payload, timeout_milliseconds),
+        false -> blocks? |process|::run_captured_command(program, arguments, working_directory, extra_environment, timeout_milliseconds)
     };
-    let succeeded: bool8 = output.succeeded && !output.stdout_truncated && !output.spawn_failed;
-    let |execution|::CommandOutput {
-        succeeded as _,
-        spawn_failed as _,
+    let succeeded: bool8 = |process|::command_result_succeeded(@output);
+    let |process|::CommandResult {
+        spawned as _,
         timed_out as _,
+        exited as _,
+        signaled as _,
         exit_code as _,
-        elapsed_milliseconds as _,
-        stdout_truncated as _,
-        stderr_truncated as _,
-        stdout as captured_stdout,
-        stderr as captured_stderr
+        stdout_bytes,
+        stderr_bytes
     } = move output;
-    let stdout_copy: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(legacy_buffer_as_bytes(@captured_stdout));
-    let stderr_copy: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(legacy_buffer_as_bytes(@captured_stderr));
-    |legacy_bytes|::buffer_release(move captured_stdout);
-    |legacy_bytes|::buffer_release(move captured_stderr);
     CommandCapture {
         succeeded: succeeded,
-        stdout: move stdout_copy,
-        stderr: move stderr_copy
+        stdout: move stdout_bytes,
+        stderr: move stderr_bytes
     }
 }
 
@@ -1412,7 +1343,7 @@ machine current_timestamp(
 ) -> TimestampNanos
     reaches |filesystem_authority|::FilesystemContentRead + |time_host|::TimeHost
 {
-    let now_time: |filesystem_helpers|::UnixTimeResult = |filesystem_helpers|::unix_now();
+    let now_time: |host_io|::UnixTimeResult = |host_io|::unix_now();
     TimestampNanos {
         valid: now_time.valid,
         seconds: now_time.seconds,
@@ -1428,7 +1359,7 @@ machine generate_ticket_id(
     ensures result == 32u64
     reaches |filesystem_authority|::FilesystemContentRead + |process_list|::ProcessListHost + |time_host|::TimeHost
 {
-    let now_time: |filesystem_helpers|::UnixTimeResult = |filesystem_helpers|::unix_now();
+    let now_time: |host_io|::UnixTimeResult = |host_io|::unix_now();
     let nanos: u64 = match now_time.valid && now_time.seconds >= 0i64 {
         true -> ((now_time.seconds as u64) *| 1000000000u64) +| (now_time.nanoseconds as u64),
         false -> 0u64
@@ -1676,8 +1607,8 @@ machine append_held_ticket(
                 };
                 match move opened {
                     |filesystem|::OpenResult::Ok { file } -> {
-                        let wrote_line: bool8 = blocks? |filesystem_helpers|::write_all_to_open_file(file, line);
-                        let wrote_newline: bool8 = blocks? |filesystem_helpers|::write_all_to_open_file(file, "\n");
+                        let wrote_line: bool8 = blocks? |host_io|::write_all_to_open_file(file, line);
+                        let wrote_newline: bool8 = blocks? |host_io|::write_all_to_open_file(file, "\n");
                         match blocks? |filesystem|::Filesystem::close(file) {
                             |filesystem|::UnitResult::Ok -> wrote_line && wrote_newline,
                             |filesystem|::UnitResult::Error { .. } -> false
@@ -1890,8 +1821,8 @@ machine fetch_snapshot(
         crashes? Abort
         reaches |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: SnapshotFetchOutcome = match blocks? |repository|::acquire_git_fetch_lock(repository) {
-            |repository|::FetchLockOutcome::Failed -> {
+        let outcome: SnapshotFetchOutcome = match blocks? |process|::acquire_git_fetch_lock(repository) {
+            |process|::FetchLockOutcome::Failed -> {
                 |stderr|::ErrorConsole::write_line("claims: cannot acquire shared Git fetch lock");
                 SnapshotFetchOutcome {
                     succeeded: false,
@@ -1899,7 +1830,7 @@ machine fetch_snapshot(
                     record_json: |byte_buffer|::buffer_create(16u64)
                 }
             },
-            |repository|::FetchLockOutcome::Ok { lock_file } -> {
+            |process|::FetchLockOutcome::Ok { lock_file } -> {
                 let latest: PathQueryOutcome = blocks? fetch_remote_head(repository);
                 let result: SnapshotFetchOutcome = match !latest.found {
                     true -> SnapshotFetchOutcome {
@@ -1921,14 +1852,9 @@ machine fetch_snapshot(
                                     true -> blocks? read_snapshot_record(repository, move latest.path),
                                     false -> {
                                         let fetch_args: [@[u8]; 4] = ["-q", "--depth=1", "origin", version_slice];
-                                        let fetch_out: |execution|::CommandOutput = blocks? |repository|::with_git_fetch_held(
-                                            repository,
-                                            @fetch_args[..],
-                                            allocate_legacy_buffer(256u64),
-                                            allocate_legacy_buffer(256u64)
-                                        );
-                                        let fetch_ok: bool8 = fetch_out.succeeded;
-                                        |execution|::release_command_output(move fetch_out);
+                                        let fetch_out: |process|::CommandResult = blocks? |process|::with_git_fetch_held(repository, @fetch_args[..]);
+                                        let fetch_ok: bool8 = |process|::command_result_succeeded(@fetch_out);
+                                        |process|::command_result_release(move fetch_out);
                                         match fetch_ok {
                                             false -> {
                                                 |stderr|::ErrorConsole::write("claims: cannot fetch registry snapshots [\"");
@@ -1947,7 +1873,7 @@ machine fetch_snapshot(
                             }
                         }
                 };
-                blocks? |repository|::release_git_fetch_lock(lock_file);
+                blocks? |process|::release_git_fetch_lock(lock_file);
                 move result
             }
         };
@@ -3504,10 +3430,10 @@ machine cas_update_json(
 
 machine cmd_status(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -3592,19 +3518,19 @@ machine cmd_status(
     }
 
     machine parse_status_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         include_prs_flag: @mutable bool8
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -3627,7 +3553,7 @@ machine cmd_status(
                 }
             }
         };
-        transition index < args.count && keep_going {
+        transition index < args.spans.length && keep_going {
             false -> stop_code,
             true -> parse_status_args(args, index + 1u64, include_prs_flag)
         }
@@ -3675,10 +3601,10 @@ machine cmd_status(
 
 machine cmd_check_overlap(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -3708,27 +3634,27 @@ machine cmd_check_overlap(
     exit_code
 
     machine parse_overlap_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         after_double_dash: bool8,
         strict: bool8,
         json_output: bool8,
         paths: |text_list|::TextList
     ) -> OverlapParseOutcome
-        requires index <= args.count
+        requires index <= args.spans.length
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable next_after_double_dash: bool8 = after_double_dash;
         mutable next_strict: bool8 = strict;
         mutable next_json_output: bool8 = json_output;
         mutable next_paths: |text_list|::TextList = move paths;
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match after_double_dash {
                     true -> {
                         |text_list|::text_list_append(@mutable next_paths, option);
@@ -3783,7 +3709,7 @@ machine cmd_check_overlap(
                 }
             }
         };
-        transition index < args.count && keep_going {
+        transition index < args.spans.length && keep_going {
             false -> OverlapParseOutcome {
                     status_code: stop_code,
                     strict: next_strict,
@@ -4279,10 +4205,10 @@ machine cmd_check_overlap(
 
 machine cmd_handoffs(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -4300,7 +4226,7 @@ machine cmd_handoffs(
                 false -> parse_code
             },
         false ->
-            match has_for && for_arg_index < arguments.count && |byte_buffer|::trim_ascii_bytes(argument_at(arguments, for_arg_index)).length == 0u64 {
+            match has_for && for_arg_index < arguments.spans.length && |byte_buffer|::trim_ascii_bytes(|text_list|::text_list_at(arguments, for_arg_index)).length == 0u64 {
                 true -> {
                     |stderr|::ErrorConsole::write_line("claims: --for requires a nonempty path");
                     2i32
@@ -4320,7 +4246,7 @@ machine cmd_handoffs(
 
     machine render_handoffs_from_snapshot(
         snapshot: @SnapshotFetchOutcome,
-        arguments: @|legacy_list|::DynamicStringList,
+        arguments: @|text_list|::TextList,
         has_for: bool8,
         for_arg_index: u64,
         json_output: bool8
@@ -4339,8 +4265,14 @@ machine cmd_handoffs(
         let code: i32 = match split.failed {
             true -> 1i32,
             false -> {
-                match has_for && for_arg_index < arguments.count {
-                    true -> print_handoffs(|byte_buffer|::buffer_as_bytes(@split.handoffs_json), true, argument_at(arguments, for_arg_index), json_output),
+                match has_for && for_arg_index < arguments.spans.length {
+                    true ->
+                        print_handoffs(
+                            |byte_buffer|::buffer_as_bytes(@split.handoffs_json),
+                            true,
+                            |text_list|::text_list_at(arguments, for_arg_index),
+                            json_output
+                        ),
                     false -> print_handoffs(|byte_buffer|::buffer_as_bytes(@split.handoffs_json), has_for, "", json_output)
                 };
                 0i32
@@ -4352,22 +4284,22 @@ machine cmd_handoffs(
     }
 
     machine parse_handoffs_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         has_for_flag: @mutable bool8,
         for_index_out: @mutable u64,
         json_flag: @mutable bool8
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
         mutable next_index: u64 = index;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -4384,7 +4316,7 @@ machine cmd_handoffs(
                             false ->
                                 match |byte_buffer|::bytes_equal(option, "--for") {
                                     true ->
-                                        match index + 1u64 < args.count {
+                                        match index + 1u64 < args.spans.length {
                                             false -> {
                                                 |stderr|::ErrorConsole::write_line("claims: --for requires a value");
                                                 2i32
@@ -4411,7 +4343,7 @@ machine cmd_handoffs(
         transition {
             !keep_going -> stop_code,
             next_index <= index -> stop_code,
-            next_index > args.count -> stop_code,
+            next_index > args.spans.length -> stop_code,
             _ -> parse_handoffs_args(args, next_index, has_for_flag, for_index_out, json_flag)
         }
     }
@@ -4502,10 +4434,10 @@ machine cmd_handoffs(
 
 machine cmd_handoff_add(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -4539,15 +4471,15 @@ machine cmd_handoff_add(
                 false -> parse_code
             },
         false ->
-            match !has_to || to_index >= arguments.count || !has_repro || repro_index >= arguments.count || !has_reason || reason_index >= arguments.count {
+            match !has_to || to_index >= arguments.spans.length || !has_repro || repro_index >= arguments.spans.length || !has_reason || reason_index >= arguments.spans.length {
                 true -> {
                     |stderr|::ErrorConsole::write_line("claims: handoff requires --to, --repro and --reason");
                     2i32
                 },
                 false -> {
-                    let to_value: @[u8] = argument_at(arguments, to_index);
-                    let repro_value: @[u8] = argument_at(arguments, repro_index);
-                    let reason_value: @[u8] = argument_at(arguments, reason_index);
+                    let to_value: @[u8] = |text_list|::text_list_at(arguments, to_index);
+                    let repro_value: @[u8] = |text_list|::text_list_at(arguments, repro_index);
+                    let reason_value: @[u8] = |text_list|::text_list_at(arguments, reason_index);
                     match |byte_buffer|::trim_ascii_bytes(to_value).length == 0u64 || |byte_buffer|::trim_ascii_bytes(repro_value).length == 0u64
                             || |byte_buffer|::trim_ascii_bytes(reason_value).length == 0u64 {
                         true -> {
@@ -4566,8 +4498,8 @@ machine cmd_handoff_add(
                             payload = |json_codec|::json_push_string_field(move payload, "to", to_value, true);
                             payload = |json_codec|::json_push_string_field(move payload, "repro", repro_value, true);
                             payload = |json_codec|::json_push_string_field(move payload, "reason", reason_value, true);
-                            payload = match has_owner && owner_index < arguments.count {
-                                true -> |json_codec|::json_push_string_field(move payload, "owner", argument_at(arguments, owner_index), true),
+                            payload = match has_owner && owner_index < arguments.spans.length {
+                                true -> |json_codec|::json_push_string_field(move payload, "owner", |text_list|::text_list_at(arguments, owner_index), true),
                                 false -> move payload
                             };
                             |byte_buffer|::buffer_append_byte(@mutable payload, 125u8);
@@ -4591,7 +4523,7 @@ machine cmd_handoff_add(
     outcome
 
     machine parse_handoff_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         has_to_flag: @mutable bool8,
         to_out: @mutable u64,
@@ -4602,15 +4534,15 @@ machine cmd_handoff_add(
         has_owner_flag: @mutable bool8,
         owner_out: @mutable u64
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -4628,7 +4560,7 @@ machine cmd_handoff_add(
                                 2i32
                             },
                             true ->
-                                match index + 1u64 < args.count {
+                                match index + 1u64 < args.spans.length {
                                     false -> {
                                         |stderr|::ErrorConsole::write("claims: ");
                                         |stderr|::ErrorConsole::write(option);
@@ -4668,7 +4600,7 @@ machine cmd_handoff_add(
                 }
             }
         };
-        transition keep_going && index < args.count && index + 1u64 < args.count {
+        transition keep_going && index < args.spans.length && index + 1u64 < args.spans.length {
             false -> stop_code,
             true ->
                 parse_handoff_args(args, index + 2u64, has_to_flag, to_out, has_repro_flag, repro_out, has_reason_flag, reason_out, has_owner_flag, owner_out)
@@ -4678,10 +4610,10 @@ machine cmd_handoff_add(
 
 machine cmd_resolve_handoff(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -4698,13 +4630,13 @@ machine cmd_resolve_handoff(
                 false -> parse_code
             },
         false ->
-            match !has_id || id_index >= arguments.count {
+            match !has_id || id_index >= arguments.spans.length {
                 true -> {
                     |stderr|::ErrorConsole::write_line("claims: resolve-handoff requires --id");
                     2i32
                 },
                 false -> {
-                    let id_value: @[u8] = argument_at(arguments, id_index);
+                    let id_value: @[u8] = |text_list|::text_list_at(arguments, id_index);
                     match |byte_buffer|::trim_ascii_bytes(id_value).length == 0u64 {
                         true -> {
                             |stderr|::ErrorConsole::write_line("claims: resolve-handoff requires --id");
@@ -4729,20 +4661,20 @@ machine cmd_resolve_handoff(
     outcome
 
     machine parse_resolve_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         has_id_flag: @mutable bool8,
         id_out: @mutable u64
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -4751,7 +4683,7 @@ machine cmd_resolve_handoff(
                     false ->
                         match |byte_buffer|::bytes_equal(option, "--id") {
                             true ->
-                                match index + 1u64 < args.count {
+                                match index + 1u64 < args.spans.length {
                                     false -> {
                                         |stderr|::ErrorConsole::write_line("claims: --id requires a value");
                                         2i32
@@ -4773,7 +4705,7 @@ machine cmd_resolve_handoff(
                 }
             }
         };
-        transition keep_going && index < args.count && index + 1u64 < args.count {
+        transition keep_going && index < args.spans.length && index + 1u64 < args.spans.length {
             false -> stop_code,
             true -> parse_resolve_args(args, index + 2u64, has_id_flag, id_out)
         }
@@ -4782,10 +4714,10 @@ machine cmd_resolve_handoff(
 
 machine cmd_claim(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -4828,15 +4760,15 @@ machine cmd_claim(
                 false -> parse_code
             },
         false ->
-            match !has_item || item_index >= arguments.count || argument_at(arguments, item_index).length == 0u64 {
+            match !has_item || item_index >= arguments.spans.length || |text_list|::text_list_at(arguments, item_index).length == 0u64 {
                 true -> {
                     |stderr|::ErrorConsole::write_line("claims: --item is required for `claim`");
                     2i32
                 },
                 false -> {
-                    let item_value: @[u8] = argument_at(arguments, item_index);
-                    let owner_buf: |byte_buffer|::ByteBuffer = match has_owner && owner_index < arguments.count {
-                        true -> |byte_buffer|::buffer_from_bytes(argument_at(arguments, owner_index)),
+                    let item_value: @[u8] = |text_list|::text_list_at(arguments, item_index);
+                    let owner_buf: |byte_buffer|::ByteBuffer = match has_owner && owner_index < arguments.spans.length {
+                        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, owner_index)),
                         false -> |byte_buffer|::buffer_from_bytes("agent")
                     };
                     let owner_value: @[u8] = |byte_buffer|::buffer_as_bytes(@owner_buf);
@@ -4855,16 +4787,16 @@ machine cmd_claim(
                     mutable claim_json: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("{");
                     claim_json = |json_codec|::json_push_string_field(move claim_json, "ticket", ticket_slice, false);
                     claim_json = |json_codec|::json_push_string_field(move claim_json, "item", item_value, true);
-                    claim_json = match has_board && board_index < arguments.count {
-                        true -> |json_codec|::json_push_string_field(move claim_json, "board", argument_at(arguments, board_index), true),
+                    claim_json = match has_board && board_index < arguments.spans.length {
+                        true -> |json_codec|::json_push_string_field(move claim_json, "board", |text_list|::text_list_at(arguments, board_index), true),
                         false -> |json_codec|::json_push_null_field(move claim_json, "board", true)
                     };
                     claim_json = |json_codec|::json_push_string_field(move claim_json, "owner", owner_value, true);
                     |byte_buffer|::buffer_release(move owner_buf);
                     |byte_buffer|::buffer_append_bytes(@mutable claim_json, ",\"paths\":");
                     append_json_string_array_to_buffer(@mutable claim_json, @paths);
-                    claim_json = match has_note && note_index < arguments.count {
-                        true -> |json_codec|::json_push_string_field(move claim_json, "note", argument_at(arguments, note_index), true),
+                    claim_json = match has_note && note_index < arguments.spans.length {
+                        true -> |json_codec|::json_push_string_field(move claim_json, "note", |text_list|::text_list_at(arguments, note_index), true),
                         false -> |json_codec|::json_push_null_field(move claim_json, "note", true)
                     };
                     claim_json = |json_codec|::json_push_u64_field(move claim_json, "lease_minutes", LEASE_MINUTES, true);
@@ -4897,20 +4829,20 @@ machine cmd_claim(
     exit_code
 
     machine parse_claim_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         updated: @mutable ClaimParseOutcome
     )
-        requires index <= args.count
+        requires index <= args.spans.length
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        match index >= args.count {
+        match index >= args.spans.length {
             true -> {},
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -4931,7 +4863,7 @@ machine cmd_claim(
                                 updated.status_code = 2i32;
                             },
                             true ->
-                                match index + 1u64 < args.count {
+                                match index + 1u64 < args.spans.length {
                                     false -> {
                                         |stderr|::ErrorConsole::write("claims: ");
                                         |stderr|::ErrorConsole::write(option);
@@ -4947,13 +4879,13 @@ machine cmd_claim(
                 };
             }
         };
-        transition keep_going && index < args.count && index + 1u64 < args.count {
+        transition keep_going && index < args.spans.length && index + 1u64 < args.spans.length {
             false -> {},
             true -> parse_claim_args(args, index + 2u64, updated)
         }
 
         machine apply_claim_option(
-            args: @|legacy_list|::DynamicStringList,
+            args: @|text_list|::TextList,
             option: @[u8],
             value_index: u64,
             updated: @mutable ClaimParseOutcome
@@ -4961,7 +4893,7 @@ machine cmd_claim(
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
         {
-            let value_slice: @[u8] = argument_at(args, value_index);
+            let value_slice: @[u8] = |text_list|::text_list_at(args, value_index);
             match |byte_buffer|::bytes_equal(option, "--pr") {
                 true ->
                     match |byte_buffer|::parse_u64_decimal(value_slice) {
@@ -5071,10 +5003,10 @@ machine cmd_claim(
 
 machine cmd_release(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -5091,13 +5023,13 @@ machine cmd_release(
                 false -> parse_code
             },
         false ->
-            match !has_ticket || ticket_index >= arguments.count || argument_at(arguments, ticket_index).length == 0u64 {
+            match !has_ticket || ticket_index >= arguments.spans.length || |text_list|::text_list_at(arguments, ticket_index).length == 0u64 {
                 true -> {
                     |stderr|::ErrorConsole::write_line("claims: --ticket is required for `release`");
                     2i32
                 },
                 false -> {
-                    let ticket_slice: @[u8] = argument_at(arguments, ticket_index);
+                    let ticket_slice: @[u8] = |text_list|::text_list_at(arguments, ticket_index);
                     let exit_code: i32 = blocks? cas_update_json(repository, CAS_MODE_RELEASE, ticket_slice, "");
                     match exit_code == 0i32 {
                         true -> {
@@ -5148,20 +5080,20 @@ machine cmd_release(
     }
 
     machine parse_release_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         has_ticket_flag: @mutable bool8,
         ticket_out: @mutable u64
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -5176,7 +5108,7 @@ machine cmd_release(
                                 2i32
                             },
                             true ->
-                                match index + 1u64 < args.count {
+                                match index + 1u64 < args.spans.length {
                                     false -> {
                                         |stderr|::ErrorConsole::write("claims: ");
                                         |stderr|::ErrorConsole::write(option);
@@ -5194,7 +5126,7 @@ machine cmd_release(
                 }
             }
         };
-        transition keep_going && index < args.count && index + 1u64 < args.count {
+        transition keep_going && index < args.spans.length && index + 1u64 < args.spans.length {
             false -> stop_code,
             true -> parse_release_args(args, index + 2u64, has_ticket_flag, ticket_out)
         }
@@ -5203,10 +5135,10 @@ machine cmd_release(
 
 machine cmd_note(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -5225,14 +5157,14 @@ machine cmd_note(
                 false -> parse_code
             },
         false ->
-            match !has_ticket || ticket_index >= arguments.count || !has_text || text_index >= arguments.count {
+            match !has_ticket || ticket_index >= arguments.spans.length || !has_text || text_index >= arguments.spans.length {
                 true -> {
                     |stderr|::ErrorConsole::write_line("claims: --ticket and --text are required for `note`");
                     2i32
                 },
                 false -> {
-                    let ticket_value: @[u8] = argument_at(arguments, ticket_index);
-                    let text_value: @[u8] = argument_at(arguments, text_index);
+                    let ticket_value: @[u8] = |text_list|::text_list_at(arguments, ticket_index);
+                    let text_value: @[u8] = |text_list|::text_list_at(arguments, text_index);
                     match ticket_value.length == 0u64 || text_value.length == 0u64 {
                         true -> {
                             |stderr|::ErrorConsole::write_line("claims: --ticket and --text are required for `note`");
@@ -5269,22 +5201,22 @@ machine cmd_note(
     outcome
 
     machine parse_note_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         has_ticket_flag: @mutable bool8,
         ticket_out: @mutable u64,
         has_text_flag: @mutable bool8,
         text_out: @mutable u64
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -5299,7 +5231,7 @@ machine cmd_note(
                                 2i32
                             },
                             true ->
-                                match index + 1u64 < args.count {
+                                match index + 1u64 < args.spans.length {
                                     false -> {
                                         |stderr|::ErrorConsole::write("claims: ");
                                         |stderr|::ErrorConsole::write(option);
@@ -5325,7 +5257,7 @@ machine cmd_note(
                 }
             }
         };
-        transition keep_going && index < args.count && index + 1u64 < args.count {
+        transition keep_going && index < args.spans.length && index + 1u64 < args.spans.length {
             false -> stop_code,
             true -> parse_note_args(args, index + 2u64, has_ticket_flag, ticket_out, has_text_flag, text_out)
         }
@@ -5334,10 +5266,10 @@ machine cmd_note(
 
 machine cmd_renew(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
-    requires arg_start <= arguments.count
+    requires arg_start <= arguments.spans.length
     blocks?
     terminates?
     crashes? Trap
@@ -5386,20 +5318,20 @@ machine cmd_renew(
     }
 
     machine parse_renew_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         tickets: @mutable |text_list|::TextList
     ) -> i32
-        requires index <= args.count
+        requires index <= args.spans.length
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        let stop_code: i32 = match index >= args.count {
+        let stop_code: i32 = match index >= args.spans.length {
             true -> 0i32,
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") {
                     true -> {
                         |console|::Console::write_line(usage_text());
@@ -5408,13 +5340,13 @@ machine cmd_renew(
                     false ->
                         match |byte_buffer|::bytes_equal(option, "--ticket") {
                             true ->
-                                match index + 1u64 < args.count {
+                                match index + 1u64 < args.spans.length {
                                     false -> {
                                         |stderr|::ErrorConsole::write_line("claims: --ticket requires a value");
                                         2i32
                                     },
                                     true -> {
-                                        |text_list|::text_list_append(tickets, argument_at(args, index + 1u64));
+                                        |text_list|::text_list_append(tickets, |text_list|::text_list_at(args, index + 1u64));
                                         keep_going = true;
                                         0i32
                                     }
@@ -5429,7 +5361,7 @@ machine cmd_renew(
                 }
             }
         };
-        transition keep_going && index < args.count && index + 1u64 < args.count {
+        transition keep_going && index < args.spans.length && index + 1u64 < args.spans.length {
             false -> stop_code,
             true -> parse_renew_args(args, index + 2u64, tickets)
         }
@@ -6117,7 +6049,7 @@ public machine usage_text(
 }
 
 public machine run_cli(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -6131,7 +6063,7 @@ public machine run_cli(
 
 public machine run_cli_in_repo(
     repository: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -6146,7 +6078,7 @@ public machine run_cli_in_repo(
 machine run_cli_with_repo_mode(
     has_explicit_repo: bool8,
     explicit_repo: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -6155,10 +6087,10 @@ machine run_cli_with_repo_mode(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let show_help: bool8 = match arg_start >= arguments.count {
+    let show_help: bool8 = match arg_start >= arguments.spans.length {
         true -> true,
         false -> {
-            let first_arg: @[u8] = argument_at(arguments, arg_start);
+            let first_arg: @[u8] = |text_list|::text_list_at(arguments, arg_start);
             |byte_buffer|::bytes_equal(first_arg, "-h") || |byte_buffer|::bytes_equal(first_arg, "--help")
         }
     };
@@ -6171,15 +6103,14 @@ machine run_cli_with_repo_mode(
             match has_explicit_repo {
                 true -> blocks? dispatch_claims(explicit_repo, arguments, arg_start),
                 false ->
-                    match blocks? |repository|::discover_current_repository(allocate_legacy_buffer(4096u64)) {
-                        |repository|::RepoDiscoverOutcome::NotFound { root_buffer as failed_buffer } -> {
-                            |legacy_bytes|::buffer_release(move failed_buffer);
+                    match blocks? |process|::discover_current_repository() {
+                        |process|::RepoRootOutcome::NotFound -> {
                             |stderr|::ErrorConsole::write_line("claims: could not locate Omega repository root");
                             1i32
                         },
-                        |repository|::RepoDiscoverOutcome::Found { root_buffer as root_storage } -> {
-                            let exit_code: i32 = blocks? dispatch_claims(legacy_buffer_as_bytes(@root_storage), arguments, arg_start);
-                            |legacy_bytes|::buffer_release(move root_storage);
+                        |process|::RepoRootOutcome::Ok { root_path as root_storage } -> {
+                            let exit_code: i32 = blocks? dispatch_claims(|byte_buffer|::buffer_as_bytes(@root_storage), arguments, arg_start);
+                            |byte_buffer|::buffer_release(move root_storage);
                             exit_code
                         }
                     }
@@ -6189,17 +6120,17 @@ machine run_cli_with_repo_mode(
 
     machine dispatch_claims(
         repository: @[u8],
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         start_index: u64
     ) -> i32
-        requires start_index < args.count
+        requires start_index < args.spans.length
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let subcommand: @[u8] = argument_at(args, start_index);
+        let subcommand: @[u8] = |text_list|::text_list_at(args, start_index);
         let next_index: u64 = start_index + 1u64;
         let outcome: i32 = match {
             |byte_buffer|::bytes_equal(subcommand, "status") -> blocks? cmd_status(repository, args, next_index),

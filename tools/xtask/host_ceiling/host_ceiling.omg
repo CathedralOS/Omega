@@ -2,16 +2,15 @@
 // Target providers live in `host_ceiling_{windows,linux,darwin}.omg`.
 // Mirrors `tools/xtask/src/host_ceiling.rs`.
 
-use foundation/bytes.omg;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {system}/virtual_memory/pages.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/process.omg;
 
 machine ceiling_env_name(
 ) -> @[u8]
@@ -51,9 +50,9 @@ public data HostCeilingObservation [copy] {
 public data CheckEntry {
     name: @[u8];
     status: @[u8];
-    detail: |bytes|::DynamicBytes;
+    detail: |byte_buffer|::ByteBuffer;
     has_fix: bool8;
-    fix: |bytes|::DynamicBytes;
+    fix: |byte_buffer|::ByteBuffer;
 }
 
 public boundary trait HostCeilingNative {
@@ -80,8 +79,8 @@ public machine release_check_entry(
         has_fix as _,
         fix as fix_buffer
     } = move entry;
-    |bytes|::buffer_release(move detail_buffer);
-    |bytes|::buffer_release(move fix_buffer);
+    |byte_buffer|::buffer_release(move detail_buffer);
+    |byte_buffer|::buffer_release(move fix_buffer);
 }
 
 public machine build_check_entry(
@@ -95,10 +94,10 @@ public machine build_check_entry(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let detail_storage: |bytes|::DynamicBytes = alloc_and_copy(detail_text);
-    let fix_storage: |bytes|::DynamicBytes = match has_fix {
-        true -> alloc_and_copy(fix_text),
-        false -> alloc_and_copy("")
+    let detail_storage: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(detail_text);
+    let fix_storage: |byte_buffer|::ByteBuffer = match has_fix {
+        true -> |byte_buffer|::buffer_from_bytes(fix_text),
+        false -> |byte_buffer|::buffer_create(64u64)
     };
     CheckEntry {
         name: name,
@@ -106,27 +105,6 @@ public machine build_check_entry(
         detail: move detail_storage,
         has_fix: has_fix,
         fix: move fix_storage
-    }
-
-    machine alloc_and_copy(
-        source: @[u8]
-    ) -> |bytes|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let initial_cap: u64 = |bytes|::max_u64(source.length +| 1u64, 256u64);
-        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(initial_cap) {
-            |bytes|::BufferCreateOutcome::Failed -> {
-                crash Trap;
-            },
-            |bytes|::BufferCreateOutcome::Ok { buffer as allocated } ->
-                match |bytes|::buffer_append_bytes(move allocated, source) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
-                    |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready
-                }
-        };
-        outcome
     }
 }
 
@@ -149,7 +127,7 @@ public machine expected_budget(
                 true -> base - reserve,
                 false -> 0u64
             };
-            |bytes|::max_u64(subtracted, 1u64)
+            |byte_buffer|::max_u64(subtracted, 1u64)
         }
     };
     transition raw_budget < logical {
@@ -173,26 +151,36 @@ public machine evaluate_entry(
 {
     let outcome: CheckEntry = match expected.has_value {
         false -> {
-            let buffer_opt: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(256u64);
-            match buffer_opt {
-                |bytes|::BufferCreateOutcome::Failed -> build_check_entry("host-ceiling", "ok", "none", false, ""),
-                |bytes|::BufferCreateOutcome::Ok { buffer as msg_buffer } -> {
-                    let built: |bytes|::BufferAppendOutcome = format_none_detail(move msg_buffer, logical);
-                    finish_entry_from_buffer("ok", move built, false, "")
-                }
+            mutable detail_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(256u64);
+            |byte_buffer|::buffer_append_bytes(@mutable detail_buffer, "none: the mbx scheduler budget covers all ");
+            |byte_buffer|::buffer_append_u64(@mutable detail_buffer, logical);
+            |byte_buffer|::buffer_append_bytes(@mutable detail_buffer, " CPUs (set scheduler.reserve_cpus to keep CPUs free)");
+            CheckEntry {
+                name: "host-ceiling",
+                status: "ok",
+                detail: move detail_buffer,
+                has_fix: false,
+                fix: |byte_buffer|::buffer_create(64u64)
             }
         },
         true ->
             match has_applied {
                 false -> {
-                    let buffer_opt: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(512u64);
                     let fix_msg: @[u8] = "run doctor under the pinned mbx (`mbx reserve --cpus <N> -- ./target/release/xtask doctor`), which applies the ceiling; install mbx with tools/xtask/mbx/bootstrap-mbx.sh";
-                    match buffer_opt {
-                        |bytes|::BufferCreateOutcome::Failed -> build_check_entry("host-ceiling", "warn", observed_detail, true, fix_msg),
-                        |bytes|::BufferCreateOutcome::Ok { buffer as msg_buffer } -> {
-                            let built: |bytes|::BufferAppendOutcome = format_unheld_detail(move msg_buffer, expected.value, logical, observed_detail);
-                            finish_entry_from_buffer("warn", move built, true, fix_msg)
-                        }
+                    mutable detail_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(512u64);
+                    |byte_buffer|::buffer_append_bytes(@mutable detail_buffer, "the mbx scheduler budget is ");
+                    |byte_buffer|::buffer_append_u64(@mutable detail_buffer, expected.value);
+                    |byte_buffer|::buffer_append_bytes(@mutable detail_buffer, " of ");
+                    |byte_buffer|::buffer_append_u64(@mutable detail_buffer, logical);
+                    |byte_buffer|::buffer_append_bytes(@mutable detail_buffer, " CPUs, but no ceiling holds this process (");
+                    |byte_buffer|::buffer_append_bytes(@mutable detail_buffer, observed_detail);
+                    |byte_buffer|::buffer_append_byte(@mutable detail_buffer, 41u8);
+                    CheckEntry {
+                        name: "host-ceiling",
+                        status: "warn",
+                        detail: move detail_buffer,
+                        has_fix: true,
+                        fix: |byte_buffer|::buffer_from_bytes(fix_msg)
                     }
                 },
                 true -> {
@@ -204,188 +192,27 @@ public machine evaluate_entry(
                         true -> "ok",
                         false -> "warn"
                     };
-                    let detail_res: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(512u64) {
-                        |bytes|::BufferCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |bytes|::BufferCreateOutcome::Ok { buffer as msg_buffer } -> format_applied_detail(move msg_buffer, applied, observed_detail)
+                    let detail_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(applied, "; this process: ", observed_detail);
+                    let fix_buffer: |byte_buffer|::ByteBuffer = match within {
+                        true -> |byte_buffer|::buffer_create(64u64),
+                        false -> {
+                            mutable overrun_fix: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("mbx reported a ceiling of ");
+                            |byte_buffer|::buffer_append_u64(@mutable overrun_fix, expected.value);
+                            |byte_buffer|::buffer_append_bytes(@mutable overrun_fix, " CPUs, but this process may use more");
+                            move overrun_fix
+                        }
                     };
-                    match within {
-                        true -> finish_entry_from_buffer(status_text, move detail_res, false, ""),
-                        false ->
-                            match |bytes|::buffer_allocate(256u64) {
-                                |bytes|::BufferCreateOutcome::Failed -> finish_entry_from_buffer(status_text, move detail_res, false, ""),
-                                |bytes|::BufferCreateOutcome::Ok { buffer as fix_storage } -> {
-                                    let fix_built: |bytes|::BufferAppendOutcome = format_overrun_fix(move fix_storage, expected.value);
-                                    finish_with_both_buffers(status_text, move detail_res, move fix_built)
-                                }
-                            }
+                    CheckEntry {
+                        name: "host-ceiling",
+                        status: status_text,
+                        detail: move detail_buffer,
+                        has_fix: !within,
+                        fix: move fix_buffer
                     }
                 }
             }
     };
-    outcome
-
-    machine format_none_detail(
-        buffer: |bytes|::DynamicBytes,
-        logical_count: u64
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "none: the mbx scheduler budget covers all ") {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
-                match |bytes|::buffer_append_u64(move with_prefix, logical_count) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as with_count } ->
-                        |bytes|::buffer_append_bytes(move with_count, " CPUs (set scheduler.reserve_cpus to keep CPUs free)")
-                }
-        };
-        outcome
-    }
-
-    machine format_unheld_detail(
-        buffer: |bytes|::DynamicBytes,
-        budget: u64,
-        logical_count: u64,
-        observed_text: @[u8]
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "the mbx scheduler budget is ") {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
-                match |bytes|::buffer_append_u64(move with_prefix, budget) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as with_budget } ->
-                        match |bytes|::buffer_append_bytes(move with_budget, " of ") {
-                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                            |bytes|::BufferAppendOutcome::Ok { buffer as with_of } ->
-                                match |bytes|::buffer_append_u64(move with_of, logical_count) {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as with_logical } ->
-                                        match |bytes|::buffer_append_bytes(move with_logical, " CPUs, but no ceiling holds this process (") {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as with_label } ->
-                                                match |bytes|::buffer_append_bytes(move with_label, observed_text) {
-                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                                    |bytes|::BufferAppendOutcome::Ok { buffer as with_observed } ->
-                                                        |bytes|::buffer_append_byte(move with_observed, 41u8)
-                                                }
-                                        }
-                                }
-                        }
-                }
-        };
-        outcome
-    }
-
-    machine format_applied_detail(
-        buffer: |bytes|::DynamicBytes,
-        applied_text: @[u8],
-        observed_text: @[u8]
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, applied_text) {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as with_applied } ->
-                match |bytes|::buffer_append_bytes(move with_applied, "; this process: ") {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as with_label } -> |bytes|::buffer_append_bytes(move with_label, observed_text)
-                }
-        };
-        outcome
-    }
-
-    machine format_overrun_fix(
-        buffer: |bytes|::DynamicBytes,
-        budget: u64
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "mbx reported a ceiling of ") {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
-                match |bytes|::buffer_append_u64(move with_prefix, budget) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as with_budget } ->
-                        |bytes|::buffer_append_bytes(move with_budget, " CPUs, but this process may use more")
-                }
-        };
-        outcome
-    }
-
-    machine finish_entry_from_buffer(
-        status_text: @[u8],
-        detail_outcome: |bytes|::BufferAppendOutcome,
-        has_fix: bool8,
-        fix_text: @[u8]
-    ) -> CheckEntry
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let detail_storage: |bytes|::DynamicBytes = match detail_outcome {
-            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-        };
-        let empty_fix: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(64u64) {
-            |bytes|::BufferCreateOutcome::Failed -> {
-                crash Trap;
-            },
-            |bytes|::BufferCreateOutcome::Ok { buffer as alloc_buffer } ->
-                match has_fix {
-                    false -> alloc_buffer,
-                    true ->
-                        match |bytes|::buffer_append_bytes(move alloc_buffer, fix_text) {
-                            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-                        }
-                }
-        };
-        CheckEntry {
-            name: "host-ceiling",
-            status: status_text,
-            detail: move detail_storage,
-            has_fix: has_fix,
-            fix: move empty_fix
-        }
-    }
-
-    machine finish_with_both_buffers(
-        status_text: @[u8],
-        detail_res: |bytes|::BufferAppendOutcome,
-        fix_res: |bytes|::BufferAppendOutcome
-    ) -> CheckEntry
-        reaches none
-    {
-        let detail_storage: |bytes|::DynamicBytes = match detail_res {
-            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-        };
-        let fix_storage: |bytes|::DynamicBytes = match fix_res {
-            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-        };
-        CheckEntry {
-            name: "host-ceiling",
-            status: status_text,
-            detail: move detail_storage,
-            has_fix: true,
-            fix: move fix_storage
-        }
-    }
+    move outcome
 }
 
 machine read_env_count(
@@ -396,33 +223,17 @@ machine read_env_count(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
-    let outcome: OptionalCount = match |bytes|::buffer_allocate(128u64) {
-        |bytes|::BufferCreateOutcome::Failed -> OptionalCount { has_value: false, value: 0u64 },
-        |bytes|::BufferCreateOutcome::Ok { buffer as read_buffer } ->
-            match |filesystem_helpers|::read_env_to_buffer(name, move read_buffer) {
-                |filesystem_helpers|::EnvReadOutcome::Missing { buffer as missing_storage } -> {
-                    |bytes|::buffer_release(move missing_storage);
-                    OptionalCount { has_value: false, value: 0u64 }
-                },
-                |filesystem_helpers|::EnvReadOutcome::Failed { buffer as failed_storage } -> {
-                    |bytes|::buffer_release(move failed_storage);
-                    OptionalCount { has_value: false, value: 0u64 }
-                },
-                |filesystem_helpers|::EnvReadOutcome::Ok { buffer as loaded_buffer } -> {
-                    let limit_file_storage: @[u8] = |pages|::as_slice::<u8>(@loaded_buffer.run);
-                    let limit_file_bytes: @[u8] = @limit_file_storage[0..|bytes|::min_u64(loaded_buffer.length, limit_file_storage.length)];
-                    let trimmed_limit_source: @[u8] = limit_file_bytes;
-                    let trimmed_limit_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(trimmed_limit_source);
-                    let trimmed_limit_view: @[u8] = @trimmed_limit_source[trimmed_limit_bounds.start..trimmed_limit_bounds.end];
-                    let trimmed: @[u8] = trimmed_limit_view;
-                    let parsed: OptionalCount = match |bytes|::parse_u64_decimal(trimmed) {
-                        |bytes|::U64ParseOutcome::Ok { value } -> OptionalCount { has_value: true, value: value },
-                        |bytes|::U64ParseOutcome::Invalid -> OptionalCount { has_value: false, value: 0u64 }
-                    };
-                    |bytes|::buffer_release(move loaded_buffer);
-                    parsed
-                }
-            }
+    let outcome: OptionalCount = match |host_io|::read_env_value(name) {
+        |host_io|::BufferLookup::Missing -> OptionalCount { has_value: false, value: 0u64 },
+        |host_io|::BufferLookup::Found { value as loaded_buffer } -> {
+            let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@loaded_buffer));
+            let parsed: OptionalCount = match |byte_buffer|::parse_u64_decimal(trimmed) {
+                |byte_buffer|::ParsedU64::Ok { value } -> OptionalCount { has_value: true, value: value },
+                |byte_buffer|::ParsedU64::Invalid -> OptionalCount { has_value: false, value: 0u64 }
+            };
+            |byte_buffer|::buffer_release(move loaded_buffer);
+            parsed
+        }
     };
     outcome
 }
@@ -441,60 +252,23 @@ machine read_mbx_setting_count(
     let from_env: OptionalCount = read_env_count(env_name);
     let outcome: OptionalCount = match from_env.has_value {
         true -> from_env,
-        false ->
-            match |bytes|::buffer_allocate(128u64) {
-                |bytes|::BufferCreateOutcome::Failed -> OptionalCount { has_value: false, value: 0u64 },
-                |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } ->
-                    match |bytes|::buffer_allocate(128u64) {
-                        |bytes|::BufferCreateOutcome::Failed -> {
-                            |bytes|::buffer_release(move out_buffer);
-                            OptionalCount { has_value: false, value: 0u64 }
-                        },
-                        |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {
-                            let args: [@[u8]; 3] = ["settings", "get", setting_key];
-                            let empty_env: [@[u8]; 0] = [];
-                            let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-                                "mbx",
-                                @args[..],
-                                repository_root,
-                                @empty_env[..],
-                                10000u64,
-                                move out_buffer,
-                                move err_buffer
-                            );
-                            let succeeded: bool8 = output.succeeded;
-                            let |execution|::CommandOutput {
-                                succeeded as _,
-                                spawn_failed as _,
-                                timed_out as _,
-                                exit_code as _,
-                                elapsed_milliseconds as _,
-                                stdout_truncated as _,
-                                stderr_truncated as _,
-                                stdout as captured_out,
-                                stderr as captured_err
-                            } = move output;
-                            |bytes|::buffer_release(move captured_err);
-                            let parsed: OptionalCount = match succeeded {
-                                false -> OptionalCount { has_value: false, value: 0u64 },
-                                true -> {
-                                    let command_output_storage: @[u8] = |pages|::as_slice::<u8>(@captured_out.run);
-                                    let command_output_bytes: @[u8] = @command_output_storage[0..|bytes|::min_u64(captured_out.length, command_output_storage.length)];
-                                    let trimmed_output_source: @[u8] = command_output_bytes;
-                                    let trimmed_output_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(trimmed_output_source);
-                                    let trimmed_output_view: @[u8] = @trimmed_output_source[trimmed_output_bounds.start..trimmed_output_bounds.end];
-                                    let trimmed: @[u8] = trimmed_output_view;
-                                    match |bytes|::parse_u64_decimal(trimmed) {
-                                        |bytes|::U64ParseOutcome::Ok { value } -> OptionalCount { has_value: true, value: value },
-                                        |bytes|::U64ParseOutcome::Invalid -> OptionalCount { has_value: false, value: 0u64 }
-                                    }
-                                }
-                            };
-                            |bytes|::buffer_release(move captured_out);
-                            parsed
-                        }
+        false -> {
+            let args: [@[u8]; 3] = ["settings", "get", setting_key];
+            let empty_env: [@[u8]; 0] = [];
+            let output: |process|::CommandResult = blocks? |process|::run_captured_command("mbx", @args[..], repository_root, @empty_env[..], 10000u64);
+            let parsed: OptionalCount = match |process|::command_result_succeeded(@output) {
+                false -> OptionalCount { has_value: false, value: 0u64 },
+                true -> {
+                    let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(|process|::command_result_stdout(@output));
+                    match |byte_buffer|::parse_u64_decimal(trimmed) {
+                        |byte_buffer|::ParsedU64::Ok { value } -> OptionalCount { has_value: true, value: value },
+                        |byte_buffer|::ParsedU64::Invalid -> OptionalCount { has_value: false, value: 0u64 }
                     }
-            }
+                }
+            };
+            |process|::command_result_release(move output);
+            parsed
+        }
     };
     outcome
 }
@@ -509,8 +283,8 @@ public machine check(
     reaches |core_wait|::WaitWake + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let observed: HostCeilingObservation = blocks? HostCeilingNative::observe();
-    let observed_detail_buffer: |bytes|::DynamicBytes = blocks? build_observation_detail(observed);
-    let logical: u64 = |bytes|::max_u64(observed.logical_cpus, 1u64);
+    let observed_detail_buffer: |byte_buffer|::ByteBuffer = blocks? build_observation_detail(observed);
+    let logical: u64 = |byte_buffer|::max_u64(observed.logical_cpus, 1u64);
     let cpus_setting: OptionalCount = blocks? read_mbx_setting_count(repository_root, "MBX_SCHEDULER_CPUS", "scheduler.cpus");
     let reserve_setting: OptionalCount = blocks? read_mbx_setting_count(repository_root, "MBX_SCHEDULER_RESERVE_CPUS", "scheduler.reserve_cpus");
     let reserve_value: u64 = match reserve_setting.has_value {
@@ -519,81 +293,45 @@ public machine check(
     };
     let inherited: OptionalCount = read_env_count(ceiling_cpus_env_name());
     let expected: OptionalCount = expected_budget(cpus_setting, reserve_value, inherited, logical);
-    let observed_detail_bytes: @[u8] = |pages|::as_slice::<u8>(@observed_detail_buffer.run);
-    let observed_detail: @[u8] = @observed_detail_bytes[0..|bytes|::min_u64(observed_detail_buffer.length, observed_detail_bytes.length)];
-    let entry: CheckEntry = match |bytes|::buffer_allocate(256u64) {
-        |bytes|::BufferCreateOutcome::Failed -> evaluate_entry(expected, logical, false, "", observed.has_cpus, observed.cpus, observed_detail),
-        |bytes|::BufferCreateOutcome::Ok { buffer as applied_buffer } ->
-            match |filesystem_helpers|::read_env_to_buffer(ceiling_env_name(), move applied_buffer) {
-                |filesystem_helpers|::EnvReadOutcome::Ok { buffer as loaded_applied } -> {
-                    let loaded_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_applied.run);
-                    let loaded_slice: @[u8] = @loaded_bytes[0..|bytes|::min_u64(loaded_applied.length, loaded_bytes.length)];
-                    let evaluated: CheckEntry = evaluate_entry(expected, logical, true, loaded_slice, observed.has_cpus, observed.cpus, observed_detail);
-                    |bytes|::buffer_release(move loaded_applied);
-                    evaluated
-                },
-                |filesystem_helpers|::EnvReadOutcome::Missing { buffer as missing_buffer } -> {
-                    |bytes|::buffer_release(move missing_buffer);
-                    evaluate_entry(expected, logical, false, "", observed.has_cpus, observed.cpus, observed_detail)
-                },
-                |filesystem_helpers|::EnvReadOutcome::Failed { buffer as failed_buffer } -> {
-                    |bytes|::buffer_release(move failed_buffer);
-                    evaluate_entry(expected, logical, false, "", observed.has_cpus, observed.cpus, observed_detail)
-                }
-            }
+    let observed_detail: @[u8] = |byte_buffer|::buffer_as_bytes(@observed_detail_buffer);
+    let entry: CheckEntry = match |host_io|::read_env_value(ceiling_env_name()) {
+        |host_io|::BufferLookup::Found { value as loaded_applied } -> {
+            let evaluated: CheckEntry = evaluate_entry(
+                expected,
+                logical,
+                true,
+                |byte_buffer|::buffer_as_bytes(@loaded_applied),
+                observed.has_cpus,
+                observed.cpus,
+                observed_detail
+            );
+            |byte_buffer|::buffer_release(move loaded_applied);
+            move evaluated
+        },
+        |host_io|::BufferLookup::Missing -> evaluate_entry(expected, logical, false, "", observed.has_cpus, observed.cpus, observed_detail)
     };
-    |bytes|::buffer_release(move observed_detail_buffer);
-    entry
-}
-
-machine append_text_detail(
-    buffer: |bytes|::DynamicBytes,
-    text: @[u8]
-) -> |bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
-        |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-    };
-    outcome
-}
-
-machine append_u64_detail(
-    buffer: |bytes|::DynamicBytes,
-    value: u64
-) -> |bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable digits: [u8; 24];
-    let count: u64 = |bytes|::format_u64(value, @mutable digits[..]);
-    append_text_detail(move buffer, @digits[0..count])
+    |byte_buffer|::buffer_release(move observed_detail_buffer);
+    move entry
 }
 
 machine append_hex_u64_detail(
-    buffer: |bytes|::DynamicBytes,
+    buffer: @mutable |byte_buffer|::ByteBuffer,
     value: u64
-) -> |bytes|::DynamicBytes
-    crashes? Trap
+)
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let with_prefix: |bytes|::DynamicBytes = append_text_detail(move buffer, "0x");
-    let outcome: |bytes|::DynamicBytes = match value == 0u64 {
-        true -> append_text_detail(move with_prefix, "0"),
+    |byte_buffer|::buffer_append_bytes(buffer, "0x");
+    match value == 0u64 {
+        true -> |byte_buffer|::buffer_append_byte(buffer, 48u8),
         false -> {
             mutable reversed: [u8; 20];
             let digit_count: u64 = collect_hex_digits(value, @mutable reversed[..], 0u64);
             mutable ordered: [u8; 20];
             write_reversed_hex(@mutable ordered[..], @reversed[..], digit_count, 0u64);
-            append_text_detail(move with_prefix, @ordered[0..digit_count])
+            |byte_buffer|::buffer_append_bytes(buffer, @ordered[0..digit_count]);
         }
     };
-    outcome
 
     machine collect_hex_digits(
         current: u64,
@@ -609,7 +347,7 @@ machine append_hex_u64_detail(
             false -> written,
             true -> {
                 let nibble: u8 = (current & 15u64) as u8;
-                out_digits[written] = |bytes|::lower_hex_digit(nibble);
+                out_digits[written] = |byte_buffer|::lower_hex_digit(nibble);
                 collect_hex_digits(current >> 4u64, out_digits, written + 1u64)
             }
         };
@@ -639,47 +377,41 @@ machine append_hex_u64_detail(
 machine find_linux_cgroup_omega_slice_span(
     text: @[u8],
     start: u64
-) -> |bytes|::ByteSpan
+) -> |byte_buffer|::ByteSpan
     requires start <= text.length
     ensures result.start <= result.end && result.end <= text.length
     reaches none
     terminates by text.length - start
 {
-    let outcome: |bytes|::ByteSpan = match start >= text.length {
-        true -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
+    let outcome: |byte_buffer|::ByteSpan = match start >= text.length {
+        true -> |byte_buffer|::ByteSpan { start: 0u64, end: 0u64 },
         false -> {
-            let line_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
-                |bytes|::FindOutcome::Found { index } ->
-                    match index >= start && index <= text.length {
-                        true -> index,
-                        false -> text.length
-                    },
-                |bytes|::FindOutcome::NotFound -> text.length
-            };
+            let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, start);
             let raw_line: @[u8] = @text[start..line_end];
-            let trimmed_cr_len: u64 = |bytes|::trim_end_cr_length(raw_line);
+            let trimmed_cr_len: u64 = |byte_buffer|::trim_end_cr_length(raw_line);
             let line: @[u8] = @raw_line[0..trimmed_cr_len];
-            match |bytes|::starts_with(line, "0::") && line.length >= 3u64 {
+            match |byte_buffer|::bytes_starts_with(line, "0::") && line.length >= 3u64 {
                 true -> {
                     let cgroup_rel: @[u8] = @line[3..line.length];
-                    match |bytes|::find_subslice_from(cgroup_rel, "/omega-host.slice", 0u64) {
-                        |bytes|::FindOutcome::Found { index } -> {
-                            let end_rel: u64 = |bytes|::min_u64(index +| 17u64, cgroup_rel.length);
-                            let span_start: u64 = |bytes|::min_u64(start +| 3u64, text.length);
-                            let span_end: u64 = span_start + |bytes|::min_u64(end_rel, text.length - span_start);
-                            |bytes|::ByteSpan { start: span_start, end: span_end }
+                    let match_offset: u64 = |byte_buffer|::find_bytes_from(cgroup_rel, "/omega-host.slice", 0u64);
+                    match match_offset < cgroup_rel.length {
+                        true -> {
+                            let end_rel: u64 = |byte_buffer|::min_u64(match_offset +| 17u64, cgroup_rel.length);
+                            let span_start: u64 = |byte_buffer|::min_u64(start +| 3u64, text.length);
+                            let span_end: u64 = span_start + |byte_buffer|::min_u64(end_rel, text.length - span_start);
+                            |byte_buffer|::ByteSpan { start: span_start, end: span_end }
                         },
-                        |bytes|::FindOutcome::NotFound ->
+                        false ->
                             match line_end < text.length {
                                 true -> find_linux_cgroup_omega_slice_span(text, line_end + 1u64),
-                                false -> |bytes|::ByteSpan { start: 0u64, end: 0u64 }
+                                false -> |byte_buffer|::ByteSpan { start: 0u64, end: 0u64 }
                             }
                     }
                 },
                 false ->
                     match line_end < text.length {
                         true -> find_linux_cgroup_omega_slice_span(text, line_end + 1u64),
-                        false -> |bytes|::ByteSpan { start: 0u64, end: 0u64 }
+                        false -> |byte_buffer|::ByteSpan { start: 0u64, end: 0u64 }
                     }
             }
         }
@@ -688,191 +420,106 @@ machine find_linux_cgroup_omega_slice_span(
 }
 
 machine append_linux_cgroup_detail(
-    initial_detail: |bytes|::DynamicBytes
-) -> |bytes|::DynamicBytes
+    detail_buffer: @mutable |byte_buffer|::ByteBuffer
+)
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
 {
-    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(4096u64) {
-        |bytes|::BufferCreateOutcome::Failed -> append_text_detail(move initial_detail, "cgroup cpu.max"),
-        |bytes|::BufferCreateOutcome::Ok { buffer as cgroup_buffer } ->
-            match blocks? |filesystem_helpers|::read_entire_file_exact("/proc/self/cgroup", move cgroup_buffer) {
-                |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_cgroup } -> {
-                    let cgroup_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_cgroup.run);
-                    let cgroup_slice: @[u8] = @cgroup_bytes[0..|bytes|::min_u64(loaded_cgroup.length, cgroup_bytes.length)];
-                    let slice_span: |bytes|::ByteSpan = find_linux_cgroup_omega_slice_span(cgroup_slice, 0u64);
-                    let result_detail: |bytes|::DynamicBytes = match slice_span.start < slice_span.end {
-                        false -> append_text_detail(move initial_detail, "cgroup cpu.max"),
-                        true -> {
-                            let slice_path: @[u8] = @cgroup_slice[slice_span.start..slice_span.end];
-                            match |bytes|::buffer_allocate(512u64) {
-                                |bytes|::BufferCreateOutcome::Failed -> append_text_detail(move initial_detail, "cgroup cpu.max"),
-                                |bytes|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
-                                    match |bytes|::buffer_append_bytes(move path_buffer, "/sys/fs/cgroup") {
-                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                            |bytes|::buffer_release(move failed);
-                                            append_text_detail(move initial_detail, "cgroup cpu.max")
-                                        },
-                                        |bytes|::BufferAppendOutcome::Ok { buffer as ok_prefix } ->
-                                            match |bytes|::buffer_append_bytes(move ok_prefix, slice_path) {
-                                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                                    |bytes|::buffer_release(move failed);
-                                                    append_text_detail(move initial_detail, "cgroup cpu.max")
-                                                },
-                                                |bytes|::BufferAppendOutcome::Ok { buffer as ok_slice } ->
-                                                    match |bytes|::buffer_append_bytes(move ok_slice, "/cpu.max") {
-                                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                                            |bytes|::buffer_release(move failed);
-                                                            append_text_detail(move initial_detail, "cgroup cpu.max")
-                                                        },
-                                                        |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                                                            let path_bytes: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                                                            let path_slice: @[u8] = @path_bytes[0..|bytes|::min_u64(ready_path.length, path_bytes.length)];
-                                                            let built: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
-                                                                |bytes|::BufferCreateOutcome::Failed ->
-                                                                    append_text_detail(move initial_detail, "cgroup cpu.max"),
-                                                                |bytes|::BufferCreateOutcome::Ok { buffer as cpu_max_buffer } ->
-                                                                    match blocks? |filesystem_helpers|::read_entire_file_exact(path_slice, move cpu_max_buffer) {
-                                                                        |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_max } -> {
-                                                                            let max_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_max.run);
-                                                                            let max_slice: @[u8] = @max_bytes[0..|bytes|::min_u64(loaded_max.length, max_bytes.length)];
-                                                                            let trim_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(max_slice);
-                                                                            let trimmed_max: @[u8] = @max_slice[trim_bounds.start..trim_bounds.end];
-                                                                            let with_cgroup_prefix: |bytes|::DynamicBytes = append_text_detail(
-                                                                                move initial_detail,
-                                                                                "cgroup "
-                                                                            );
-                                                                            let with_cgroup_path: |bytes|::DynamicBytes = append_text_detail(
-                                                                                move with_cgroup_prefix,
-                                                                                slice_path
-                                                                            );
-                                                                            let with_cpu_max_label: |bytes|::DynamicBytes = append_text_detail(
-                                                                                move with_cgroup_path,
-                                                                                " cpu.max "
-                                                                            );
-                                                                            let done: |bytes|::DynamicBytes = append_text_detail(
-                                                                                move with_cpu_max_label,
-                                                                                trimmed_max
-                                                                            );
-                                                                            |bytes|::buffer_release(move loaded_max);
-                                                                            done
-                                                                        },
-                                                                        |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                                                                            |bytes|::buffer_release(move failed);
-                                                                            append_text_detail(move initial_detail, "cgroup cpu.max")
-                                                                        },
-                                                                        |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                                                                            |bytes|::buffer_release(move failed);
-                                                                            append_text_detail(move initial_detail, "cgroup cpu.max")
-                                                                        },
-                                                                        |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                                                                            |bytes|::buffer_release(move failed);
-                                                                            append_text_detail(move initial_detail, "cgroup cpu.max")
-                                                                        }
-                                                                    }
-                                                            };
-                                                            |bytes|::buffer_release(move ready_path);
-                                                            built
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
+    match blocks? |host_io|::read_whole_file("/proc/self/cgroup") {
+        |host_io|::FileReadOutcome::Missing -> |byte_buffer|::buffer_append_bytes(detail_buffer, "cgroup cpu.max"),
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> |byte_buffer|::buffer_append_bytes(detail_buffer, "cgroup cpu.max"),
+        |host_io|::FileReadOutcome::Ok { contents as loaded_cgroup } -> {
+            let cgroup_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@loaded_cgroup);
+            let slice_span: |byte_buffer|::ByteSpan = find_linux_cgroup_omega_slice_span(cgroup_slice, 0u64);
+            match slice_span.start < slice_span.end {
+                false -> |byte_buffer|::buffer_append_bytes(detail_buffer, "cgroup cpu.max"),
+                true -> {
+                    let slice_path: @[u8] = @cgroup_slice[slice_span.start..slice_span.end];
+                    let cpu_max_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("/sys/fs/cgroup", slice_path, "/cpu.max");
+                    match blocks? |host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@cpu_max_path)) {
+                        |host_io|::FileReadOutcome::Ok { contents as loaded_max } -> {
+                            let trimmed_max: @[u8] = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@loaded_max));
+                            |byte_buffer|::buffer_append_bytes(detail_buffer, "cgroup ");
+                            |byte_buffer|::buffer_append_bytes(detail_buffer, slice_path);
+                            |byte_buffer|::buffer_append_bytes(detail_buffer, " cpu.max ");
+                            |byte_buffer|::buffer_append_bytes(detail_buffer, trimmed_max);
+                            |byte_buffer|::buffer_release(move loaded_max);
+                        },
+                        |host_io|::FileReadOutcome::Missing -> |byte_buffer|::buffer_append_bytes(detail_buffer, "cgroup cpu.max"),
+                        |host_io|::FileReadOutcome::Failed { kind as _ } -> |byte_buffer|::buffer_append_bytes(detail_buffer, "cgroup cpu.max")
                     };
-                    |bytes|::buffer_release(move loaded_cgroup);
-                    result_detail
-                },
-                |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    append_text_detail(move initial_detail, "cgroup cpu.max")
-                },
-                |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    append_text_detail(move initial_detail, "cgroup cpu.max")
-                },
-                |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    append_text_detail(move initial_detail, "cgroup cpu.max")
+                    |byte_buffer|::buffer_release(move cpu_max_path);
                 }
-            }
+            };
+            |byte_buffer|::buffer_release(move loaded_cgroup);
+        }
     };
-    outcome
 }
 
 machine build_observation_detail(
     observed: HostCeilingObservation
-) -> |bytes|::DynamicBytes
+) -> |byte_buffer|::ByteBuffer
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
 {
-    let logical: u64 = |bytes|::max_u64(observed.logical_cpus, 1u64);
-    let initial_detail: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
-        |bytes|::BufferCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |bytes|::BufferCreateOutcome::Ok { buffer } -> buffer
-    };
-    let outcome: |bytes|::DynamicBytes = match observed.platform_kind == 1u8 {
+    let logical: u64 = |byte_buffer|::max_u64(observed.logical_cpus, 1u64);
+    mutable detail: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(256u64);
+    match observed.platform_kind == 1u8 {
         true -> {
-            let after_affinity: |bytes|::DynamicBytes = match observed.affinity_ok {
-                false -> append_text_detail(move initial_detail, "affinity unreadable"),
+            match observed.affinity_ok {
+                false -> |byte_buffer|::buffer_append_bytes(@mutable detail, "affinity unreadable"),
                 true -> {
-                    let with_cpus: |bytes|::DynamicBytes = append_u64_detail(move initial_detail, observed.cpus);
-                    let with_of: |bytes|::DynamicBytes = append_text_detail(move with_cpus, " of ");
-                    let with_logical: |bytes|::DynamicBytes = append_u64_detail(move with_of, logical);
-                    let with_affinity_label: |bytes|::DynamicBytes = append_text_detail(move with_logical, " CPUs (affinity ");
-                    let with_affinity_hex: |bytes|::DynamicBytes = append_hex_u64_detail(move with_affinity_label, observed.affinity_mask);
-                    append_text_detail(move with_affinity_hex, ")")
+                    |byte_buffer|::buffer_append_u64(@mutable detail, observed.cpus);
+                    |byte_buffer|::buffer_append_bytes(@mutable detail, " of ");
+                    |byte_buffer|::buffer_append_u64(@mutable detail, logical);
+                    |byte_buffer|::buffer_append_bytes(@mutable detail, " CPUs (affinity ");
+                    append_hex_u64_detail(@mutable detail, observed.affinity_mask);
+                    |byte_buffer|::buffer_append_byte(@mutable detail, 41u8);
                 }
             };
-            let after_idle: |bytes|::DynamicBytes = match observed.idle_class {
-                true -> append_text_detail(move after_affinity, ", Idle class"),
-                false -> append_text_detail(move after_affinity, ", not Idle class")
+            match observed.idle_class {
+                true -> |byte_buffer|::buffer_append_bytes(@mutable detail, ", Idle class"),
+                false -> |byte_buffer|::buffer_append_bytes(@mutable detail, ", not Idle class")
             };
             match observed.has_job_affinity {
-                false -> after_idle,
+                false -> {},
                 true -> {
-                    let with_job_label: |bytes|::DynamicBytes = append_text_detail(move after_idle, ", innermost job enforces affinity ");
-                    append_hex_u64_detail(move with_job_label, observed.job_affinity_mask)
+                    |byte_buffer|::buffer_append_bytes(@mutable detail, ", innermost job enforces affinity ");
+                    append_hex_u64_detail(@mutable detail, observed.job_affinity_mask);
                 }
-            }
+            };
         },
         false ->
             match observed.platform_kind == 2u8 {
                 true ->
                     match observed.is_background {
-                        true -> append_text_detail(move initial_detail, "Darwin background policy (no hard ceiling on macOS)"),
-                        false -> append_text_detail(move initial_detail, "not in the Darwin background policy")
+                        true -> |byte_buffer|::buffer_append_bytes(@mutable detail, "Darwin background policy (no hard ceiling on macOS)"),
+                        false -> |byte_buffer|::buffer_append_bytes(@mutable detail, "not in the Darwin background policy")
                     },
                 false ->
                     match observed.cgroup_capped {
-                        true -> blocks? append_linux_cgroup_detail(move initial_detail),
+                        true -> blocks? append_linux_cgroup_detail(@mutable detail),
                         false -> {
-                            let d_aff: |bytes|::DynamicBytes = match observed.has_cpus {
-                                true -> append_u64_detail(move initial_detail, observed.cpus),
-                                false -> append_text_detail(move initial_detail, "unknown")
+                            match observed.has_cpus {
+                                true -> |byte_buffer|::buffer_append_u64(@mutable detail, observed.cpus),
+                                false -> |byte_buffer|::buffer_append_bytes(@mutable detail, "unknown")
                             };
-                            let d_of: |bytes|::DynamicBytes = append_text_detail(move d_aff, " of ");
-                            let d_log: |bytes|::DynamicBytes = append_u64_detail(move d_of, logical);
-                            let d_nice_lbl: |bytes|::DynamicBytes = append_text_detail(move d_log, " CPUs by affinity, nice ");
+                            |byte_buffer|::buffer_append_bytes(@mutable detail, " of ");
+                            |byte_buffer|::buffer_append_u64(@mutable detail, logical);
+                            |byte_buffer|::buffer_append_bytes(@mutable detail, " CPUs by affinity, nice ");
                             match observed.nice_valid {
-                                false -> append_text_detail(move d_nice_lbl, "unknown"),
-                                true -> {
-                                    mutable nice_digits: [u8; 24];
-                                    let nice_len: u64 = |bytes|::format_i64(observed.nice_value, @mutable nice_digits[..]);
-                                    append_text_detail(move d_nice_lbl, @nice_digits[0..nice_len])
-                                }
-                            }
+                                false -> |byte_buffer|::buffer_append_bytes(@mutable detail, "unknown"),
+                                true -> |byte_buffer|::buffer_append_i64(@mutable detail, observed.nice_value)
+                            };
                         }
                     }
             }
     };
-    outcome
+    move detail
 }

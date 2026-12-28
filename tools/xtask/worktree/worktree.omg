@@ -1,11 +1,5 @@
 // Worktree slot-pool coordination (`xtask worktree`).
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
-use foundation/repository.omg;
-use foundation/string_list.omg as legacy_list;
 use worktree/work_interval.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -18,11 +12,12 @@ use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
 
 const POOL_LOCK_WAIT_MS: u64 = 120000u64;
@@ -274,44 +269,6 @@ public machine cloud_session(
 
 // --- Shared abort-on-OOM & host-wrapper utilities ---
 
-machine legacy_item_at<'view>(
-    list: @'view |legacy_list|::DynamicStringList,
-    index: u64
-) -> @'view [u8]
-    reaches none
-{
-    let raw: @'view [u8] = |pages|::as_slice::<u8>(@list.text.run);
-    let full: @'view [u8] = @raw[0..|byte_buffer|::min_u64(list.text.length, raw.length)];
-    let span: |legacy_list|::StringSpanRange = |legacy_list|::list_span(list, index, full.length);
-    @full[span.start..span.end]
-}
-
-machine copy_legacy_bytes(
-    source: @|legacy_bytes|::DynamicBytes
-) -> |byte_buffer|::ByteBuffer
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
-    |byte_buffer|::buffer_from_bytes(@raw[0..|byte_buffer|::min_u64(source.length, raw.length)])
-}
-
-machine alloc_legacy_bytes(
-    initial_capacity: u64
-) -> |legacy_bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(initial_capacity);
-    transition move outcome {
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        }
-    }
-}
-
 machine alloc_typed<T [copy]>(
     initial_capacity: u64
 ) -> |dynamic_buffer|::DynamicBuffer<T>
@@ -409,18 +366,16 @@ machine strip_windows_prefix(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let legacy_buffer: |legacy_bytes|::DynamicBytes = alloc_legacy_bytes(|byte_buffer|::max_u64(path.length +| 1u64, 64u64));
-    let appended: |legacy_bytes|::BufferAppendOutcome = |legacy_bytes|::buffer_append_stripped_windows_path(move legacy_buffer, path);
-    let ready: |legacy_bytes|::DynamicBytes = match move appended {
-        |legacy_bytes|::BufferAppendOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferAppendOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            crash Abort;
-        }
-    };
-    let result: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@ready);
-    |legacy_bytes|::buffer_release(move ready);
-    move result
+    |byte_buffer|::strip_windows_verbatim_path(path)
+}
+
+machine empty_optional_text(
+    ok: bool8
+) -> OptionalText
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    OptionalText { ok: ok, text: |byte_buffer|::buffer_create(64u64) }
 }
 
 machine canonicalize_path_opt(
@@ -432,20 +387,11 @@ machine canonicalize_path_opt(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let legacy_buffer: |legacy_bytes|::DynamicBytes = alloc_legacy_bytes(512u64);
-    let outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? |filesystem_helpers|::canonicalize_to_buffer(path, move legacy_buffer);
-    let result: OptionalText = match move outcome {
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
-        },
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@buffer);
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: true, text: move copied }
-        }
-    };
-    move result
+    let outcome: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(path);
+    transition move outcome {
+        |host_io|::BufferLookup::Missing -> empty_optional_text(false),
+        |host_io|::BufferLookup::Found { value } -> OptionalText { ok: true, text: move value }
+    }
 }
 
 public machine same_directory_path(
@@ -465,7 +411,7 @@ public machine same_directory_path(
             let left_canon: OptionalText = blocks? canonicalize_path_opt(left);
             let right_canon: OptionalText = match left_canon.ok {
                 true -> blocks? canonicalize_path_opt(right),
-                false -> OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
+                false -> empty_optional_text(false)
             };
             let equal: bool8 = left_canon.ok && right_canon.ok && |byte_buffer|::bytes_equal(
                 |byte_buffer|::buffer_as_bytes(@left_canon.text),
@@ -487,24 +433,11 @@ machine read_env_text(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
-    let legacy_buffer: |legacy_bytes|::DynamicBytes = alloc_legacy_bytes(64u64);
-    let outcome: |filesystem_helpers|::EnvReadOutcome = |filesystem_helpers|::read_env_to_buffer(name, move legacy_buffer);
-    let result: OptionalText = match move outcome {
-        |filesystem_helpers|::EnvReadOutcome::Ok { buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@buffer);
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: true, text: move copied }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Missing { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
-        }
-    };
-    move result
+    let outcome: |host_io|::BufferLookup = |host_io|::read_env_value(name);
+    transition move outcome {
+        |host_io|::BufferLookup::Found { value } -> OptionalText { ok: true, text: move value },
+        |host_io|::BufferLookup::Missing -> empty_optional_text(false)
+    }
 }
 
 machine is_cloud_session(
@@ -542,34 +475,32 @@ machine run_program_stdout(
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let empty_env: [@[u8]; 0] = [];
-    let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-        program,
-        arguments,
-        working_dir,
-        @empty_env[..],
-        timeout_ms,
-        alloc_legacy_bytes(4096u64),
-        alloc_legacy_bytes(1024u64)
-    );
-    let ok: bool8 = output.succeeded && !output.stdout_truncated && !output.spawn_failed;
-    let |execution|::CommandOutput {
-        succeeded as _,
-        spawn_failed as _,
+    let output: |process|::CommandResult = blocks? |process|::run_captured_command(program, arguments, working_dir, @empty_env[..], timeout_ms);
+    let ok: bool8 = |process|::command_result_succeeded(@output);
+    let |process|::CommandResult {
+        spawned as _,
         timed_out as _,
+        exited as _,
+        signaled as _,
         exit_code as _,
-        elapsed_milliseconds as _,
-        stdout_truncated as _,
-        stderr_truncated as _,
-        stdout as raw_stdout,
-        stderr as raw_stderr
+        stdout_bytes,
+        stderr_bytes
     } = move output;
-    let copied: |byte_buffer|::ByteBuffer = match ok {
-        true -> copy_legacy_bytes(@raw_stdout),
-        false -> |byte_buffer|::buffer_create(64u64)
-    };
-    |legacy_bytes|::buffer_release(move raw_stdout);
-    |legacy_bytes|::buffer_release(move raw_stderr);
-    OptionalText { ok: ok, text: move copied }
+    |byte_buffer|::buffer_release(move stderr_bytes);
+    transition ok {
+        true -> OptionalText { ok: true, text: move stdout_bytes },
+        false -> release_failed_stdout(move stdout_bytes)
+    }
+
+    machine release_failed_stdout(
+        unused_stdout: |byte_buffer|::ByteBuffer
+    ) -> OptionalText
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move unused_stdout);
+        OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
+    }
 }
 
 machine run_git_trimmed(
@@ -623,9 +554,9 @@ machine run_git_fetch_locked(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let output: |execution|::CommandOutput = blocks? |repository|::with_git_fetch(main_root, arguments, alloc_legacy_bytes(512u64), alloc_legacy_bytes(512u64));
-    let ok: bool8 = output.succeeded && !output.spawn_failed;
-    |execution|::release_command_output(move output);
+    let output: |process|::CommandResult = blocks? |process|::with_git_fetch(main_root, arguments);
+    let ok: bool8 = |process|::command_result_succeeded(@output);
+    |process|::command_result_release(move output);
     ok
 }
 
@@ -638,19 +569,11 @@ machine resolve_common_git_dir(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? |repository|::common_git_directory(root, alloc_legacy_bytes(512u64));
-    let result: OptionalText = match move outcome {
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
-        },
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@buffer);
-            |legacy_bytes|::buffer_release(move buffer);
-            OptionalText { ok: true, text: move copied }
-        }
-    };
-    move result
+    let outcome: |host_io|::BufferLookup = blocks? |process|::common_git_directory(root);
+    transition move outcome {
+        |host_io|::BufferLookup::Missing -> empty_optional_text(false),
+        |host_io|::BufferLookup::Found { value } -> OptionalText { ok: true, text: move value }
+    }
 }
 
 machine discover_repo_root(
@@ -663,22 +586,14 @@ machine discover_repo_root(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: |repository|::RepoDiscoverOutcome = match has_explicit {
-        true -> blocks? |repository|::discover_repository_from(explicit_checkout, alloc_legacy_bytes(4096u64)),
-        false -> blocks? |repository|::discover_current_repository(alloc_legacy_bytes(4096u64))
+    let outcome: |process|::RepoRootOutcome = match has_explicit {
+        true -> blocks? |process|::discover_repository_from(explicit_checkout),
+        false -> blocks? |process|::discover_current_repository()
     };
-    let result: OptionalText = match move outcome {
-        |repository|::RepoDiscoverOutcome::NotFound { root_buffer } -> {
-            |legacy_bytes|::buffer_release(move root_buffer);
-            OptionalText { ok: false, text: |byte_buffer|::buffer_create(64u64) }
-        },
-        |repository|::RepoDiscoverOutcome::Found { root_buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@root_buffer);
-            |legacy_bytes|::buffer_release(move root_buffer);
-            OptionalText { ok: true, text: move copied }
-        }
-    };
-    move result
+    transition move outcome {
+        |process|::RepoRootOutcome::NotFound -> empty_optional_text(false),
+        |process|::RepoRootOutcome::Ok { root_path } -> OptionalText { ok: true, text: move root_path }
+    }
 }
 
 machine path_basename<'view>(
@@ -686,7 +601,7 @@ machine path_basename<'view>(
 ) -> @'view [u8]
     reaches none
 {
-    let span: |legacy_bytes|::ByteSpan = |legacy_bytes|::path_file_name_span(path);
+    let span: |byte_buffer|::ByteSpan = |byte_buffer|::path_file_name_span(path);
     @path[span.start..span.end]
 }
 
@@ -695,7 +610,7 @@ machine path_dirname<'view>(
 ) -> @'view [u8]
     reaches none
 {
-    let span: |legacy_bytes|::ByteSpan = |legacy_bytes|::path_parent_span(path);
+    let span: |byte_buffer|::ByteSpan = |byte_buffer|::path_parent_span(path);
     @path[span.start..span.end]
 }
 
@@ -707,23 +622,7 @@ machine join_host_path(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let legacy_buffer: |legacy_bytes|::DynamicBytes = alloc_legacy_bytes(512u64);
-    let appended: |legacy_bytes|::BufferAppendOutcome = |legacy_bytes|::path_join_to_buffer(
-        move legacy_buffer,
-        base,
-        child,
-        |host_platform|::HostPlatform::is_windows()
-    );
-    let ready: |legacy_bytes|::DynamicBytes = match move appended {
-        |legacy_bytes|::BufferAppendOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferAppendOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            crash Abort;
-        }
-    };
-    let result: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@ready);
-    |legacy_bytes|::buffer_release(move ready);
-    move result
+    |host_io|::path_join(base, child)
 }
 
 machine format_worker_slot_name(
@@ -829,7 +728,7 @@ machine acquire_lock_blocking(
     lock_path: @[u8],
     wait_ms: u64,
     busy_message: @[u8]
-) -> |filesystem_helpers|::LockOpenOutcome
+) -> |host_io|::LockOpenOutcome
     blocks?
     terminates?
     crashes? Trap
@@ -838,23 +737,23 @@ machine acquire_lock_blocking(
 {
     match path_dirname(lock_path).length > 0u64 {
         true -> {
-            _ = blocks? |filesystem_helpers|::ensure_parent_directory(lock_path);
+            _ = blocks? |host_io|::ensure_parent_directory(lock_path);
         },
         false -> {}
     };
     let ticks_per_sec: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
     let deadline: u64 = |time_host|::TimeHost::monotonic_ticks() +| ((wait_ms *| ticks_per_sec) / 1000u64);
-    let outcome: |filesystem_helpers|::LockOpenOutcome = blocks? poll_lock(lock_path, deadline, ticks_per_sec, busy_message);
+    let outcome: |host_io|::LockOpenOutcome = blocks? poll_lock(lock_path, deadline, ticks_per_sec, busy_message);
     match outcome {
-        |filesystem_helpers|::LockOpenOutcome::Ok { file } -> {
+        |host_io|::LockOpenOutcome::Ok { file } -> {
             mutable pid_text: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(32u64);
             |byte_buffer|::buffer_append_u64(@mutable pid_text, |process_list|::ProcessListHost::current_id() as u64);
             |byte_buffer|::buffer_append_byte(@mutable pid_text, 10u8);
-            _ = blocks? |filesystem_helpers|::write_truncated_locked_file(file, |byte_buffer|::buffer_as_bytes(@pid_text));
+            _ = blocks? |host_io|::write_truncated_locked_file(file, |byte_buffer|::buffer_as_bytes(@pid_text));
             |byte_buffer|::buffer_release(move pid_text);
         },
-        |filesystem_helpers|::LockOpenOutcome::Busy -> {},
-        |filesystem_helpers|::LockOpenOutcome::Failed -> {}
+        |host_io|::LockOpenOutcome::Busy -> {},
+        |host_io|::LockOpenOutcome::Failed -> {}
     };
     outcome
 
@@ -863,16 +762,16 @@ machine acquire_lock_blocking(
         deadline: u64,
         ticks_per_sec: u64,
         busy_message: @[u8]
-    ) -> |filesystem_helpers|::LockOpenOutcome
+    ) -> |host_io|::LockOpenOutcome
         blocks?
         terminates?
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost
     {
-        let attempt: |filesystem_helpers|::LockOpenOutcome = blocks? |filesystem_helpers|::try_lock_exclusive_file(lock_path);
+        let attempt: |host_io|::LockOpenOutcome = blocks? |host_io|::try_lock_exclusive_file(lock_path);
         let should_retry: bool8 = match attempt {
-            |filesystem_helpers|::LockOpenOutcome::Ok { file as _ } -> false,
-            |filesystem_helpers|::LockOpenOutcome::Failed -> false,
-            |filesystem_helpers|::LockOpenOutcome::Busy ->
+            |host_io|::LockOpenOutcome::Ok { file as _ } -> false,
+            |host_io|::LockOpenOutcome::Failed -> false,
+            |host_io|::LockOpenOutcome::Busy ->
                 match ticks_per_sec > 0u64 && |time_host|::TimeHost::monotonic_ticks() >= deadline {
                     true -> {
                         |stderr|::ErrorConsole::write(busy_message);
@@ -896,7 +795,7 @@ machine acquire_lock_blocking(
 machine try_lock_slot(
     common_git_dir: @[u8],
     slot_index: u64
-) -> |filesystem_helpers|::LockOpenOutcome
+) -> |host_io|::LockOpenOutcome
     blocks?
     terminates?
     crashes? Trap
@@ -905,8 +804,8 @@ machine try_lock_slot(
 {
     let lock_path: |byte_buffer|::ByteBuffer = build_slot_lock_path(common_git_dir, slot_index);
     let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@lock_path);
-    _ = blocks? |filesystem_helpers|::ensure_parent_directory(path_slice);
-    let outcome: |filesystem_helpers|::LockOpenOutcome = blocks? |filesystem_helpers|::try_lock_exclusive_file(path_slice);
+    _ = blocks? |host_io|::ensure_parent_directory(path_slice);
+    let outcome: |host_io|::LockOpenOutcome = blocks? |host_io|::try_lock_exclusive_file(path_slice);
     |byte_buffer|::buffer_release(move lock_path);
     outcome
 }
@@ -923,10 +822,10 @@ machine read_slot_topic(
     let topic_path: |byte_buffer|::ByteBuffer = join_host_path(git_dir, "topic");
     let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@topic_path);
     let read_result: |host_io|::FileReadOutcome = blocks? |host_io|::read_whole_file(path_slice);
-    let missing: bool8 = match blocks? |filesystem_helpers|::query_metadata_path(path_slice) {
-        |filesystem_helpers|::MetadataQueryResult::NotFound -> true,
-        |filesystem_helpers|::MetadataQueryResult::Ok { metadata as _ } -> false,
-        |filesystem_helpers|::MetadataQueryResult::Failed -> false
+    let missing: bool8 = match blocks? |host_io|::query_metadata_path(path_slice) {
+        |host_io|::MetadataQueryResult::NotFound -> true,
+        |host_io|::MetadataQueryResult::Ok { metadata as _ } -> false,
+        |host_io|::MetadataQueryResult::Failed -> false
     };
     |byte_buffer|::buffer_release(move topic_path);
     let result: OptionalText = match move read_result {
@@ -1206,31 +1105,18 @@ machine checkout_has_unsaved_commits(
     {
         let args: [@[u8]; 2] = ["patch-id", "--stable"];
         let empty_env: [@[u8]; 0] = [];
-        let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_stdin(
-            "git",
-            @args[..],
-            main_root,
-            @empty_env[..],
-            diff_bytes,
-            30000u64,
-            alloc_legacy_bytes(256u64),
-            alloc_legacy_bytes(256u64)
-        );
-        let ok: bool8 = output.succeeded;
-        let |execution|::CommandOutput {
-            succeeded as _,
-            spawn_failed as _,
+        let output: |process|::CommandResult = blocks? |process|::run_captured_with_stdin("git", @args[..], main_root, @empty_env[..], diff_bytes, 30000u64);
+        let ok: bool8 = |process|::command_result_succeeded(@output);
+        let |process|::CommandResult {
+            spawned as _,
             timed_out as _,
+            exited as _,
+            signaled as _,
             exit_code as _,
-            elapsed_milliseconds as _,
-            stdout_truncated as _,
-            stderr_truncated as _,
-            stdout as raw_stdout,
-            stderr as raw_stderr
+            stdout_bytes as full_out,
+            stderr_bytes as raw_stderr
         } = move output;
-        let full_out: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@raw_stdout);
-        |legacy_bytes|::buffer_release(move raw_stdout);
-        |legacy_bytes|::buffer_release(move raw_stderr);
+        |byte_buffer|::buffer_release(move raw_stderr);
         let result: |byte_buffer|::ByteBuffer = match !ok {
             true -> |byte_buffer|::buffer_create(64u64),
             false -> {
@@ -1447,27 +1333,27 @@ machine reset_slot_to_target(
         blocks?
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
-        let is_symlink: bool8 = match blocks? |filesystem_helpers|::query_symlink_metadata(target_slice) {
-            |filesystem_helpers|::MetadataQueryResult::Ok { metadata } ->
+        let is_symlink: bool8 = match blocks? |host_io|::query_symlink_metadata(target_slice) {
+            |host_io|::MetadataQueryResult::Ok { metadata } ->
                 match metadata.kind {
                     |filesystem|::FileKind::Symlink -> true,
                     _ -> false
                 },
-            |filesystem_helpers|::MetadataQueryResult::NotFound -> false,
-            |filesystem_helpers|::MetadataQueryResult::Failed -> false
+            |host_io|::MetadataQueryResult::NotFound -> false,
+            |host_io|::MetadataQueryResult::Failed -> false
         };
         let outcome: bool8 = match !is_symlink {
             true -> true,
             false ->
-                match blocks? |filesystem_helpers|::query_metadata_path(target_slice) {
-                    |filesystem_helpers|::MetadataQueryResult::Ok { metadata as _ } -> true,
-                    |filesystem_helpers|::MetadataQueryResult::Failed -> {
+                match blocks? |host_io|::query_metadata_path(target_slice) {
+                    |host_io|::MetadataQueryResult::Ok { metadata as _ } -> true,
+                    |host_io|::MetadataQueryResult::Failed -> {
                         |stderr|::ErrorConsole::write("worktree: cannot recover the cached target for `");
                         |stderr|::ErrorConsole::write(slot_path);
                         |stderr|::ErrorConsole::write_line("`");
                         false
                     },
-                    |filesystem_helpers|::MetadataQueryResult::NotFound ->
+                    |host_io|::MetadataQueryResult::NotFound ->
                         match |byte_observation|::no_nul(target_slice) {
                             false -> false,
                             true -> blocks? remove_dangling_valid(slot_path, target_slice)
@@ -1731,10 +1617,10 @@ machine scan_slots(
                 let slot_path_buf: |byte_buffer|::ByteBuffer = join_host_path(pool_dir, slot_name);
                 let slot_path: @[u8] = |byte_buffer|::buffer_as_bytes(@slot_path_buf);
                 let locked_path: |byte_buffer|::ByteBuffer = join_host_path(git_dir, "locked");
-                let locked: bool8 = blocks? |repository|::path_exists_any(|byte_buffer|::buffer_as_bytes(@locked_path));
+                let locked: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@locked_path));
                 |byte_buffer|::buffer_release(move locked_path);
                 let dot_git_path: |byte_buffer|::ByteBuffer = join_host_path(slot_path, ".git");
-                let dot_git_ok: bool8 = blocks? |repository|::path_exists_any(|byte_buffer|::buffer_as_bytes(@dot_git_path));
+                let dot_git_ok: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@dot_git_path));
                 |byte_buffer|::buffer_release(move dot_git_path);
                 match !locked && !dot_git_ok {
                     true -> {
@@ -2226,16 +2112,16 @@ machine acquire_slot(
         reaches |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let pool_lock_path: |byte_buffer|::ByteBuffer = join_host_path(common_git_dir, "worktree-pool.lock");
-        let pool_lock_res: |filesystem_helpers|::LockOpenOutcome = blocks? acquire_lock_blocking(
+        let pool_lock_res: |host_io|::LockOpenOutcome = blocks? acquire_lock_blocking(
             |byte_buffer|::buffer_as_bytes(@pool_lock_path),
             POOL_LOCK_WAIT_MS,
             "another session holds the worktree pool lock"
         );
         |byte_buffer|::buffer_release(move pool_lock_path);
         transition pool_lock_res {
-            |filesystem_helpers|::LockOpenOutcome::Busy -> acquire_failed(),
-            |filesystem_helpers|::LockOpenOutcome::Failed -> acquire_failed(),
-            |filesystem_helpers|::LockOpenOutcome::Ok { file as pool_lock } ->
+            |host_io|::LockOpenOutcome::Busy -> acquire_failed(),
+            |host_io|::LockOpenOutcome::Failed -> acquire_failed(),
+            |host_io|::LockOpenOutcome::Ok { file as pool_lock } ->
                 blocks? acquire_with_pool_lock(main_root, common_git_dir, wt_base, open_prs, main_oid, has_topic, topic, is_cloud, pool_lock, skipped)
         }
     }
@@ -2327,10 +2213,10 @@ machine acquire_slot(
         reaches |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let meta: SlotMeta = catalog_meta_at(@catalog, row_index);
-        let lock_res: |filesystem_helpers|::LockOpenOutcome = blocks? try_lock_slot(common_git_dir, meta.slot_index);
-        blocks? |filesystem_helpers|::unlock_and_close_file(pool_lock);
+        let lock_res: |host_io|::LockOpenOutcome = blocks? try_lock_slot(common_git_dir, meta.slot_index);
+        blocks? |host_io|::unlock_and_close_file(pool_lock);
         let step: AcquireStepOutcome = match lock_res {
-            |filesystem_helpers|::LockOpenOutcome::Ok { file as slot_lock } -> {
+            |host_io|::LockOpenOutcome::Ok { file as slot_lock } -> {
                 let slot_path: @[u8] = |text_list|::text_list_at(@catalog.paths, row_index);
                 let head_oid: @[u8] = |text_list|::text_list_at(@catalog.heads, row_index);
                 let reason_code: u8 = blocks? slot_refusal_code(main_root, slot_path, head_oid, meta.locked, meta.open_pr);
@@ -2363,15 +2249,15 @@ machine acquire_slot(
                         }
                     }
                 };
-                blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                blocks? |host_io|::unlock_and_close_file(slot_lock);
                 catalog_release(move catalog);
                 acquire_step_done(move result)
             },
-            |filesystem_helpers|::LockOpenOutcome::Busy -> {
+            |host_io|::LockOpenOutcome::Busy -> {
                 catalog_release(move catalog);
                 blocks? wait_slot_lock_for_retry(common_git_dir, meta.slot_index)
             },
-            |filesystem_helpers|::LockOpenOutcome::Failed -> {
+            |host_io|::LockOpenOutcome::Failed -> {
                 catalog_release(move catalog);
                 blocks? wait_slot_lock_for_retry(common_git_dir, meta.slot_index)
             }
@@ -2393,19 +2279,19 @@ machine acquire_slot(
             reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
         {
             let lock_path: |byte_buffer|::ByteBuffer = build_slot_lock_path(common_dir, slot_index);
-            let waited: |filesystem_helpers|::LockOpenOutcome = blocks? acquire_lock_blocking(
+            let waited: |host_io|::LockOpenOutcome = blocks? acquire_lock_blocking(
                 |byte_buffer|::buffer_as_bytes(@lock_path),
                 SLOT_LOCK_WAIT_MS,
                 "worktree slot lock timed out"
             );
             |byte_buffer|::buffer_release(move lock_path);
             let outcome: AcquireStepOutcome = match waited {
-                |filesystem_helpers|::LockOpenOutcome::Ok { file } -> {
-                    blocks? |filesystem_helpers|::unlock_and_close_file(file);
+                |host_io|::LockOpenOutcome::Ok { file } -> {
+                    blocks? |host_io|::unlock_and_close_file(file);
                     acquire_step_retry()
                 },
-                |filesystem_helpers|::LockOpenOutcome::Busy -> acquire_step_done(acquire_failed()),
-                |filesystem_helpers|::LockOpenOutcome::Failed -> acquire_step_done(acquire_failed())
+                |host_io|::LockOpenOutcome::Busy -> acquire_step_done(acquire_failed()),
+                |host_io|::LockOpenOutcome::Failed -> acquire_step_done(acquire_failed())
             };
             move outcome
         }
@@ -2465,10 +2351,10 @@ machine acquire_slot(
             true -> blocks? write_slot_topic(slot_git_dir, true, topic),
             false -> true
         };
-        blocks? |filesystem_helpers|::unlock_and_close_file(pool_lock);
+        blocks? |host_io|::unlock_and_close_file(pool_lock);
         let step: AcquireStepOutcome = match !topic_ok {
             true -> {
-                blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                blocks? |host_io|::unlock_and_close_file(slot_lock);
                 catalog_release(move catalog);
                 acquire_step_done(acquire_failed())
             },
@@ -2492,7 +2378,7 @@ machine acquire_slot(
                             |work_interval|::IntervalBoolOutcome::Ok -> true,
                             |work_interval|::IntervalBoolOutcome::Failed -> false
                         };
-                        blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                        blocks? |host_io|::unlock_and_close_file(slot_lock);
                         let result: WorktreeAcquireOutcome = match !interval_ok {
                             true -> acquire_failed(),
                             false -> {
@@ -2510,7 +2396,7 @@ machine acquire_slot(
                             },
                             false -> {}
                         };
-                        blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                        blocks? |host_io|::unlock_and_close_file(slot_lock);
                         _ = |text_list|::string_set_insert(skipped, slot_name);
                         catalog_release(move catalog);
                         acquire_step_retry()
@@ -2542,7 +2428,7 @@ machine acquire_slot(
         reaches |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let new_pick: NewSlotPick = blocks? find_lowest_new_slot(@catalog.names, skipped, wt_base, common_git_dir, 1u64);
-        blocks? |filesystem_helpers|::unlock_and_close_file(pool_lock);
+        blocks? |host_io|::unlock_and_close_file(pool_lock);
         catalog_release(move catalog);
         let outcome: WorktreeAcquireOutcome = match !new_pick.found {
             true -> acquire_failed(),
@@ -2583,7 +2469,7 @@ machine acquire_slot(
                         }
                     }
                 };
-                blocks? |filesystem_helpers|::unlock_and_close_file(new_pick.slot_lock);
+                blocks? |host_io|::unlock_and_close_file(new_pick.slot_lock);
                 let result: WorktreeAcquireOutcome = match ok {
                     true -> {
                         emit_acquire_stderr("worktree acquire: created `", slot_name, has_topic, topic);
@@ -2672,15 +2558,13 @@ machine acquire_slot(
                         },
                     false ->
                         match blocks? try_lock_slot(common_git_dir, meta.slot_index) {
-                            |filesystem_helpers|::LockOpenOutcome::Ok { file } -> IdlePick { found: true, row_index: index, slot_lock: file },
-                            |filesystem_helpers|::LockOpenOutcome::Busy ->
-                                IdlePick {
+                            |host_io|::LockOpenOutcome::Ok { file } -> IdlePick { found: true, row_index: index, slot_lock: file },
+                            |host_io|::LockOpenOutcome::Busy -> IdlePick {
                                     found: false,
                                     row_index: 0u64,
                                     slot_lock: |filesystem|::File { handle: 0u64 }
                                 },
-                            |filesystem_helpers|::LockOpenOutcome::Failed ->
-                                IdlePick {
+                            |host_io|::LockOpenOutcome::Failed -> IdlePick {
                                     found: false,
                                     row_index: 0u64,
                                     slot_lock: |filesystem|::File { handle: 0u64 }
@@ -2717,21 +2601,20 @@ machine acquire_slot(
             true -> true,
             false -> {
                 let candidate_path: |byte_buffer|::ByteBuffer = join_host_path(wt_base, slot_name);
-                let exists: bool8 = blocks? |repository|::path_exists_any(|byte_buffer|::buffer_as_bytes(@candidate_path));
+                let exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@candidate_path));
                 |byte_buffer|::buffer_release(move candidate_path);
                 exists
             }
         };
         |byte_buffer|::buffer_release(move slot_name_buf);
-        let lock_outcome: |filesystem_helpers|::LockOpenOutcome = match dir_exists {
-            true -> |filesystem_helpers|::LockOpenOutcome::Busy,
+        let lock_outcome: |host_io|::LockOpenOutcome = match dir_exists {
+            true -> |host_io|::LockOpenOutcome::Busy,
             false -> blocks? try_lock_slot(common_git_dir, candidate_index)
         };
         transition lock_outcome {
-            |filesystem_helpers|::LockOpenOutcome::Ok { file } -> NewSlotPick { found: true, slot_index: candidate_index, slot_lock: file },
-            |filesystem_helpers|::LockOpenOutcome::Busy ->
-                blocks? find_lowest_new_slot(existing_names, skipped, wt_base, common_git_dir, candidate_index +| 1u64),
-            |filesystem_helpers|::LockOpenOutcome::Failed -> NewSlotPick {
+            |host_io|::LockOpenOutcome::Ok { file } -> NewSlotPick { found: true, slot_index: candidate_index, slot_lock: file },
+            |host_io|::LockOpenOutcome::Busy -> blocks? find_lowest_new_slot(existing_names, skipped, wt_base, common_git_dir, candidate_index +| 1u64),
+            |host_io|::LockOpenOutcome::Failed -> NewSlotPick {
                     found: false,
                     slot_index: 0u64,
                     slot_lock: |filesystem|::File { handle: 0u64 }
@@ -2743,7 +2626,7 @@ machine acquire_slot(
 // --- Public CLI entry points ---
 
 public machine run_cli(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -2758,7 +2641,7 @@ public machine run_cli(
 public machine run_cli_at_checkout(
     checkout_root: @[u8],
     is_cloud: bool8,
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -2775,7 +2658,7 @@ machine run_cli_internal(
     explicit_checkout: @[u8],
     override_cloud: bool8,
     cloud_override_value: bool8,
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -2784,8 +2667,8 @@ machine run_cli_internal(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let sub_buf: |byte_buffer|::ByteBuffer = match arg_start < arguments.count {
-        true -> |byte_buffer|::buffer_from_bytes(legacy_item_at(arguments, arg_start)),
+    let sub_buf: |byte_buffer|::ByteBuffer = match arg_start < arguments.spans.length {
+        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, arg_start)),
         false -> |byte_buffer|::buffer_from_bytes("status")
     };
     let sub: @[u8] = |byte_buffer|::buffer_as_bytes(@sub_buf);
@@ -3042,7 +2925,7 @@ machine run_status(
 }
 
 machine run_acquire(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64,
     main_root: @[u8],
     override_cloud: bool8,
@@ -3054,9 +2937,9 @@ machine run_acquire(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let has_topic: bool8 = arg_start < arguments.count && (arg_start + 1u64) < arguments.count;
+    let has_topic: bool8 = arg_start < arguments.spans.length && (arg_start + 1u64) < arguments.spans.length;
     let topic_buf: |byte_buffer|::ByteBuffer = match has_topic {
-        true -> |byte_buffer|::buffer_from_bytes(legacy_item_at(arguments, arg_start + 1u64)),
+        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, arg_start + 1u64)),
         false -> |byte_buffer|::buffer_create(16u64)
     };
     let topic: @[u8] = |byte_buffer|::buffer_as_bytes(@topic_buf);
@@ -3092,7 +2975,7 @@ machine run_acquire(
 }
 
 machine run_begin(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64,
     current: @[u8],
     main_root: @[u8],
@@ -3104,7 +2987,7 @@ machine run_begin(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let args_ok: bool8 = arg_start < arguments.count && (arg_start + 1u64) == arguments.count;
+    let args_ok: bool8 = arg_start < arguments.spans.length && (arg_start + 1u64) == arguments.spans.length;
     let slot_pick: SlotIndexOutcome = match args_ok {
         true -> worker_slot_index(current_name),
         false -> SlotIndexOutcome::Invalid
@@ -3120,14 +3003,14 @@ machine run_begin(
                 true -> 1i32,
                 false -> {
                     let lock_path: |byte_buffer|::ByteBuffer = build_slot_lock_path(|byte_buffer|::buffer_as_bytes(@common_opt.text), slot_index);
-                    let lock_res: |filesystem_helpers|::LockOpenOutcome = blocks? acquire_lock_blocking(
+                    let lock_res: |host_io|::LockOpenOutcome = blocks? acquire_lock_blocking(
                         |byte_buffer|::buffer_as_bytes(@lock_path),
                         SLOT_LOCK_WAIT_MS,
                         "worktree slot lock timed out"
                     );
                     |byte_buffer|::buffer_release(move lock_path);
                     match lock_res {
-                        |filesystem_helpers|::LockOpenOutcome::Ok { file as slot_lock } -> {
+                        |host_io|::LockOpenOutcome::Ok { file as slot_lock } -> {
                             let gd_args: [@[u8]; 2] = ["rev-parse", "--git-dir"];
                             let gd_opt: OptionalText = blocks? run_git_trimmed(current, @gd_args[..]);
                             let topic_opt: OptionalText = match gd_opt.ok {
@@ -3156,7 +3039,7 @@ machine run_begin(
                                         }
                                     }
                             };
-                            blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                            blocks? |host_io|::unlock_and_close_file(slot_lock);
                             code
                         },
                         _ -> 1i32
@@ -3171,7 +3054,7 @@ machine run_begin(
 }
 
 machine run_release(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64,
     main_root: @[u8],
     current_name: @[u8]
@@ -3182,8 +3065,8 @@ machine run_release(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let target_name_buf: |byte_buffer|::ByteBuffer = match arg_start < arguments.count && (arg_start + 1u64) < arguments.count {
-        true -> |byte_buffer|::buffer_from_bytes(legacy_item_at(arguments, arg_start + 1u64)),
+    let target_name_buf: |byte_buffer|::ByteBuffer = match arg_start < arguments.spans.length && (arg_start + 1u64) < arguments.spans.length {
+        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, arg_start + 1u64)),
         false -> |byte_buffer|::buffer_from_bytes(current_name)
     };
     let target_name: @[u8] = |byte_buffer|::buffer_as_bytes(@target_name_buf);
@@ -3207,16 +3090,16 @@ machine run_release(
                         true -> 1i32,
                         false -> {
                             let lock_path: |byte_buffer|::ByteBuffer = build_slot_lock_path(common_git_dir, slot_index);
-                            let lock_res: |filesystem_helpers|::LockOpenOutcome = blocks? acquire_lock_blocking(
+                            let lock_res: |host_io|::LockOpenOutcome = blocks? acquire_lock_blocking(
                                 |byte_buffer|::buffer_as_bytes(@lock_path),
                                 SLOT_LOCK_WAIT_MS,
                                 "worktree slot lock timed out"
                             );
                             |byte_buffer|::buffer_release(move lock_path);
                             match lock_res {
-                                |filesystem_helpers|::LockOpenOutcome::Ok { file as slot_lock } -> {
+                                |host_io|::LockOpenOutcome::Ok { file as slot_lock } -> {
                                     let code: i32 = blocks? release_locked_slot(main_root, common_git_dir, target_name);
-                                    blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                                    blocks? |host_io|::unlock_and_close_file(slot_lock);
                                     code
                                 },
                                 _ -> 1i32
@@ -3349,7 +3232,7 @@ machine insert_if_nonempty(
 }
 
 machine run_clean(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64,
     main_root: @[u8],
     current_name: @[u8]
@@ -3362,9 +3245,9 @@ machine run_clean(
 {
     mutable keep: |text_list|::StringSet = |text_list|::string_set_create();
     mutable dry_run: bool8 = false;
-    let start_index: u64 = match arg_start < arguments.count {
+    let start_index: u64 = match arg_start < arguments.spans.length {
         true -> arg_start + 1u64,
-        false -> arguments.count
+        false -> arguments.spans.length
     };
     let parse_ok: bool8 = parse_clean_args(arguments, start_index, @mutable dry_run, @mutable keep);
     insert_if_nonempty(current_name, @mutable keep);
@@ -3420,20 +3303,20 @@ machine run_clean(
     exit_code
 
     machine parse_clean_args(
-        arguments: @|legacy_list|::DynamicStringList,
+        arguments: @|text_list|::TextList,
         index: u64,
         dry_run: @mutable bool8,
         keep: @mutable |text_list|::StringSet
     ) -> bool8
-        requires index <= arguments.count
+        requires index <= arguments.spans.length
         crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates by arguments.count - index
+        terminates by arguments.spans.length - index
     {
-        let next_index: u64 = match index >= arguments.count {
+        let next_index: u64 = match index >= arguments.spans.length {
             true -> index,
             false -> {
-                let arg: @[u8] = legacy_item_at(arguments, index);
+                let arg: @[u8] = |text_list|::text_list_at(arguments, index);
                 match |byte_buffer|::bytes_equal(arg, "--dry-run") {
                     true -> {
                         $dry_run = true;
@@ -3442,13 +3325,13 @@ machine run_clean(
                     false ->
                         match |byte_buffer|::bytes_equal(arg, "--keep") {
                             true ->
-                                match index + 1u64 >= arguments.count {
+                                match index + 1u64 >= arguments.spans.length {
                                     true -> {
                                         |stderr|::ErrorConsole::write_line("worktree clean: --keep requires a worktree name");
                                         index
                                     },
                                     false -> {
-                                        let worktree_name: @[u8] = legacy_item_at(arguments, index + 1u64);
+                                        let worktree_name: @[u8] = |text_list|::text_list_at(arguments, index + 1u64);
                                         match worktree_name.length == 0u64 || |byte_buffer|::bytes_starts_with(worktree_name, "--") {
                                             true -> {
                                                 |stderr|::ErrorConsole::write_line("worktree clean: --keep requires a worktree name");
@@ -3472,8 +3355,8 @@ machine run_clean(
             }
         };
         transition {
-            index >= arguments.count -> true,
-            next_index > index && next_index <= arguments.count -> parse_clean_args(arguments, next_index, dry_run, keep),
+            index >= arguments.spans.length -> true,
+            next_index > index && next_index <= arguments.spans.length -> parse_clean_args(arguments, next_index, dry_run, keep),
             _ -> false
         }
     }
@@ -3555,7 +3438,7 @@ machine run_clean(
 }
 
 machine run_prune(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64,
     main_root: @[u8],
     current_name: @[u8]
@@ -3569,9 +3452,9 @@ machine run_prune(
     mutable keep: |text_list|::StringSet = |text_list|::string_set_create();
     mutable keep_warm: u64 = DEFAULT_WARM_POOL_SIZE;
     mutable dry_run: bool8 = false;
-    let start_index: u64 = match arg_start < arguments.count {
+    let start_index: u64 = match arg_start < arguments.spans.length {
         true -> arg_start + 1u64,
-        false -> arguments.count
+        false -> arguments.spans.length
     };
     let parse_ok: bool8 = parse_prune_args(arguments, start_index, @mutable keep_warm, @mutable dry_run, @mutable keep);
     insert_if_nonempty(current_name, @mutable keep);
@@ -3642,21 +3525,21 @@ machine run_prune(
     exit_code
 
     machine parse_prune_args(
-        arguments: @|legacy_list|::DynamicStringList,
+        arguments: @|text_list|::TextList,
         index: u64,
         keep_warm: @mutable u64,
         dry_run: @mutable bool8,
         keep: @mutable |text_list|::StringSet
     ) -> bool8
-        requires index <= arguments.count
+        requires index <= arguments.spans.length
         crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates by arguments.count - index
+        terminates by arguments.spans.length - index
     {
-        let next_index: u64 = match index >= arguments.count {
+        let next_index: u64 = match index >= arguments.spans.length {
             true -> index,
             false -> {
-                let arg: @[u8] = legacy_item_at(arguments, index);
+                let arg: @[u8] = |text_list|::text_list_at(arguments, index);
                 match |byte_buffer|::bytes_equal(arg, "--dry-run") {
                     true -> {
                         $dry_run = true;
@@ -3665,13 +3548,13 @@ machine run_prune(
                     false ->
                         match |byte_buffer|::bytes_equal(arg, "--keep-warm") {
                             true ->
-                                match index + 1u64 >= arguments.count {
+                                match index + 1u64 >= arguments.spans.length {
                                     true -> {
                                         |stderr|::ErrorConsole::write_line("worktree prune: --keep-warm requires a non-negative integer");
                                         index
                                     },
                                     false -> {
-                                        let keep_warm_value: @[u8] = legacy_item_at(arguments, index + 1u64);
+                                        let keep_warm_value: @[u8] = |text_list|::text_list_at(arguments, index + 1u64);
                                         match |byte_buffer|::parse_u64_decimal(keep_warm_value) {
                                             |byte_buffer|::ParsedU64::Ok { value } -> {
                                                 $keep_warm = value;
@@ -3689,13 +3572,13 @@ machine run_prune(
                             false ->
                                 match |byte_buffer|::bytes_equal(arg, "--keep") {
                                     true ->
-                                        match index + 1u64 >= arguments.count {
+                                        match index + 1u64 >= arguments.spans.length {
                                             true -> {
                                                 |stderr|::ErrorConsole::write_line("worktree prune: --keep requires a worktree name");
                                                 index
                                             },
                                             false -> {
-                                                let worktree_name: @[u8] = legacy_item_at(arguments, index + 1u64);
+                                                let worktree_name: @[u8] = |text_list|::text_list_at(arguments, index + 1u64);
                                                 match worktree_name.length == 0u64 || |byte_buffer|::bytes_starts_with(worktree_name, "--") {
                                                     true -> {
                                                         |stderr|::ErrorConsole::write_line("worktree prune: --keep requires a worktree name");
@@ -3720,8 +3603,8 @@ machine run_prune(
             }
         };
         transition {
-            index >= arguments.count -> true,
-            next_index > index && next_index <= arguments.count -> parse_prune_args(arguments, next_index, keep_warm, dry_run, keep),
+            index >= arguments.spans.length -> true,
+            next_index > index && next_index <= arguments.spans.length -> parse_prune_args(arguments, next_index, keep_warm, dry_run, keep),
             _ -> false
         }
     }
@@ -3792,15 +3675,15 @@ machine run_prune(
                             },
                             false ->
                                 match blocks? try_lock_slot(common_git_dir, meta.slot_index) {
-                                    |filesystem_helpers|::LockOpenOutcome::Busy -> {
+                                    |host_io|::LockOpenOutcome::Busy -> {
                                         print_kept_slot(slot_name, "it is currently in use");
                                         $protected_count = $protected_count +| 1u64;
                                     },
-                                    |filesystem_helpers|::LockOpenOutcome::Failed -> {
+                                    |host_io|::LockOpenOutcome::Failed -> {
                                         print_kept_slot(slot_name, "its slot lock cannot be acquired");
                                         $protected_count = $protected_count +| 1u64;
                                     },
-                                    |filesystem_helpers|::LockOpenOutcome::Ok { file as slot_lock } -> {
+                                    |host_io|::LockOpenOutcome::Ok { file as slot_lock } -> {
                                         let reread_topic: OptionalText = blocks? read_slot_topic(slot_git_dir);
                                         let reason_code: u8 = match !reread_topic.ok {
                                             true -> 5u8,
@@ -3813,7 +3696,7 @@ machine run_prune(
                                         release_optional_text(move reread_topic);
                                         match reason_code != 0u8 {
                                             true -> {
-                                                blocks? |filesystem_helpers|::unlock_and_close_file(slot_lock);
+                                                blocks? |host_io|::unlock_and_close_file(slot_lock);
                                                 print_kept_slot(slot_name, refusal_reason_text(reason_code));
                                                 $protected_count = $protected_count +| 1u64;
                                             },
@@ -3939,7 +3822,7 @@ machine run_prune(
             false -> {
                 let candidate: PruneCandidate = |dynamic_buffer|::as_slice::<PruneCandidate>(eligible)[index];
                 match !dry_run && candidate.lock_handle != 0u64 {
-                    true -> blocks? |filesystem_helpers|::unlock_and_close_file(|filesystem|::File { handle: candidate.lock_handle }),
+                    true -> blocks? |host_io|::unlock_and_close_file(|filesystem|::File { handle: candidate.lock_handle }),
                     false -> {}
                 };
                 |console|::Console::write("kept warm pool slot `");
@@ -3968,7 +3851,7 @@ machine run_prune(
             false -> {
                 let handle: u64 = slice[index].lock_handle;
                 match handle != 0u64 {
-                    true -> blocks? |filesystem_helpers|::unlock_and_close_file(|filesystem|::File { handle: handle }),
+                    true -> blocks? |host_io|::unlock_and_close_file(|filesystem|::File { handle: handle }),
                     false -> {}
                 };
             }
@@ -4018,7 +3901,7 @@ machine run_prune(
                                 |console|::Console::write(slot_name);
                                 |console|::Console::write_line("`");
                                 match candidate.lock_handle != 0u64 {
-                                    true -> blocks? |filesystem_helpers|::unlock_and_close_file(|filesystem|::File { handle: candidate.lock_handle }),
+                                    true -> blocks? |host_io|::unlock_and_close_file(|filesystem|::File { handle: candidate.lock_handle }),
                                     false -> {}
                                 };
                                 true

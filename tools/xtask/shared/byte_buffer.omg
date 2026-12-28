@@ -932,3 +932,304 @@ public machine parse_i64_decimal(
     };
     outcome
 }
+
+// --- Additional slice copy, decimal formatting, ASCII/hex, and path-span helpers ---
+
+public machine copy_bytes_into<'destination, 'source>(
+    destination: @'destination mutable [u8],
+    source: @'source [u8]
+) -> u64
+    ensures result <= destination.length && result <= source.length
+    reaches none
+{
+    let copy_count: u64 = min_u64(destination.length, source.length);
+    copy_step(destination, source, 0u64, copy_count);
+    copy_count
+
+    machine copy_step<'destination, 'source>(
+        target: @'destination mutable [u8],
+        input: @'source [u8],
+        offset: u64,
+        total_count: u64
+    )
+        requires total_count <= target.length && total_count <= input.length && offset <= total_count
+        terminates by total_count - offset
+        reaches none
+    {
+        match offset >= total_count {
+            true -> {},
+            false -> {
+                target [offset] = input[offset];
+            }
+        };
+        transition offset >= total_count {
+            true -> {},
+            false -> copy_step(target, input, offset + 1u64, total_count)
+        }
+    }
+}
+
+public machine format_u64_decimal(
+    value: u64,
+    destination: @mutable [u8]
+) -> u64
+    requires destination.length >= 20u64
+    ensures result <= destination.length
+    reaches none
+{
+    mutable scratch: [u8; 44];
+    let digit_count: u64 = format_u128_decimal(value as u128, @mutable scratch[..]);
+    copy_bytes_into(destination, @scratch[0..digit_count])
+}
+
+public machine format_i64_decimal(
+    value: i64,
+    destination: @mutable [u8]
+) -> u64
+    requires destination.length >= 21u64
+    ensures result <= destination.length
+    reaches none
+{
+    let written: u64 = match value >= 0i64 {
+        true -> format_u64_decimal(value as u64, destination),
+        false -> {
+            destination[0] = 45u8;
+            let magnitude: u64 = match value == -9223372036854775808i64 {
+                true -> MIN_I64_MAGNITUDE,
+                false -> (0i64 - value) as u64
+            };
+            let total_length: u64 = destination.length;
+            let digit_count: u64 = format_u64_decimal(magnitude, @mutable destination[1..total_length]);
+            digit_count + 1u64
+        }
+    };
+    written
+}
+
+public machine ascii_to_lower(
+    byte_value: u8
+) -> u8
+    reaches none
+{
+    transition byte_value >= 65u8 && byte_value <= 90u8 {
+        true -> byte_value + 32u8,
+        false -> byte_value
+    }
+}
+
+public machine lower_hex_digit(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+    reaches none
+{
+    LOWERCASE_HEX_DIGITS[nibble as u64]
+}
+
+public machine hex_nibble_value(
+    byte_value: u8
+) -> i8
+    ensures result >= -1i8 && result <= 15i8
+    reaches none
+{
+    let outcome: i8 = match {
+        byte_value >= 48u8 && byte_value <= 57u8 -> (byte_value - 48u8) as i8,
+        byte_value >= 97u8 && byte_value <= 102u8 -> ((byte_value - 97u8) + 10u8) as i8,
+        byte_value >= 65u8 && byte_value <= 70u8 -> ((byte_value - 65u8) + 10u8) as i8,
+        _ -> -1i8
+    };
+    outcome
+}
+
+public machine bytes_starts_with_ignore_ascii_case(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool8
+    reaches none
+{
+    transition haystack.length < prefix.length {
+        true -> false,
+        false -> compare_prefix_case(haystack, prefix, 0u64)
+    }
+
+    machine compare_prefix_case(
+        source: @[u8],
+        expected: @[u8],
+        position: u64
+    ) -> bool8
+        requires expected.length <= source.length && position <= expected.length
+        terminates by expected.length - position
+        reaches none
+    {
+        transition position >= expected.length {
+            true -> true,
+            false -> check_prefix_byte(source, expected, position)
+        }
+    }
+
+    machine check_prefix_byte(
+        source: @[u8],
+        expected: @[u8],
+        position: u64
+    ) -> bool8
+        requires expected.length <= source.length && position < expected.length
+        terminates by expected.length - position
+        reaches none
+    {
+        let matched: bool8 = ascii_to_lower(source[position]) == ascii_to_lower(expected[position]);
+        transition matched {
+            false -> false,
+            true -> compare_prefix_case(source, expected, position + 1u64)
+        }
+    }
+}
+
+public machine bytes_equal_ignore_ascii_case(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none
+{
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_starts_with_ignore_ascii_case(left, right)
+    }
+}
+
+public machine trim_end_cr_length(
+    bytes: @[u8]
+) -> u64
+    ensures result <= bytes.length
+    reaches none
+{
+    let trimmed: u64 = match bytes.length > 0u64 && bytes[bytes.length - 1u64] == 13u8 {
+        true -> bytes.length - 1u64,
+        false -> bytes.length
+    };
+    trimmed
+}
+
+public machine is_path_separator(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    byte_value == 47u8 || byte_value == 92u8
+}
+
+public machine last_path_separator(
+    path: @[u8]
+) -> u64
+    ensures result <= path.length
+    reaches none
+{
+    scan_separator_back(path, path.length)
+
+    machine scan_separator_back(
+        source: @[u8],
+        remaining: u64
+    ) -> u64
+        requires remaining <= source.length
+        ensures result <= source.length
+        terminates by remaining
+        reaches none
+    {
+        transition remaining == 0u64 {
+            true -> source.length,
+            false -> check_separator_byte(source, remaining)
+        }
+    }
+
+    machine check_separator_byte(
+        source: @[u8],
+        remaining: u64
+    ) -> u64
+        requires remaining > 0u64 && remaining <= source.length
+        ensures result <= source.length
+        terminates by remaining
+        reaches none
+    {
+        let candidate: u64 = remaining - 1u64;
+        let is_sep: bool8 = is_path_separator(source[candidate]);
+        transition is_sep {
+            true -> candidate,
+            false -> scan_separator_back(source, candidate)
+        }
+    }
+}
+
+public machine path_parent_span(
+    path: @[u8]
+) -> ByteSpan
+    ensures result.start <= result.end && result.end <= path.length
+    reaches none
+{
+    let separator_index: u64 = last_path_separator(path);
+    let outcome: ByteSpan = match separator_index < path.length {
+        false -> ByteSpan { start: 0u64, end: 0u64 },
+        true ->
+            match separator_index == 0u64 {
+                true -> ByteSpan { start: 0u64, end: 1u64 },
+                false -> ByteSpan { start: 0u64, end: separator_index }
+            }
+    };
+    outcome
+}
+
+public machine path_file_name_span(
+    path: @[u8]
+) -> ByteSpan
+    ensures result.start <= result.end && result.end <= path.length
+    reaches none
+{
+    let separator_index: u64 = last_path_separator(path);
+    let outcome: ByteSpan = match separator_index < path.length {
+        false -> ByteSpan { start: 0u64, end: path.length },
+        true -> ByteSpan { start: separator_index + 1u64, end: path.length }
+    };
+    outcome
+}
+
+public machine strip_windows_verbatim_path(
+    path: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let is_unc: bool8 = path.length >= 8u64 && bytes_starts_with(path, "\\\\?\\UNC\\");
+    let is_verbatim: bool8 = !is_unc && path.length >= 4u64 && bytes_starts_with(path, "\\\\?\\");
+    let outcome: ByteBuffer = match {
+        is_unc -> buffer_join2("\\\\", @path[8..path.length]),
+        is_verbatim -> buffer_from_bytes(@path[4..path.length]),
+        _ -> buffer_from_bytes(path)
+    };
+    move outcome
+}
+
+public machine strip_windows_verbatim_to_slice(
+    path: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    requires destination.length >= 2u64
+    ensures result <= destination.length
+    reaches none
+{
+    let is_unc: bool8 = path.length >= 8u64 && bytes_starts_with(path, "\\\\?\\UNC\\");
+    let written: u64 = match is_unc {
+        true -> {
+            destination[0] = 92u8;
+            destination[1] = 92u8;
+            let destination_length: u64 = destination.length;
+            let copied: u64 = copy_bytes_into(@mutable destination[2..destination_length], @path[8..path.length]);
+            min_u64(2u64 +| copied, destination_length)
+        },
+        false -> {
+            let trimmed: @[u8] = match path.length >= 4u64 && bytes_starts_with(path, "\\\\?\\") {
+                true -> @path[4..path.length],
+                false -> path
+            };
+            copy_bytes_into(destination, trimmed)
+        }
+    };
+    written
+}

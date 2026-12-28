@@ -2,12 +2,12 @@
 // and `{system}/cpu_topology`).
 // Mirrors `tools/xtask/src/host_ceiling.rs` (`mod platform` on macOS).
 
-use foundation/bytes.omg;
 use host_ceiling/host_ceiling.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as topology;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
 
 const PRIO_DARWIN_PROCESS: i32 = 4i32;
 
@@ -31,7 +31,7 @@ public DarwinHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     {
         let topo: |topology|::CpuTopology = |topology|::query();
-        let logical_cpus: u64 = |bytes|::max_u64(topo.logical_cores, 1u64);
+        let logical_cpus: u64 = |byte_buffer|::max_u64(topo.logical_cores, 1u64);
         let priority: i32 = DarwinHostCeilingIo::getpriority(PRIO_DARWIN_PROCESS, 0u32);
         let is_background: bool8 = priority == 1i32;
         |host_ceiling|::HostCeilingObservation {

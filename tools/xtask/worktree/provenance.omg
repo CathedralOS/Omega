@@ -3,13 +3,10 @@
 
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
-use foundation/bytes.omg as legacy_bytes;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
-use foundation/repository.omg;
-use foundation/string_list.omg as legacy_list;
 use worktree/work_interval.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -20,7 +17,6 @@ use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // --- Public and internal data types ---
@@ -39,7 +35,7 @@ public data TranscriptFormat [copy] {
 
 public data ProvenanceCaptureResult {
     exit_code: i32;
-    output_line: |legacy_bytes|::DynamicBytes;
+    output_line: |byte_buffer|::ByteBuffer;
 }
 
 data SessionMetrics {
@@ -118,61 +114,22 @@ data ActiveTimeTracker [copy] {
     failed_cutoff: bool8;
 }
 
-// --- Legacy bridge and small shared utilities ---
+// --- Shared host I/O wrappers ---
 
-machine argument_at(
-    arguments: @|legacy_list|::DynamicStringList,
-    index: u64
-) -> @[u8]
-    reaches none
-{
-    let raw_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-    let bounded_text: @[u8] = @raw_text[0..|byte_buffer|::min_u64(arguments.text.length, raw_text.length)];
-    let span: |legacy_list|::StringSpanRange = |legacy_list|::list_span(arguments, index, bounded_text.length);
-    @bounded_text[span.start..span.end]
-}
-
-machine legacy_buffer_as_bytes(
-    buffer: @|legacy_bytes|::DynamicBytes
-) -> @[u8]
-    reaches none
-{
-    let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-    @raw_bytes[0..|byte_buffer|::min_u64(buffer.length, raw_bytes.length)]
-}
-
-machine allocate_legacy_buffer(
-    capacity: u64
-) -> |legacy_bytes|::DynamicBytes
-    crashes? Trap
+machine empty_env_value(
+) -> EnvValueOutcome
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let allocated: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(capacity) {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    };
-    move allocated
+    EnvValueOutcome { present: false, value: |byte_buffer|::buffer_create(16u64) }
 }
 
-machine copy_slice_to_legacy_bytes(
-    source: @[u8]
-) -> |legacy_bytes|::DynamicBytes
-    crashes? Trap
+machine empty_snapshot_bytes(
+) -> SnapshotBytesOutcome
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let initial: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(|byte_buffer|::max_u64(source.length +| 1u64, 16u64));
-    let outcome: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_append_bytes(move initial, source) {
-        |legacy_bytes|::BufferAppendOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferAppendOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            crash Abort;
-        }
-    };
-    move outcome
+    SnapshotBytesOutcome { succeeded: false, bytes: |byte_buffer|::buffer_create(16u64) }
 }
 
 machine read_env_value(
@@ -183,23 +140,11 @@ machine read_env_value(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
-    let raw: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(256u64);
-    let outcome: EnvValueOutcome = match |filesystem_helpers|::read_env_to_buffer(name, move raw) {
-        |filesystem_helpers|::EnvReadOutcome::Ok { buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(legacy_buffer_as_bytes(@buffer));
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: true, value: move copied }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Missing { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: false, value: |byte_buffer|::buffer_create(16u64) }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: false, value: |byte_buffer|::buffer_create(16u64) }
-        }
-    };
-    move outcome
+    let lookup: |host_io|::BufferLookup = |host_io|::read_env_value(name);
+    transition move lookup {
+        |host_io|::BufferLookup::Found { value } -> EnvValueOutcome { present: true, value: move value },
+        |host_io|::BufferLookup::Missing -> empty_env_value()
+    }
 }
 
 machine read_home_directory(
@@ -210,25 +155,20 @@ machine read_home_directory(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
-    let raw: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(512u64);
-    let outcome: EnvValueOutcome = match |filesystem_helpers|::read_home_dir_to_buffer(is_windows, move raw) {
-        |filesystem_helpers|::EnvReadOutcome::Ok { buffer } -> {
-            let slice: @[u8] = legacy_buffer_as_bytes(@buffer);
-            let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(slice);
-            let nonempty: bool8 = slice.length > 0u64;
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: nonempty, value: move copied }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Missing { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: false, value: |byte_buffer|::buffer_create(16u64) }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: false, value: |byte_buffer|::buffer_create(16u64) }
-        }
-    };
-    move outcome
+    let lookup: |host_io|::BufferLookup = |host_io|::read_home_dir(is_windows);
+    transition move lookup {
+        |host_io|::BufferLookup::Missing -> empty_env_value(),
+        |host_io|::BufferLookup::Found { value } -> wrap_home_buffer(move value)
+    }
+
+    machine wrap_home_buffer(
+        home_buffer: |byte_buffer|::ByteBuffer
+    ) -> EnvValueOutcome
+        reaches none
+    {
+        let nonempty: bool8 = !|byte_buffer|::buffer_is_empty(@home_buffer);
+        EnvValueOutcome { present: nonempty, value: move home_buffer }
+    }
 }
 
 machine canonicalize_path_buffer(
@@ -240,19 +180,11 @@ machine canonicalize_path_buffer(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let raw: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(512u64);
-    let outcome: EnvValueOutcome = match blocks? |filesystem_helpers|::canonicalize_to_buffer(path, move raw) {
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(legacy_buffer_as_bytes(@buffer));
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: true, value: move copied }
-        },
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            EnvValueOutcome { present: false, value: |byte_buffer|::buffer_create(16u64) }
-        }
-    };
-    move outcome
+    let lookup: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(path);
+    transition move lookup {
+        |host_io|::BufferLookup::Found { value } -> EnvValueOutcome { present: true, value: move value },
+        |host_io|::BufferLookup::Missing -> empty_env_value()
+    }
 }
 
 machine read_first_line_bytes(
@@ -264,29 +196,12 @@ machine read_first_line_bytes(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
 {
-    let raw: |legacy_bytes|::DynamicBytes = allocate_legacy_buffer(4096u64);
-    let outcome: SnapshotBytesOutcome = match blocks? |filesystem_helpers|::read_first_line_exact(path, move raw) {
-        |filesystem_helpers|::BytesReadOutcome::Ok { buffer } -> {
-            let content: @[u8] = legacy_buffer_as_bytes(@buffer);
-            let line_end: u64 = |byte_buffer|::find_byte_from(content, 10u8, 0u64);
-            let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@content[0..line_end]);
-            |legacy_bytes|::buffer_release(move buffer);
-            SnapshotBytesOutcome { succeeded: true, bytes: move copied }
-        },
-        |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            SnapshotBytesOutcome { succeeded: false, bytes: |byte_buffer|::buffer_create(16u64) }
-        },
-        |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            SnapshotBytesOutcome { succeeded: false, bytes: |byte_buffer|::buffer_create(16u64) }
-        },
-        |filesystem_helpers|::BytesReadOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            SnapshotBytesOutcome { succeeded: false, bytes: |byte_buffer|::buffer_create(16u64) }
-        }
-    };
-    move outcome
+    let read_result: |host_io|::FileReadOutcome = blocks? |host_io|::read_first_line(path);
+    transition move read_result {
+        |host_io|::FileReadOutcome::Ok { contents } -> SnapshotBytesOutcome { succeeded: true, bytes: move contents },
+        |host_io|::FileReadOutcome::Missing -> empty_snapshot_bytes(),
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> empty_snapshot_bytes()
+    }
 }
 
 machine assign_buffer(
@@ -2343,8 +2258,8 @@ machine find_latest_antigravity_transcript(
                 );
                 |byte_buffer|::buffer_release(move conv_dir);
                 let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@candidate_path);
-                match blocks? |filesystem_helpers|::query_metadata_path(path_slice) {
-                    |filesystem_helpers|::MetadataQueryResult::Ok { metadata } -> {
+                match blocks? |host_io|::query_metadata_path(path_slice) {
+                    |host_io|::MetadataQueryResult::Ok { metadata } -> {
                         let mtime: i64 = metadata.modified_secs;
                         match !best_any.found || mtime > best_any.modified_secs {
                             true -> {
@@ -2369,8 +2284,8 @@ machine find_latest_antigravity_transcript(
                             false -> {}
                         };
                     },
-                    |filesystem_helpers|::MetadataQueryResult::NotFound -> {},
-                    |filesystem_helpers|::MetadataQueryResult::Failed -> {}
+                    |host_io|::MetadataQueryResult::NotFound -> {},
+                    |host_io|::MetadataQueryResult::Failed -> {}
                 };
                 |byte_buffer|::buffer_release(move candidate_path);
             }
@@ -2450,8 +2365,8 @@ machine find_latest_claude_transcript(
                     true -> {
                         let full_path: |byte_buffer|::ByteBuffer = join_segments(dir_slice, name);
                         let full_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
-                        match blocks? |filesystem_helpers|::query_metadata_path(full_slice) {
-                            |filesystem_helpers|::MetadataQueryResult::Ok { metadata } ->
+                        match blocks? |host_io|::query_metadata_path(full_slice) {
+                            |host_io|::MetadataQueryResult::Ok { metadata } ->
                                 match !best.found || metadata.modified_secs > best.modified_secs {
                                     true -> {
                                         best.found = true;
@@ -2460,8 +2375,8 @@ machine find_latest_claude_transcript(
                                     },
                                     false -> {}
                                 },
-                            |filesystem_helpers|::MetadataQueryResult::NotFound -> {},
-                            |filesystem_helpers|::MetadataQueryResult::Failed -> {}
+                            |host_io|::MetadataQueryResult::NotFound -> {},
+                            |host_io|::MetadataQueryResult::Failed -> {}
                         };
                         |byte_buffer|::buffer_release(move full_path);
                     },
@@ -2597,8 +2512,8 @@ machine find_codex_transcript(
                 let name: @[u8] = |text_list|::text_list_at(entries, index);
                 let full_path: |byte_buffer|::ByteBuffer = join_segments(dir_slice, name);
                 let full_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
-                match blocks? |filesystem_helpers|::query_metadata_path(full_slice) {
-                    |filesystem_helpers|::MetadataQueryResult::Ok { metadata } ->
+                match blocks? |host_io|::query_metadata_path(full_slice) {
+                    |host_io|::MetadataQueryResult::Ok { metadata } ->
                         match metadata.kind {
                             |filesystem|::FileKind::Directory -> |text_list|::text_list_append(stack, full_slice),
                             |filesystem|::FileKind::File ->
@@ -2621,8 +2536,8 @@ machine find_codex_transcript(
                                 },
                             _ -> {}
                         },
-                    |filesystem_helpers|::MetadataQueryResult::NotFound -> {},
-                    |filesystem_helpers|::MetadataQueryResult::Failed -> {}
+                    |host_io|::MetadataQueryResult::NotFound -> {},
+                    |host_io|::MetadataQueryResult::Failed -> {}
                 };
                 |byte_buffer|::buffer_release(move full_path);
             }
@@ -3237,14 +3152,14 @@ machine select_claude_transcript(
                             let main_path: |byte_buffer|::ByteBuffer = join_segments(proj_slice, |byte_buffer|::buffer_as_bytes(@jsonl_name));
                             |byte_buffer|::buffer_release(move jsonl_name);
                             let main_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@main_path);
-                            match blocks? |filesystem_helpers|::query_metadata_path(main_slice) {
-                                |filesystem_helpers|::MetadataQueryResult::Ok { metadata } ->
+                            match blocks? |host_io|::query_metadata_path(main_slice) {
+                                |host_io|::MetadataQueryResult::Ok { metadata } ->
                                     match metadata.kind {
                                         |filesystem|::FileKind::File -> |text_list|::text_list_append(out_candidates, main_slice),
                                         _ -> {}
                                     },
-                                |filesystem_helpers|::MetadataQueryResult::NotFound -> {},
-                                |filesystem_helpers|::MetadataQueryResult::Failed -> {}
+                                |host_io|::MetadataQueryResult::NotFound -> {},
+                                |host_io|::MetadataQueryResult::Failed -> {}
                             };
                             |byte_buffer|::buffer_release(move main_path);
                             let session_dir: |byte_buffer|::ByteBuffer = join_segments(proj_slice, sess);
@@ -3313,8 +3228,8 @@ machine select_claude_transcript(
                     let name: @[u8] = |text_list|::text_list_at(entries, index);
                     let full_path: |byte_buffer|::ByteBuffer = join_segments(dir_slice, name);
                     let full_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
-                    match blocks? |filesystem_helpers|::query_metadata_path(full_slice) {
-                        |filesystem_helpers|::MetadataQueryResult::Ok { metadata } ->
+                    match blocks? |host_io|::query_metadata_path(full_slice) {
+                        |host_io|::MetadataQueryResult::Ok { metadata } ->
                             match metadata.kind {
                                 |filesystem|::FileKind::Directory -> |text_list|::text_list_append(out_stack, full_slice),
                                 _ ->
@@ -3323,8 +3238,8 @@ machine select_claude_transcript(
                                         false -> {}
                                     }
                             },
-                        |filesystem_helpers|::MetadataQueryResult::NotFound -> {},
-                        |filesystem_helpers|::MetadataQueryResult::Failed -> {}
+                        |host_io|::MetadataQueryResult::NotFound -> {},
+                        |host_io|::MetadataQueryResult::Failed -> {}
                     };
                     |byte_buffer|::buffer_release(move full_path);
                 }
@@ -3685,7 +3600,7 @@ machine empty_capture_result(
 {
     ProvenanceCaptureResult {
         exit_code: exit_code,
-        output_line: allocate_legacy_buffer(1u64)
+        output_line: |byte_buffer|::buffer_create(16u64)
     }
 }
 
@@ -3704,7 +3619,7 @@ machine unavailable_codex_capture_result(
         },
         false -> ProvenanceCaptureResult {
                 exit_code: 0i32,
-                output_line: copy_slice_to_legacy_bytes(text)
+                output_line: |byte_buffer|::buffer_from_bytes(text)
             }
     };
     move outcome
@@ -3718,7 +3633,7 @@ public machine release_provenance_capture(
     reaches |virtual_memory|::OsPageMemory
 {
     let ProvenanceCaptureResult { exit_code, output_line } = move result;
-    |legacy_bytes|::buffer_release(move output_line);
+    |byte_buffer|::buffer_release(move output_line);
     exit_code
 }
 
@@ -3728,7 +3643,7 @@ public machine run_cli_isolated(
     home_path: @[u8],
     harness_kind: u64,
     harness_id: @[u8],
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> ProvenanceCaptureResult
     blocks?
@@ -3741,7 +3656,7 @@ public machine run_cli_isolated(
 }
 
 public machine run_cli(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -3762,7 +3677,7 @@ machine run_cli_internal(
     isolated_harness_kind: u64,
     isolated_harness_id: @[u8],
     emit_to_console: bool8,
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> ProvenanceCaptureResult
     blocks?
@@ -3784,7 +3699,7 @@ machine run_cli_internal(
         full_session: false,
         allow_unavailable: false
     };
-    match arg_start <= arguments.count {
+    match arg_start <= arguments.spans.length {
         true -> parse_args(arguments, arg_start, @mutable options),
         false -> {}
     };
@@ -3809,15 +3724,14 @@ machine run_cli_internal(
                         options
                     ),
                 false ->
-                    match blocks? |repository|::discover_current_repository(allocate_legacy_buffer(4096u64)) {
-                        |repository|::RepoDiscoverOutcome::NotFound { root_buffer as failed_buffer } -> {
-                            |legacy_bytes|::buffer_release(move failed_buffer);
+                    match blocks? |process|::discover_current_repository() {
+                        |process|::RepoRootOutcome::NotFound -> {
                             |stderr|::ErrorConsole::write_line("provenance: could not locate Omega repository root");
                             empty_capture_result(1i32)
                         },
-                        |repository|::RepoDiscoverOutcome::Found { root_buffer as found_root } -> {
+                        |process|::RepoRootOutcome::Ok { root_path as found_root } -> {
                             let result: ProvenanceCaptureResult = blocks? execute_provenance(
-                                legacy_buffer_as_bytes(@found_root),
+                                |byte_buffer|::buffer_as_bytes(@found_root),
                                 false,
                                 false,
                                 "",
@@ -3827,7 +3741,7 @@ machine run_cli_internal(
                                 arguments,
                                 options
                             );
-                            |legacy_bytes|::buffer_release(move found_root);
+                            |byte_buffer|::buffer_release(move found_root);
                             move result
                         }
                     }
@@ -3836,20 +3750,20 @@ machine run_cli_internal(
     move outcome
 
     machine parse_args(
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         index: u64,
         options: @mutable CliOptions
     )
-        requires index <= args.count
+        requires index <= args.spans.length
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates by args.count - index
+        terminates by args.spans.length - index
     {
         mutable keep_going: bool8 = false;
-        mutable next_index: u64 = args.count;
-        match index >= args.count {
+        mutable next_index: u64 = args.spans.length;
+        match index >= args.spans.length {
             true -> {},
             false -> {
-                let option: @[u8] = argument_at(args, index);
+                let option: @[u8] = |text_list|::text_list_at(args, index);
                 match {
                     |byte_buffer|::bytes_equal(option, "-h") || |byte_buffer|::bytes_equal(option, "--help") -> {
                         |console|::Console::write_line("usage: ./target/release/xtask provenance [--agent <name>] [--model <model>] [--effort <effort>] [--transcript <path>] [--full-session] [--allow-unavailable]");
@@ -3866,7 +3780,7 @@ machine run_cli_internal(
                         keep_going = true;
                     },
                     |byte_buffer|::bytes_equal(option, "--agent") || |byte_buffer|::bytes_equal(option, "--model") || |byte_buffer|::bytes_equal(option, "--effort") || |byte_buffer|::bytes_equal(option, "--transcript") ->
-                        match index + 1u64 >= args.count {
+                        match index + 1u64 >= args.spans.length {
                             true -> {
                                 |stderr|::ErrorConsole::write("provenance: missing value for ");
                                 |stderr|::ErrorConsole::write_line(option);
@@ -3907,7 +3821,7 @@ machine run_cli_internal(
         transition {
             !keep_going -> {},
             next_index <= index -> {},
-            next_index > args.count -> {},
+            next_index > args.spans.length -> {},
             _ -> parse_args(args, next_index, options)
         }
     }
@@ -3920,7 +3834,7 @@ machine run_cli_internal(
         iso_harness_kind: u64,
         iso_harness_id: @[u8],
         console_emit: bool8,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions
     ) -> ProvenanceCaptureResult
         blocks?
@@ -3957,10 +3871,10 @@ machine run_cli_internal(
                     false -> read_home_directory(|host_platform|::HostPlatform::is_windows())
                 };
                 let home_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@home_env.value);
-                let result: ProvenanceCaptureResult = match options.has_transcript_override && options.transcript_index < args.count {
+                let result: ProvenanceCaptureResult = match options.has_transcript_override && options.transcript_index < args.spans.length {
                     true -> {
                         let parsed: MetricsParseOutcome = blocks? parse_by_path_with_env(
-                            argument_at(args, options.transcript_index),
+                            |text_list|::text_list_at(args, options.transcript_index),
                             home_env.present,
                             home_slice,
                             has_cutoff,
@@ -3971,7 +3885,7 @@ machine run_cli_internal(
                             true -> {
                                 release_session_metrics(move parsed.metrics);
                                 |stderr|::ErrorConsole::write("provenance: cannot read explicit transcript ");
-                                |stderr|::ErrorConsole::write_line(argument_at(args, options.transcript_index));
+                                |stderr|::ErrorConsole::write_line(|text_list|::text_list_at(args, options.transcript_index));
                                 empty_capture_result(2i32)
                             },
                             false -> finish_with_metrics(move parsed.metrics, args, options, has_cutoff, console_emit)
@@ -4001,7 +3915,7 @@ machine run_cli_internal(
 
     machine finish_outcome_or_empty(
         parsed: MetricsParseOutcome,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions,
         has_cutoff: bool8,
         console_emit: bool8
@@ -4027,7 +3941,7 @@ machine run_cli_internal(
         iso_harness_kind: u64,
         iso_harness_id: @[u8],
         console_emit: bool8,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions,
         has_cutoff: bool8,
         cutoff_epoch: i64,
@@ -4115,7 +4029,7 @@ machine run_cli_internal(
         iso_harness_kind: u64,
         iso_harness_id: @[u8],
         console_emit: bool8,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions,
         has_cutoff: bool8,
         cutoff_epoch: i64,
@@ -4238,7 +4152,7 @@ machine run_cli_internal(
         home_path: @[u8],
         has_cutoff: bool8,
         cutoff_epoch: i64,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions,
         console_emit: bool8
     ) -> ProvenanceCaptureResult
@@ -4371,7 +4285,7 @@ machine run_cli_internal(
         isolated: bool8,
         iso_is_codex_sandbox: bool8,
         console_emit: bool8,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions,
         has_cutoff: bool8,
         cutoff_epoch: i64,
@@ -4560,7 +4474,7 @@ machine run_cli_internal(
 
     machine finish_with_metrics(
         metrics: SessionMetrics,
-        args: @|legacy_list|::DynamicStringList,
+        args: @|text_list|::TextList,
         options: CliOptions,
         has_cutoff: bool8,
         console_emit: bool8
@@ -4610,7 +4524,7 @@ machine run_cli_internal(
                     },
                     false -> ProvenanceCaptureResult {
                             exit_code: 0i32,
-                            output_line: copy_slice_to_legacy_bytes(|byte_buffer|::buffer_as_bytes(@line))
+                            output_line: |byte_buffer|::buffer_from_bytes(|byte_buffer|::buffer_as_bytes(@line))
                         }
                 };
                 |byte_buffer|::buffer_release(move line);
@@ -4623,15 +4537,15 @@ machine run_cli_internal(
             output: @mutable |byte_buffer|::ByteBuffer,
             has_override: bool8,
             override_index: u64,
-            cli_args: @|legacy_list|::DynamicStringList,
+            cli_args: @|text_list|::TextList,
             metric_value: @|byte_buffer|::ByteBuffer,
             fallback: @[u8]
         )
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
         {
-            match has_override && override_index < cli_args.count {
-                true -> |byte_buffer|::buffer_append_bytes(output, argument_at(cli_args, override_index)),
+            match has_override && override_index < cli_args.spans.length {
+                true -> |byte_buffer|::buffer_append_bytes(output, |text_list|::text_list_at(cli_args, override_index)),
                 false -> {
                     let value_slice: @[u8] = |byte_buffer|::buffer_as_bytes(metric_value);
                     match value_slice.length == 0u64 {

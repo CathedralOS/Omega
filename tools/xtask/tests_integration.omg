@@ -2,25 +2,24 @@
 // Mirrors `tools/xtask/tests/repository_root.rs`, `worktree_ownership.rs`,
 // and `provenance.rs`. Registered as a `"host"`-tagged test group in `build.omg`.
 
-use foundation/bytes.omg;
-use worktree/claims.omg;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
-use worktree/provenance.omg;
 use bootstrap_tools/rust_producer_omission.omg as omission;
-use foundation/string_list.omg;
+use worktree/claims.omg;
+use worktree/provenance.omg;
 use worktree/worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
+use {xtask_shared}/process.omg;
+use {xtask_shared}/text_list.omg;
 
 public trait HostSuite {
     machine run()
@@ -46,193 +45,100 @@ machine assert_true(
 
 machine allocate_bytes(
     capacity: u64
-) -> |bytes|::DynamicBytes
-    crashes? Trap
+) -> |byte_buffer|::ByteBuffer
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(capacity) {
-        |bytes|::BufferCreateOutcome::Ok { buffer as created } -> created,
-        |bytes|::BufferCreateOutcome::Failed -> {
-            crash Trap;
-        }
-    };
-    outcome
+    |byte_buffer|::buffer_create(capacity)
 }
 
 machine allocate_list(
-) -> |string_list|::DynamicStringList
-    crashes? Trap
+) -> |text_list|::TextList
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |string_list|::DynamicStringList = match |string_list|::list_allocate() {
-        |string_list|::StringListCreateOutcome::Ok { list as created } -> created,
-        |string_list|::StringListCreateOutcome::Failed -> {
-            crash Trap;
-        }
-    };
-    outcome
+    |text_list|::text_list_create()
 }
 
 machine push_arg(
-    list: |string_list|::DynamicStringList,
+    list: |text_list|::TextList,
     text: @[u8]
-) -> |string_list|::DynamicStringList
-    crashes? Trap
+) -> |text_list|::TextList
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |string_list|::DynamicStringList = match |string_list|::list_push(move list, text) {
-        |string_list|::StringListAppendOutcome::Ok { list as updated } -> updated,
-        |string_list|::StringListAppendOutcome::Failed { list as kept } -> {
-            |string_list|::list_release(move kept);
-            crash Trap;
-        }
-    };
-    outcome
+    |text_list|::text_list_push(move list, text)
 }
 
 machine make_args(
     items: @[@[u8]]
-) -> |string_list|::DynamicStringList
-    crashes? Trap
+) -> |text_list|::TextList
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
     push_slice(allocate_list(), items, 0u64, items.length)
 
     machine push_slice(
-        list: |string_list|::DynamicStringList,
+        list: |text_list|::TextList,
         items: @[@[u8]],
         index: u64,
         remaining: u64
-    ) -> |string_list|::DynamicStringList
+    ) -> |text_list|::TextList
         requires remaining <= items.length && index == items.length - remaining
-        crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
-        let outcome: |string_list|::DynamicStringList = match remaining > 0u64 {
-            false -> list,
+        let outcome: |text_list|::TextList = match remaining > 0u64 {
+            false -> move list,
             true -> {
-                let updated: |string_list|::DynamicStringList = push_arg(move list, items[index]);
+                let updated: |text_list|::TextList = push_arg(move list, items[index]);
                 push_slice(move updated, items, index + 1u64, remaining - 1u64)
             }
         };
-        outcome
+        move outcome
     }
 }
 
-machine view_bytes(
-    buffer: @|bytes|::DynamicBytes
-) -> @[u8]
+machine view_bytes<'view>(
+    buffer: @'view |byte_buffer|::ByteBuffer
+) -> @'view [u8]
     reaches none
 {
-    let slice_backing: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-    @slice_backing[0..|bytes|::min_u64(buffer.length, slice_backing.length)]
+    |byte_buffer|::buffer_as_bytes(buffer)
 }
 
 machine join_rel(
     base: @[u8],
     relative: @[u8],
-    is_win: bool8
-) -> |bytes|::DynamicBytes
-    crashes? Trap
+    _is_win: bool8
+) -> |byte_buffer|::ByteBuffer
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |bytes|::DynamicBytes = match |bytes|::path_join_to_buffer(allocate_bytes(512u64), base, relative, is_win) {
-        |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> joined,
-        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-            |bytes|::buffer_release(move failed);
-            crash Trap;
-        }
-    };
-    outcome
+    |host_io|::path_join(base, relative)
 }
 
 machine create_scratch_workspace(
-) -> |bytes|::DynamicBytes
+) -> |byte_buffer|::ByteBuffer
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let initial_temp_base: |bytes|::DynamicBytes = read_first_temp_env();
-    let base_slice: @[u8] = view_bytes(@initial_temp_base);
-    let temp_base: |bytes|::DynamicBytes = match base_slice.length > 0u64 {
-        true -> move initial_temp_base,
-        false -> {
-            mutable cleared: |bytes|::DynamicBytes = move initial_temp_base;
-            |bytes|::buffer_clear(@mutable cleared);
-            match |bytes|::buffer_append_bytes(move cleared, "/tmp") {
-                |bytes|::BufferAppendOutcome::Ok { buffer as updated } -> updated,
-                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    crash Trap;
-                }
-            }
-        }
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+    let temp_base: |byte_buffer|::ByteBuffer = match |host_io|::read_temp_dir(is_win) {
+        |host_io|::BufferLookup::Found { value } -> move value,
+        |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_from_bytes("/tmp")
     };
-    let final_base_slice: @[u8] = view_bytes(@temp_base);
-    let outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? |execution|::reserve_unique_directory(final_base_slice, allocate_bytes(512u64));
-    |bytes|::buffer_release(move temp_base);
-    let selected_outcome: |bytes|::DynamicBytes = match outcome {
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as created } -> created,
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-            |bytes|::buffer_release(move failed);
+    let pid: u64 = |process_list|::ProcessListHost::current_id() as u64;
+    let outcome: |host_io|::BufferLookup = blocks? |host_io|::reserve_unique_directory(|byte_buffer|::buffer_as_bytes(@temp_base), pid);
+    |byte_buffer|::buffer_release(move temp_base);
+    transition move outcome {
+        |host_io|::BufferLookup::Found { value } -> move value,
+        |host_io|::BufferLookup::Missing -> {
             crash Trap;
-        }
-    };
-    selected_outcome
-
-    machine read_first_temp_env(
-    ) -> |bytes|::DynamicBytes
-        terminates?
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
-    {
-        let from_tmpdir: |filesystem_helpers|::EnvReadOutcome = |filesystem_helpers|::read_env_to_buffer("TMPDIR", allocate_bytes(256u64));
-        transition from_tmpdir {
-            |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } -> found,
-            |filesystem_helpers|::EnvReadOutcome::Missing { buffer as unused_tmpdir } -> check_temp(move unused_tmpdir),
-            |filesystem_helpers|::EnvReadOutcome::Failed { buffer as unused_tmpdir } -> check_temp(move unused_tmpdir)
-        }
-
-        machine check_temp(
-            reusable: |bytes|::DynamicBytes
-        ) -> |bytes|::DynamicBytes
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
-        {
-            let outcome: |bytes|::DynamicBytes = match |filesystem_helpers|::read_env_to_buffer("TEMP", move reusable) {
-                |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } -> found,
-                |filesystem_helpers|::EnvReadOutcome::Missing { buffer as unused_temp } -> check_tmp(move unused_temp),
-                |filesystem_helpers|::EnvReadOutcome::Failed { buffer as unused_temp } -> check_tmp(move unused_temp)
-            };
-            outcome
-        }
-
-        machine check_tmp(
-            reusable: |bytes|::DynamicBytes
-        ) -> |bytes|::DynamicBytes
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
-        {
-            let outcome: |bytes|::DynamicBytes = match |filesystem_helpers|::read_env_to_buffer("TMP", move reusable) {
-                |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } -> found,
-                |filesystem_helpers|::EnvReadOutcome::Missing { buffer as empty } -> empty,
-                |filesystem_helpers|::EnvReadOutcome::Failed { buffer as empty } -> empty
-            };
-            outcome
         }
     }
 }
@@ -264,102 +170,78 @@ machine remove_scratch_tree(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        let initial: |string_list|::DynamicStringList = push_arg(allocate_list(), root_dir);
-        let walked: |string_list|::DynamicStringList = blocks? walk_dirs(move initial, 0u64, is_win);
-        |string_list|::list_release(move walked);
+        let initial: |text_list|::TextList = push_arg(allocate_list(), root_dir);
+        let walked: |text_list|::TextList = blocks? walk_dirs(move initial, 0u64, is_win);
+        |text_list|::text_list_release(move walked);
 
         machine walk_dirs(
-            queue: |string_list|::DynamicStringList,
+            queue: |text_list|::TextList,
             cursor: u64,
             is_win: bool8
-        ) -> |string_list|::DynamicStringList
+        ) -> |text_list|::TextList
             blocks?
             terminates?
             crashes? Trap
             crashes? Abort
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         {
-            let outcome: |string_list|::DynamicStringList = match cursor >= queue.count {
-                true -> queue,
+            let outcome: |text_list|::TextList = match cursor >= |text_list|::text_list_count(@queue) {
+                true -> move queue,
                 false -> {
-                    let current_buf: |bytes|::DynamicBytes = copy_list_entry(@queue, cursor);
+                    let current_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(@queue, cursor));
                     let current_slice: @[u8] = view_bytes(@current_buf);
-                    let next_queue: |string_list|::DynamicStringList = match blocks? open_dir_safe(current_slice) {
-                        |filesystem|::OpenDirResult::Error { kind as _ } -> queue,
+                    let next_queue: |text_list|::TextList = match blocks? open_dir_safe(current_slice) {
+                        |filesystem|::OpenDirResult::Error { kind as _ } -> move queue,
                         |filesystem|::OpenDirResult::Ok { directory as open_dir } -> {
                             mutable mutable_dir: |filesystem|::ReadDir = move open_dir;
-                            let updated: |string_list|::DynamicStringList = blocks? scan_dir_entries(current_slice, @mutable mutable_dir, move queue, is_win);
+                            let updated: |text_list|::TextList = blocks? scan_dir_entries(current_slice, @mutable mutable_dir, move queue, is_win);
                             _ = blocks? |filesystem|::Filesystem::close_dir(move mutable_dir);
-                            updated
+                            move updated
                         }
                     };
-                    |bytes|::buffer_release(move current_buf);
+                    |byte_buffer|::buffer_release(move current_buf);
                     blocks? walk_dirs(move next_queue, cursor + 1u64, is_win)
                 }
             };
-            outcome
-        }
-
-        machine copy_list_entry(
-            list: @|string_list|::DynamicStringList,
-            index: u64
-        ) -> |bytes|::DynamicBytes
-            requires index < list.count
-            crashes? Trap
-            crashes? Abort
-            reaches |virtual_memory|::OsPageMemory
-        {
-            let text_backing: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
-            let full_text: @[u8] = @text_backing[0..|bytes|::min_u64(list.text.length, text_backing.length)];
-            let item_span: |string_list|::StringSpanRange = |string_list|::list_span(list, index, full_text.length);
-            let item_slice: @[u8] = @full_text[item_span.start..item_span.end];
-            let allocated: |bytes|::DynamicBytes = allocate_bytes(|bytes|::max_u64(item_slice.length +| 1u64, 64u64));
-            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move allocated, item_slice) {
-                |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    crash Trap;
-                }
-            };
-            outcome
+            move outcome
         }
 
         machine scan_dir_entries(
             dir_slice: @[u8],
             dir_handle: @mutable |filesystem|::ReadDir,
-            queue: |string_list|::DynamicStringList,
+            queue: |text_list|::TextList,
             is_win: bool8
-        ) -> |string_list|::DynamicStringList
+        ) -> |text_list|::TextList
             blocks?
             terminates?
             crashes? Trap
             crashes? Abort
             reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
         {
-            let outcome: |string_list|::DynamicStringList = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
-                |filesystem|::DirEntryResult::Error { kind as _ } -> queue,
-                |filesystem|::DirEntryResult::End -> queue,
+            let outcome: |text_list|::TextList = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+                |filesystem|::DirEntryResult::Error { kind as _ } -> move queue,
+                |filesystem|::DirEntryResult::End -> move queue,
                 |filesystem|::DirEntryResult::Ok { entry } -> {
-                    let entry_name: @[u8] = @entry.name[0..|bytes|::min_u64(entry.name_len, 765u64)];
-                    let skip: bool8 = |bytes|::slice_equal(entry_name, ".") || |bytes|::slice_equal(entry_name, "..");
-                    let next_queue: |string_list|::DynamicStringList = match skip {
-                        true -> queue,
+                    let entry_name: @[u8] = @entry.name[0..|byte_buffer|::min_u64(entry.name_len, 765u64)];
+                    let skip: bool8 = |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..");
+                    let next_queue: |text_list|::TextList = match skip {
+                        true -> move queue,
                         false -> {
-                            let child_buf: |bytes|::DynamicBytes = join_rel(dir_slice, entry_name, is_win);
+                            let child_buf: |byte_buffer|::ByteBuffer = join_rel(dir_slice, entry_name, is_win);
                             let child_slice: @[u8] = view_bytes(@child_buf);
                             blocks? clear_readonly_file_safe(child_slice);
-                            let after: |string_list|::DynamicStringList = match entry.is_dir {
+                            let after: |text_list|::TextList = match entry.is_dir {
                                 true -> push_arg(move queue, child_slice),
-                                false -> queue
+                                false -> move queue
                             };
-                            |bytes|::buffer_release(move child_buf);
-                            after
+                            |byte_buffer|::buffer_release(move child_buf);
+                            move after
                         }
                     };
                     blocks? scan_dir_entries(dir_slice, dir_handle, move next_queue, is_win)
                 }
             };
-            outcome
+            move outcome
         }
     }
 }
@@ -419,11 +301,7 @@ machine write_text_file(
     match |byte_observation|::no_nul(path) {
         false -> assert_true(false),
         true -> {
-            match blocks? |filesystem_helpers|::ensure_parent_directory(path) {
-                |filesystem_helpers|::WriteOutcome::Ok -> {},
-                |filesystem_helpers|::WriteOutcome::InvalidPath -> assert_true(false),
-                |filesystem_helpers|::WriteOutcome::Failed -> assert_true(false)
-            };
+            assert_true(blocks? |host_io|::ensure_parent_directory(path));
             match blocks? |filesystem|::Filesystem::write_all(path as + |filesystem_paths|::Path, content) {
                 |filesystem|::UnitResult::Ok -> {},
                 |filesystem|::UnitResult::Error { kind as _ } -> assert_true(false)
@@ -474,17 +352,9 @@ machine run_git_checked(
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let empty_env: [@[u8]; 0] = [];
-    let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-        "git",
-        arguments,
-        working_dir,
-        @empty_env[..],
-        30000u64,
-        allocate_bytes(1024u64),
-        allocate_bytes(1024u64)
-    );
-    let ok: bool8 = result.succeeded;
-    |execution|::release_command_output(move result);
+    let result: |process|::CommandResult = blocks? |process|::run_captured_command("git", arguments, working_dir, @empty_env[..], 30000u64);
+    let ok: bool8 = |process|::command_result_succeeded(@result);
+    |process|::command_result_release(move result);
     assert_true(ok);
 }
 
@@ -498,29 +368,29 @@ machine write_omega_workspace_markers(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let cargo_buf: |bytes|::DynamicBytes = join_rel(root_dir, "Cargo.toml", is_win);
+    let cargo_buf: |byte_buffer|::ByteBuffer = join_rel(root_dir, "Cargo.toml", is_win);
     blocks? write_text_file(view_bytes(@cargo_buf), "[workspace]\nmembers = [\"source-rust/application\"]\n");
-    |bytes|::buffer_release(move cargo_buf);
+    |byte_buffer|::buffer_release(move cargo_buf);
 
-    let xtask_build_buf: |bytes|::DynamicBytes = join_rel(root_dir, "tools/xtask/build.omg", is_win);
+    let xtask_build_buf: |byte_buffer|::ByteBuffer = join_rel(root_dir, "tools/xtask/build.omg", is_win);
     blocks? write_text_file(view_bytes(@xtask_build_buf), "machine build(builder: @mutable BuildPlan) {}\n");
-    |bytes|::buffer_release(move xtask_build_buf);
+    |byte_buffer|::buffer_release(move xtask_build_buf);
 
-    let lib_buf: |bytes|::DynamicBytes = join_rel(root_dir, "source/library/README.md", is_win);
+    let lib_buf: |byte_buffer|::ByteBuffer = join_rel(root_dir, "source/library/README.md", is_win);
     blocks? write_text_file(view_bytes(@lib_buf), "# Library\n");
-    |bytes|::buffer_release(move lib_buf);
+    |byte_buffer|::buffer_release(move lib_buf);
 
-    let agents_buf: |bytes|::DynamicBytes = join_rel(root_dir, "AGENTS.md", is_win);
+    let agents_buf: |byte_buffer|::ByteBuffer = join_rel(root_dir, "AGENTS.md", is_win);
     blocks? write_text_file(view_bytes(@agents_buf), "# Agents\n");
-    |bytes|::buffer_release(move agents_buf);
+    |byte_buffer|::buffer_release(move agents_buf);
 
-    let root_build_buf: |bytes|::DynamicBytes = join_rel(root_dir, "build.omg", is_win);
+    let root_build_buf: |byte_buffer|::ByteBuffer = join_rel(root_dir, "build.omg", is_win);
     blocks? write_text_file(view_bytes(@root_build_buf), "machine build(builder: @mutable BuildPlan) {}\n");
-    |bytes|::buffer_release(move root_build_buf);
+    |byte_buffer|::buffer_release(move root_build_buf);
 
-    let gitignore_buf: |bytes|::DynamicBytes = join_rel(root_dir, ".gitignore", is_win);
+    let gitignore_buf: |byte_buffer|::ByteBuffer = join_rel(root_dir, ".gitignore", is_win);
     blocks? write_text_file(view_bytes(@gitignore_buf), "/.agents/\n/target/\n");
-    |bytes|::buffer_release(move gitignore_buf);
+    |byte_buffer|::buffer_release(move gitignore_buf);
 }
 
 machine init_scratch_git_repo(
@@ -549,7 +419,7 @@ machine init_scratch_git_repo(
             blocks? run_git_checked(repo_dir, @add_args[..]);
             let commit_args: [@[u8]; 3] = ["commit", "-m", "initial"];
             blocks? run_git_checked(repo_dir, @commit_args[..]);
-            let bare_buf: |bytes|::DynamicBytes = join_rel(repo_dir, ".git/origin_bare.git", is_win);
+            let bare_buf: |byte_buffer|::ByteBuffer = join_rel(repo_dir, ".git/origin_bare.git", is_win);
             let bare_dir: @[u8] = view_bytes(@bare_buf);
             let bare_init_args: [@[u8]; 3] = ["init", "--bare", bare_dir];
             blocks? run_git_checked(repo_dir, @bare_init_args[..]);
@@ -557,7 +427,7 @@ machine init_scratch_git_repo(
             blocks? run_git_checked(repo_dir, @remote_args[..]);
             let push_args: [@[u8]; 4] = ["push", "-u", "origin", "main"];
             blocks? run_git_checked(repo_dir, @push_args[..]);
-            |bytes|::buffer_release(move bare_buf);
+            |byte_buffer|::buffer_release(move bare_buf);
         }
     };
 }
@@ -581,94 +451,84 @@ machine write_codex_transcript_json(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let empty_transcript: |bytes|::DynamicBytes = allocate_bytes(1024u64);
-    let before_session_timestamp: |bytes|::DynamicBytes = append_bytes(move empty_transcript, "{\"timestamp\":\"");
-    let after_session_timestamp: |bytes|::DynamicBytes = append_bytes(move before_session_timestamp, start_ts);
-    let before_session_identifier: |bytes|::DynamicBytes = append_bytes(move after_session_timestamp, "\",\"type\":\"session_meta\",\"payload\":{\"id\":\"");
-    let after_session_identifier: |bytes|::DynamicBytes = append_bytes(move before_session_identifier, session_id);
-    let after_session_record: |bytes|::DynamicBytes = append_bytes(move after_session_identifier, "\"}}\n");
-    let before_context_timestamp: |bytes|::DynamicBytes = append_bytes(move after_session_record, "{\"timestamp\":\"");
-    let after_context_timestamp: |bytes|::DynamicBytes = append_bytes(move before_context_timestamp, start_ts);
-    let before_model: |bytes|::DynamicBytes = append_bytes(move after_context_timestamp, "\",\"type\":\"turn_context\",\"payload\":{\"model\":\"");
-    let after_model: |bytes|::DynamicBytes = append_bytes(move before_model, model);
-    let before_effort: |bytes|::DynamicBytes = append_bytes(move after_model, "\",\"effort\":\"");
-    let after_effort: |bytes|::DynamicBytes = append_bytes(move before_effort, effort);
-    let after_context_record: |bytes|::DynamicBytes = append_bytes(move after_effort, "\"}}\n");
-    let after_user_prompts: |bytes|::DynamicBytes = append_user_messages(move after_context_record, start_ts, user_prompts);
-    let after_planner_record: |bytes|::DynamicBytes = match with_planner_tool {
+    let empty_transcript: |byte_buffer|::ByteBuffer = allocate_bytes(1024u64);
+    let before_session_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move empty_transcript, "{\"timestamp\":\"");
+    let after_session_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move before_session_timestamp, start_ts);
+    let before_session_identifier: |byte_buffer|::ByteBuffer = append_bytes(move after_session_timestamp, "\",\"type\":\"session_meta\",\"payload\":{\"id\":\"");
+    let after_session_identifier: |byte_buffer|::ByteBuffer = append_bytes(move before_session_identifier, session_id);
+    let after_session_record: |byte_buffer|::ByteBuffer = append_bytes(move after_session_identifier, "\"}}\n");
+    let before_context_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move after_session_record, "{\"timestamp\":\"");
+    let after_context_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move before_context_timestamp, start_ts);
+    let before_model: |byte_buffer|::ByteBuffer = append_bytes(move after_context_timestamp, "\",\"type\":\"turn_context\",\"payload\":{\"model\":\"");
+    let after_model: |byte_buffer|::ByteBuffer = append_bytes(move before_model, model);
+    let before_effort: |byte_buffer|::ByteBuffer = append_bytes(move after_model, "\",\"effort\":\"");
+    let after_effort: |byte_buffer|::ByteBuffer = append_bytes(move before_effort, effort);
+    let after_context_record: |byte_buffer|::ByteBuffer = append_bytes(move after_effort, "\"}}\n");
+    let after_user_prompts: |byte_buffer|::ByteBuffer = append_user_messages(move after_context_record, start_ts, user_prompts);
+    let after_planner_record: |byte_buffer|::ByteBuffer = match with_planner_tool {
         false -> move after_user_prompts,
         true -> {
-            let before_planner_timestamp: |bytes|::DynamicBytes = append_bytes(move after_user_prompts, "{\"timestamp\":\"");
-            let after_planner_timestamp: |bytes|::DynamicBytes = append_bytes(move before_planner_timestamp, start_ts);
+            let before_planner_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move after_user_prompts, "{\"timestamp\":\"");
+            let after_planner_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move before_planner_timestamp, start_ts);
             append_bytes(
                 move after_planner_timestamp,
                 "\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"PLANNER_RESPONSE\"}}\n"
             )
         }
     };
-    let before_usage_timestamp: |bytes|::DynamicBytes = append_bytes(move after_planner_record, "{\"timestamp\":\"");
-    let after_usage_timestamp: |bytes|::DynamicBytes = append_bytes(move before_usage_timestamp, end_ts);
-    let before_input_count: |bytes|::DynamicBytes = append_bytes(
+    let before_usage_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move after_planner_record, "{\"timestamp\":\"");
+    let after_usage_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move before_usage_timestamp, end_ts);
+    let before_input_count: |byte_buffer|::ByteBuffer = append_bytes(
         move after_usage_timestamp,
         "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":"
     );
-    let after_input_count: |bytes|::DynamicBytes = append_bytes(move before_input_count, input_tokens);
-    let before_cached_count: |bytes|::DynamicBytes = append_bytes(move after_input_count, ",\"cached_input_tokens\":");
-    let after_cached_count: |bytes|::DynamicBytes = append_bytes(move before_cached_count, cached_tokens);
-    let before_output_count: |bytes|::DynamicBytes = append_bytes(move after_cached_count, ",\"output_tokens\":");
-    let after_output_count: |bytes|::DynamicBytes = append_bytes(move before_output_count, output_tokens);
-    let buf_final: |bytes|::DynamicBytes = append_bytes(move after_output_count, "}}}}\n");
+    let after_input_count: |byte_buffer|::ByteBuffer = append_bytes(move before_input_count, input_tokens);
+    let before_cached_count: |byte_buffer|::ByteBuffer = append_bytes(move after_input_count, ",\"cached_input_tokens\":");
+    let after_cached_count: |byte_buffer|::ByteBuffer = append_bytes(move before_cached_count, cached_tokens);
+    let before_output_count: |byte_buffer|::ByteBuffer = append_bytes(move after_cached_count, ",\"output_tokens\":");
+    let after_output_count: |byte_buffer|::ByteBuffer = append_bytes(move before_output_count, output_tokens);
+    let buf_final: |byte_buffer|::ByteBuffer = append_bytes(move after_output_count, "}}}}\n");
     blocks? write_text_file(path, view_bytes(@buf_final));
-    |bytes|::buffer_release(move buf_final);
+    |byte_buffer|::buffer_release(move buf_final);
 
     machine append_bytes(
-        buffer: |bytes|::DynamicBytes,
+        buffer: |byte_buffer|::ByteBuffer,
         text: @[u8]
-    ) -> |bytes|::DynamicBytes
-        crashes? Trap
+    ) -> |byte_buffer|::ByteBuffer
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
-            |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                |bytes|::buffer_release(move failed);
-                crash Trap;
-            }
-        };
-        outcome
+        |byte_buffer|::buffer_push_bytes(move buffer, text)
     }
 
     machine append_user_messages(
-        buffer: |bytes|::DynamicBytes,
+        buffer: |byte_buffer|::ByteBuffer,
         timestamp_text: @[u8],
         remaining: u64
-    ) -> |bytes|::DynamicBytes
-        crashes? Trap
+    ) -> |byte_buffer|::ByteBuffer
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
-        let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
-            false -> buffer,
+        let outcome: |byte_buffer|::ByteBuffer = match remaining > 0u64 {
+            false -> move buffer,
             true -> {
-                let before_user_timestamp: |bytes|::DynamicBytes = append_bytes(move buffer, "{\"timestamp\":\"");
-                let after_user_timestamp: |bytes|::DynamicBytes = append_bytes(move before_user_timestamp, timestamp_text);
-                let after_message_body: |bytes|::DynamicBytes = append_bytes(
+                let before_user_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move buffer, "{\"timestamp\":\"");
+                let after_user_timestamp: |byte_buffer|::ByteBuffer = append_bytes(move before_user_timestamp, timestamp_text);
+                let after_message_body: |byte_buffer|::ByteBuffer = append_bytes(
                     move after_user_timestamp,
                     "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"steer\"}}\n"
                 );
                 append_user_messages(move after_message_body, timestamp_text, remaining - 1u64)
             }
         };
-        outcome
+        move outcome
     }
 }
 
 machine encode_claude_project_dir(
     path: @[u8]
-) -> |bytes|::DynamicBytes
-    crashes? Trap
+) -> |byte_buffer|::ByteBuffer
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
@@ -679,19 +539,18 @@ machine encode_claude_project_dir(
     encode_step(allocate_bytes(trimmed.length +| 16u64), trimmed, 0u64, trimmed.length)
 
     machine encode_step(
-        buffer: |bytes|::DynamicBytes,
+        buffer: |byte_buffer|::ByteBuffer,
         source: @[u8],
         index: u64,
         remaining: u64
-    ) -> |bytes|::DynamicBytes
+    ) -> |byte_buffer|::ByteBuffer
         requires remaining <= source.length && index == source.length - remaining
-        crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
-        let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
-            false -> buffer,
+        let outcome: |byte_buffer|::ByteBuffer = match remaining > 0u64 {
+            false -> move buffer,
             true -> {
                 let current_byte: u8 = source[index];
                 let mapped: u8 = match current_byte == 47u8 || current_byte == 92u8 || current_byte == 58u8 || current_byte == 95u8 || current_byte == 46u8
@@ -699,80 +558,47 @@ machine encode_claude_project_dir(
                     true -> 45u8,
                     false -> current_byte
                 };
-                let next_buf: |bytes|::DynamicBytes = match |bytes|::buffer_append_byte(move buffer, mapped) {
-                    |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        crash Trap;
-                    }
-                };
+                let next_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(move buffer, mapped);
                 encode_step(move next_buf, source, index + 1u64, remaining - 1u64)
             }
         };
-        outcome
+        move outcome
     }
 }
 
 machine append_json_string_part(
-    buffer: |bytes|::DynamicBytes,
+    buffer: |byte_buffer|::ByteBuffer,
     text: @[u8]
-) -> |bytes|::DynamicBytes
-    crashes? Trap
+) -> |byte_buffer|::ByteBuffer
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
-        |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
-        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-            |bytes|::buffer_release(move failed);
-            crash Trap;
-        }
-    };
-    outcome
+    |byte_buffer|::buffer_push_bytes(move buffer, text)
 }
 
 machine append_json_escaped(
-    buffer: |bytes|::DynamicBytes,
+    buffer: |byte_buffer|::ByteBuffer,
     source: @[u8],
     index: u64,
     remaining: u64
-) -> |bytes|::DynamicBytes
+) -> |byte_buffer|::ByteBuffer
     requires remaining <= source.length && index == source.length - remaining
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
     terminates by remaining
 {
-    let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
-        false -> buffer,
+    let outcome: |byte_buffer|::ByteBuffer = match remaining > 0u64 {
+        false -> move buffer,
         true -> {
             let current_byte: u8 = source[index];
-            let after_byte: |bytes|::DynamicBytes = match current_byte == 92u8 || current_byte == 34u8 {
-                true -> append_byte_safe(append_byte_safe(move buffer, 92u8), current_byte),
-                false -> append_byte_safe(move buffer, current_byte)
+            let after_byte: |byte_buffer|::ByteBuffer = match current_byte == 92u8 || current_byte == 34u8 {
+                true -> |byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_byte(move buffer, 92u8), current_byte),
+                false -> |byte_buffer|::buffer_push_byte(move buffer, current_byte)
             };
             append_json_escaped(move after_byte, source, index + 1u64, remaining - 1u64)
         }
     };
-    outcome
-
-    machine append_byte_safe(
-        buffer: |bytes|::DynamicBytes,
-        byte_value: u8
-    ) -> |bytes|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_byte(move buffer, byte_value) {
-            |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                |bytes|::buffer_release(move failed);
-                crash Trap;
-            }
-        };
-        outcome
-    }
+    move outcome
 }
 
 public machine test_command_lookup_and_missing_program()
@@ -787,17 +613,15 @@ public machine test_command_lookup_and_missing_program()
     blocks? run_git_checked(".", @version[..]);
 
     let empty: [@[u8]; 0] = [];
-    let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
+    let result: |process|::CommandResult = blocks? |process|::run_captured_command(
         "omega-xtask-missing-program-for-host-test",
         @empty[..],
         ".",
         @empty[..],
-        30000u64,
-        allocate_bytes(1024u64),
-        allocate_bytes(1024u64)
+        30000u64
     );
-    let failed: bool8 = result.spawn_failed && !result.succeeded && !result.timed_out;
-    |execution|::release_command_output(move result);
+    let failed: bool8 = !result.spawned && !|process|::command_result_succeeded(@result) && !result.timed_out;
+    |process|::command_result_release(move result);
     assert_true(failed);
 }
 
@@ -810,85 +634,72 @@ public machine test_repository_root_nested_and_refusal()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
 
-    let target_root_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "target_repo", is_win);
+    let target_root_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "target_repo", is_win);
     let target_root: @[u8] = view_bytes(@target_root_buf);
     blocks? make_dir(target_root);
     blocks? write_omega_workspace_markers(target_root, is_win);
 
-    let nested_dir_buf: |bytes|::DynamicBytes = join_rel(target_root, "nested/subdir", is_win);
+    let nested_dir_buf: |byte_buffer|::ByteBuffer = join_rel(target_root, "nested/subdir", is_win);
     let nested_dir: @[u8] = view_bytes(@nested_dir_buf);
     blocks? make_dir(nested_dir);
 
-    let source_omg_buf: |bytes|::DynamicBytes = join_rel(target_root, "probe/main.omg", is_win);
+    let source_omg_buf: |byte_buffer|::ByteBuffer = join_rel(target_root, "probe/main.omg", is_win);
     blocks? write_text_file(view_bytes(@source_omg_buf), "machine main() -> i32 { 0i32 }\n");
-    |bytes|::buffer_release(move source_omg_buf);
+    |byte_buffer|::buffer_release(move source_omg_buf);
 
-    let manifest_buf: |bytes|::DynamicBytes = join_rel(target_root, "probe/manifest.txt", is_win);
+    let manifest_buf: |byte_buffer|::ByteBuffer = join_rel(target_root, "probe/manifest.txt", is_win);
     let manifest_path: @[u8] = view_bytes(@manifest_buf);
     blocks? write_text_file(manifest_path, "main.omg\n");
 
     let record_rel: @[u8] = "audit/record.json";
-    let record_buf: |bytes|::DynamicBytes = join_rel(target_root, record_rel, is_win);
+    let record_buf: |byte_buffer|::ByteBuffer = join_rel(target_root, record_rel, is_win);
     let record_path: @[u8] = view_bytes(@record_buf);
 
     // 1. Nested checkout directory discovers target_root and writes record under target_root.
     let nested_items: [@[u8]; 4] = ["--manifest", manifest_path, "--record", record_path];
-    let nested_args: |string_list|::DynamicStringList = make_args(@nested_items[..]);
+    let nested_args: |text_list|::TextList = make_args(@nested_items[..]);
     let nested_code: i32 = blocks? |omission|::run_cli_from_dir(nested_dir, @nested_args, 0u64);
-    |string_list|::list_release(move nested_args);
+    |text_list|::text_list_release(move nested_args);
     assert_true(nested_code == 0i32);
     assert_true(blocks? path_exists(record_path));
 
     // Verify record contains canonical target root.
-    let canon_target_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? |filesystem_helpers|::canonicalize_to_buffer(target_root, allocate_bytes(512u64));
-    let canon_target_buf: |bytes|::DynamicBytes = match move canon_target_res {
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as resolved } -> resolved,
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-            |bytes|::buffer_release(move failed);
+    let canon_target_buf: |byte_buffer|::ByteBuffer = match blocks? |host_io|::canonicalize_path(target_root) {
+        |host_io|::BufferLookup::Found { value } -> move value,
+        |host_io|::BufferLookup::Missing -> {
             crash Trap;
         }
     };
-    let record_read: |filesystem_helpers|::BytesReadOutcome = blocks? |filesystem_helpers|::read_entire_file_exact(record_path, allocate_bytes(1024u64));
-    let record_contents_buf: |bytes|::DynamicBytes = match move record_read {
-        |filesystem_helpers|::BytesReadOutcome::Ok { buffer as content } -> content,
-        |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as content } -> {
-            |bytes|::buffer_release(move content);
+    let record_contents_buf: |byte_buffer|::ByteBuffer = match blocks? |host_io|::read_whole_file(record_path) {
+        |host_io|::FileReadOutcome::Ok { contents } -> move contents,
+        |host_io|::FileReadOutcome::Missing -> {
             crash Trap;
         },
-        |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as content } -> {
-            |bytes|::buffer_release(move content);
-            crash Trap;
-        },
-        |filesystem_helpers|::BytesReadOutcome::Failed { buffer as content } -> {
-            |bytes|::buffer_release(move content);
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> {
             crash Trap;
         }
     };
     let record_slice: @[u8] = view_bytes(@record_contents_buf);
-    let found_root: bool8 = match |bytes|::find_subslice_from(record_slice, "\"root\":", 0u64) {
-        |bytes|::FindOutcome::Found { index as _ } -> true,
-        |bytes|::FindOutcome::NotFound -> false
-    };
-    assert_true(found_root);
-    |bytes|::buffer_release(move record_contents_buf);
-    |bytes|::buffer_release(move canon_target_buf);
+    assert_true(|byte_buffer|::bytes_contains(record_slice, "\"root\":"));
+    |byte_buffer|::buffer_release(move record_contents_buf);
+    |byte_buffer|::buffer_release(move canon_target_buf);
 
     // 2. Unrelated git repo without Omega markers refuses without creating an audit file.
-    let unrelated_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "unrelated_repo", is_win);
+    let unrelated_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "unrelated_repo", is_win);
     let unrelated_dir: @[u8] = view_bytes(@unrelated_buf);
     blocks? make_dir(unrelated_dir);
     let git_init_args: [@[u8]; 2] = ["init", "-q"];
     blocks? run_git_checked(unrelated_dir, @git_init_args[..]);
-    let unrelated_rec_buf: |bytes|::DynamicBytes = join_rel(unrelated_dir, "audit/refused.json", is_win);
+    let unrelated_rec_buf: |byte_buffer|::ByteBuffer = join_rel(unrelated_dir, "audit/refused.json", is_win);
     let unrelated_rec: @[u8] = view_bytes(@unrelated_rec_buf);
 
     let refused_items: [@[u8]; 4] = ["--manifest", manifest_path, "--record", unrelated_rec];
-    let refused_args: |string_list|::DynamicStringList = make_args(@refused_items[..]);
+    let refused_args: |text_list|::TextList = make_args(@refused_items[..]);
     let refused_code: i32 = blocks? |omission|::run_cli_from_dir(unrelated_dir, @refused_args, 0u64);
-    |string_list|::list_release(move refused_args);
+    |text_list|::text_list_release(move refused_args);
     assert_true(refused_code != 0i32);
     assert_true(!(blocks? path_exists(unrelated_rec)));
 
@@ -901,20 +712,20 @@ public machine test_repository_root_nested_and_refusal()
         "--record",
         unrelated_rec
     ];
-    let explicit_args: |string_list|::DynamicStringList = make_args(@explicit_items[..]);
+    let explicit_args: |text_list|::TextList = make_args(@explicit_items[..]);
     let explicit_code: i32 = blocks? |omission|::run_cli_from_dir(unrelated_dir, @explicit_args, 0u64);
-    |string_list|::list_release(move explicit_args);
+    |text_list|::text_list_release(move explicit_args);
     assert_true(explicit_code == 0i32);
     assert_true(blocks? path_exists(unrelated_rec));
 
-    |bytes|::buffer_release(move unrelated_rec_buf);
-    |bytes|::buffer_release(move unrelated_buf);
-    |bytes|::buffer_release(move record_buf);
-    |bytes|::buffer_release(move manifest_buf);
-    |bytes|::buffer_release(move nested_dir_buf);
-    |bytes|::buffer_release(move target_root_buf);
+    |byte_buffer|::buffer_release(move unrelated_rec_buf);
+    |byte_buffer|::buffer_release(move unrelated_buf);
+    |byte_buffer|::buffer_release(move record_buf);
+    |byte_buffer|::buffer_release(move manifest_buf);
+    |byte_buffer|::buffer_release(move nested_dir_buf);
+    |byte_buffer|::buffer_release(move target_root_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_claims_preflight_without_git()
@@ -926,7 +737,7 @@ public machine test_claims_preflight_without_git()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let workspace: @[u8] = view_bytes(@scratch);
     blocks? write_omega_workspace_markers(workspace, is_win);
 
@@ -935,21 +746,21 @@ public machine test_claims_preflight_without_git()
     blocks? run_expect_1(workspace, "-h", 0i32);
 
     let release_help_items: [@[u8]; 2] = ["release", "--help"];
-    let release_help: |string_list|::DynamicStringList = make_args(@release_help_items[..]);
+    let release_help: |text_list|::TextList = make_args(@release_help_items[..]);
     let code_release_help: i32 = blocks? |claims|::run_cli_in_repo(workspace, @release_help, 0u64);
-    |string_list|::list_release(move release_help);
+    |text_list|::text_list_release(move release_help);
     assert_true(code_release_help == 0i32);
 
     let claim_help_items: [@[u8]; 2] = ["claim", "--help"];
-    let claim_help: |string_list|::DynamicStringList = make_args(@claim_help_items[..]);
+    let claim_help: |text_list|::TextList = make_args(@claim_help_items[..]);
     let code_claim_help: i32 = blocks? |claims|::run_cli_in_repo(workspace, @claim_help, 0u64);
-    |string_list|::list_release(move claim_help);
+    |text_list|::text_list_release(move claim_help);
     assert_true(code_claim_help == 0i32);
 
     let note_help_short_items: [@[u8]; 2] = ["note", "-h"];
-    let note_help_short: |string_list|::DynamicStringList = make_args(@note_help_short_items[..]);
+    let note_help_short: |text_list|::TextList = make_args(@note_help_short_items[..]);
     let code_note_help_short: i32 = blocks? |claims|::run_cli_in_repo(workspace, @note_help_short, 0u64);
-    |string_list|::list_release(move note_help_short);
+    |text_list|::text_list_release(move note_help_short);
     assert_true(code_note_help_short == 0i32);
 
     // Option/argument validation errors -> exit 2 before git
@@ -959,32 +770,32 @@ public machine test_claims_preflight_without_git()
     blocks? run_expect_1(workspace, "--unknown", 2i32);
 
     let note_missing_text_items: [@[u8]; 3] = ["note", "--ticket", "t"];
-    let note_missing_text: |string_list|::DynamicStringList = make_args(@note_missing_text_items[..]);
+    let note_missing_text: |text_list|::TextList = make_args(@note_missing_text_items[..]);
     let code_note_missing_text: i32 = blocks? |claims|::run_cli_in_repo(workspace, @note_missing_text, 0u64);
-    |string_list|::list_release(move note_missing_text);
+    |text_list|::text_list_release(move note_missing_text);
     assert_true(code_note_missing_text == 2i32);
 
     let missing_owner_items: [@[u8]; 4] = ["claim", "--item", "t", "--owner"];
-    let missing_owner_val: |string_list|::DynamicStringList = make_args(@missing_owner_items[..]);
+    let missing_owner_val: |text_list|::TextList = make_args(@missing_owner_items[..]);
     let code_missing_owner: i32 = blocks? |claims|::run_cli_in_repo(workspace, @missing_owner_val, 0u64);
-    |string_list|::list_release(move missing_owner_val);
+    |text_list|::text_list_release(move missing_owner_val);
     assert_true(code_missing_owner == 2i32);
 
     let status_unknown_items: [@[u8]; 2] = ["status", "--unknown"];
-    let status_unknown: |string_list|::DynamicStringList = make_args(@status_unknown_items[..]);
+    let status_unknown: |text_list|::TextList = make_args(@status_unknown_items[..]);
     let code_status_unknown: i32 = blocks? |claims|::run_cli_in_repo(workspace, @status_unknown, 0u64);
-    |string_list|::list_release(move status_unknown);
+    |text_list|::text_list_release(move status_unknown);
     assert_true(code_status_unknown == 2i32);
 
     // `--help` as value to `--text` must NOT trigger help: reaches git on non-git dir -> exit 1.
     let note_help_items: [@[u8]; 5] = ["note", "--ticket", "t", "--text", "--help"];
-    let note_text_help: |string_list|::DynamicStringList = make_args(@note_help_items[..]);
+    let note_text_help: |text_list|::TextList = make_args(@note_help_items[..]);
     let code_note_help: i32 = blocks? |claims|::run_cli_in_repo(workspace, @note_text_help, 0u64);
-    |string_list|::list_release(move note_text_help);
+    |text_list|::text_list_release(move note_text_help);
     assert_true(code_note_help == 1i32);
 
     blocks? remove_scratch_tree(workspace);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 
     machine run_expect_1(
         repo: @[u8],
@@ -998,9 +809,9 @@ public machine test_claims_preflight_without_git()
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let single_items: [@[u8]; 1] = [single_arg];
-        let args: |string_list|::DynamicStringList = make_args(@single_items[..]);
+        let args: |text_list|::TextList = make_args(@single_items[..]);
         let code: i32 = blocks? |claims|::run_cli_in_repo(repo, @args, 0u64);
-        |string_list|::list_release(move args);
+        |text_list|::text_list_release(move args);
         assert_true(code == expected);
     }
 }
@@ -1014,33 +825,33 @@ public machine test_worktree_status_claim_before_first_commit()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "unborn_main", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "unborn_main", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, false, is_win);
 
     // Seed an empty worker-1 slot metadata entry before any commit exists.
-    let slot_dir_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
+    let slot_dir_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
     blocks? make_dir(view_bytes(@slot_dir_buf));
-    let gitdir_meta_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".git/worktrees/worker-1/gitdir", is_win);
+    let gitdir_meta_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".git/worktrees/worker-1/gitdir", is_win);
     blocks? write_text_file(view_bytes(@gitdir_meta_buf), ".agents/worktree/worker-1/.git\n");
-    let topic_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".git/worktrees/worker-1/topic", is_win);
+    let topic_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".git/worktrees/worker-1/topic", is_win);
     blocks? write_text_file(view_bytes(@topic_buf), "tools-status-control\n");
 
     let status_items: [@[u8]; 1] = ["status"];
-    let status_args: |string_list|::DynamicStringList = make_args(@status_items[..]);
+    let status_args: |text_list|::TextList = make_args(@status_items[..]);
     let status_code: i32 = blocks? |worktree|::run_cli_at_checkout(main_dir, false, @status_args, 0u64);
-    |string_list|::list_release(move status_args);
+    |text_list|::text_list_release(move status_args);
     assert_true(status_code == 0i32);
     assert_true(blocks? path_exists(view_bytes(@topic_buf)));
 
-    |bytes|::buffer_release(move topic_buf);
-    |bytes|::buffer_release(move gitdir_meta_buf);
-    |bytes|::buffer_release(move slot_dir_buf);
-    |bytes|::buffer_release(move main_buf);
+    |byte_buffer|::buffer_release(move topic_buf);
+    |byte_buffer|::buffer_release(move gitdir_meta_buf);
+    |byte_buffer|::buffer_release(move slot_dir_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_worktree_assigned_slot_survives_acquire_and_clean()
@@ -1052,53 +863,53 @@ public machine test_worktree_assigned_slot_survives_acquire_and_clean()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "main_checkout", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "main_checkout", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
     let acq1_items: [@[u8]; 2] = ["acquire", "tools-worktree-first"];
-    let acq1: |string_list|::DynamicStringList = make_args(@acq1_items[..]);
+    let acq1: |text_list|::TextList = make_args(@acq1_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq1, 0u64)) == 0i32);
-    |string_list|::list_release(move acq1);
+    |text_list|::text_list_release(move acq1);
 
-    let worker1_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
+    let worker1_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
     let worker1: @[u8] = view_bytes(@worker1_buf);
     assert_true(blocks? path_exists(worker1));
-    let marker_buf: |bytes|::DynamicBytes = join_rel(worker1, "assigned_work.txt", is_win);
+    let marker_buf: |byte_buffer|::ByteBuffer = join_rel(worker1, "assigned_work.txt", is_win);
     blocks? write_text_file(view_bytes(@marker_buf), "wip commit\n");
     let add_args: [@[u8]; 2] = ["add", "assigned_work.txt"];
     blocks? run_git_checked(worker1, @add_args[..]);
     let commit_args: [@[u8]; 3] = ["commit", "-m", "assigned slot work"];
     blocks? run_git_checked(worker1, @commit_args[..]);
-    |bytes|::buffer_release(move marker_buf);
+    |byte_buffer|::buffer_release(move marker_buf);
 
     // Second acquire must use another slot and keep worker-1 intact.
     let acq2_items: [@[u8]; 2] = ["acquire", "tools-worktree-second"];
-    let acq2: |string_list|::DynamicStringList = make_args(@acq2_items[..]);
+    let acq2: |text_list|::TextList = make_args(@acq2_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq2, 0u64)) == 0i32);
-    |string_list|::list_release(move acq2);
+    |text_list|::text_list_release(move acq2);
 
-    let worker2_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-2", is_win);
+    let worker2_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-2", is_win);
     assert_true(blocks? path_exists(view_bytes(@worker2_buf)));
-    let topic1_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".git/worktrees/worker-1/topic", is_win);
+    let topic1_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".git/worktrees/worker-1/topic", is_win);
     assert_true(blocks? path_exists(view_bytes(@topic1_buf)));
 
     // Clean must preserve assigned worker-1.
     let clean_items: [@[u8]; 1] = ["clean"];
-    let clean_args: |string_list|::DynamicStringList = make_args(@clean_items[..]);
+    let clean_args: |text_list|::TextList = make_args(@clean_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @clean_args, 0u64)) == 0i32);
-    |string_list|::list_release(move clean_args);
+    |text_list|::text_list_release(move clean_args);
     assert_true(blocks? path_exists(worker1));
     assert_true(blocks? path_exists(view_bytes(@topic1_buf)));
 
-    |bytes|::buffer_release(move topic1_buf);
-    |bytes|::buffer_release(move worker2_buf);
-    |bytes|::buffer_release(move worker1_buf);
-    |bytes|::buffer_release(move main_buf);
+    |byte_buffer|::buffer_release(move topic1_buf);
+    |byte_buffer|::buffer_release(move worker2_buf);
+    |byte_buffer|::buffer_release(move worker1_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_worktree_clean_keep_and_dry_run()
@@ -1110,67 +921,67 @@ public machine test_worktree_clean_keep_and_dry_run()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "clean_repo", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "clean_repo", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
     let acq1_items: [@[u8]; 2] = ["acquire", "tools-slot-one"];
-    let acq1: |string_list|::DynamicStringList = make_args(@acq1_items[..]);
+    let acq1: |text_list|::TextList = make_args(@acq1_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq1, 0u64)) == 0i32);
-    |string_list|::list_release(move acq1);
+    |text_list|::text_list_release(move acq1);
 
     let acq2_items: [@[u8]; 2] = ["acquire", "tools-slot-two"];
-    let acq2: |string_list|::DynamicStringList = make_args(@acq2_items[..]);
+    let acq2: |text_list|::TextList = make_args(@acq2_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq2, 0u64)) == 0i32);
-    |string_list|::list_release(move acq2);
+    |text_list|::text_list_release(move acq2);
 
     let rel1_items: [@[u8]; 2] = ["release", "worker-1"];
-    let rel1: |string_list|::DynamicStringList = make_args(@rel1_items[..]);
+    let rel1: |text_list|::TextList = make_args(@rel1_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @rel1, 0u64)) == 0i32);
-    |string_list|::list_release(move rel1);
+    |text_list|::text_list_release(move rel1);
 
     let rel2_items: [@[u8]; 2] = ["release", "worker-2"];
-    let rel2: |string_list|::DynamicStringList = make_args(@rel2_items[..]);
+    let rel2: |text_list|::TextList = make_args(@rel2_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @rel2, 0u64)) == 0i32);
-    |string_list|::list_release(move rel2);
+    |text_list|::text_list_release(move rel2);
 
     // Put cache markers in both idle slots.
-    let sentinel1_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1/target/sentinel.txt", is_win);
+    let sentinel1_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1/target/sentinel.txt", is_win);
     blocks? write_text_file(view_bytes(@sentinel1_buf), "keep-me\n");
-    let sentinel2_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-2/target/sentinel.txt", is_win);
+    let sentinel2_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-2/target/sentinel.txt", is_win);
     blocks? write_text_file(view_bytes(@sentinel2_buf), "keep-two\n");
 
     let dry_items: [@[u8]; 4] = ["clean", "--dry-run", "--keep", "worker-1"];
-    let dry_args: |string_list|::DynamicStringList = make_args(@dry_items[..]);
+    let dry_args: |text_list|::TextList = make_args(@dry_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @dry_args, 0u64)) == 0i32);
-    |string_list|::list_release(move dry_args);
+    |text_list|::text_list_release(move dry_args);
 
-    let worker1_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
-    let worker2_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-2", is_win);
+    let worker1_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
+    let worker2_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-2", is_win);
     assert_true(blocks? path_exists(view_bytes(@worker1_buf)));
     assert_true(blocks? path_exists(view_bytes(@worker2_buf)));
 
     let clean_keep_items: [@[u8]; 3] = ["clean", "--keep", "worker-1"];
-    let clean_keep_args: |string_list|::DynamicStringList = make_args(@clean_keep_items[..]);
+    let clean_keep_args: |text_list|::TextList = make_args(@clean_keep_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @clean_keep_args, 0u64)) == 0i32);
-    |string_list|::list_release(move clean_keep_args);
+    |text_list|::text_list_release(move clean_keep_args);
 
     // Kept slot preserves its cache; pool remains healthy.
     assert_true(blocks? path_exists(view_bytes(@sentinel1_buf)));
     let status_items: [@[u8]; 1] = ["status"];
-    let status_args: |string_list|::DynamicStringList = make_args(@status_items[..]);
+    let status_args: |text_list|::TextList = make_args(@status_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @status_args, 0u64)) == 0i32);
-    |string_list|::list_release(move status_args);
+    |text_list|::text_list_release(move status_args);
 
-    |bytes|::buffer_release(move worker2_buf);
-    |bytes|::buffer_release(move worker1_buf);
-    |bytes|::buffer_release(move sentinel2_buf);
-    |bytes|::buffer_release(move sentinel1_buf);
-    |bytes|::buffer_release(move main_buf);
+    |byte_buffer|::buffer_release(move worker2_buf);
+    |byte_buffer|::buffer_release(move worker1_buf);
+    |byte_buffer|::buffer_release(move sentinel2_buf);
+    |byte_buffer|::buffer_release(move sentinel1_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_worktree_resume_reuse_and_keep_validation()
@@ -1182,58 +993,58 @@ public machine test_worktree_resume_reuse_and_keep_validation()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "reuse_repo", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "reuse_repo", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
     let acq1_items: [@[u8]; 2] = ["acquire", "tools-cache"];
-    let acq1: |string_list|::DynamicStringList = make_args(@acq1_items[..]);
+    let acq1: |text_list|::TextList = make_args(@acq1_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq1, 0u64)) == 0i32);
-    |string_list|::list_release(move acq1);
+    |text_list|::text_list_release(move acq1);
 
-    let cache_file_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1/target/cache.stamp", is_win);
+    let cache_file_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1/target/cache.stamp", is_win);
     let cache_file: @[u8] = view_bytes(@cache_file_buf);
     blocks? write_text_file(cache_file, "warm\n");
 
     let rel1_items: [@[u8]; 2] = ["release", "worker-1"];
-    let rel1: |string_list|::DynamicStringList = make_args(@rel1_items[..]);
+    let rel1: |text_list|::TextList = make_args(@rel1_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @rel1, 0u64)) == 0i32);
-    |string_list|::list_release(move rel1);
+    |text_list|::text_list_release(move rel1);
     assert_true(blocks? path_exists(cache_file));
 
     let acq2_items: [@[u8]; 2] = ["acquire", "tools-reused"];
-    let acq2: |string_list|::DynamicStringList = make_args(@acq2_items[..]);
+    let acq2: |text_list|::TextList = make_args(@acq2_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq2, 0u64)) == 0i32);
-    |string_list|::list_release(move acq2);
+    |text_list|::text_list_release(move acq2);
     assert_true(blocks? path_exists(cache_file));
 
     // `--keep` requires a concrete worktree slot name after each `--keep`.
     let k1_items: [@[u8]; 2] = ["clean", "--keep"];
-    let missing_keep_argument: |string_list|::DynamicStringList = make_args(@k1_items[..]);
+    let missing_keep_argument: |text_list|::TextList = make_args(@k1_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @missing_keep_argument, 0u64)) == 2i32);
-    |string_list|::list_release(move missing_keep_argument);
+    |text_list|::text_list_release(move missing_keep_argument);
 
     let k2_items: [@[u8]; 3] = ["clean", "--keep", "--dry-run"];
-    let flag_as_keep_value: |string_list|::DynamicStringList = make_args(@k2_items[..]);
+    let flag_as_keep_value: |text_list|::TextList = make_args(@k2_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @flag_as_keep_value, 0u64)) == 2i32);
-    |string_list|::list_release(move flag_as_keep_value);
+    |text_list|::text_list_release(move flag_as_keep_value);
 
     let k3_items: [@[u8]; 3] = ["clean", "--keep", ""];
-    let empty_keep_value: |string_list|::DynamicStringList = make_args(@k3_items[..]);
+    let empty_keep_value: |text_list|::TextList = make_args(@k3_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @empty_keep_value, 0u64)) == 2i32);
-    |string_list|::list_release(move empty_keep_value);
+    |text_list|::text_list_release(move empty_keep_value);
 
     let k4_items: [@[u8]; 4] = ["clean", "--keep", "worker-1", "--keep"];
-    let missing_repeated_keep_value: |string_list|::DynamicStringList = make_args(@k4_items[..]);
+    let missing_repeated_keep_value: |text_list|::TextList = make_args(@k4_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @missing_repeated_keep_value, 0u64)) == 2i32);
-    |string_list|::list_release(move missing_repeated_keep_value);
+    |text_list|::text_list_release(move missing_repeated_keep_value);
 
-    |bytes|::buffer_release(move cache_file_buf);
-    |bytes|::buffer_release(move main_buf);
+    |byte_buffer|::buffer_release(move cache_file_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_worktree_ignores_unmanaged_and_rejects_list()
@@ -1245,44 +1056,44 @@ public machine test_worktree_ignores_unmanaged_and_rejects_list()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "unmanaged_repo", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "unmanaged_repo", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
-    let notes_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/notes.txt", is_win);
+    let notes_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/notes.txt", is_win);
     let notes_path: @[u8] = view_bytes(@notes_buf);
     blocks? write_text_file(notes_path, "keep notes\n");
 
-    let sandbox_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/manual-sandbox/README.md", is_win);
+    let sandbox_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/manual-sandbox/README.md", is_win);
     let sandbox_path: @[u8] = view_bytes(@sandbox_buf);
     blocks? write_text_file(sandbox_path, "manual\n");
 
     let status_items: [@[u8]; 1] = ["status"];
-    let status_args: |string_list|::DynamicStringList = make_args(@status_items[..]);
+    let status_args: |text_list|::TextList = make_args(@status_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @status_args, 0u64)) == 0i32);
-    |string_list|::list_release(move status_args);
+    |text_list|::text_list_release(move status_args);
     assert_true(blocks? path_exists(notes_path));
     assert_true(blocks? path_exists(sandbox_path));
 
     let clean_items: [@[u8]; 1] = ["clean"];
-    let clean_args: |string_list|::DynamicStringList = make_args(@clean_items[..]);
+    let clean_args: |text_list|::TextList = make_args(@clean_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @clean_args, 0u64)) == 0i32);
-    |string_list|::list_release(move clean_args);
+    |text_list|::text_list_release(move clean_args);
     assert_true(blocks? path_exists(notes_path));
     assert_true(blocks? path_exists(sandbox_path));
 
     let list_items: [@[u8]; 1] = ["list"];
-    let list_args: |string_list|::DynamicStringList = make_args(@list_items[..]);
+    let list_args: |text_list|::TextList = make_args(@list_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @list_args, 0u64)) == 2i32);
-    |string_list|::list_release(move list_args);
+    |text_list|::text_list_release(move list_args);
 
-    |bytes|::buffer_release(move sandbox_buf);
-    |bytes|::buffer_release(move notes_buf);
-    |bytes|::buffer_release(move main_buf);
+    |byte_buffer|::buffer_release(move sandbox_buf);
+    |byte_buffer|::buffer_release(move notes_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 machine assert_contains(
@@ -1291,11 +1102,7 @@ machine assert_contains(
 )
     crashes? Trap
 {
-    let found: bool8 = match |bytes|::find_subslice_from(haystack, needle, 0u64) {
-        |bytes|::FindOutcome::Found { index as _ } -> true,
-        |bytes|::FindOutcome::NotFound -> false
-    };
-    assert_true(found);
+    assert_true(|byte_buffer|::bytes_contains(haystack, needle));
 }
 
 public machine test_provenance_codex_thread_isolation_and_unavailable()
@@ -1307,18 +1114,18 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
 
-    let repo_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "repo", is_win);
+    let repo_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "repo", is_win);
     let repo_dir: @[u8] = view_bytes(@repo_buf);
     blocks? init_scratch_git_repo(repo_dir, true, is_win);
 
-    let home_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "home", is_win);
+    let home_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "home", is_win);
     let home_dir: @[u8] = view_bytes(@home_buf);
     blocks? make_dir(home_dir);
 
-    let active_buf: |bytes|::DynamicBytes = join_rel(home_dir, ".codex/sessions/2026/04/12/rollout-2026-04-12T00-00-00-thread-active.jsonl", is_win);
+    let active_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".codex/sessions/2026/04/12/rollout-2026-04-12T00-00-00-thread-active.jsonl", is_win);
     let active_path: @[u8] = view_bytes(@active_buf);
     blocks? write_codex_transcript_json(
         active_path,
@@ -1336,7 +1143,7 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
 
     // Ensure foreign transcript has strictly newer modified_secs.
     blocks? |time_host|::TimeHost::sleep(1100u32);
-    let foreign_buf: |bytes|::DynamicBytes = join_rel(home_dir, ".codex/sessions/2026/04/12/rollout-2026-04-12T00-02-00-thread-foreign.jsonl", is_win);
+    let foreign_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".codex/sessions/2026/04/12/rollout-2026-04-12T00-02-00-thread-foreign.jsonl", is_win);
     let foreign_path: @[u8] = view_bytes(@foreign_buf);
     blocks? write_codex_transcript_json(
         foreign_path,
@@ -1354,7 +1161,7 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
 
     // 1. Active thread isolates away newer foreign transcript.
     let full_items: [@[u8]; 1] = ["--full-session"];
-    let full_args: |string_list|::DynamicStringList = make_args(@full_items[..]);
+    let full_args: |text_list|::TextList = make_args(@full_items[..]);
     let res1: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(repo_dir, true, home_dir, 1u64, "thread-active", @full_args, 0u64);
     assert_true(res1.exit_code == 0i32);
     let line1: @[u8] = view_bytes(@res1.output_line);
@@ -1374,7 +1181,7 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
 
     // 4. Explicit --transcript overrides CODEX_THREAD_ID and ignores PLANNER_RESPONSE inside Codex JSONL.
     let explicit_items: [@[u8]; 3] = ["--full-session", "--transcript", foreign_path];
-    let explicit_args: |string_list|::DynamicStringList = make_args(@explicit_items[..]);
+    let explicit_args: |text_list|::TextList = make_args(@explicit_items[..]);
     let res4: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         repo_dir,
         true,
@@ -1387,11 +1194,11 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
     assert_true(res4.exit_code == 0i32);
     assert_contains(view_bytes(@res4.output_line), "Agent: Codex | Model: gpt-5.3");
     _ = |provenance|::release_provenance_capture(move res4);
-    |string_list|::list_release(move explicit_args);
+    |text_list|::text_list_release(move explicit_args);
 
     // 5. --allow-unavailable on missing thread emits unavailable without borrowing foreign thread.
     let allow_items: [@[u8]; 2] = ["--full-session", "--allow-unavailable"];
-    let allow_args: |string_list|::DynamicStringList = make_args(@allow_items[..]);
+    let allow_args: |text_list|::TextList = make_args(@allow_items[..]);
     let res5: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         repo_dir,
         true,
@@ -1402,7 +1209,7 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
         0u64
     );
     assert_true(res5.exit_code == 0i32);
-    assert_true(|bytes|::slice_equal(
+    assert_true(|byte_buffer|::bytes_equal(
         view_bytes(@res5.output_line),
         "Agent: Codex | Model: unavailable | Effort: unavailable | Tokens: unavailable in (unavailable cached), unavailable out | Steps: unavailable | Time: unavailable | Steers: unavailable"
     ));
@@ -1415,14 +1222,14 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
     _ = |provenance|::release_provenance_capture(move res6);
 
     // 7. Invalid explicit --transcript fails even with --allow-unavailable.
-    let bad_path_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "does_not_exist.jsonl", is_win);
+    let bad_path_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "does_not_exist.jsonl", is_win);
     let bad_explicit_items: [@[u8]; 4] = [
         "--full-session",
         "--allow-unavailable",
         "--transcript",
         view_bytes(@bad_path_buf)
     ];
-    let bad_explicit_args: |string_list|::DynamicStringList = make_args(@bad_explicit_items[..]);
+    let bad_explicit_args: |text_list|::TextList = make_args(@bad_explicit_items[..]);
     let res7: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         repo_dir,
         true,
@@ -1433,11 +1240,11 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
         0u64
     );
     assert_true(|provenance|::release_provenance_capture(move res7) == 2i32);
-    |string_list|::list_release(move bad_explicit_args);
-    |bytes|::buffer_release(move bad_path_buf);
+    |text_list|::text_list_release(move bad_explicit_args);
+    |byte_buffer|::buffer_release(move bad_path_buf);
 
     // 8. Corrupted active transcript fails without --allow-unavailable, recovers with it.
-    let corrupt_buf: |bytes|::DynamicBytes = join_rel(home_dir, ".codex/sessions/2026/04/12/rollout-2026-04-12T00-03-00-thread-corrupt.jsonl", is_win);
+    let corrupt_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".codex/sessions/2026/04/12/rollout-2026-04-12T00-03-00-thread-corrupt.jsonl", is_win);
     blocks? write_text_file(view_bytes(@corrupt_buf), "not json at all {{{\n");
     let res8_strict: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         repo_dir,
@@ -1463,15 +1270,15 @@ public machine test_provenance_codex_thread_isolation_and_unavailable()
     assert_contains(view_bytes(@res8_allow.output_line), "Model: unavailable");
     _ = |provenance|::release_provenance_capture(move res8_allow);
 
-    |bytes|::buffer_release(move corrupt_buf);
-    |string_list|::list_release(move allow_args);
-    |string_list|::list_release(move full_args);
-    |bytes|::buffer_release(move foreign_buf);
-    |bytes|::buffer_release(move active_buf);
-    |bytes|::buffer_release(move home_buf);
-    |bytes|::buffer_release(move repo_buf);
+    |byte_buffer|::buffer_release(move corrupt_buf);
+    |text_list|::text_list_release(move allow_args);
+    |text_list|::text_list_release(move full_args);
+    |byte_buffer|::buffer_release(move foreign_buf);
+    |byte_buffer|::buffer_release(move active_buf);
+    |byte_buffer|::buffer_release(move home_buf);
+    |byte_buffer|::buffer_release(move repo_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_provenance_worktree_interval_boundaries()
@@ -1483,45 +1290,45 @@ public machine test_provenance_worktree_interval_boundaries()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "interval_repo", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "interval_repo", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
     // Acquiring worker-1 writes `.git/worktrees/worker-1/omega-work-interval.json`.
     let acq_items: [@[u8]; 2] = ["acquire", "tools-interval-slot"];
-    let acq_args: |string_list|::DynamicStringList = make_args(@acq_items[..]);
+    let acq_args: |text_list|::TextList = make_args(@acq_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq_args, 0u64)) == 0i32);
-    |string_list|::list_release(move acq_args);
+    |text_list|::text_list_release(move acq_args);
 
-    let slot_dir_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
+    let slot_dir_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
     let slot_dir: @[u8] = view_bytes(@slot_dir_buf);
-    let slot_interval_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".git/worktrees/worker-1/omega-work-interval.json", is_win);
+    let slot_interval_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".git/worktrees/worker-1/omega-work-interval.json", is_win);
     let slot_interval: @[u8] = view_bytes(@slot_interval_buf);
     assert_true(blocks? path_exists(slot_interval));
 
     // Dirty tree must refuse `worktree begin`, while main checkout also refuses `worktree begin`.
     let begin_items: [@[u8]; 1] = ["begin"];
-    let begin_args: |string_list|::DynamicStringList = make_args(@begin_items[..]);
+    let begin_args: |text_list|::TextList = make_args(@begin_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @begin_args, 0u64)) != 0i32);
 
-    let dirty_buf: |bytes|::DynamicBytes = join_rel(slot_dir, "dirty.txt", is_win);
+    let dirty_buf: |byte_buffer|::ByteBuffer = join_rel(slot_dir, "dirty.txt", is_win);
     let dirty_path: @[u8] = view_bytes(@dirty_buf);
     blocks? write_text_file(dirty_path, "untracked dirty\n");
     assert_true((blocks? |worktree|::run_cli_at_checkout(slot_dir, false, @begin_args, 0u64)) != 0i32);
 
     // Clean worker-1 slot succeeds `worktree begin` and refreshes `.git/worktrees/worker-1/omega-work-interval.json`.
     blocks? remove_file_safe(dirty_path);
-    |bytes|::buffer_release(move dirty_buf);
+    |byte_buffer|::buffer_release(move dirty_buf);
     assert_true((blocks? |worktree|::run_cli_at_checkout(slot_dir, false, @begin_args, 0u64)) == 0i32);
-    |string_list|::list_release(move begin_args);
+    |text_list|::text_list_release(move begin_args);
     assert_true(blocks? path_exists(slot_interval));
 
     // Seed an isolated Codex transcript strictly in the future so interval matches cleanly.
-    let home_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "interval_home", is_win);
+    let home_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "interval_home", is_win);
     let home_dir: @[u8] = view_bytes(@home_buf);
-    let tx_buf: |bytes|::DynamicBytes = join_rel(home_dir, ".codex/sessions/2099/01/01/rollout-2099-01-01T00-00-00-thread-int.jsonl", is_win);
+    let tx_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".codex/sessions/2099/01/01/rollout-2099-01-01T00-00-00-thread-int.jsonl", is_win);
     blocks? write_codex_transcript_json(
         view_bytes(@tx_buf),
         "thread-int",
@@ -1536,7 +1343,7 @@ public machine test_provenance_worktree_interval_boundaries()
         false
     );
 
-    let empty_cli_args: |string_list|::DynamicStringList = allocate_list();
+    let empty_cli_args: |text_list|::TextList = allocate_list();
     let res_ok: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         slot_dir,
         true,
@@ -1577,20 +1384,20 @@ public machine test_provenance_worktree_interval_boundaries()
     assert_true(|provenance|::release_provenance_capture(move res_missing) == 2i32);
 
     let full_items: [@[u8]; 1] = ["--full-session"];
-    let full_args: |string_list|::DynamicStringList = make_args(@full_items[..]);
+    let full_args: |text_list|::TextList = make_args(@full_items[..]);
     let res_full: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(slot_dir, true, home_dir, 1u64, "thread-int", @full_args, 0u64);
     assert_true(res_full.exit_code == 0i32);
     _ = |provenance|::release_provenance_capture(move res_full);
 
-    |string_list|::list_release(move full_args);
-    |string_list|::list_release(move empty_cli_args);
-    |bytes|::buffer_release(move tx_buf);
-    |bytes|::buffer_release(move home_buf);
-    |bytes|::buffer_release(move slot_interval_buf);
-    |bytes|::buffer_release(move slot_dir_buf);
-    |bytes|::buffer_release(move main_buf);
+    |text_list|::text_list_release(move full_args);
+    |text_list|::text_list_release(move empty_cli_args);
+    |byte_buffer|::buffer_release(move tx_buf);
+    |byte_buffer|::buffer_release(move home_buf);
+    |byte_buffer|::buffer_release(move slot_interval_buf);
+    |byte_buffer|::buffer_release(move slot_dir_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }
 
 public machine test_provenance_claude_steers_and_subagents()
@@ -1602,47 +1409,46 @@ public machine test_provenance_claude_steers_and_subagents()
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let scratch: |bytes|::DynamicBytes = blocks? create_scratch_workspace();
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "claude_repo", is_win);
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "claude_repo", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
     // Acquire a slot so we also verify worktree slot attribution for Claude subagents.
     let acq_items: [@[u8]; 2] = ["acquire", "tools-claude-subagent"];
-    let acq_args: |string_list|::DynamicStringList = make_args(@acq_items[..]);
+    let acq_args: |text_list|::TextList = make_args(@acq_items[..]);
     assert_true((blocks? |worktree|::run_cli_at_checkout(main_dir, false, @acq_args, 0u64)) == 0i32);
-    |string_list|::list_release(move acq_args);
+    |text_list|::text_list_release(move acq_args);
 
-    let slot_dir_buf: |bytes|::DynamicBytes = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
+    let slot_dir_buf: |byte_buffer|::ByteBuffer = join_rel(main_dir, ".agents/worktree/worker-1", is_win);
     let slot_dir: @[u8] = view_bytes(@slot_dir_buf);
-    let canon_slot_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? |filesystem_helpers|::canonicalize_to_buffer(slot_dir, allocate_bytes(512u64));
-    let canon_slot_buf: |bytes|::DynamicBytes = match move canon_slot_res {
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as resolved } -> resolved,
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-            |bytes|::buffer_release(move failed);
+    let canon_slot_res: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(slot_dir);
+    let canon_slot_buf: |byte_buffer|::ByteBuffer = match move canon_slot_res {
+        |host_io|::BufferLookup::Found { value as resolved } -> move resolved,
+        |host_io|::BufferLookup::Missing -> {
             crash Trap;
         }
     };
     let canon_slot: @[u8] = view_bytes(@canon_slot_buf);
 
-    let home_buf: |bytes|::DynamicBytes = join_rel(scratch_slice, "claude_home", is_win);
+    let home_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "claude_home", is_win);
     let home_dir: @[u8] = view_bytes(@home_buf);
-    let settings_buf: |bytes|::DynamicBytes = join_rel(home_dir, ".claude/settings.json", is_win);
+    let settings_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".claude/settings.json", is_win);
     blocks? write_text_file(view_bytes(@settings_buf), "{\"effortLevel\":\"medium\"}\n");
 
-    let encoded_proj_buf: |bytes|::DynamicBytes = encode_claude_project_dir(canon_slot);
-    let projects_root_buf: |bytes|::DynamicBytes = join_rel(home_dir, ".claude/projects", is_win);
-    let proj_dir_buf: |bytes|::DynamicBytes = join_rel(view_bytes(@projects_root_buf), view_bytes(@encoded_proj_buf), is_win);
+    let encoded_proj_buf: |byte_buffer|::ByteBuffer = encode_claude_project_dir(canon_slot);
+    let projects_root_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".claude/projects", is_win);
+    let proj_dir_buf: |byte_buffer|::ByteBuffer = join_rel(view_bytes(@projects_root_buf), view_bytes(@encoded_proj_buf), is_win);
     let proj_dir: @[u8] = view_bytes(@proj_dir_buf);
 
     // 1. Coordinator transcript with 1 initial prompt + tool_result + isMeta + 1 real follow-up steer.
-    let coord_path_buf: |bytes|::DynamicBytes = join_rel(proj_dir, "coord-sess.jsonl", is_win);
+    let coord_path_buf: |byte_buffer|::ByteBuffer = join_rel(proj_dir, "coord-sess.jsonl", is_win);
     let coord_content: @[u8] = "{\"type\":\"user\",\"parentUuid\":null,\"timestamp\":\"2099-01-01T00:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"start task\"}}\n{\"type\":\"assistant\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:10Z\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-4-6\",\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":400,\"output_tokens\":200},\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Read\",\"input\":{\"file_path\":\"a\"}}]}}\n{\"type\":\"user\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:15Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":\"ok\"}]}}\n{\"type\":\"user\",\"parentUuid\":\"p\",\"isMeta\":true,\"timestamp\":\"2099-01-01T00:00:20Z\",\"message\":{\"role\":\"user\",\"content\":\"system meta\"}}\n{\"type\":\"user\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:30Z\",\"message\":{\"role\":\"user\",\"content\":\"please adjust\"}}\n{\"type\":\"assistant\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:45Z\",\"message\":{\"id\":\"msg_2\",\"model\":\"claude-opus-4-6\",\"usage\":{\"input_tokens\":500,\"cache_read_input_tokens\":100,\"output_tokens\":100},\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n";
     blocks? write_text_file(view_bytes(@coord_path_buf), coord_content);
 
     let steer_items: [@[u8]; 3] = ["--full-session", "--transcript", view_bytes(@coord_path_buf)];
-    let steer_args: |string_list|::DynamicStringList = make_args(@steer_items[..]);
+    let steer_args: |text_list|::TextList = make_args(@steer_items[..]);
     let res_steers: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         slot_dir,
         true,
@@ -1656,29 +1462,29 @@ public machine test_provenance_claude_steers_and_subagents()
     assert_contains(view_bytes(@res_steers.output_line), "Agent: Claude Code | Model: claude-opus-4-6 | Effort: medium");
     assert_contains(view_bytes(@res_steers.output_line), "Steps: 2 | Time: 45s | Steers: 1");
     _ = |provenance|::release_provenance_capture(move res_steers);
-    |string_list|::list_release(move steer_args);
+    |text_list|::text_list_release(move steer_args);
 
     // 2. Pending subagent transcript vs coordinator inside the same worktree slot interval.
-    let sub_path_buf: |bytes|::DynamicBytes = join_rel(proj_dir, "coord-sess/subagents/agent-sub1.jsonl", is_win);
-    let empty_subagent_transcript: |bytes|::DynamicBytes = allocate_bytes(1024u64);
-    let before_user_directory: |bytes|::DynamicBytes = append_json_string_part(
+    let sub_path_buf: |byte_buffer|::ByteBuffer = join_rel(proj_dir, "coord-sess/subagents/agent-sub1.jsonl", is_win);
+    let empty_subagent_transcript: |byte_buffer|::ByteBuffer = allocate_bytes(1024u64);
+    let before_user_directory: |byte_buffer|::ByteBuffer = append_json_string_part(
         move empty_subagent_transcript,
         "{\"type\":\"user\",\"parentUuid\":null,\"cwd\":\""
     );
-    let after_user_directory: |bytes|::DynamicBytes = append_json_escaped(move before_user_directory, slot_dir, 0u64, slot_dir.length);
-    let before_assistant_directory: |bytes|::DynamicBytes = append_json_string_part(
+    let after_user_directory: |byte_buffer|::ByteBuffer = append_json_escaped(move before_user_directory, slot_dir, 0u64, slot_dir.length);
+    let before_assistant_directory: |byte_buffer|::ByteBuffer = append_json_string_part(
         move after_user_directory,
         "\",\"timestamp\":\"2099-01-01T00:01:00Z\",\"message\":{\"role\":\"user\",\"content\":\"subagent work\"}}\n{\"type\":\"assistant\",\"parentUuid\":\"p\",\"cwd\":\""
     );
-    let after_assistant_directory: |bytes|::DynamicBytes = append_json_escaped(move before_assistant_directory, slot_dir, 0u64, slot_dir.length);
-    let subagent_transcript: |bytes|::DynamicBytes = append_json_string_part(
+    let after_assistant_directory: |byte_buffer|::ByteBuffer = append_json_escaped(move before_assistant_directory, slot_dir, 0u64, slot_dir.length);
+    let subagent_transcript: |byte_buffer|::ByteBuffer = append_json_string_part(
         move after_assistant_directory,
         "\",\"timestamp\":\"2099-01-01T00:01:25Z\",\"message\":{\"id\":\"msg_sub\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":2000,\"cache_read_input_tokens\":1000,\"output_tokens\":300},\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_sub_prov\",\"name\":\"Bash\",\"input\":{\"command\":\"provenance\"}}]}}\n"
     );
     blocks? write_text_file(view_bytes(@sub_path_buf), view_bytes(@subagent_transcript));
-    |bytes|::buffer_release(move subagent_transcript);
+    |byte_buffer|::buffer_release(move subagent_transcript);
 
-    let interval_args: |string_list|::DynamicStringList = allocate_list();
+    let interval_args: |text_list|::TextList = allocate_list();
     let res_sub: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
         slot_dir,
         true,
@@ -1692,18 +1498,18 @@ public machine test_provenance_claude_steers_and_subagents()
     assert_contains(view_bytes(@res_sub.output_line), "Agent: Claude Code | Model: claude-sonnet-4-6 | Effort: medium");
     assert_contains(view_bytes(@res_sub.output_line), "Tokens: 3.0k in (1.0k cached), 300 out | Steps: 1 | Time: 25s | Steers: 0");
     _ = |provenance|::release_provenance_capture(move res_sub);
-    |string_list|::list_release(move interval_args);
+    |text_list|::text_list_release(move interval_args);
 
-    |bytes|::buffer_release(move sub_path_buf);
-    |bytes|::buffer_release(move coord_path_buf);
-    |bytes|::buffer_release(move proj_dir_buf);
-    |bytes|::buffer_release(move projects_root_buf);
-    |bytes|::buffer_release(move encoded_proj_buf);
-    |bytes|::buffer_release(move settings_buf);
-    |bytes|::buffer_release(move home_buf);
-    |bytes|::buffer_release(move canon_slot_buf);
-    |bytes|::buffer_release(move slot_dir_buf);
-    |bytes|::buffer_release(move main_buf);
+    |byte_buffer|::buffer_release(move sub_path_buf);
+    |byte_buffer|::buffer_release(move coord_path_buf);
+    |byte_buffer|::buffer_release(move proj_dir_buf);
+    |byte_buffer|::buffer_release(move projects_root_buf);
+    |byte_buffer|::buffer_release(move encoded_proj_buf);
+    |byte_buffer|::buffer_release(move settings_buf);
+    |byte_buffer|::buffer_release(move home_buf);
+    |byte_buffer|::buffer_release(move canon_slot_buf);
+    |byte_buffer|::buffer_release(move slot_dir_buf);
+    |byte_buffer|::buffer_release(move main_buf);
     blocks? remove_scratch_tree(scratch_slice);
-    |bytes|::buffer_release(move scratch);
+    |byte_buffer|::buffer_release(move scratch);
 }

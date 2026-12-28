@@ -2967,3 +2967,725 @@ public machine discover_omega_binary(
         blocks? discover_tool_path("omega")
     }
 }
+
+// --- Additional subprocess execution, canonical repository discovery, and serialized git fetch ---
+
+public data InheritedStdinOutcome [copy] {
+    case SpawnFailed;
+    case WaitFailed;
+    case WriteFailed(exit_code: i32);
+    case Completed(exit_code: i32);
+}
+
+public data FetchLockOutcome [copy] {
+    case Ok(lock_file: |filesystem|::File);
+    case Failed;
+}
+
+public machine capture_wait_ms(
+    now_ticks: u64,
+    deadline_ticks: u64,
+    frequency: u64,
+    enforce_timeout: bool8
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        !enforce_timeout -> 100u32,
+        now_ticks >= deadline_ticks -> 0u32,
+        frequency == 0u64 -> 1u32,
+        _ -> {
+            let remaining: u64 = ((deadline_ticks - now_ticks) *| 1000u64) / frequency;
+            match {
+                remaining == 0u64 -> 1u32,
+                remaining >= 100u64 -> 100u32,
+                _ -> remaining as u32
+            }
+        }
+    };
+    outcome
+}
+
+machine map_exit_status_i32(
+    status: |console_process|::ExitStatus
+) -> i32
+    reaches none
+{
+    let outcome: i32 = match status {
+        |console_process|::ExitStatus::Exited { code } ->
+            match code <= 2147483647u32 {
+                true -> code as i32,
+                false -> 0i32 - ((4294967295u32 - code) as i32) - 1i32
+            },
+        |console_process|::ExitStatus::Signaled { signal } ->
+            match signal > 0u32 && signal <= 2147483519u32 {
+                true -> 128i32 + (signal as i32),
+                false -> 1i32
+            },
+        |console_process|::ExitStatus::Unknown -> 1i32
+    };
+    outcome
+}
+
+machine write_all_pipe_ignoring_broken_pipe(
+    pipe: @|console_process|::PipeWriter,
+    bytes: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches none
+{
+    blocks? write_pipe_step(pipe, bytes, 0u64, bytes.length)
+
+    machine write_pipe_step(
+        writer: @|console_process|::PipeWriter,
+        payload: @[u8],
+        offset: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= payload.length && offset == payload.length - remaining
+        blocks?
+        terminates?
+        reaches none
+    {
+        transition remaining == 0u64 {
+            true -> true,
+            false -> blocks? write_pipe_chunk(writer, payload, offset, remaining)
+        }
+    }
+
+    machine write_pipe_chunk(
+        writer: @|console_process|::PipeWriter,
+        payload: @[u8],
+        offset: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining > 0u64 && remaining <= payload.length && offset == payload.length - remaining
+        blocks?
+        terminates?
+        reaches none
+    {
+        let wrote: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe(
+            writer,
+            @payload[offset..payload.length]
+        );
+        transition wrote {
+            |console_process|::PipeTransferOutcome::Ok { count } -> blocks? advance_pipe_write(writer, payload, offset, remaining, count),
+            |console_process|::PipeTransferOutcome::Error { kind } -> blocks? handle_pipe_write_error(writer, payload, offset, remaining, kind)
+        }
+    }
+
+    machine advance_pipe_write(
+        writer: @|console_process|::PipeWriter,
+        payload: @[u8],
+        offset: u64,
+        remaining: u64,
+        count: u64
+    ) -> bool8
+        requires remaining > 0u64 && remaining <= payload.length && offset == payload.length - remaining
+        blocks?
+        terminates?
+        reaches none
+    {
+        let zero_written: bool8 = count == 0u64;
+        let partial: bool8 = count > 0u64 && count <= remaining && offset <= payload.length - count;
+        transition {
+            zero_written -> false,
+            partial -> blocks? write_pipe_step(writer, payload, offset + count, remaining - count),
+            _ -> blocks? write_pipe_step(writer, payload, payload.length, 0u64)
+        }
+    }
+
+    machine handle_pipe_write_error(
+        writer: @|console_process|::PipeWriter,
+        payload: @[u8],
+        offset: u64,
+        remaining: u64,
+        kind: |console_process|::ProcessErrorKind
+    ) -> bool8
+        requires remaining > 0u64 && remaining <= payload.length && offset == payload.length - remaining
+        blocks?
+        terminates?
+        reaches none
+    {
+        transition kind {
+            |console_process|::ProcessErrorKind::Interrupted -> blocks? write_pipe_step(writer, payload, offset, remaining),
+            |console_process|::ProcessErrorKind::BrokenPipe -> true,
+            _ -> false
+        }
+    }
+}
+
+public machine run_captured_with_stdin(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdin_bytes: @[u8],
+    timeout_milliseconds: u64
+) -> CommandResult
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stdio: |console_process|::StdioConfig = |console_process|::stdio_piped();
+    let spawned: |console_process|::SpawnOutcome = blocks? spawn_resolved(executable, arguments, working_directory, environment, stdio, 0u32);
+    let captured: ProcessCapture = match move spawned {
+        |console_process|::SpawnOutcome::Error { kind } -> failed_process_capture(kind),
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? capture_spawned_child(move child, stdin_bytes, timeout_milliseconds)
+    };
+    let ProcessCapture {
+        spawned as did_spawn,
+        timed_out,
+        exited,
+        signaled,
+        exit_code,
+        signal_number as _,
+        error_kind as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move captured;
+    CommandResult {
+        spawned: did_spawn,
+        timed_out: timed_out,
+        exited: exited,
+        signaled: signaled,
+        exit_code: exit_code,
+        stdout_bytes: move stdout_bytes,
+        stderr_bytes: move stderr_bytes
+    }
+}
+
+public machine run_inherited_with_stdin(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdin_bytes: @[u8]
+) -> InheritedStdinOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Pipe,
+        stdout: |console_process|::StreamMode::Inherit,
+        stderr: |console_process|::StreamMode::Inherit
+    };
+    let spawned: |console_process|::SpawnOutcome = blocks? spawn_resolved(executable, arguments, working_directory, environment, stdio, 0u32);
+    transition move spawned {
+        |console_process|::SpawnOutcome::Error { kind as _ } -> InheritedStdinOutcome::SpawnFailed,
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? feed_and_wait(move child, stdin_bytes)
+    }
+
+    machine feed_and_wait(
+        spawned_child: |console_process|::SpawnedChild,
+        input_bytes: @[u8]
+    ) -> InheritedStdinOutcome
+        blocks?
+        terminates?
+        reaches none
+    {
+        let |console_process|::SpawnedChild {
+            process as proc_handle,
+            stdin as stdin_pipe,
+            stdout as stdout_pipe,
+            stderr as stderr_pipe
+        } = move spawned_child;
+        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+        let write_ok: bool8 = blocks? write_all_pipe_ignoring_broken_pipe(@stdin_pipe, input_bytes);
+        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+        let waited: |console_process|::WaitOutcome = blocks? |console_process|::ConsoleProcessService::wait(move proc_handle);
+        transition waited {
+            |console_process|::WaitOutcome::Error { kind as _ } -> InheritedStdinOutcome::WaitFailed,
+            |console_process|::WaitOutcome::Ok { status } -> classify_inherited_exit(status, write_ok)
+        }
+    }
+
+    machine classify_inherited_exit(
+        status: |console_process|::ExitStatus,
+        write_ok: bool8
+    ) -> InheritedStdinOutcome
+        reaches none
+    {
+        let exit_code: i32 = map_exit_status_i32(status);
+        transition write_ok {
+            true -> InheritedStdinOutcome::Completed { exit_code: exit_code },
+            false -> InheritedStdinOutcome::WriteFailed { exit_code: exit_code }
+        }
+    }
+}
+
+public machine discover_repository_from(
+    start_directory: @[u8]
+) -> RepoRootOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let canonical: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(start_directory);
+    transition move canonical {
+        |host_io|::BufferLookup::Missing -> RepoRootOutcome::NotFound,
+        |host_io|::BufferLookup::Found { value as canonical_path } -> blocks? ascend_from_canonical(move canonical_path)
+    }
+
+    machine ascend_from_canonical(
+        canonical_path: |byte_buffer|::ByteBuffer
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let stripped: |byte_buffer|::ByteBuffer = |byte_buffer|::strip_windows_verbatim_path(|byte_buffer|::buffer_as_bytes(@canonical_path));
+        |byte_buffer|::buffer_release(move canonical_path);
+        let stripped_length: u64 = |byte_buffer|::buffer_length(@stripped);
+        blocks? ascend_candidate(move stripped, stripped_length)
+    }
+
+    machine has_workspace_markers(
+        directory: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let has_cargo: bool8 = blocks? check_child_file(directory, "Cargo.toml");
+        transition has_cargo {
+            false -> false,
+            true -> blocks? check_xtask_and_root(directory)
+        }
+    }
+
+    machine check_xtask_and_root(
+        directory: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let has_xtask: bool8 = blocks? check_child_file(directory, "tools/xtask/build.omg");
+        transition has_xtask {
+            false -> false,
+            true -> blocks? check_child_file(directory, "build.omg")
+        }
+    }
+
+    machine check_child_file(
+        directory: @[u8],
+        relative_path: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory, relative_path);
+        let is_file: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@joined));
+        |byte_buffer|::buffer_release(move joined);
+        is_file
+    }
+
+    machine has_git_barrier(
+        directory: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory, ".git");
+        let exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@joined));
+        |byte_buffer|::buffer_release(move joined);
+        exists
+    }
+
+    machine ascend_candidate(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        active_length: u64
+    ) -> RepoRootOutcome
+        blocks?
+        terminates by active_length
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let current_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@candidate_buffer);
+        let safe_length: u64 = |byte_buffer|::min_u64(active_length, current_slice.length);
+        let directory_view: @[u8] = @current_slice[0..safe_length];
+        let matched: bool8 = blocks? has_workspace_markers(directory_view);
+        transition matched {
+            true -> finalize_found_root(move candidate_buffer, safe_length),
+            false -> blocks? check_barrier_or_parent(move candidate_buffer, safe_length, active_length)
+        }
+    }
+
+    machine finalize_found_root(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        root_length: u64
+    ) -> RepoRootOutcome
+        reaches none
+    {
+        mutable trimmed: |byte_buffer|::ByteBuffer = move candidate_buffer;
+        |byte_buffer|::buffer_truncate(@mutable trimmed, root_length);
+        RepoRootOutcome::Ok { root_path: move trimmed }
+    }
+
+    machine check_barrier_or_parent(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        safe_length: u64,
+        active_length: u64
+    ) -> RepoRootOutcome
+        requires safe_length <= active_length
+        blocks?
+        terminates by active_length
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let current_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@candidate_buffer);
+        let bounded_length: u64 = |byte_buffer|::min_u64(safe_length, current_slice.length);
+        let directory_view: @[u8] = @current_slice[0..bounded_length];
+        let blocked: bool8 = blocks? has_git_barrier(directory_view);
+        let separator_index: u64 = |byte_buffer|::last_path_separator(directory_view);
+        let next_length: u64 = match blocked || separator_index >= bounded_length {
+            true -> 0u64,
+            false ->
+                match separator_index == 0u64 {
+                    true -> 1u64,
+                    false -> separator_index
+                }
+        };
+        let can_ascend: bool8 = next_length > 0u64 && next_length < bounded_length && next_length < active_length;
+        transition can_ascend {
+            false -> release_not_found_root(move candidate_buffer),
+            true -> blocks? ascend_candidate(move candidate_buffer, next_length)
+        }
+    }
+
+    machine release_not_found_root(
+        candidate_buffer: |byte_buffer|::ByteBuffer
+    ) -> RepoRootOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        RepoRootOutcome::NotFound
+    }
+}
+
+public machine discover_current_repository(
+) -> RepoRootOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    blocks? discover_repository_from(".")
+}
+
+public machine common_git_directory(
+    repository_root: @[u8]
+) -> |host_io|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let arguments: [@[u8]; 3] = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let captured: CommandResult = blocks? run_git_command(repository_root, @arguments[..]);
+    let succeeded: bool8 = command_result_succeeded(@captured);
+    transition succeeded {
+        false -> release_failed_git_dir(move captured),
+        true -> blocks? canonicalize_git_dir(move captured)
+    }
+
+    machine release_failed_git_dir(
+        failed: CommandResult
+    ) -> |host_io|::BufferLookup
+        reaches |virtual_memory|::OsPageMemory
+    {
+        command_result_release(move failed);
+        |host_io|::BufferLookup::Missing
+    }
+
+    machine canonicalize_git_dir(
+        captured: CommandResult
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let raw_path: @[u8] = |byte_buffer|::trim_ascii_bytes(command_result_stdout(@captured));
+        let is_absolute: bool8 = (raw_path.length > 0u64 && |byte_buffer|::is_path_separator(raw_path[0])) || (raw_path.length >= 2u64 && raw_path[1] == 58u8);
+        transition is_absolute {
+            false -> release_failed_git_dir(move captured),
+            true -> blocks? canonicalize_valid_git_dir(move captured)
+        }
+    }
+
+    machine canonicalize_valid_git_dir(
+        captured: CommandResult
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let raw_path: @[u8] = |byte_buffer|::trim_ascii_bytes(command_result_stdout(@captured));
+        let resolved: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(raw_path);
+        command_result_release(move captured);
+        move resolved
+    }
+}
+
+public machine acquire_git_fetch_lock(
+    repository_root: @[u8]
+) -> FetchLockOutcome
+    blocks?
+    terminates?
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let common_dir: |host_io|::BufferLookup = blocks? common_git_directory(repository_root);
+    transition move common_dir {
+        |host_io|::BufferLookup::Missing -> FetchLockOutcome::Failed,
+        |host_io|::BufferLookup::Found { value as git_dir } -> blocks? open_and_lock_fetch_file(move git_dir)
+    }
+
+    machine open_and_lock_fetch_file(
+        git_dir: |byte_buffer|::ByteBuffer
+    ) -> FetchLockOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let lock_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(|byte_buffer|::buffer_as_bytes(@git_dir), "omega-git-fetch.lock");
+        |byte_buffer|::buffer_release(move git_dir);
+        let opened: |filesystem|::OpenResult = blocks? open_fetch_lock_path(|byte_buffer|::buffer_as_bytes(@lock_path));
+        |byte_buffer|::buffer_release(move lock_path);
+        transition opened {
+            |filesystem|::OpenResult::Error { kind as _ } -> FetchLockOutcome::Failed,
+            |filesystem|::OpenResult::Ok { file as lock_file } -> blocks? lock_fetch_handle(lock_file)
+        }
+    }
+
+    machine open_fetch_lock_path(
+        lock_path: @[u8]
+    ) -> |filesystem|::OpenResult
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let valid: bool8 = |byte_observation|::no_nul(lock_path);
+        transition valid {
+            false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            true -> blocks? open_valid_lock_path(lock_path)
+        }
+    }
+
+    machine open_valid_lock_path(
+        valid_path: @[u8]
+    ) -> |filesystem|::OpenResult
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
+            read: true,
+            write: true,
+            append: false,
+            truncate: false,
+            create: true,
+            create_new: false
+        };
+        blocks? |filesystem|::Filesystem::open_with(valid_path as + |filesystem_host|::Path, options)
+    }
+
+    machine lock_fetch_handle(
+        lock_file: |filesystem|::File
+    ) -> FetchLockOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation
+    {
+        let locked: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::lock(lock_file);
+        transition locked {
+            |filesystem|::UnitResult::Ok -> FetchLockOutcome::Ok { lock_file: lock_file },
+            |filesystem|::UnitResult::Error { kind as _ } -> blocks? close_failed_fetch_lock(lock_file)
+        }
+    }
+
+    machine close_failed_fetch_lock(
+        lock_file: |filesystem|::File
+    ) -> FetchLockOutcome
+        blocks?
+        reaches none
+    {
+        _ = blocks? |filesystem|::Filesystem::close(lock_file);
+        FetchLockOutcome::Failed
+    }
+}
+
+public machine release_git_fetch_lock(
+    lock_file: |filesystem|::File
+)
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    _ = blocks? |filesystem|::Filesystem::unlock(lock_file);
+    _ = blocks? |filesystem|::Filesystem::close(lock_file);
+}
+
+machine failed_fetch_result(
+    message: @[u8]
+) -> CommandResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    CommandResult {
+        spawned: false,
+        timed_out: false,
+        exited: false,
+        signaled: false,
+        exit_code: 1u32,
+        stdout_bytes: |byte_buffer|::buffer_create(64u64),
+        stderr_bytes: |byte_buffer|::buffer_from_bytes(message)
+    }
+}
+
+public machine with_git_fetch_held(
+    repository_root: @[u8],
+    fetch_args: @[@[u8]]
+) -> CommandResult
+    blocks?
+    terminates?
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let too_many_args: bool8 = fetch_args.length > 117u64;
+    transition too_many_args {
+        true -> failed_fetch_result("git fetch failed: fetch arguments exceed OS spawn limit"),
+        false -> blocks? run_fetch_with_args(repository_root, fetch_args)
+    }
+
+    machine run_fetch_with_args(
+        repo_root: @[u8],
+        extra_args: @[@[u8]]
+    ) -> CommandResult
+        blocks?
+        terminates?
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable git_args: |text_list|::TextList = |text_list|::text_list_create();
+        |text_list|::text_list_append(@mutable git_args, "-c");
+        |text_list|::text_list_append(@mutable git_args, "gc.auto=0");
+        |text_list|::text_list_append(@mutable git_args, "-c");
+        |text_list|::text_list_append(@mutable git_args, "credential.interactive=false");
+        |text_list|::text_list_append(@mutable git_args, "-c");
+        |text_list|::text_list_append(@mutable git_args, "pack.threads=1");
+        |text_list|::text_list_append(@mutable git_args, "-c");
+        |text_list|::text_list_append(@mutable git_args, "index.threads=1");
+        |text_list|::text_list_append(@mutable git_args, "fetch");
+        |text_list|::text_list_append(@mutable git_args, "--no-auto-maintenance");
+        append_extra_fetch_args(@mutable git_args, extra_args, 0u64);
+        let empty_env: |text_list|::TextList = |text_list|::text_list_create();
+        let captured: ProcessCapture = blocks? run_captured_text_lists("git", @git_args, repo_root, @empty_env, "", 1800000u64, 0u32);
+        |text_list|::text_list_release(move git_args);
+        |text_list|::text_list_release(move empty_env);
+        let ProcessCapture {
+            spawned,
+            timed_out,
+            exited,
+            signaled,
+            exit_code,
+            signal_number as _,
+            error_kind as _,
+            stdout_bytes,
+            stderr_bytes
+        } = move captured;
+        CommandResult {
+            spawned: spawned,
+            timed_out: timed_out,
+            exited: exited,
+            signaled: signaled,
+            exit_code: exit_code,
+            stdout_bytes: move stdout_bytes,
+            stderr_bytes: move stderr_bytes
+        }
+    }
+
+    machine append_extra_fetch_args(
+        target: @mutable |text_list|::TextList,
+        extra_args: @[@[u8]],
+        arg_index: u64
+    )
+        requires arg_index <= extra_args.length
+        terminates by extra_args.length - arg_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match arg_index >= extra_args.length {
+            true -> {},
+            false -> |text_list|::text_list_append(target, extra_args[arg_index])
+        };
+        transition arg_index >= extra_args.length {
+            true -> {},
+            false -> append_extra_fetch_args(target, extra_args, arg_index + 1u64)
+        }
+    }
+}
+
+public machine with_git_fetch(
+    repository_root: @[u8],
+    fetch_args: @[@[u8]]
+) -> CommandResult
+    blocks?
+    terminates?
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let too_many_args: bool8 = fetch_args.length > 117u64;
+    transition too_many_args {
+        true -> failed_fetch_result("git fetch failed: fetch arguments exceed OS spawn limit"),
+        false -> blocks? lock_and_fetch(repository_root, fetch_args)
+    }
+
+    machine lock_and_fetch(
+        repo_root: @[u8],
+        args: @[@[u8]]
+    ) -> CommandResult
+        blocks?
+        terminates?
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let acquired: FetchLockOutcome = blocks? acquire_git_fetch_lock(repo_root);
+        transition acquired {
+            FetchLockOutcome::Failed -> failed_fetch_result("cannot lock shared Git fetch metadata"),
+            FetchLockOutcome::Ok { lock_file } -> blocks? fetch_and_unlock(repo_root, args, lock_file)
+        }
+    }
+
+    machine fetch_and_unlock(
+        repo_root: @[u8],
+        args: @[@[u8]],
+        lock_file: |filesystem|::File
+    ) -> CommandResult
+        blocks?
+        terminates?
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let result: CommandResult = blocks? with_git_fetch_held(repo_root, args);
+        blocks? release_git_fetch_lock(lock_file);
+        move result
+    }
+}

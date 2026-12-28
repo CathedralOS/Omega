@@ -1,6 +1,5 @@
-// Shared thin helpers and `main.omg` argument-list compatibility shim for
-// `tools/xtask/rules` and `tools/xtask/portable_services`, built directly on
-// `{xtask_shared}` abort-on-OOM primitives.
+// Shared thin helpers for `tools/xtask/rules` and `tools/xtask/portable_services`,
+// built directly on `{xtask_shared}` abort-on-OOM primitives.
 
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -16,85 +15,6 @@ use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
-
-// --- Compatibility argument list shim used by `tools/xtask/main.omg` ---
-
-public data StringList [linear] {
-    entries: |text_list|::TextList;
-}
-
-public data StringListOutcome {
-    case Ok(list: StringList);
-    case Failed;
-}
-
-public data StringListPushOutcome {
-    case Ok(list: StringList);
-    case Failed(list: StringList);
-}
-
-public machine string_list_new(
-) -> StringListOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let entries: |text_list|::TextList = |text_list|::text_list_create();
-    let outcome: StringListOutcome = match |text_list|::text_list_count(@entries) != 0u64 {
-        true -> {
-            |text_list|::text_list_release(move entries);
-            StringListOutcome::Failed
-        },
-        false -> StringListOutcome::Ok { list: StringList { entries: move entries } }
-    };
-    move outcome
-}
-
-public machine string_list_push(
-    list: StringList,
-    item: @[u8]
-) -> StringListPushOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable updated: StringList = move list;
-    let previous_count: u64 = |text_list|::text_list_count(@updated.entries);
-    |text_list|::text_list_append(@mutable updated.entries, item);
-    let outcome: StringListPushOutcome = match |text_list|::text_list_count(@updated.entries) <= previous_count {
-        true -> StringListPushOutcome::Failed { list: move updated },
-        false -> StringListPushOutcome::Ok { list: move updated }
-    };
-    move outcome
-}
-
-public machine string_list_release(
-    list: StringList
-)
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let StringList { entries } = move list;
-    |text_list|::text_list_release(move entries);
-}
-
-public machine string_list_count(
-    list: @StringList
-) -> u64
-    reaches none
-{
-    |text_list|::text_list_count(@list.entries)
-}
-
-public machine string_list_item<'view>(
-    list: @'view StringList,
-    entry_index: u64
-) -> @'view [u8]
-    reaches none
-{
-    |text_list|::text_list_at(@list.entries, entry_index)
-}
 
 // --- Abort-on-OOM U64List ---
 

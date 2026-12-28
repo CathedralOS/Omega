@@ -1,9 +1,6 @@
 // Strict bootstrap source closure validator & concatenator (`source-closure` subcommand).
 // V2 lists members in assembly order. Verify each length and the combined bytes.
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/platform.omg as host_platform;
-use foundation/string_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -14,8 +11,14 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
 use {xtask_shared}/sha256.omg;
 use {xtask_shared}/text_list.omg;
+
+public data ByteFindOutcome [copy] {
+    case Found(index: u64);
+    case NotFound;
+}
 
 data HeaderKind [copy] {
     case Gamma;
@@ -91,7 +94,7 @@ machine is_allowed_source_byte(
 
 public machine find_forbidden_byte(
     bytes: @[u8]
-) -> |legacy_bytes|::FindOutcome
+) -> ByteFindOutcome
     reaches none
 {
     scan_bytes(bytes, 0u64, bytes.length)
@@ -100,7 +103,7 @@ public machine find_forbidden_byte(
         source: @[u8],
         byte_index: u64,
         remaining: u64
-    ) -> |legacy_bytes|::FindOutcome
+    ) -> ByteFindOutcome
         requires remaining <= source.length && byte_index == source.length - remaining
         terminates by remaining
         reaches none
@@ -110,8 +113,8 @@ public machine find_forbidden_byte(
             true -> is_allowed_source_byte(source[byte_index])
         };
         transition {
-            remaining == 0u64 -> |legacy_bytes|::FindOutcome::NotFound,
-            !byte_allowed -> |legacy_bytes|::FindOutcome::Found { index: byte_index },
+            remaining == 0u64 -> ByteFindOutcome::NotFound,
+            !byte_allowed -> ByteFindOutcome::Found { index: byte_index },
             _ -> scan_bytes(source, byte_index + 1u64, remaining - 1u64)
         }
     }
@@ -1127,11 +1130,11 @@ machine materialize_manifest(
             },
             true ->
                 match find_forbidden_byte(source_manifest_bytes) {
-                    |legacy_bytes|::FindOutcome::Found { index as _ } -> {
+                    ByteFindOutcome::Found { index as _ } -> {
                         refuse_write("manifest contains a forbidden byte");
                         HeaderKind::Invalid
                     },
-                    |legacy_bytes|::FindOutcome::NotFound ->
+                    ByteFindOutcome::NotFound ->
                         match source_manifest_bytes.length == 0u64 {
                             true -> {
                                 refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
@@ -1520,7 +1523,7 @@ machine materialize_manifest(
         crashes? Abort
     {
         let outcome: bool8 = match find_forbidden_byte(member_bytes) {
-            |legacy_bytes|::FindOutcome::Found { index as forbidden_offset } -> {
+            ByteFindOutcome::Found { index as forbidden_offset } -> {
                 mutable offset_digits: [u8; 44];
                 let offset_digit_count: u64 = |byte_buffer|::format_u128_decimal(forbidden_offset as u128, @mutable offset_digits[..]);
                 |stderr|::ErrorConsole::write("source closure: forbidden byte in ");
@@ -1529,7 +1532,7 @@ machine materialize_manifest(
                 |stderr|::ErrorConsole::write_line(@offset_digits[0..offset_digit_count]);
                 false
             },
-            |legacy_bytes|::FindOutcome::NotFound -> {
+            ByteFindOutcome::NotFound -> {
                 mutable length_digits: [u8; 44];
                 let length_digit_count: u64 = |byte_buffer|::format_u128_decimal(member_bytes.length as u128, @mutable length_digits[..]);
                 match |byte_buffer|::bytes_equal(@length_digits[0..length_digit_count], length_text) {
@@ -1664,7 +1667,7 @@ machine atomic_write_file(
 }
 
 public machine run_cli(
-    arguments: @|string_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -1673,20 +1676,21 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let argument_count: u64 = match arg_start <= arguments.count {
-        true -> arguments.count - arg_start,
+    let total_args: u64 = |text_list|::text_list_count(arguments);
+    let argument_count: u64 = match arg_start <= total_args {
+        true -> total_args - arg_start,
         false -> 0u64
     };
     let outcome: i32 = match argument_count {
-        2u64 -> blocks? publish_closure(|string_list|::list_get(arguments, arg_start), |string_list|::list_get(arguments, arg_start +| 1u64), false, ""),
+        2u64 -> blocks? publish_closure(|text_list|::text_list_at(arguments, arg_start), |text_list|::text_list_at(arguments, arg_start +| 1u64), false, ""),
         4u64 ->
-            match |byte_buffer|::bytes_equal(|string_list|::list_get(arguments, arg_start +| 2u64), "--prefix") {
+            match |byte_buffer|::bytes_equal(|text_list|::text_list_at(arguments, arg_start +| 2u64), "--prefix") {
                 true ->
                     blocks? publish_closure(
-                        |string_list|::list_get(arguments, arg_start),
-                        |string_list|::list_get(arguments, arg_start +| 1u64),
+                        |text_list|::text_list_at(arguments, arg_start),
+                        |text_list|::text_list_at(arguments, arg_start +| 1u64),
                         true,
-                        |string_list|::list_get(arguments, arg_start +| 3u64)
+                        |text_list|::text_list_at(arguments, arg_start +| 3u64)
                     ),
                 false -> print_usage()
             },
@@ -1804,7 +1808,7 @@ public machine run_cli(
                                             },
                                             |host_io|::FileReadOutcome::Ok { contents as loaded_prefix } ->
                                                 match find_forbidden_byte(|byte_buffer|::buffer_as_bytes(@loaded_prefix)) {
-                                                    |legacy_bytes|::FindOutcome::Found { index as forbidden_offset } -> {
+                                                    ByteFindOutcome::Found { index as forbidden_offset } -> {
                                                         mutable offset_digits: [u8; 44];
                                                         let offset_digit_count: u64 = |byte_buffer|::format_u128_decimal(
                                                             forbidden_offset as u128,
@@ -1818,7 +1822,7 @@ public machine run_cli(
                                                         |byte_buffer|::buffer_release(move body_buffer);
                                                         1i32
                                                     },
-                                                    |legacy_bytes|::FindOutcome::NotFound -> {
+                                                    ByteFindOutcome::NotFound -> {
                                                         let combined: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                                                             move loaded_prefix,
                                                             |byte_buffer|::buffer_as_bytes(@body_buffer)

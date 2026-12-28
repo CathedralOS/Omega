@@ -1407,7 +1407,7 @@ public machine build_packet(
 }
 
 public machine run_cli_from_list(
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     start_index: u64
 ) -> i32
     blocks?
@@ -1429,16 +1429,16 @@ public machine run_cli_from_list(
     outcome
 
     machine has_help_flag(
-        argument_list: @|dynamic_storage|::StringList,
+        argument_list: @|text_list|::TextList,
         position: u64
     ) -> bool8
         terminates?
         reaches none
     {
-        let outcome: bool8 = match position >= |dynamic_storage|::string_list_count(argument_list) {
+        let outcome: bool8 = match position >= |text_list|::text_list_count(argument_list) {
             true -> false,
             false -> {
-                let item: @[u8] = |dynamic_storage|::string_list_item(argument_list, position);
+                let item: @[u8] = |text_list|::text_list_at(argument_list, position);
                 match |byte_buffer|::bytes_equal(item, "-h") || |byte_buffer|::bytes_equal(item, "--help") {
                     true -> true,
                     false -> has_help_flag(argument_list, position + 1u64)
@@ -1466,7 +1466,7 @@ public machine run_cli_from_list(
     }
 
     machine parse_and_execute(
-        argument_list: @|dynamic_storage|::StringList,
+        argument_list: @|text_list|::TextList,
         position: u64,
         options: @mutable AuditDiffOptions
     ) -> i32
@@ -1476,7 +1476,7 @@ public machine run_cli_from_list(
         terminates?
         reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let total_arguments: u64 = |dynamic_storage|::string_list_count(argument_list);
+        let total_arguments: u64 = |text_list|::text_list_count(argument_list);
         let outcome: i32 = match position >= total_arguments {
             true ->
                 blocks? execute_packet(
@@ -1494,7 +1494,7 @@ public machine run_cli_from_list(
                     }
                 ),
             false -> {
-                let current: @[u8] = |dynamic_storage|::string_list_item(argument_list, position);
+                let current: @[u8] = |text_list|::text_list_at(argument_list, position);
                 match |byte_buffer|::bytes_equal(current, "--base") {
                     true ->
                         match (position + 1u64) < total_arguments {
@@ -1533,7 +1533,7 @@ public machine run_cli_from_list(
                                                 match (position + 1u64) < total_arguments {
                                                     false -> blocks? usage_error("missing value for `--max-diff-lines`", "", ""),
                                                     true -> {
-                                                        let limit_text: @[u8] = |dynamic_storage|::string_list_item(argument_list, position + 1u64);
+                                                        let limit_text: @[u8] = |text_list|::text_list_at(argument_list, position + 1u64);
                                                         match |byte_buffer|::parse_u64_decimal(limit_text) {
                                                             |byte_buffer|::ParsedU64::Invalid ->
                                                                 blocks? usage_error("--max-diff-lines: `", limit_text, "` is not a valid integer"),
@@ -1569,7 +1569,7 @@ public machine run_cli_from_list(
     }
 
     machine execute_packet(
-        argument_list: @|dynamic_storage|::StringList,
+        argument_list: @|text_list|::TextList,
         options: AuditDiffOptions
     ) -> i32
         blocks?
@@ -1592,11 +1592,11 @@ public machine run_cli_from_list(
             },
             |dynamic_storage|::WorkspaceDiscoveryOutcome::Found { root_path } -> {
                 let base_buffer: |byte_buffer|::ByteBuffer = match options.has_base {
-                    true -> |byte_buffer|::buffer_from_bytes(|dynamic_storage|::string_list_item(argument_list, options.base_index)),
+                    true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(argument_list, options.base_index)),
                     false -> |byte_buffer|::buffer_create(0u64)
                 };
                 let target_buffer: |byte_buffer|::ByteBuffer = match options.has_target {
-                    true -> |byte_buffer|::buffer_from_bytes(|dynamic_storage|::string_list_item(argument_list, options.target_index)),
+                    true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(argument_list, options.target_index)),
                     false -> |byte_buffer|::buffer_from_bytes("origin/main")
                 };
                 let built: PacketBuildOutcome = blocks? build_packet(
@@ -1618,7 +1618,7 @@ public machine run_cli_from_list(
     }
 
     machine finish_packet_outcome(
-        argument_list: @|dynamic_storage|::StringList,
+        argument_list: @|text_list|::TextList,
         options: AuditDiffOptions,
         built: PacketBuildOutcome
     ) -> i32
@@ -1641,7 +1641,7 @@ public machine run_cli_from_list(
                         0i32
                     },
                     true -> {
-                        let output_path: @[u8] = |dynamic_storage|::string_list_item(argument_list, options.out_index);
+                        let output_path: @[u8] = |text_list|::text_list_at(argument_list, options.out_index);
                         match blocks? |dynamic_storage|::ensure_parent_directory(output_path) {
                             false -> {
                                 |stderr_console|::ErrorConsole::write("audit-diff: create dir for ");
@@ -1687,9 +1687,8 @@ public machine run_cli(
 {
     mutable entries: |text_list|::TextList = |text_list|::text_list_create();
     copy_arguments(arguments, 0u64, @mutable entries);
-    let wrapped: |dynamic_storage|::StringList = |dynamic_storage|::StringList { entries: move entries };
-    let exit_code: i32 = blocks? run_cli_from_list(@wrapped, 0u64);
-    |dynamic_storage|::string_list_release(move wrapped);
+    let exit_code: i32 = blocks? run_cli_from_list(@entries, 0u64);
+    |text_list|::text_list_release(move entries);
     exit_code
 
     machine copy_arguments(
