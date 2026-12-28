@@ -23,6 +23,7 @@ pub(crate) struct CompileArguments {
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
     pub(crate) test_selection: Option<compiler::TestSelection>, // `Some` iff `--tests` or `--compare-tests` was requested.
     pub(crate) emit_psi: Option<PathBuf>, // Must end in `.psi`; mutually exclusive with `check_only` and `build_dir`.
+    pub(crate) omit_proof_certificates: bool,
     pub(crate) trusted_artifact: Option<String>, // 64 lowercase hex digits; only valid when `root_path` is a `.psi` file.
     pub(crate) max_psi_input_bytes: Option<u64>,
     pub(crate) max_psi_output_bytes: Option<u64>,
@@ -37,13 +38,13 @@ pub(crate) struct CompileArguments {
 
 pub(super) const USAGE: &str = concat!(
     "usage: omega --check [--floor-only] [--verify] [<root.omg>]\n       omega build [--offline] [--timings] [--report-file <path>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
-    "omega build --list-profiles <root.omg>\n       omega build [--profile <name>] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--allow ProgramLaunch] [--tests | --compare-tests] [--psi-work-budget <positive-u64>] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg> [(--build-args | --) <build-arg>...]\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
+    "omega build --list-profiles <root.omg>\n       omega build [--profile <name>] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--allow ProgramLaunch] [--tests | --compare-tests] [--psi-work-budget <positive-u64>] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg> [(--build-args | --) <build-arg>...]\n       omega --emit-psi <program.psi> [--omit-proof-certificates] [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
     "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source format [--check] (--stdin | [--] <path>...)\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--tests runs registered test groups. --compare-tests also compares interpreted tests with their compiled executables.\n--group, --tag, and --exclude-tag select exact names and may be repeated in test mode.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nNative source compilation requires omega build <root.omg>.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
     super::run::run_help!(work_budget),
     "\n",
     super::run::run_help!(host_packages),
-    "\n--build-input and --optional-build-input select the exact root source inventory shared by Build and Product, relative to the source root.\nDirectories include their subtrees; required source files must be included explicitly.\n--report-file writes the produced compile report as a plain-text observation file at the named path.\n--validator runs one named stage-output check inside this compilation; repeat it for more. --every-validator runs every applicable registered validator and reports the rest as inapplicable. Default compilation runs none.\n--verbose lists every diagnostic in full. By default, long messages are shortened and each cause prints once with the number of other errors that share it.",
+    "\n--omit-proof-certificates requires --emit-psi. The saved program cannot supply certificates for verification or reuse.\n--build-input and --optional-build-input select the exact root source inventory shared by Build and Product, relative to the source root.\nDirectories include their subtrees; required source files must be included explicitly.\n--report-file writes the produced compile report as a plain-text observation file at the named path.\n--validator runs one named stage-output check inside this compilation; repeat it for more. --every-validator runs every applicable registered validator and reports the rest as inapplicable. Default compilation runs none.\n--verbose lists every diagnostic in full. By default, long messages are shortened and each cause prints once with the number of other errors that share it.",
 );
 
 pub(super) fn parse_arguments(
@@ -69,6 +70,7 @@ pub(super) fn parse_source(
     let mut psi_work_budget = None;
     let mut test_selection = compiler::TestSelection::default();
     let mut emit_psi = None;
+    let mut omit_proof_certificates = false;
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
     let mut max_psi_output_bytes = None;
@@ -122,6 +124,9 @@ pub(super) fn parse_source(
                     }
                     Ok(path)
                 })?;
+            }
+            Some(flag @ "--omit-proof-certificates") => {
+                super::set_flag(&mut omit_proof_certificates, flag)?;
             }
             Some("--max-psi-output-bytes") => {
                 super::parse_byte_limit(
@@ -235,6 +240,9 @@ pub(super) fn parse_source(
     if psi_work_budget.is_some() && test_selection.is_none() {
         return Err("--psi-work-budget requires --tests or --compare-tests on a build".into());
     }
+    if omit_proof_certificates && emit_psi.is_none() {
+        return Err("--omit-proof-certificates requires --emit-psi".into());
+    }
     if max_psi_output_bytes.is_some() && emit_psi.is_none() {
         return Err("--max-psi-output-bytes requires --emit-psi".into());
     }
@@ -286,6 +294,7 @@ pub(super) fn parse_source(
         programs,
         network,
         emit_psi,
+        omit_proof_certificates,
         trusted_artifact,
         max_psi_input_bytes,
         max_psi_output_bytes,

@@ -372,7 +372,8 @@ pub(crate) fn emit<'a>(
             .map_err(|reason| realization_error("component entry encoding", reason))?;
         let entry = placement::publish(entry)
             .map_err(|reason| realization_error("component entry layout", reason))?;
-        let pcc_index = native_pcc_verifier::PsiVerificationIndex::from_artifact(artifact);
+        let pcc_index = native_pcc_verifier::PsiVerificationIndex::from_artifact(artifact)
+            .map_err(|error| realization_error("component proof verification", error))?;
         let object = physical
             .bind(&Default::default())?
             .publish_object(&pcc_index)?;

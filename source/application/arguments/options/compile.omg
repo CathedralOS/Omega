@@ -189,6 +189,7 @@ public machine validate_compile_flag_combinations(
 public data PsiOutput [copy] {
     path_index: u64;
     limited: bool8;
+    omit_proof_certificates: bool8;
     limit: u64;
 }
 
@@ -248,6 +249,7 @@ public data BuildRefusal [copy] {
     case InvalidQuota;
     case QuotaNumber;
     case QuotaNeedsPsi;
+    case OmissionNeedsPsi;
     case PsiWithDirectory;
     case PsiWithCheck;
     case MissingTarget;
@@ -327,6 +329,7 @@ public machine apply_build_switch(
         |tokens|::bytes_equal(token, "--check") -> set_option_switch(@mutable options.check_only),
         |tokens|::bytes_equal(token, "--floor-only") -> set_option_switch(@mutable options.floor_only),
         |tokens|::bytes_equal(token, "--verify") -> set_option_switch(@mutable options.verify),
+        |tokens|::bytes_equal(token, "--omit-proof-certificates") -> set_option_switch(@mutable options.psi.omit_proof_certificates),
         |tokens|::bytes_equal(token, "--tests") -> set_option_switch(@mutable options.tests),
         |tokens|::bytes_equal(token, "--compare-tests") -> set_option_switch(@mutable options.compare_tests),
         |tokens|::bytes_equal(token, "--timings") -> set_option_switch(@mutable options.timings),
@@ -389,6 +392,7 @@ public machine finish_build_arguments(
         !(options.tests || options.compare_tests) && options.has_test_selectors -> BuildDecision::Refused { reason: BuildRefusal::TestSelectorsRequireTests },
         !(options.tests || options.compare_tests) && options.has_psi_work_budget -> BuildDecision::Refused { reason: BuildRefusal::WorkBudgetRequiresTests },
         mode in CompileFlagValidation::MaxPsiOutputRequiresEmitPsi -> BuildDecision::Refused { reason: BuildRefusal::QuotaNeedsPsi },
+        options.psi.omit_proof_certificates && options.psi.path_index == 0 -> BuildDecision::Refused { reason: BuildRefusal::OmissionNeedsPsi },
         mode in CompileFlagValidation::EmitPsiWithBuildDir -> BuildDecision::Refused { reason: BuildRefusal::PsiWithDirectory },
         mode in CompileFlagValidation::EmitPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::PsiWithCheck },
         mode in CompileFlagValidation::MaxPsiInputRequiresSavedPsi -> BuildDecision::Refused { reason: BuildRefusal::InputLimitNeedsPsi },

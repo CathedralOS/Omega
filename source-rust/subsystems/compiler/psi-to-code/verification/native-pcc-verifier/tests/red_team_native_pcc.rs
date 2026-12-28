@@ -506,6 +506,25 @@ fn baseline_valid_x86_64_with_section6_certificates_and_traps_passes() {
 }
 
 #[test]
+fn saved_psi_requires_section_six_even_for_static_discharge_and_traps() {
+    let fixture = build_valid_x86_fixture(false);
+    let certified = build_two_machine_artifact(true).to_bytes();
+    let minimal = fixture.artifact.to_bytes();
+    assert!(certified.starts_with(&minimal));
+    let verify =
+        |bytes: &[u8]| verify_native_body_from_psi_bytes(bytes, &fixture.text, &fixture.witness);
+    let report = verify(&certified).unwrap();
+    assert_eq!(report.verified_certificates, 0);
+    assert_eq!(report.verified_traps, 1);
+    assert_eq!(verify(&minimal), Err(NativePccError::MissingProofLedger));
+    let decoded = CanonicalTerminalArtifact::from_bytes(&minimal).unwrap();
+    assert_eq!(
+        verify_native_body(&decoded, &fixture.text, &fixture.witness),
+        Err(NativePccError::MissingProofLedger),
+    );
+}
+
+#[test]
 fn red_team_register_operand_flip_rejected_even_after_outer_rehash() {
     let fixture = build_valid_x86_fixture(true);
 

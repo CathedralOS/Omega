@@ -233,6 +233,17 @@ impl CompactPublicationFacts {
     }
 }
 
+/// Authorizing received bytes spends their load account but must preserve
+/// their origin. Native proof verification needs to distinguish them from
+/// a module compiled directly in this process.
+#[derive(Debug, Clone, Copy)]
+enum ModuleAdmission {
+    Local,
+    Received(terminal_wire::LoadAccount),
+    HostAuthorized,
+    Contained,
+}
+
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     pub(crate) image: SemanticImage,
@@ -243,12 +254,7 @@ pub struct ClosedTerminalModule {
     package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>, // Sorted for binary search in `admits_package_policy`.
     // Local to the source-issued invocation. No bytes carry this review.
     build_waits: Option<Arc<[BuildTransfer]>>,
-    /// The load account of a module decoded from bytes; `None` for a module
-    /// this process produced.
-    received: Option<terminal_wire::LoadAccount>,
-    /// A received module the host admitted only for contained interpretation,
-    /// without trusting its producer.
-    contained: bool,
+    admission: ModuleAdmission,
     /// Sorted `(MachineId, declaration_text)` retained when compacted to wire so
     /// sidecar symbol maps never need to rehydrate the full `TerminalModule`.
     compacted_machine_declarations: Option<Arc<[(semantic_vocabulary::MachineId, Arc<str>)]>>,
@@ -271,13 +277,18 @@ impl Eq for ClosedTerminalModule {}
 impl ClosedTerminalModule {
     pub fn new(module: TerminalModule) -> Result<Self, CodecError> {
         let types = terminal_wire::sealing::close_execution_module(&module)?;
-        Ok(Self::from_parts(module, None, types, None))
+        Ok(Self::from_parts(
+            module,
+            None,
+            types,
+            ModuleAdmission::Local,
+        ))
     }
 
     /// Wraps a verified shipped stdlib Build module whose `ClosedTypeCatalog`
     /// was already constructed during verified wire decoding.
     pub fn from_verified_stdlib_build(module: TerminalModule, types: ClosedTypeCatalog) -> Self {
-        Self::from_parts(module, None, types, None)
+        Self::from_parts(module, None, types, ModuleAdmission::HostAuthorized)
     }
 
     /// Constructs a portable `ClosedTerminalModule` directly from streamed
@@ -297,8 +308,7 @@ impl ClosedTerminalModule {
             build_waits: None,
             image: SemanticImage::from_streamed_bytes(bytes, identity),
             types,
-            received: None,
-            contained: false,
+            admission: ModuleAdmission::Local,
             compacted_machine_declarations: Some(compacted_machine_declarations),
             publication_facts: Some(publication_facts),
         }
@@ -419,7 +429,7 @@ impl ClosedTerminalModule {
             vocabulary_marker: module.vocabulary_marker,
             program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, bytes),
         };
-        let closed = Self::from_parts(module, None, types, Some(*account));
+        let closed = Self::from_parts(module, None, types, ModuleAdmission::Received(*account));
         closed
             .image
             .identity
@@ -428,17 +438,26 @@ impl ClosedTerminalModule {
         Ok(closed)
     }
 
-    /// The work this module's load has used so far, for a module decoded from
-    /// bytes.
+    /// A received module keeps its load account until execution preparation.
     pub fn load_account(&self) -> Option<terminal_wire::LoadAccount> {
-        self.received
+        match self.admission {
+            ModuleAdmission::Received(account) => Some(account),
+            ModuleAdmission::Local
+            | ModuleAdmission::HostAuthorized
+            | ModuleAdmission::Contained => None,
+        }
+    }
+
+    /// Producer trust never turns a decoded program into a locally built one.
+    pub const fn is_locally_built(&self) -> bool {
+        matches!(self.admission, ModuleAdmission::Local)
     }
 
     fn from_parts(
         module: TerminalModule,
         bytes: Option<Vec<u8>>,
         types: ClosedTypeCatalog,
-        received: Option<terminal_wire::LoadAccount>,
+        admission: ModuleAdmission,
     ) -> Self {
         let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
         let wire = std::sync::OnceLock::new();
@@ -451,26 +470,25 @@ impl ClosedTerminalModule {
             build_waits: None,
             image: SemanticImage::from_module(module, wire),
             types,
-            received,
-            contained: false,
+            admission,
             compacted_machine_declarations: None,
             publication_facts: None,
         }
     }
 
-    /// Whether this module was decoded from bytes rather than closed from a
-    /// module built in this process. Execution of a received module needs
-    /// the host's authorization of its exact artifact and producer; inspection
-    /// does not.
+    /// Whether the host must still authorize this program for trusted execution.
     pub const fn requires_host_trust(&self) -> bool {
-        self.received.is_some() || self.contained
+        matches!(
+            self.admission,
+            ModuleAdmission::Received(_) | ModuleAdmission::Contained
+        )
     }
 
     /// Whether the host admitted this received module for contained
     /// interpretation only. It still requires producer trust for every other
     /// use, native lowering and optimization included.
     pub const fn admitted_for_contained_interpretation(&self) -> bool {
-        self.contained
+        matches!(self.admission, ModuleAdmission::Contained)
     }
 
     /// The same program after the receiving host accepted it. Only the
@@ -482,28 +500,27 @@ impl ClosedTerminalModule {
     /// run once here, so inspection stays cheap and execution never sees a
     /// received module that skipped them.
     pub(crate) fn host_admitted(&self) -> Result<Self, CodecError> {
-        self.prepared(false)
+        self.prepared(ModuleAdmission::HostAuthorized)
     }
 
     /// The same program admitted for contained interpretation without
     /// producer trust. It passes the same execution-only checks; only the
     /// authorization crate may reach this.
     pub(crate) fn contained_admitted(&self) -> Result<Self, CodecError> {
-        self.prepared(true)
+        self.prepared(ModuleAdmission::Contained)
     }
 
     // Run execution-only checks once when transitioning out of the received
     // state so inspection stays cheap while execution never sees unchecked code.
-    fn prepared(&self, contained: bool) -> Result<Self, CodecError> {
-        if let Some(mut account) = self.received {
+    fn prepared(&self, admission: ModuleAdmission) -> Result<Self, CodecError> {
+        if let Some(mut account) = self.load_account() {
             terminal_wire::sealing::prepare_received_execution_within(
                 self.image.module(),
                 &mut account,
             )?;
         }
         Ok(Self {
-            received: None,
-            contained,
+            admission,
             ..self.clone()
         })
     }
@@ -636,8 +653,7 @@ impl ClosedTerminalModule {
             synchronization: self.synchronization,
             package_policies: self.package_policies.clone(),
             build_waits: self.build_waits.clone(),
-            received: self.received,
-            contained: self.contained,
+            admission: self.admission,
             compacted_machine_declarations: declarations,
             publication_facts: facts,
         })

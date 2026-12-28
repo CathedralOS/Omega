@@ -75,23 +75,27 @@ public machine is_allowed_cli_flag(
     ) || |bytes|::slice_equal(flag, "--min-allocation") || |bytes|::slice_equal(flag, "--min-element-size") || |bytes|::slice_equal(flag, "--min-padding")
         || |bytes|::slice_equal(flag, "--min-padding-percent") || |bytes|::slice_equal(flag, "--offline") || |bytes|::slice_equal(
         flag,
-        "--optional-build-input"
-    ) || |bytes|::slice_equal(flag, "--output") || |bytes|::slice_equal(flag, "--package") || |bytes|::slice_equal(flag, "--padding") || |bytes|::slice_equal(
+        "--omit-proof-certificates"
+    ) || |bytes|::slice_equal(flag, "--optional-build-input") || |bytes|::slice_equal(flag, "--output") || |bytes|::slice_equal(flag, "--package")
+        || |bytes|::slice_equal(flag, "--padding") || |bytes|::slice_equal(flag, "--profile") || |bytes|::slice_equal(flag, "--project") || |bytes|::slice_equal(
         flag,
-        "--profile"
-    ) || |bytes|::slice_equal(flag, "--project") || |bytes|::slice_equal(flag, "--psi-work-budget") || |bytes|::slice_equal(flag, "--report-file")
-        || |bytes|::slice_equal(flag, "--resume") || |bytes|::slice_equal(flag, "--rev") || |bytes|::slice_equal(flag, "--run-allow") || |bytes|::slice_equal(
+        "--psi-work-budget"
+    ) || |bytes|::slice_equal(flag, "--report-file") || |bytes|::slice_equal(flag, "--resume") || |bytes|::slice_equal(flag, "--rev") || |bytes|::slice_equal(
         flag,
-        "--run-directories-readonly"
-    ) || |bytes|::slice_equal(flag, "--run-directories-readwrite") || |bytes|::slice_equal(flag, "--sparse-access") || |bytes|::slice_equal(flag, "--stdin")
-        || |bytes|::slice_equal(flag, "--summary") || |bytes|::slice_equal(flag, "--tag") || |bytes|::slice_equal(flag, "--target") || |bytes|::slice_equal(
+        "--run-allow"
+    ) || |bytes|::slice_equal(flag, "--run-directories-readonly") || |bytes|::slice_equal(flag, "--run-directories-readwrite") || |bytes|::slice_equal(
         flag,
-        "--tests"
-    ) || |bytes|::slice_equal(flag, "--timings") || |bytes|::slice_equal(flag, "--to") || |bytes|::slice_equal(flag, "--trusted-artifact") || |bytes|::slice_equal(
+        "--sparse-access"
+    ) || |bytes|::slice_equal(flag, "--stdin") || |bytes|::slice_equal(flag, "--summary") || |bytes|::slice_equal(flag, "--tag") || |bytes|::slice_equal(
         flag,
-        "--validator"
-    ) || |bytes|::slice_equal(flag, "--verbose") || |bytes|::slice_equal(flag, "--verify") || |bytes|::slice_equal(flag, "--verify-observation-profile")
-        || |bytes|::slice_equal(flag, "--version") || |bytes|::slice_equal(flag, "--wire")
+        "--target"
+    ) || |bytes|::slice_equal(flag, "--tests") || |bytes|::slice_equal(flag, "--timings") || |bytes|::slice_equal(flag, "--to") || |bytes|::slice_equal(
+        flag,
+        "--trusted-artifact"
+    ) || |bytes|::slice_equal(flag, "--validator") || |bytes|::slice_equal(flag, "--verbose") || |bytes|::slice_equal(flag, "--verify") || |bytes|::slice_equal(
+        flag,
+        "--verify-observation-profile"
+    ) || |bytes|::slice_equal(flag, "--version") || |bytes|::slice_equal(flag, "--wire")
 }
 
 machine find_cfg_test_cutoff(

@@ -115,6 +115,7 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         ProjectBuildMode::EmitPsi {
             path: path.clone(),
             max_bytes: arguments.max_psi_output_bytes,
+            omit_proof_certificates: arguments.omit_proof_certificates,
         }
     } else if arguments.check_only {
         ProjectBuildMode::Check {

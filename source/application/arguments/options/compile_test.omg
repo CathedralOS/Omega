@@ -233,6 +233,26 @@ public machine test_target_refusal_rendering()
     assert_true(escaped > prefix.length && prefix.length <= output.length && |target_profile|::bytes_eq(@output[..prefix.length], prefix));
 }
 
+public machine test_proof_certificates_require_portable_output()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions { bare: true, root_arg_index: 4, .. };
+    assert_true(!options.psi.omit_proof_certificates);
+    assert_true(|compile_options|::apply_build_switch("--omit-proof-certificates", @mutable options) in |compile_options|::BuildSwitchMatch::Applied);
+    assert_true(|compile_options|::apply_build_switch("--omit-proof-certificates", @mutable options) in |compile_options|::BuildSwitchMatch::Duplicate);
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::OmissionNeedsPsi),
+        _ -> assert_true(false)
+    };
+    options.psi.path_index = 3;
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } ->
+            assert_true(request.mode in |compile_options|::ProjectBuildModeKind::EmitPsi && request.psi.omit_proof_certificates),
+        _ -> assert_true(false)
+    };
+}
+
 public machine test_portable_output_preserves_zero_quota()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap

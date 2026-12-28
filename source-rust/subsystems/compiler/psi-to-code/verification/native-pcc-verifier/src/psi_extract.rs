@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+use crate::verify::NativePccError;
 use semantic_vocabulary::{MachineId, ObligationId, OperationId, ValueId};
 use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;
@@ -950,7 +951,7 @@ pub struct PsiVerificationIndex {
 }
 
 impl PsiVerificationIndex {
-    pub fn from_artifact(artifact: &CanonicalTerminalArtifact) -> Self {
+    pub fn from_artifact(artifact: &CanonicalTerminalArtifact) -> Result<Self, NativePccError> {
         Self::from_admitted_program(artifact, std::iter::empty())
     }
 
@@ -959,7 +960,13 @@ impl PsiVerificationIndex {
     pub fn from_admitted_program(
         artifact: &CanonicalTerminalArtifact,
         direct_only: impl Iterator<Item = MachineId>,
-    ) -> Self {
+    ) -> Result<Self, NativePccError> {
+        // A saved program needs the decoded Section 6 commitment even if
+        // every witness row claims a static discharge or a hardware trap.
+        // Local source compilation has the checked program in memory.
+        if !artifact.closed_module().is_locally_built() && artifact.proof_ledger().is_none() {
+            return Err(NativePccError::MissingProofLedger);
+        }
         let identity = artifact.view().identity();
         let semantic_module = artifact.semantic_module();
         let mut machines: Vec<PsiMachineSummary> = semantic_module
@@ -979,22 +986,18 @@ impl PsiVerificationIndex {
         let mut ledger_seals = Vec::new();
         if let Some(ledger) = artifact.proof_ledger() {
             for slot in 0..ledger.machine_count() {
-                let Some(seals) = ledger.decode_machine_seals(slot) else {
-                    continue;
-                };
-                for (cert_index, seal) in seals.iter().enumerate() {
-                    if let (Ok(obl_u32), Ok(idx_u32)) = (
-                        u32::try_from(seal.obligation.get()),
-                        u32::try_from(cert_index),
-                    ) {
-                        let intact = matches!(seal.intact(), Ok(true));
-                        ledger_seals.push(LedgerSealRecord {
-                            machine_id: seal.machine.get(),
-                            obligation_id: obl_u32,
-                            cert_index: idx_u32,
-                            intact,
-                        });
-                    }
+                let seals = ledger
+                    .decode_machine_seals(slot)
+                    .ok_or(NativePccError::ArtifactDecode)?;
+                for (certificate_index, seal) in seals.iter().enumerate() {
+                    ledger_seals.push(LedgerSealRecord {
+                        machine_id: seal.machine.get(),
+                        obligation_id: u32::try_from(seal.obligation.get())
+                            .map_err(|_| NativePccError::ArtifactDecode)?,
+                        cert_index: u32::try_from(certificate_index)
+                            .map_err(|_| NativePccError::ArtifactDecode)?,
+                        intact: matches!(seal.intact(), Ok(true)),
+                    });
                 }
             }
             ledger_seals
@@ -1008,13 +1011,13 @@ impl PsiVerificationIndex {
             })
         });
 
-        Self {
+        Ok(Self {
             identity,
             machines: Arc::from(machines),
             ledger_seals: Arc::from(ledger_seals),
             published_evidence,
             published_seals_sorted,
-        }
+        })
     }
 
     pub const fn identity(&self) -> terminal_psi::TerminalPsiIdentity {

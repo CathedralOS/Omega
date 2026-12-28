@@ -6334,7 +6334,7 @@ public machine retain_param_negated_conjunction(
             |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::OP_LE,
             |exprs|::BinaryOperator::Greater -> |lowered_program|::OP_GT,
             |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::OP_GE,
-            _ -> 0u8
+            _ -> |lowered_program|::OP_NONE
         };
         outcome
     }
@@ -6349,7 +6349,7 @@ public machine retain_param_negated_conjunction(
             op == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
             op == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
             op == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
-            _ -> 0u8
+            _ -> |lowered_program|::OP_NONE
         };
         outcome
     }

@@ -119,6 +119,17 @@ fn package_fences_require_a_checked_envelope_and_cannot_be_published() {
             .unwrap_err()
             .contains("tag 76")
     );
+    assert_eq!(
+        ClosedSynchronization::inspect(&module).admit_publication(),
+        admit_psi_publication(&module)
+    );
+    module.entry = artifact.semantic_module().entry;
+    assert!(
+        ClosedSynchronization::inspect(&module)
+            .admit_publication()
+            .is_err()
+    );
+    module.entry = None;
     module.machines[0].declaration = None;
     assert!(review_inventory(&module).unwrap_err().contains("tag 76"));
 }
@@ -561,28 +572,28 @@ fn an_optional_suspension_needs_no_plan_until_a_call_can_suspend() {
 
 #[test]
 fn publication_checks_all_rows_even_without_a_default_entry() {
-    assert!(admit_psi_publication(&TerminalModule::declarations()).is_err());
+    let check_publication = |module: &TerminalModule| {
+        let direct = admit_psi_publication(module);
+        assert_eq!(
+            ClosedSynchronization::inspect(module).admit_publication(),
+            direct
+        );
+        direct
+    };
+    assert!(check_publication(&TerminalModule::declarations()).is_err());
     let bytes = include_bytes!(
         "../../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
     );
     let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
     let mut module = artifact.semantic_module().clone();
-    admit_psi_publication(&module).unwrap();
+    check_publication(&module).unwrap();
     module.entry = None;
-    admit_psi_publication(&module).unwrap();
+    check_publication(&module).unwrap();
     module.execution.suspension_call_plan_count = 1;
-    assert!(
-        admit_psi_publication(&module)
-            .unwrap_err()
-            .contains("tag 121")
-    );
+    assert!(check_publication(&module).unwrap_err().contains("tag 121"));
     module.execution.suspension_call_plan_count = 0;
     module.machines.last_mut().unwrap().blocks.clear();
-    assert!(
-        admit_psi_publication(&module)
-            .unwrap_err()
-            .contains("tag 255")
-    );
+    assert!(check_publication(&module).unwrap_err().contains("tag 255"));
 }
 
 #[test]

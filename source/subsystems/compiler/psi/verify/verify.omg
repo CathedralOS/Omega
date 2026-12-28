@@ -80,6 +80,8 @@ public data PsiVerifyPolicy [copy] {
     invocation_scope: |closed_module|::InvocationCodeScope;
     prep_work_units: u64;
     manifest: ManifestRequirement;
+    // Execution needs publication evidence. Certificate consumers also require Section 6.
+    require_proof_certificates: bool8;
 }
 
 public machine default_host_verify_policy(
@@ -91,7 +93,8 @@ public machine default_host_verify_policy(
         admission_mode: |refusals|::VerifyAdmissionMode::Host,
         invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
         prep_work_units: 64u64,
-        manifest: ManifestRequirement::Unpinned
+        manifest: ManifestRequirement::Unpinned,
+        require_proof_certificates: false
     }
 }
 
@@ -104,7 +107,8 @@ public machine default_contained_verify_policy(
         admission_mode: |refusals|::VerifyAdmissionMode::Contained,
         invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
         prep_work_units: 64u64,
-        manifest: ManifestRequirement::Unpinned
+        manifest: ManifestRequirement::Unpinned,
+        require_proof_certificates: false
     }
 }
 
@@ -496,11 +500,14 @@ machine verify_psiart_v4_module_inner(
                         reason: |refusals|::VerifyRefusal::UnsupportedArtifactFormat { marker: decoded.slices.marker }
                     },
                 false -> {
-                    match !decoded.slices.has_publication {
-                        true -> |refusals|::ArtifactVerifyOutcome::Refused {
+                    match {
+                        !decoded.slices.has_publication ->
+                            |refusals|::ArtifactVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::PublicationSectionRequired
                             },
-                        false -> {
+                        policy.require_proof_certificates && decoded.slices.proof_ledger_len == 0 ->
+                            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ProofCertificatesRequired },
+                        _ -> {
                             match decoded.slices.has_debug {
                                 true -> {
                                     let debug_outcome: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_artifact_debug_slice(
@@ -1456,6 +1463,7 @@ machine verify_entry_and_bodies(
                                     artifact_identity: manifest.identity,
                                     has_publication: summary.sections.has_publication,
                                     has_evidence: summary.sections.has_pub_evidence,
+                                    proof_ledger_len: summary.sections.proof_ledger_len,
                                     portable_scope: |closed_module|::closed_is_portable(admitted),
                                     admitted_contained: |closed_module|::closed_admitted_for_contained(admitted),
                                     machine_count: machine_count,

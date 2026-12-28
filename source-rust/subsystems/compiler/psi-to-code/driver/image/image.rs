@@ -58,7 +58,7 @@ pub(super) struct PlannedProgramImage<'proposal> {
 fn program_verification_index(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     execution: &target_bound_program::PreparedNativeExecution,
-) -> native_pcc_verifier::PsiVerificationIndex {
+) -> Result<native_pcc_verifier::PsiVerificationIndex, Vec<Diagnostic>> {
     let scope = execution.scope();
     let direct_only = artifact
         .semantic_module()
@@ -67,6 +67,7 @@ fn program_verification_index(
         .map(|machine| machine.id)
         .filter(|&machine| scope.permits_extended_arguments(machine));
     native_pcc_verifier::PsiVerificationIndex::from_admitted_program(artifact, direct_only)
+        .map_err(|error| realization_error("proof verification", error))
 }
 
 pub(super) fn plan_program_image<'proposal>(
@@ -96,7 +97,7 @@ pub(super) fn plan_program_image<'proposal>(
             .retain_program_entry(&entry)
             .map_err(|reason| realization_error("ProgramEntry access-view custody", reason))?;
     }
-    let pcc_psi_index = program_verification_index(artifact, planning.execution);
+    let pcc_psi_index = program_verification_index(artifact, planning.execution)?;
     let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
     Ok(PlannedProgramImage {
         retain_object_readback: planning.retain_object_readback,
@@ -181,7 +182,7 @@ pub(super) fn plan_cohort_program_image<'proposal>(
             "cohort native compilation requires free-Unit hosted entries",
         ));
     }
-    let pcc_psi_index = program_verification_index(artifact, planning.execution);
+    let pcc_psi_index = program_verification_index(artifact, planning.execution)?;
     let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
     Ok(PlannedProgramImage {
         retain_object_readback: planning.retain_object_readback,

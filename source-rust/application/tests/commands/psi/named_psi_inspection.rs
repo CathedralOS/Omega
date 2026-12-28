@@ -1470,11 +1470,15 @@ fn modular_proofs_recheck_edits_and_reject_damaged_or_incompatible_products() {
     }
     // A changed proof obligation cannot be discharged by the prior certificate.
     fs::write(&input, edit.replace("20u64", "3u64")).unwrap();
-    let refused = omega(root)
-        .args(["--emit-psi", "out.psi", "main.omg"])
-        .output()
-        .unwrap();
-    assert!(!refused.status.success());
+    for options in [&[][..], &["--omit-proof-certificates"][..]] {
+        let refused = omega(root)
+            .args(["--emit-psi", "out.psi"])
+            .args(options)
+            .arg("main.omg")
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{refused:?}");
+    }
 }
 
 #[test]
@@ -1576,4 +1580,136 @@ fn modular_proofs_pass_two_reuses_certificates_and_rejects_tampered_publication_
     fs::write(&output, tampered).unwrap();
     let (_tampered_p1, _tampered_p2) = emit();
     assert_eq!(fs::read(&output).unwrap(), baseline_bytes);
+}
+
+#[test]
+fn modular_proofs_omission_keeps_the_program_but_forces_fresh_proof() {
+    use std::fs;
+
+    let project = TemporaryDirectory::create("psi-omit-certificates", false).unwrap();
+    let root = project.path();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/calls/run/scalar_contract_route_exit");
+    for file in ["main.omg", "build.omg"] {
+        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    let path = root.join("out.psi");
+    let emit = |options: &[&str]| {
+        omega(root)
+            .env("OMEGA_STDLIB_PSI_DIR", "off")
+            .args([
+                "--emit-psi",
+                "out.psi",
+                "--target",
+                "linux_x86_64",
+                "--timings",
+            ])
+            .args(options)
+            .arg("main.omg")
+            .output()
+            .unwrap()
+    };
+
+    let default = emit(&[]);
+    assert!(default.status.success(), "{default:?}");
+    let full = fs::read(&path).unwrap();
+    let sections = terminal_codec::EncodedPsiSections::parse(&full, Default::default()).unwrap();
+    assert!(sections.ledger().starts_with(b"PSIALN\0\0"));
+    let prefix = &full[..full.len() - sections.ledger().len()];
+    let manifest = sections.decode().unwrap().manifest().identity().to_string();
+
+    let limited = |limit: usize| {
+        emit(&[
+            "--omit-proof-certificates",
+            "--max-psi-output-bytes",
+            &limit.to_string(),
+        ])
+    };
+    let short = limited(prefix.len() - 1);
+    assert!(!short.status.success(), "{short:?}");
+    assert!(String::from_utf8_lossy(&short.stderr).contains("byte output quota"));
+    assert_eq!(fs::read(&path).unwrap(), full);
+
+    let exact = limited(prefix.len());
+    assert!(exact.status.success(), "{exact:?}");
+    assert!(!String::from_utf8_lossy(&exact.stderr).contains("Product/encode proof ledger"));
+    let minimal = fs::read(&path).unwrap();
+    assert_eq!(minimal, prefix);
+    assert!(CanonicalTerminalArtifact::decode_proof_ledger(&minimal).is_none());
+    let reopened = CanonicalTerminalArtifact::from_bytes(&minimal).unwrap();
+    assert!(reopened.proof_ledger().is_none());
+    assert_eq!(reopened.to_bytes(), minimal);
+    let run = omega(root)
+        .args([
+            "run",
+            "--trusted-artifact",
+            &manifest,
+            "--target",
+            "linux_x86_64",
+            "out.psi",
+        ])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+
+    // Host trust permits interpretation but cannot supply the missing native proof.
+    let native = omega(root)
+        .args([
+            "--trusted-artifact",
+            &manifest,
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            "native",
+            "out.psi",
+        ])
+        .output()
+        .unwrap();
+    assert!(!native.status.success(), "{native:?}");
+    assert!(
+        String::from_utf8_lossy(&native.stderr).contains("requires Section 6 proof certificates"),
+        "{native:?}"
+    );
+    assert!(!root.join("native/omega-program").exists());
+
+    let rebuilt = emit(&[]);
+    assert!(rebuilt.status.success(), "{rebuilt:?}");
+    let report = String::from_utf8_lossy(&rebuilt.stderr);
+    let first_pass = report
+        .lines()
+        .rev()
+        .find(|line| line.contains("[tier6a]") && line.contains("pass=1"))
+        .unwrap_or_else(|| panic!("missing proof statistics in {report}"));
+    assert!(
+        first_pass.contains("reused=0 ") && first_pass.contains("decision=FULL_RECHECK"),
+        "{report}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), full);
+}
+
+#[test]
+fn modular_proofs_omission_requires_one_flag_and_an_output() {
+    let project = TemporaryDirectory::create("psi-omit-options", false).unwrap();
+    let flag = "--omit-proof-certificates";
+    for (options, message) in [
+        (
+            &["--check", flag][..],
+            "--omit-proof-certificates requires --emit-psi",
+        ),
+        (
+            &["--emit-psi", "out.psi", flag, flag][..],
+            "duplicate --omit-proof-certificates",
+        ),
+    ] {
+        let refused = omega(project.path())
+            .args(options)
+            .arg("main.omg")
+            .output()
+            .unwrap();
+        assert_eq!(refused.status.code(), Some(64), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(message),
+            "{refused:?}"
+        );
+    }
 }

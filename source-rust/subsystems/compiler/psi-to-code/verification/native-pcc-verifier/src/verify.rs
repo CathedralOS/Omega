@@ -49,6 +49,7 @@ pub struct VerificationReport {
 pub enum NativePccError {
     WitnessCodec(WitnessCodecError),
     ArtifactDecode,
+    MissingProofLedger,
     PsiIdentityMismatch,
     TextDigestMismatch,
     EmptyFunctionTable,
@@ -195,6 +196,11 @@ pub enum NativePccError {
 
 impl std::fmt::Display for NativePccError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if matches!(self, Self::MissingProofLedger) {
+            return formatter.write_str(
+                "native PCC verification of saved Psi requires Section 6 proof certificates",
+            );
+        }
         write!(formatter, "native PCC verification rejected code: {self:?}")
     }
 }
@@ -226,7 +232,7 @@ pub fn verify_native_body(
     text_bytes: &[u8],
     witness_bytes: &[u8],
 ) -> Result<VerificationReport, NativePccError> {
-    let index = PsiVerificationIndex::from_artifact(artifact);
+    let index = PsiVerificationIndex::from_artifact(artifact)?;
     verify_native_body_with_index(&index, text_bytes, witness_bytes)
 }
 
