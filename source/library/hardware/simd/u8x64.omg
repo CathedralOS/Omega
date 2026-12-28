@@ -3,6 +3,7 @@ use {omega}/language/core/math/nat.omg;
 use simd/mask.omg;
 use simd/simd.omg;
 use simd/u8x32.omg;
+use simd/raw_ops.omg;
 
 // Portable 64-lane unsigned byte SIMD operations (512-bit width).
 
@@ -187,10 +188,9 @@ public machine from_slice(
     offset: u64
 ) -> |simd|::Lanes<u8, 64>
     requires source.length >= 64u64 && offset <= source.length - 64u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let lo: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(source, offset);
-    let hi: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(source, offset + 32u64);
-    from_halves(@lo, @hi)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::from_slice(source, offset), @|u8x32|::from_slice(source, offset + 32u64))
 }
 
 public machine store_slice(
@@ -199,11 +199,10 @@ public machine store_slice(
     value: @|simd|::Lanes<u8, 64>
 )
     requires destination.length >= 64u64 && offset <= destination.length - 64u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let lo: |simd|::Lanes<u8, 32> = low(value);
-    let hi: |simd|::Lanes<u8, 32> = high(value);
-    |u8x32|::store_slice(destination, offset, @lo);
-    |u8x32|::store_slice(destination, offset + 32u64, @hi);
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    |u8x32|::store_slice(destination, offset, @low(value));
+    |u8x32|::store_slice(destination, offset + 32u64, @high(value));
 }
 
 // Destination-taking maps expose one disjoint 64-byte write to AutoVectorize.
@@ -223,7 +222,8 @@ machine wrapping_add_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -236,7 +236,8 @@ machine wrapping_add_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] +% right[lane];
         transition {
             _ -> wrapping_add_lanes(left, right, destination, lane + 1u64)
@@ -251,14 +252,9 @@ public machine wrapping_add(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::wrapping_add(@low(left), @low(right)), @|u8x32|::wrapping_add(@high(left), @high(right)))
 }
 
 public machine wrapping_sub_into(
@@ -276,7 +272,8 @@ machine wrapping_sub_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -289,7 +286,8 @@ machine wrapping_sub_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] -% right[lane];
         transition {
             _ -> wrapping_sub_lanes(left, right, destination, lane + 1u64)
@@ -304,14 +302,9 @@ public machine wrapping_sub(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_sub(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_sub(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::wrapping_sub(@low(left), @low(right)), @|u8x32|::wrapping_sub(@high(left), @high(right)))
 }
 
 public machine saturating_add_into(
@@ -329,7 +322,8 @@ machine saturating_add_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -342,7 +336,8 @@ machine saturating_add_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] +| right[lane];
         transition {
             _ -> saturating_add_lanes(left, right, destination, lane + 1u64)
@@ -357,14 +352,9 @@ public machine saturating_add(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::saturating_add(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::saturating_add(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::saturating_add(@low(left), @low(right)), @|u8x32|::saturating_add(@high(left), @high(right)))
 }
 
 public machine saturating_sub_into(
@@ -382,7 +372,8 @@ machine saturating_sub_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -395,7 +386,8 @@ machine saturating_sub_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] -| right[lane];
         transition {
             _ -> saturating_sub_lanes(left, right, destination, lane + 1u64)
@@ -410,28 +402,18 @@ public machine saturating_sub(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::saturating_sub(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::saturating_sub(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::saturating_sub(@low(left), @low(right)), @|u8x32|::saturating_sub(@high(left), @high(right)))
 }
 
 public machine avg(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::avg(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::avg(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::avg(@low(left), @low(right)), @|u8x32|::avg(@high(left), @high(right)))
 }
 
 public machine bit_and_into(
@@ -449,7 +431,8 @@ machine bit_and_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -462,7 +445,8 @@ machine bit_and_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] & right[lane];
         transition {
             _ -> bit_and_lanes(left, right, destination, lane + 1u64)
@@ -477,14 +461,9 @@ public machine bit_and(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::bit_and(@low(left), @low(right)), @|u8x32|::bit_and(@high(left), @high(right)))
 }
 
 public machine bit_or_into(
@@ -502,7 +481,8 @@ machine bit_or_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -515,7 +495,8 @@ machine bit_or_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] | right[lane];
         transition {
             _ -> bit_or_lanes(left, right, destination, lane + 1u64)
@@ -530,14 +511,9 @@ public machine bit_or(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::bit_or(@low(left), @low(right)), @|u8x32|::bit_or(@high(left), @high(right)))
 }
 
 public machine bit_xor_into(
@@ -555,7 +531,8 @@ machine bit_xor_lanes(
     lane: u64
 )
     requires lane <= 64u64
-    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    terminates by lane -> |nat|::Nat::IncreasingTo(64)
+{
     transition lane < 64u64 {
         true -> write(left, right, destination, lane),
         false -> done()
@@ -568,7 +545,8 @@ machine bit_xor_lanes(
         lane: u64
     )
         requires lane < 64u64
-        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        terminates by lane -> |nat|::Nat::IncreasingTo(64)
+    {
         destination[lane] = left[lane] ^ right[lane];
         transition {
             _ -> bit_xor_lanes(left, right, destination, lane + 1u64)
@@ -583,46 +561,34 @@ public machine bit_xor(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::bit_xor(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::bit_xor(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::bit_xor(@low(left), @low(right)), @|u8x32|::bit_xor(@high(left), @high(right)))
 }
 
 public machine bit_not(
     input: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(input);
-    let l1: |simd|::Lanes<u8, 32> = high(input);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::bit_not(@l0);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::bit_not(@l1);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::bit_not(@low(input)), @|u8x32|::bit_not(@high(input)))
 }
 
 public machine cmp_eq(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |mask|::Mask<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |mask|::Mask<u8, 32> = |u8x32|::cmp_eq(@l0, @first_value);
-    let o1: |mask|::Mask<u8, 32> = |u8x32|::cmp_eq(@l1, @second_value);
-    |mask|::join_u8x64(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    |mask|::join_u8x64(@|u8x32|::cmp_eq(@low(left), @low(right)), @|u8x32|::cmp_eq(@high(left), @high(right)))
 }
 
 public machine cmp_ne(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |mask|::Mask<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let eq: |mask|::Mask<u8, 64> = cmp_eq(left, right);
     |mask|::not_u8x64(@eq)
 }
@@ -631,21 +597,17 @@ public machine cmp_gt(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |mask|::Mask<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |mask|::Mask<u8, 32> = |u8x32|::cmp_gt(@l0, @first_value);
-    let o1: |mask|::Mask<u8, 32> = |u8x32|::cmp_gt(@l1, @second_value);
-    |mask|::join_u8x64(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    |mask|::join_u8x64(@|u8x32|::cmp_gt(@low(left), @low(right)), @|u8x32|::cmp_gt(@high(left), @high(right)))
 }
 
 public machine cmp_lt(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |mask|::Mask<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     cmp_gt(right, left)
 }
 
@@ -653,7 +615,8 @@ public machine cmp_ge(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |mask|::Mask<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lt: |mask|::Mask<u8, 64> = cmp_gt(right, left);
     |mask|::not_u8x64(@lt)
 }
@@ -662,7 +625,8 @@ public machine cmp_le(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |mask|::Mask<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let gt: |mask|::Mask<u8, 64> = cmp_gt(left, right);
     |mask|::not_u8x64(@gt)
 }
@@ -671,28 +635,18 @@ public machine min(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::min(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::min(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::min(@low(left), @low(right)), @|u8x32|::min(@high(left), @high(right)))
 }
 
 public machine max(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let l0: |simd|::Lanes<u8, 32> = low(left);
-    let first_value: |simd|::Lanes<u8, 32> = low(right);
-    let l1: |simd|::Lanes<u8, 32> = high(left);
-    let second_value: |simd|::Lanes<u8, 32> = high(right);
-    let o0: |simd|::Lanes<u8, 32> = |u8x32|::max(@l0, @first_value);
-    let o1: |simd|::Lanes<u8, 32> = |u8x32|::max(@l1, @second_value);
-    from_halves(@o0, @o1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    from_halves(@|u8x32|::max(@low(left), @low(right)), @|u8x32|::max(@high(left), @high(right)))
 }
 
 public machine clamp(
@@ -700,7 +654,8 @@ public machine clamp(
     lo: @|simd|::Lanes<u8, 64>,
     hi: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let bounded_lo: |simd|::Lanes<u8, 64> = max(input, lo);
     min(@bounded_lo, hi)
 }
@@ -717,7 +672,8 @@ public machine select(
 public machine abs_i8(
     input: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && (!|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Ssse3)) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && (!|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Ssse3))
+{
     let lower: |simd|::Lanes<u8, 32> = low(input);
     let upper: |simd|::Lanes<u8, 32> = high(input);
     let first: |simd|::Lanes<u8, 16> = |u8x32|::low(@lower);
@@ -736,17 +692,9 @@ public machine abs_i8(
 machine abs_quarter(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable values: [u8; 16];
-    vpabsb(@write values, input);
+    |raw_ops|::vpabsb(@write values, @input.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpabsb(
-    destination: @write [u8; 16],
-    source: @|simd|::Lanes<u8, 16>
-)
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    vpabsb $destination, source.values;
-    ret;
 }

@@ -1,6 +1,6 @@
+use wait_wake/platforms/wasm/shared_wasm_wait_wake.omg as shared;
 use wait_wake/wait_wake.omg as sys_wait;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {omega}/language/core/wasm_primitives.omg as wasm_prim;
 
 // `wasm64_wasi` `WaitWake` provider over `memory.atomic.wait64` and `memory.atomic.notify`.
 public Wasm64WasiWaitWake satisfies |core_wait|::WaitWake {
@@ -9,39 +9,26 @@ public Wasm64WasiWaitWake satisfies |core_wait|::WaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks? {
-        let rc: i32 = blocks? |wasm_prim|::WasmThreads::wait64(word, expected, -1i64);
-        transition rc == 1i32 {
-            true -> |core_wait|::WaitOutcome::Mismatched,
-            false -> |core_wait|::WaitOutcome::Woken
-        }
+        blocks?
+    {
+        blocks? |shared|::wasm_wait(word, expected)
     }
 
     machine wake_one(
         word: @u64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
-        let woken: i32 = |wasm_prim|::WasmThreads::notify(word, 1u32);
-        transition woken >= 0i32 {
-            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
-            false -> |core_wait|::WakeCount::Unreported
-        }
+        reaches |core_wait|::WaitWake
+    {
+        |shared|::wasm_wake_many(word, 1u64)
     }
 
     machine wake_many(
         word: @u64,
         limit: u64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
-        let count: u32 = match limit > 4294967295u64 {
-            true -> 4294967295u32,
-            false -> (limit as u32)
-        };
-        let woken: i32 = |wasm_prim|::WasmThreads::notify(word, count);
-        transition woken >= 0i32 {
-            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
-            false -> |core_wait|::WakeCount::Unreported
-        }
+        reaches |core_wait|::WaitWake
+    {
+        |shared|::wasm_wake_many(word, limit)
     }
 }
 
@@ -51,49 +38,33 @@ public Wasm64WasiAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks? {
-        let rc: i32 = blocks? |wasm_prim|::WasmThreads::atomic_wait64(word, expected, -1i64);
-        transition rc == 1i32 {
-            true -> |core_wait|::WaitOutcome::Mismatched,
-            false -> |core_wait|::WaitOutcome::Woken
-        }
+        blocks?
+    {
+        blocks? |shared|::wasm_atomic_wait(word, expected)
     }
 
     machine wake_one(
         word: @AtomicU64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
-        let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, 1u32);
-        transition woken >= 0i32 {
-            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
-            false -> |core_wait|::WakeCount::Unreported
-        }
+        reaches |core_wait|::WaitWake
+    {
+        |shared|::wasm_atomic_wake_many(word, 1u64)
     }
 
     machine wake_many(
         word: @AtomicU64,
         limit: u64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
-        let count: u32 = match limit > 4294967295u64 {
-            true -> 4294967295u32,
-            false -> (limit as u32)
-        };
-        let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, count);
-        transition woken >= 0i32 {
-            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
-            false -> |core_wait|::WakeCount::Unreported
-        }
+        reaches |core_wait|::WaitWake
+    {
+        |shared|::wasm_atomic_wake_many(word, limit)
     }
 
     machine wake_all(
         word: @AtomicU64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
-        let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, 4294967295u32);
-        transition woken >= 0i32 {
-            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
-            false -> |core_wait|::WakeCount::Unreported
-        }
+        reaches |core_wait|::WaitWake
+    {
+        |shared|::wasm_atomic_wake_many(word, 4294967295u64)
     }
 }

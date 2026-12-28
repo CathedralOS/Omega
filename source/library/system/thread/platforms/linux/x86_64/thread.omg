@@ -18,7 +18,8 @@ public LinuxWorkerPoolEntry satisfies |linux_thread_io|::LinuxThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |pool_state|::worker_pool_run_loop(pool);
         0u64
     }
@@ -30,7 +31,8 @@ public LinuxTaskWorkerEntry satisfies |linux_thread_io|::LinuxThreadEntry {
     ) -> u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |pool_state|::worker_pool_run_task_loop(pool);
         0u64
     }
@@ -42,7 +44,8 @@ public LinuxFloatSliceWorkerEntry satisfies |linux_thread_io|::LinuxFloatSliceTh
     ) -> u64
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |pool|::worker_pool_run_float_slice_loop(pool);
         0u64
     }
@@ -54,19 +57,31 @@ public LinuxByteSliceWorkerEntry satisfies |linux_thread_io|::LinuxFloatSliceThr
     ) -> u64
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |pool|::worker_pool_run_byte_slice_loop(pool);
         0u64
+    }
+}
+
+machine thread_handle_from_status(
+    create_status: i32,
+    thread_handle: u64
+) -> u64 {
+    transition create_status == 0i32 {
+        true -> thread_handle,
+        false -> 0u64
     }
 }
 
 public LinuxThreadHost satisfies |thread|::ThreadHost {
     machine logical_cpu_count(
     ) -> u64
-        reaches |core_wait|::WaitWake {
-        let raw: i64 = |linux_thread_io|::LinuxThreadIo::sysconf(84i32);
-        transition raw > 0i64 {
-            true -> raw as u64,
+        reaches |core_wait|::WaitWake
+    {
+        let raw_cpu_count: i64 = |linux_thread_io|::LinuxThreadIo::sysconf(84i32);
+        transition raw_cpu_count > 0i64 {
+            true -> raw_cpu_count as u64,
             false -> 1u64
         }
     }
@@ -74,41 +89,31 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
     machine spawn_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake {
-        mutable handle: u64 = 0u64;
-        let rc: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create::<LinuxWorkerPoolEntry::run>(@mutable handle, 0u64, pool);
-        transition rc == 0i32 {
-            true -> handle,
-            false -> 0u64
-        }
+        reaches |core_wait|::WaitWake
+    {
+        mutable thread_handle: u64 = 0u64;
+        let create_status: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create::<LinuxWorkerPoolEntry::run>(@mutable thread_handle, 0u64, pool);
+        thread_handle_from_status(create_status, thread_handle)
     }
 
     machine join_worker(
         handle: u64
     )
         reaches |core_wait|::WaitWake
-        blocks? {
-        transition handle == 0u64 {
-            true -> noop(),
-            false -> blocks? do_join(handle)
-        }
-
-        machine do_join(
-            handle: u64
-        )
-            reaches |core_wait|::WaitWake
-            blocks? {
-            let _rc: i32 = blocks? |linux_thread_io|::LinuxThreadIo::pthread_join(handle, 0u64);
-        }
-
-        machine noop()
-            reaches none {
-        }
+        blocks?
+    {
+        match handle != 0u64 {
+            true -> {
+                _ = blocks? |linux_thread_io|::LinuxThreadIo::pthread_join(handle, 0u64);
+            },
+            false -> {}
+        };
     }
 
     machine set_high_priority_hint(
     ) -> bool8
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         true
     }
 }
@@ -117,13 +122,11 @@ public LinuxTaskThreadHost satisfies |thread|::TaskThreadHost {
     machine spawn_task_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake {
-        mutable handle: u64 = 0u64;
-        let rc: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create::<LinuxTaskWorkerEntry::run>(@mutable handle, 0u64, pool);
-        transition rc == 0i32 {
-            true -> handle,
-            false -> 0u64
-        }
+        reaches |core_wait|::WaitWake
+    {
+        mutable thread_handle: u64 = 0u64;
+        let create_status: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create::<LinuxTaskWorkerEntry::run>(@mutable thread_handle, 0u64, pool);
+        thread_handle_from_status(create_status, thread_handle)
     }
 }
 
@@ -131,13 +134,15 @@ public LinuxFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
     machine spawn_slice_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake {
-        mutable handle: u64 = 0u64;
-        let create_status: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker::<LinuxFloatSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
-        transition create_status == 0i32 {
-            true -> handle,
-            false -> 0u64
-        }
+        reaches |core_wait|::WaitWake
+    {
+        mutable thread_handle: u64 = 0u64;
+        let create_status: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker::<LinuxFloatSliceWorkerEntry::run>(
+            @mutable thread_handle,
+            0u64,
+            pool
+        );
+        thread_handle_from_status(create_status, thread_handle)
     }
 }
 
@@ -145,13 +150,15 @@ public LinuxByteSliceThreadHost satisfies |thread|::ByteSliceThreadHost {
     machine spawn_byte_slice_worker(
         pool: @|pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake {
-        mutable handle: u64 = 0u64;
-        let create_status: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker::<LinuxByteSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
-        transition create_status == 0i32 {
-            true -> handle,
-            false -> 0u64
-        }
+        reaches |core_wait|::WaitWake
+    {
+        mutable thread_handle: u64 = 0u64;
+        let create_status: i32 = |linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker::<LinuxByteSliceWorkerEntry::run>(
+            @mutable thread_handle,
+            0u64,
+            pool
+        );
+        thread_handle_from_status(create_status, thread_handle)
     }
 }
 
@@ -160,7 +167,8 @@ public LinuxStripWorkerEntry satisfies |linux_thread_io|::LinuxStripThreadEntry 
         slot: @mutable |strip_state|::StripWorkerSlot
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         |strip_state|::run_strip_worker(slot);
         0u64
     }
@@ -170,12 +178,10 @@ public LinuxStripThreadHost satisfies |thread|::StripThreadHost {
     machine spawn_strip_worker(
         slot: @mutable |strip_state|::StripWorkerSlot
     ) -> u64
-        reaches |core_wait|::WaitWake {
-        mutable handle: u64 = 0u64;
-        let rc: i32 = |linux_thread_io|::LinuxStripThreadIo::pthread_create_strip::<LinuxStripWorkerEntry::run>(@mutable handle, 0u64, slot);
-        transition rc == 0i32 {
-            true -> handle,
-            false -> 0u64
-        }
+        reaches |core_wait|::WaitWake
+    {
+        mutable thread_handle: u64 = 0u64;
+        let create_status: i32 = |linux_thread_io|::LinuxStripThreadIo::pthread_create_strip::<LinuxStripWorkerEntry::run>(@mutable thread_handle, 0u64, slot);
+        thread_handle_from_status(create_status, thread_handle)
     }
 }

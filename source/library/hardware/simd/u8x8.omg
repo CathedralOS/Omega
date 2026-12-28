@@ -1,3 +1,5 @@
+use simd/lane_helpers.omg;
+use simd/raw_ops.omg;
 use simd/simd.omg;
 
 public machine load(
@@ -16,18 +18,17 @@ public machine store(
 public machine splat(
     value: u8
 ) -> |simd|::Lanes<u8, 8> {
-    |simd|::Lanes {
-        values: [value, value, value, value, value, value, value, value]
-    }
+    |simd|::Lanes { values: |lane_helpers|::splat_8::<u8>(value) }
 }
 
 public machine from_slice(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u8, 8>
-    requires source.length >= 8u64 && offset <= source.length - 8u64 {
-    let raw: @[u8; 8] = @source[offset..(offset + 8u64)] as @[u8; 8];
-    |simd|::Lanes { values: $raw }
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
+    let slice: @[u8; 8] = @source[offset..(offset + 8u64)] as @[u8; 8];
+    |simd|::Lanes { values: $slice }
 }
 
 public machine store_slice(
@@ -35,9 +36,10 @@ public machine store_slice(
     offset: u64,
     value: @|simd|::Lanes<u8, 8>
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
-    let raw: @mutable [u8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u8; 8];
-    $raw = value.values;
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
+    let slice: @mutable [u8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u8; 8];
+    $slice = value.values;
 }
 
 // Unsigned 8-bit rounding average over 8 lanes: (left[i] + right[i] + 1) >> 1.
@@ -46,17 +48,8 @@ public machine avg(
     right: @|simd|::Lanes<u8, 8>
 ) -> |simd|::Lanes<u8, 8> {
     mutable values: [u8; 8];
-    vpavgb_u8x8(@write values, left, right);
+    |raw_ops|::vpavgb_u8x8(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpavgb_u8x8(
-    destination: @write [u8; 8],
-    left: @|simd|::Lanes<u8, 8>,
-    right: @|simd|::Lanes<u8, 8>
-) {
-    vpavgb_u8x8 $destination, left.values, right.values;
-    ret;
 }
 
 // Unsigned 8-bit rounding average over raw 8-byte arrays: (left[i] + right[i] + 1) >> 1.
@@ -65,15 +58,6 @@ public machine avg_bytes(
     right: @[u8; 8]
 ) -> [u8; 8] {
     mutable values: [u8; 8];
-    avg_bytes_vpavgb_u8x8(@write values, left, right);
+    |raw_ops|::vpavgb_u8x8(@write values, left, right);
     values
-}
-
-asm machine avg_bytes_vpavgb_u8x8(
-    destination: @write [u8; 8],
-    left: @[u8; 8],
-    right: @[u8; 8]
-) {
-    vpavgb_u8x8 $destination, left, right;
-    ret;
 }

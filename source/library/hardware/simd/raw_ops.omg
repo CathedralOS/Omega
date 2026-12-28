@@ -1,0 +1,474 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+// Package-private raw fixed-array SIMD instruction wrappers shared across
+// multiple vector and mask modules to avoid duplicating identical asm machines.
+
+asm machine bitcast_i16x16_to_u8x32(
+    destination: @write [u8; 32],
+    source: @[i16; 16]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    bitcast_i16x16_to_u8x32 $destination, source;
+    ret;
+}
+
+asm machine bitcast_u8x32_to_i16x16(
+    destination: @write [i16; 16],
+    source: @[u8; 32]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    bitcast_u8x32_to_i16x16 $destination, source;
+    ret;
+}
+
+asm machine vaddv_i16x8(
+    destination: @write [u32; 1],
+    source: @[i16; 8]
+) {
+    vaddv_i16x8 $destination, source;
+    ret;
+}
+
+asm machine vaddv_i32x4(
+    destination: @write [u32; 1],
+    source: @[i32; 4]
+) {
+    vaddv_i32x4 $destination, source;
+    ret;
+}
+
+asm machine vcast_i16x8_to_u16x8(
+    destination: @write [u16; 8],
+    source: @[i16; 8]
+) {
+    vcast_i16x8_to_u16x8 $destination, source;
+    ret;
+}
+
+asm machine vcast_i32x4_to_u32x4(
+    destination: @write [u32; 4],
+    source: @[i32; 4]
+) {
+    vcast_i32x4_to_u32x4 $destination, source;
+    ret;
+}
+
+asm machine vcast_u16x8_to_i16x8(
+    destination: @write [i16; 8],
+    source: @[u16; 8]
+) {
+    vcast_u16x8_to_i16x8 $destination, source;
+    ret;
+}
+
+asm machine vcast_u32x4_to_i32x4(
+    destination: @write [i32; 4],
+    source: @[u32; 4]
+) {
+    vcast_u32x4_to_i32x4 $destination, source;
+    ret;
+}
+
+asm machine vcast_u64x2_to_u8x16(
+    destination: @write [u8; 16],
+    source: @[u64; 2]
+) {
+    vcast_u64x2_to_u8x16 $destination, source;
+    ret;
+}
+
+asm machine vcast_u8x16_to_u64x2(
+    destination: @write [u64; 2],
+    source: @[u8; 16]
+) {
+    vcast_u8x16_to_u64x2 $destination, source;
+    ret;
+}
+
+asm machine vload_le_f64x2(
+    destination: @write [f64; 2],
+    source: @[u8; 16]
+) {
+    vload_le_f64x2 $destination, source;
+    ret;
+}
+
+asm machine vmovq(
+    destination: @write [i16; 8],
+    source: @[i16; 4]
+) {
+    vmovq $destination, source;
+    ret;
+}
+
+asm machine vpabsb(
+    destination: @write [u8; 16],
+    source: @[u8; 16]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpabsb $destination, source;
+    ret;
+}
+
+asm machine vpaddw(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpaddw $destination, left, right;
+    ret;
+}
+
+asm machine vpand(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpand $destination, left, right;
+    ret;
+}
+
+asm machine vpand_i32x4(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+) {
+    vpand_i32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpand_u16x8(
+    destination: @write [u16; 8],
+    left: @[u16; 8],
+    right: @[u16; 8]
+) {
+    vpand_u16x8 $destination, left, right;
+    ret;
+}
+
+asm machine vpand_u32x4(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpand_u32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpand_u8x16(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpand_u8x16 $destination, left, right;
+    ret;
+}
+
+asm machine vpandn(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpandn $destination, left, right;
+    ret;
+}
+
+asm machine vpandn_i32x4(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+) {
+    vpandn_i32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpandn_u16x8(
+    destination: @write [u16; 8],
+    left: @[u16; 8],
+    right: @[u16; 8]
+) {
+    vpandn_u16x8 $destination, left, right;
+    ret;
+}
+
+asm machine vpandn_u32x4(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpandn_u32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpandn_u8x16(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpandn_u8x16 $destination, left, right;
+    ret;
+}
+
+asm machine vpavgb_u8x8(
+    destination: @write [u8; 8],
+    left: @[u8; 8],
+    right: @[u8; 8]
+) {
+    vpavgb_u8x8 $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpeqb(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpcmpeqb $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpeqd(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpcmpeqd $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpeqq(
+    destination: @write [u64; 2],
+    left: @[u64; 2],
+    right: @[u64; 2]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpcmpeqq $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpeqw(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpcmpeqw $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpgtb(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpcmpgtb $destination, left, right;
+    ret;
+}
+
+asm machine vpmovmskb_u8x32(
+    destination: @write [u32; 1],
+    source: @[u8; 32]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    vpmovmskb_u8x32 $destination, source;
+    ret;
+}
+
+asm machine vpmulld(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmulld $destination, left, right;
+    ret;
+}
+
+asm machine vpmullw(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpmullw $destination, left, right;
+    ret;
+}
+
+asm machine vpor(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $destination, left, right;
+    ret;
+}
+
+asm machine vpor_i16x8(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpor_i16x8 $destination, left, right;
+    ret;
+}
+
+asm machine vpor_i32x4(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+) {
+    vpor_i32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpor_u16x8(
+    destination: @write [u16; 8],
+    left: @[u16; 8],
+    right: @[u16; 8]
+) {
+    vpor_u16x8 $destination, left, right;
+    ret;
+}
+
+asm machine vpor_u32x4(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpor_u32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpsubw(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpsubw $destination, left, right;
+    ret;
+}
+
+asm machine vpunpckhdq(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpunpckhdq $destination, left, right;
+    ret;
+}
+
+asm machine vpunpckhqdq(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpunpckhqdq $destination, left, right;
+    ret;
+}
+
+asm machine vpunpckhwd(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpunpckhwd $destination, left, right;
+    ret;
+}
+
+asm machine vpunpckldq(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpunpckldq $destination, left, right;
+    ret;
+}
+
+asm machine vpunpcklqdq(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpunpcklqdq $destination, left, right;
+    ret;
+}
+
+asm machine vpunpcklwd(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpunpcklwd $destination, left, right;
+    ret;
+}
+
+asm machine vpxor(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpxor $destination, left, right;
+    ret;
+}
+
+asm machine vpxor_u16x8(
+    destination: @write [u16; 8],
+    left: @[u16; 8],
+    right: @[u16; 8]
+) {
+    vpxor_u16x8 $destination, left, right;
+    ret;
+}
+
+asm machine vpxor_u32x4(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpxor_u32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vsmaxv_i16x8(
+    destination: @write [u32; 1],
+    source: @[i16; 8]
+) {
+    vsmaxv_i16x8 $destination, source;
+    ret;
+}
+
+asm machine vsminv_i16x8(
+    destination: @write [u32; 1],
+    source: @[i16; 8]
+) {
+    vsminv_i16x8 $destination, source;
+    ret;
+}
+
+asm machine vstore_le_f64x2(
+    destination: @write [u8; 16],
+    source: @[f64; 2]
+) {
+    vstore_le_f64x2 $destination, source;
+    ret;
+}
+
+asm machine vstore_le_u16x8(
+    destination: @write [u8; 16],
+    source: @[u16; 8]
+) {
+    vstore_le_u16x8 $destination, source;
+    ret;
+}
+
+asm machine vstore_le_u32x4(
+    destination: @write [u8; 16],
+    source: @[u32; 4]
+) {
+    vstore_le_u32x4 $destination, source;
+    ret;
+}

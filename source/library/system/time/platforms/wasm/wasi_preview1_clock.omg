@@ -1,0 +1,115 @@
+use time/clock.omg;
+use time/time_host.omg;
+
+// Shared WASI Preview 1 `clock_time_get` and `poll_oneoff` helpers for
+// `wasm32_wasi` and `wasm64_wasi`, keeping `Clock` and `TimeHost` authorities separated.
+
+trait WasiPreview1ClockIo {
+    machine clock_time_get(
+        clock_id: u32,
+        precision: u64,
+        out_ptr: u32
+    ) -> i32
+        reaches |time_host|::TimeHost;
+
+    machine poll_oneoff_clock(
+        in_ptr: u32,
+        out_ptr: u32,
+        nsubscriptions: u32,
+        nevents_ptr: u32
+    ) -> i32
+        reaches |clock|::Clock
+        blocks?;
+
+    machine poll_oneoff_time(
+        in_ptr: u32,
+        out_ptr: u32,
+        nsubscriptions: u32,
+        nevents_ptr: u32
+    ) -> i32
+        reaches |time_host|::TimeHost
+        blocks?;
+}
+
+machine build_sleep_subscription(
+    milliseconds: u32
+) -> [u64; 6] {
+    [
+        0u64,
+        0u64,
+        1u64,
+        (milliseconds as u64) * 1000000u64,
+        0u64,
+        0u64
+    ]
+}
+
+machine read_wasi_clock<const Io: WasiPreview1ClockIo>(
+    clock_id: u32
+) -> u64
+    reaches |time_host|::TimeHost
+{
+    mutable timestamp_nanoseconds: [u64; 1] = [0u64];
+    let timestamp_address: u64 = address_of(@mutable timestamp_nanoseconds) as u64;
+    let outcome: u64 = match timestamp_address != 0u64 && timestamp_address <= 4294967295u64 {
+        false -> 0u64,
+        true -> {
+            let status: i32 = Io::clock_time_get(clock_id, 1000u64, timestamp_address as u32);
+            finish_clock_read(status, @timestamp_nanoseconds)
+        }
+    };
+    outcome
+
+    machine finish_clock_read(
+        status: i32,
+        timestamp: @[u64; 1]
+    ) -> u64 {
+        transition status == 0i32 {
+            true -> timestamp[0u64],
+            false -> 0u64
+        }
+    }
+}
+
+machine sleep_wasi_clock<const Io: WasiPreview1ClockIo>(
+    milliseconds: u32
+)
+    reaches |clock|::Clock
+    blocks?
+{
+    let subscription: [u64; 6] = build_sleep_subscription(milliseconds);
+    mutable events: [u64; 4];
+    mutable event_count: [u32; 1] = [0u32];
+    let subscription_address: u64 = address_of(@subscription) as u64;
+    let events_address: u64 = address_of(@events) as u64;
+    let event_count_address: u64 = address_of(@mutable event_count) as u64;
+    match subscription_address != 0u64 && subscription_address <= 4294967295u64 && events_address != 0u64 && events_address <= 4294967295u64 && event_count_address != 0u64
+            && event_count_address <= 4294967295u64 {
+        true -> {
+            _ = blocks? Io::poll_oneoff_clock(subscription_address as u32, events_address as u32, 1u32, event_count_address as u32);
+        },
+        false -> {}
+    };
+}
+
+machine sleep_wasi_time_host<const Io: WasiPreview1ClockIo>(
+    milliseconds: u32
+)
+    reaches |time_host|::TimeHost
+    blocks?
+    terminates?
+{
+    let subscription: [u64; 6] = build_sleep_subscription(milliseconds);
+    mutable events: [u64; 4];
+    mutable event_count: [u32; 1] = [0u32];
+    let subscription_address: u64 = address_of(@subscription) as u64;
+    let events_address: u64 = address_of(@events) as u64;
+    let event_count_address: u64 = address_of(@mutable event_count) as u64;
+    match subscription_address != 0u64 && subscription_address <= 4294967295u64 && events_address != 0u64 && events_address <= 4294967295u64 && event_count_address != 0u64
+            && event_count_address <= 4294967295u64 {
+        true -> {
+            _ = blocks? Io::poll_oneoff_time(subscription_address as u32, events_address as u32, 1u32, event_count_address as u32);
+        },
+        false -> {}
+    };
+}

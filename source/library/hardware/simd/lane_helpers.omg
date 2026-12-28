@@ -1,0 +1,179 @@
+// Package-private fixed-array splitting, joining, and splatting helpers shared
+// across SIMD lane and mask modules without altering hardware instruction lowering.
+
+machine low_array<T [copy], const Full: u64, const Half: u64>(
+    values: @[T; Full]
+) -> [T; Half]
+    requires Half <= Full
+{
+    let slice: @[T; Half] = @values[0..Half] as @[T; Half];
+    $slice
+}
+
+machine high_array<T [copy], const Full: u64, const Half: u64>(
+    values: @[T; Full]
+) -> [T; Half]
+    requires Half + Half == Full
+{
+    let slice: @[T; Half] = @values[Half..Full] as @[T; Half];
+    $slice
+}
+
+machine join_arrays<T [copy], const Half: u64, const Full: u64>(
+    low_values: @[T; Half],
+    high_values: @[T; Half]
+) -> [T; Full]
+    requires Half + Half == Full
+{
+    mutable combined: [T; Full];
+    let lower: @mutable [T; Half] = @mutable combined[0..Half] as @mutable [T; Half];
+    $lower = $low_values;
+    let upper: @mutable [T; Half] = @mutable combined[Half..Full] as @mutable [T; Half];
+    $upper = $high_values;
+    combined
+}
+
+machine splat_4<T [copy]>(
+    value: T
+) -> [T; 4] {
+    [value, value, value, value]
+}
+
+machine splat_8<T [copy]>(
+    value: T
+) -> [T; 8] {
+    [value, value, value, value, value, value, value, value]
+}
+
+machine splat_16<T [copy]>(
+    value: T
+) -> [T; 16] {
+    [
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
+    ]
+}
+
+machine splat_32<T [copy]>(
+    value: T
+) -> [T; 32] {
+    [
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
+    ]
+}
+
+machine splat_64<T [copy]>(
+    value: T
+) -> [T; 64] {
+    [
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
+    ]
+}

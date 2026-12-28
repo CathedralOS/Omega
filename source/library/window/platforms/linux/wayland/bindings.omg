@@ -2,259 +2,48 @@ use platforms/linux/wayland/clipboard.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use platforms/linux/wayland/wayland.omg;
 
+machine libc_binding<const SymbolLength: u64, const VersionLength: u64>(
+    symbol_name: [u8; SymbolLength],
+    version_name: [u8; VersionLength]
+) -> |native|::ForeignBinding<9, SymbolLength, VersionLength> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6",
+            symbol: symbol_name,
+            version: version_name
+        }
+    }
+}
+
 machine configure(
     builder: @mutable BuildPlan
 ) {
-    Build::bind_native::<|wayland|::Transport::socket>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "socket",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::socket>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "socket", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::setsockopt>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "setsockopt",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::connect>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "connect",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::setsockopt>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "setsockopt",
-                version: "GLIBC_2.17"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::connect>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "connect",
-                version: "GLIBC_2.17"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::close>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.2.5" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::close>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::poll>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "poll", version: "GLIBC_2.2.5" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::poll>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "poll", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::send>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.2.5" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::send>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::recv>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "recv", version: "GLIBC_2.2.5" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::recv>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "recv", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::sendmsg>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "sendmsg",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::sendmsg>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "sendmsg",
-                version: "GLIBC_2.17"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::memfd_create>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "memfd_create",
-                version: "GLIBC_2.27"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::memfd_create>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "memfd_create",
-                version: "GLIBC_2.27"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::ftruncate>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "ftruncate",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::ftruncate>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "ftruncate",
-                version: "GLIBC_2.17"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::pwrite>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "pwrite",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|wayland|::Transport::pwrite>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pwrite", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|clipboard|::Clipboard::subscribe>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.2.5" }
-        }
-    );
-    Build::bind_native::<|clipboard|::Clipboard::subscribe>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.17" }
-        }
-    );
-    Build::bind_native::<|clipboard|::Clipboard::receive>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "sendmsg",
-                version: "GLIBC_2.2.5"
-            }
-        }
-    );
-    Build::bind_native::<|clipboard|::Clipboard::receive>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "sendmsg",
-                version: "GLIBC_2.17"
-            }
-        }
-    );
-    Build::bind_native::<|clipboard|::Clipboard::publish>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.2.5" }
-        }
-    );
-    Build::bind_native::<|clipboard|::Clipboard::publish>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.17" }
-        }
-    );
+    Build::bind_native::<|wayland|::Transport::socket>(builder, linux_x86_64, libc_binding::<6, 11>("socket", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::socket>(builder, linux_arm64, libc_binding::<6, 10>("socket", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::setsockopt>(builder, linux_x86_64, libc_binding::<10, 11>("setsockopt", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::setsockopt>(builder, linux_arm64, libc_binding::<10, 10>("setsockopt", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::connect>(builder, linux_x86_64, libc_binding::<7, 11>("connect", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::connect>(builder, linux_arm64, libc_binding::<7, 10>("connect", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::close>(builder, linux_x86_64, libc_binding::<5, 11>("close", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::close>(builder, linux_arm64, libc_binding::<5, 10>("close", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::poll>(builder, linux_x86_64, libc_binding::<4, 11>("poll", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::poll>(builder, linux_arm64, libc_binding::<4, 10>("poll", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::send>(builder, linux_x86_64, libc_binding::<4, 11>("send", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::send>(builder, linux_arm64, libc_binding::<4, 10>("send", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::recv>(builder, linux_x86_64, libc_binding::<4, 11>("recv", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::recv>(builder, linux_arm64, libc_binding::<4, 10>("recv", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::sendmsg>(builder, linux_x86_64, libc_binding::<7, 11>("sendmsg", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::sendmsg>(builder, linux_arm64, libc_binding::<7, 10>("sendmsg", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::memfd_create>(builder, linux_x86_64, libc_binding::<12, 10>("memfd_create", "GLIBC_2.27"));
+    Build::bind_native::<|wayland|::Transport::memfd_create>(builder, linux_arm64, libc_binding::<12, 10>("memfd_create", "GLIBC_2.27"));
+    Build::bind_native::<|wayland|::Transport::ftruncate>(builder, linux_x86_64, libc_binding::<9, 11>("ftruncate", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::ftruncate>(builder, linux_arm64, libc_binding::<9, 10>("ftruncate", "GLIBC_2.17"));
+    Build::bind_native::<|wayland|::Transport::pwrite>(builder, linux_x86_64, libc_binding::<6, 11>("pwrite", "GLIBC_2.2.5"));
+    Build::bind_native::<|wayland|::Transport::pwrite>(builder, linux_arm64, libc_binding::<6, 10>("pwrite", "GLIBC_2.17"));
+    Build::bind_native::<|clipboard|::Clipboard::subscribe>(builder, linux_x86_64, libc_binding::<4, 11>("send", "GLIBC_2.2.5"));
+    Build::bind_native::<|clipboard|::Clipboard::subscribe>(builder, linux_arm64, libc_binding::<4, 10>("send", "GLIBC_2.17"));
+    Build::bind_native::<|clipboard|::Clipboard::receive>(builder, linux_x86_64, libc_binding::<7, 11>("sendmsg", "GLIBC_2.2.5"));
+    Build::bind_native::<|clipboard|::Clipboard::receive>(builder, linux_arm64, libc_binding::<7, 10>("sendmsg", "GLIBC_2.17"));
+    Build::bind_native::<|clipboard|::Clipboard::publish>(builder, linux_x86_64, libc_binding::<4, 11>("send", "GLIBC_2.2.5"));
+    Build::bind_native::<|clipboard|::Clipboard::publish>(builder, linux_arm64, libc_binding::<4, 10>("send", "GLIBC_2.17"));
 }

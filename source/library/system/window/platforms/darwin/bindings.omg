@@ -1,5 +1,5 @@
+use build_bindings.omg as bind;
 use window/platforms/darwin/x86_64/gui_io.omg as darwin_x86_gui_io;
-use {omega}/language/core/process/external_binding.omg as native;
 use window/platforms/darwin/gui.omg as macos_gui;
 use window/platforms/darwin/x86_64/gui.omg as macos_x86_64_gui_impl;
 
@@ -9,378 +9,74 @@ machine configure(
     Build::bind_native::<|macos_gui|::AppKit::load>(
         builder,
         macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/AppKit.framework/AppKit",
-                symbol: "_NSApplicationLoad"
-            }
-        }
+        |bind|::macho_symbol::<50, 18>("/System/Library/Frameworks/AppKit.framework/AppKit", "_NSApplicationLoad")
     );
     Build::bind_native::<|macos_gui|::AppKit::load>(
         builder,
         macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/AppKit.framework/AppKit",
-                symbol: "_NSApplicationLoad"
-            }
-        }
+        |bind|::macho_symbol::<50, 18>("/System/Library/Frameworks/AppKit.framework/AppKit", "_NSApplicationLoad")
     );
     // The four CGFloat fields return in d0-d3 on ARM64. On x86-64
     // the return storage precedes the receiver and selector.
-    Build::bind_native::<|macos_gui|::AppKitView::bounds>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::AppKitView::bounds>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend_stret"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::AppKitWindow::set_size>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::AppKitWindow::set_size>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::CursorMessage::shared>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::CursorMessage::shared>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::CursorMessage::apply>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::CursorMessage::apply>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::WindowOrder::front>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::WindowOrder::front>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::WindowOrder::activate>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::WindowOrder::activate>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
+    Build::bind_native::<|macos_gui|::AppKitView::bounds>(builder, macos_arm64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::AppKitView::bounds>(builder, macos_x86_64, |bind|::libobjc_symbol::<19>("_objc_msgSend_stret"));
+    Build::bind_native::<|macos_gui|::AppKitWindow::set_size>(builder, macos_arm64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::AppKitWindow::set_size>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::CursorMessage::shared>(builder, macos_arm64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::CursorMessage::shared>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::CursorMessage::apply>(builder, macos_arm64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::CursorMessage::apply>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::WindowOrder::front>(builder, macos_arm64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::WindowOrder::front>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::WindowOrder::activate>(builder, macos_arm64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|macos_gui|::WindowOrder::activate>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
     Build::bind_native::<|macos_gui|::CoreGraphics::color_space_rgb>(
         builder,
         macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
-                symbol: "_CGColorSpaceCreateDeviceRGB"
-            }
-        }
+        |bind|::macho_symbol::<62, 28>("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "_CGColorSpaceCreateDeviceRGB")
     );
     Build::bind_native::<|macos_gui|::CoreGraphics::color_space_rgb>(
         builder,
         macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
-                symbol: "_CGColorSpaceCreateDeviceRGB"
-            }
-        }
+        |bind|::macho_symbol::<62, 28>("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "_CGColorSpaceCreateDeviceRGB")
     );
     Build::bind_native::<|macos_gui|::CoreGraphics::color_space_release>(
         builder,
         macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
-                symbol: "_CGColorSpaceRelease"
-            }
-        }
+        |bind|::macho_symbol::<62, 20>("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "_CGColorSpaceRelease")
     );
     Build::bind_native::<|macos_gui|::CoreGraphics::color_space_release>(
         builder,
         macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
-                symbol: "_CGColorSpaceRelease"
-            }
-        }
+        |bind|::macho_symbol::<62, 20>("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "_CGColorSpaceRelease")
     );
     Build::bind_native::<|macos_gui|::CoreGraphics::event_source_key_state>(
         builder,
         macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
-                symbol: "_CGEventSourceKeyState"
-            }
-        }
+        |bind|::macho_symbol::<62, 22>("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "_CGEventSourceKeyState")
     );
     Build::bind_native::<|macos_gui|::CoreGraphics::event_source_key_state>(
         builder,
         macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
-                symbol: "_CGEventSourceKeyState"
-            }
-        }
+        |bind|::macho_symbol::<62, 22>("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "_CGEventSourceKeyState")
     );
-    Build::bind_native::<|macos_gui|::DarwinClock::clock_ns>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_clock_gettime_nsec_np"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::DarwinClock::clock_ns>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_clock_gettime_nsec_np"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::DarwinClock::mach_absolute_time>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_mach_absolute_time"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::DarwinClock::mach_absolute_time>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_mach_absolute_time"
-            }
-        }
-    );
-    Build::bind_native::<|macos_gui|::DarwinClock::poll>(
-        builder,
-        macos_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
-        }
-    );
-    Build::bind_native::<|macos_gui|::DarwinClock::poll>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
-        }
-    );
+    Build::bind_native::<|macos_gui|::DarwinClock::clock_ns>(builder, macos_arm64, |bind|::libsystem_symbol::<22>("_clock_gettime_nsec_np"));
+    Build::bind_native::<|macos_gui|::DarwinClock::clock_ns>(builder, macos_x86_64, |bind|::libsystem_symbol::<22>("_clock_gettime_nsec_np"));
+    Build::bind_native::<|macos_gui|::DarwinClock::mach_absolute_time>(builder, macos_arm64, |bind|::libsystem_symbol::<19>("_mach_absolute_time"));
+    Build::bind_native::<|macos_gui|::DarwinClock::mach_absolute_time>(builder, macos_x86_64, |bind|::libsystem_symbol::<19>("_mach_absolute_time"));
+    Build::bind_native::<|macos_gui|::DarwinClock::poll>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_poll"));
+    Build::bind_native::<|macos_gui|::DarwinClock::poll>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_poll"));
     Build::select_provider::<|macos_gui|::ObjectiveC, |macos_x86_64_gui_impl|::MacosX86ObjectiveC>(builder, macos_x86_64);
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::get_class>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_getClass"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::register_selector>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_sel_registerName"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_string>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_byte_string>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_delayed>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCRectIo::send_rect>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_image_size>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar4>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_msgSend"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_push>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_autoreleasePoolPush"
-            }
-        }
-    );
-    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_pop>(
-        builder,
-        macos_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libobjc.A.dylib",
-                symbol: "_objc_autoreleasePoolPop"
-            }
-        }
-    );
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::get_class>(builder, macos_x86_64, |bind|::libobjc_symbol::<14>("_objc_getClass"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::register_selector>(builder, macos_x86_64, |bind|::libobjc_symbol::<17>("_sel_registerName"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_string>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_byte_string>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_delayed>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCRectIo::send_rect>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_image_size>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar4>(builder, macos_x86_64, |bind|::libobjc_symbol::<13>("_objc_msgSend"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_push>(builder, macos_x86_64, |bind|::libobjc_symbol::<25>("_objc_autoreleasePoolPush"));
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_pop>(builder, macos_x86_64, |bind|::libobjc_symbol::<24>("_objc_autoreleasePoolPop"));
 }

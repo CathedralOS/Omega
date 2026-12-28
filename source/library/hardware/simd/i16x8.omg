@@ -3,6 +3,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use simd/mask.omg;
 use simd/simd.omg;
 use simd/u16x8.omg;
+use simd/raw_ops.omg;
 
 // Each operation is one checked x86-64 instruction over the lane arrays. The
 // compiler owns the instruction's meaning in Psi and on native targets; this
@@ -18,16 +19,8 @@ public machine load_low4(
     source: @[i16; 4]
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vmovq(@write values, source);
+    |raw_ops|::vmovq(@write values, source);
     |simd|::Lanes { values: values }
-}
-
-asm machine vmovq(
-    destination: @write [i16; 8],
-    source: @[i16; 4]
-) {
-    vmovq $destination, source;
-    ret;
 }
 
 public machine store(
@@ -54,17 +47,8 @@ public machine wrapping_add(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpaddw(@write values, left, right);
+    |raw_ops|::vpaddw(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpaddw(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpaddw $destination, left.values, right.values;
-    ret;
 }
 
 public machine wrapping_sub(
@@ -72,17 +56,8 @@ public machine wrapping_sub(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpsubw(@write values, left, right);
+    |raw_ops|::vpsubw(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpsubw(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpsubw $destination, left.values, right.values;
-    ret;
 }
 
 public machine saturating_add(
@@ -124,7 +99,8 @@ asm machine vpsubsw(
 public machine wrapping_abs(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable values: [i16; 8];
     vpabsw(@write values, input);
     |simd|::Lanes { values: values }
@@ -134,7 +110,8 @@ asm machine vpabsw(
     destination: @write [i16; 8],
     source: @|simd|::Lanes<i16, 8>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpabsw $destination, source.values;
     ret;
 }
@@ -162,17 +139,8 @@ public machine wrapping_mul(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpmullw(@write values, left, right);
+    |raw_ops|::vpmullw(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpmullw(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpmullw $destination, left.values, right.values;
-    ret;
 }
 
 // Lane-wise wrapping 16-bit signed multiply-add: acc[i] + a[i] * b[i].
@@ -242,7 +210,8 @@ public machine mul_high_round_scale(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable values: [i16; 8];
     vpmulhrsw(@write values, left, right);
     |simd|::Lanes { values: values }
@@ -253,7 +222,8 @@ asm machine vpmulhrsw(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpmulhrsw $destination, left.values, right.values;
     ret;
 }
@@ -283,7 +253,8 @@ public machine mul_add_u8_i8_saturating(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable values: [i16; 8];
     vpmaddubsw(@write values, left, right);
     |simd|::Lanes { values: values }
@@ -294,7 +265,8 @@ asm machine vpmaddubsw(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<i8, 16>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpmaddubsw $destination, left.values, right.values;
     ret;
 }
@@ -340,17 +312,8 @@ public machine eq_mask(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpcmpeqw(@write values, left, right);
+    |raw_ops|::vpcmpeqw(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpcmpeqw(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpcmpeqw $destination, left.values, right.values;
-    ret;
 }
 
 public machine bit_and(
@@ -358,17 +321,8 @@ public machine bit_and(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpand(@write values, left, right);
+    |raw_ops|::vpand(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpand(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpand $destination, left.values, right.values;
-    ret;
 }
 
 public machine bit_and_not(
@@ -376,23 +330,15 @@ public machine bit_and_not(
     value: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpandn(@write values, mask, value);
+    |raw_ops|::vpandn(@write values, @mask.values, @value.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpandn(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpandn $destination, left.values, right.values;
-    ret;
 }
 
 public machine shift_right_arithmetic<const Count: u64>(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable values: [i16; 8];
     vpsraw::<Count>(@write values, input);
     |simd|::Lanes { values: values }
@@ -402,7 +348,8 @@ asm machine vpsraw<const Count: u64>(
     destination: @write [i16; 8],
     left: @|simd|::Lanes<i16, 8>
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsraw $destination, left.values, Count;
     ret;
 }
@@ -410,7 +357,8 @@ asm machine vpsraw<const Count: u64>(
 public machine shift_left<const Count: u64>(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable values: [i16; 8];
     vpsllw::<Count>(@write values, input);
     |simd|::Lanes { values: values }
@@ -420,7 +368,8 @@ asm machine vpsllw<const Count: u64>(
     destination: @write [i16; 8],
     left: @|simd|::Lanes<i16, 8>
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsllw $destination, left.values, Count;
     ret;
 }
@@ -428,7 +377,8 @@ asm machine vpsllw<const Count: u64>(
 public machine shift_right_logical<const Count: u64>(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable values: [i16; 8];
     vpsrlw::<Count>(@write values, input);
     |simd|::Lanes { values: values }
@@ -438,7 +388,8 @@ asm machine vpsrlw<const Count: u64>(
     destination: @write [i16; 8],
     left: @|simd|::Lanes<i16, 8>
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsrlw $destination, left.values, Count;
     ret;
 }
@@ -466,7 +417,8 @@ asm machine vsshlw(
 public machine widen_u8x8(
     input: @[u8; 8]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
     vpmovzxbw(@write values, input);
     |simd|::Lanes { values: values }
@@ -476,7 +428,8 @@ asm machine vpmovzxbw(
     destination: @write [i16; 8],
     source: @[u8; 8]
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmovzxbw $destination, source;
     ret;
 }
@@ -486,7 +439,8 @@ public machine widen_add_u8x8(
     left_slice: @[u8; 8],
     bytes: @[u8; 8]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
     vuaddl_u8x8(@write values, left_slice, bytes);
     |simd|::Lanes { values: values }
@@ -497,7 +451,8 @@ asm machine vuaddl_u8x8(
     left: @[u8; 8],
     right: @[u8; 8]
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vuaddl_u8x8 $destination, left, right;
     ret;
 }
@@ -507,20 +462,11 @@ public machine widen_add_u8x8_lanes(
     first_byte: @|simd|::Lanes<u8, 8>,
     byte: @|simd|::Lanes<u8, 8>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
-    widen_add_u8x8_lanes_vuaddl_u8x8(@write values, first_byte, byte);
+    vuaddl_u8x8(@write values, @first_byte.values, @byte.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine widen_add_u8x8_lanes_vuaddl_u8x8(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<u8, 8>,
-    right: @|simd|::Lanes<u8, 8>
-)
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-    vuaddl_u8x8 $destination, left.values, right.values;
-    ret;
 }
 
 // Zero-extend the low 8 lanes of two u8x16 vectors and add lane-wise into 8 i16 lanes.
@@ -528,7 +474,8 @@ public machine widen_add_low_u8x16(
     first_byte: @|simd|::Lanes<u8, 16>,
     byte: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
     vuaddl_low_u8x16(@write values, first_byte, byte);
     |simd|::Lanes { values: values }
@@ -539,7 +486,8 @@ asm machine vuaddl_low_u8x16(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vuaddl_low_u8x16 $destination, left.values, right.values;
     ret;
 }
@@ -549,7 +497,8 @@ public machine widen_add_high_u8x16(
     first_byte: @|simd|::Lanes<u8, 16>,
     byte: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
     vuaddl_high_u8x16(@write values, first_byte, byte);
     |simd|::Lanes { values: values }
@@ -560,7 +509,8 @@ asm machine vuaddl_high_u8x16(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vuaddl_high_u8x16 $destination, left.values, right.values;
     ret;
 }
@@ -569,7 +519,8 @@ asm machine vuaddl_high_u8x16(
 public machine widen_u8x4(
     input: @[u8; 4]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
     vpmovzxbw_low4(@write values, input);
     |simd|::Lanes { values: values }
@@ -579,7 +530,8 @@ asm machine vpmovzxbw_low4(
     destination: @write [i16; 8],
     source: @[u8; 4]
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmovzxbw_low4 $destination, source;
     ret;
 }
@@ -605,7 +557,8 @@ asm machine vpackuswb(
 public machine shift_right_round_narrow_u8x8<const Count: u64>(
     input: @|simd|::Lanes<i16, 8>
 ) -> [u8; 8]
-    requires Count >= 1u64 && Count <= 8u64 {
+    requires Count >= 1u64 && Count <= 8u64
+{
     mutable bytes: [u8; 8];
     vsqrshrun_i16x8::<Count>(@write bytes, input);
     bytes
@@ -617,7 +570,8 @@ public machine shift_right_round_narrow_pair_u8x16<const Count: u64>(
     low: @|simd|::Lanes<i16, 8>,
     high: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<u8, 16>
-    requires Count >= 1u64 && Count <= 8u64 {
+    requires Count >= 1u64 && Count <= 8u64
+{
     mutable low_bytes: [u8; 8];
     mutable high_bytes: [u8; 8];
     vsqrshrun_i16x8::<Count>(@write low_bytes, low);
@@ -640,7 +594,8 @@ asm machine vsqrshrun_i16x8<const Count: u64>(
     destination: @write [u8; 8],
     left: @|simd|::Lanes<i16, 8>
 )
-    requires Count >= 1u64 && Count <= 8u64 {
+    requires Count >= 1u64 && Count <= 8u64
+{
     vsqrshrun_i16x8 $destination, left.values, Count;
     ret;
 }
@@ -668,17 +623,8 @@ public machine concat_low4(
     high: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpunpcklqdq(@write values, low, high);
+    |raw_ops|::vpunpcklqdq(@write values, @low.values, @high.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpunpcklqdq(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpunpcklqdq $destination, left.values, right.values;
-    ret;
 }
 
 // Lanes 4 to 7 of `low`, then lanes 4 to 7 of `high`.
@@ -687,17 +633,8 @@ public machine concat_high4(
     high: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpunpckhqdq(@write values, low, high);
+    |raw_ops|::vpunpckhqdq(@write values, @low.values, @high.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpunpckhqdq(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpunpckhqdq $destination, left.values, right.values;
-    ret;
 }
 
 // Lanes 4 to 7, repeated in both halves.
@@ -705,23 +642,16 @@ public machine high4(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    high4_vpunpckhqdq(@write values, input);
+    |raw_ops|::vpunpckhqdq(@write values, @input.values, @input.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine high4_vpunpckhqdq(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>
-) {
-    vpunpckhqdq $destination, left.values, left.values;
-    ret;
 }
 
 // Widen and duplicate 4 u8 lanes into 8 i16 lanes: [u0, u0, u1, u1, u2, u2, u3, u3].
 public machine widen_dup_u8x4(
     input: @[u8; 4]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i16; 8];
     vwiden_dup_u8x4_i16x8(@write values, input);
     |simd|::Lanes { values: values }
@@ -731,7 +661,8 @@ asm machine vwiden_dup_u8x4_i16x8(
     destination: @write [i16; 8],
     source: @[u8; 4]
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vwiden_dup_u8x4_i16x8 $destination, source;
     ret;
 }
@@ -761,17 +692,8 @@ public machine unpack_low_words(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpunpcklwd(@write values, left, right);
+    |raw_ops|::vpunpcklwd(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpunpcklwd(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpunpcklwd $destination, left.values, right.values;
-    ret;
 }
 
 // Interleave high 4 i16 lanes: [l4, r4, l5, r5, l6, r6, l7, r7].
@@ -780,17 +702,8 @@ public machine unpack_high_words(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpunpckhwd(@write values, left, right);
+    |raw_ops|::vpunpckhwd(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpunpckhwd(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpunpckhwd $destination, left.values, right.values;
-    ret;
 }
 
 // Interleave low 2 i32 pairs of i16 lanes: [l0, l1, r0, r1, l2, l3, r2, r3].
@@ -799,17 +712,8 @@ public machine unpack_low_dwords(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpunpckldq(@write values, left, right);
+    |raw_ops|::vpunpckldq(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpunpckldq(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpunpckldq $destination, left.values, right.values;
-    ret;
 }
 
 // Interleave high 2 i32 pairs of i16 lanes: [l4, l5, r4, r5, l6, l7, r6, r7].
@@ -818,17 +722,8 @@ public machine unpack_high_dwords(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpunpckhdq(@write values, left, right);
+    |raw_ops|::vpunpckhdq(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpunpckhdq(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpunpckhdq $destination, left.values, right.values;
-    ret;
 }
 
 // --- Portable SIMD operations (std::simd parity) ---
@@ -861,7 +756,8 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<i16, 8>
-    requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     load_le_bytes_array(raw)
 }
@@ -871,7 +767,8 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<i16, 8>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
     vstore_le_i16x8(@write encoded, value);
@@ -923,17 +820,8 @@ public machine bit_or(
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpor_i16x8(@write values, left, right);
+    |raw_ops|::vpor_i16x8(@write values, @left.values, @right.values);
     |simd|::Lanes { values: values }
-}
-
-asm machine vpor_i16x8(
-    destination: @write [i16; 8],
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) {
-    vpor_i16x8 $destination, left.values, right.values;
-    ret;
 }
 
 public machine bit_xor(
@@ -958,19 +846,11 @@ public machine cmp_gt(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    mutable out: [i16; 8];
+    mutable result_values: [i16; 8];
     mutable lanes: [u16; 8];
-    vpcmpgtw(@write out, left, right);
-    vcast_i16x8_to_u16x8(@write lanes, @out);
+    vpcmpgtw(@write result_values, left, right);
+    |raw_ops|::vcast_i16x8_to_u16x8(@write lanes, @result_values);
     |mask|::Mask { lanes: lanes }
-}
-
-asm machine vcast_i16x8_to_u16x8(
-    destination: @write [u16; 8],
-    source: @[i16; 8]
-) {
-    vcast_i16x8_to_u16x8 $destination, source;
-    ret;
 }
 
 public machine cmp_lt(
@@ -1000,10 +880,10 @@ public machine cmp_eq(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    mutable out: [i16; 8];
+    mutable result_values: [i16; 8];
     mutable lanes: [u16; 8];
-    vpcmpeqw(@write out, left, right);
-    vcast_i16x8_to_u16x8(@write lanes, @out);
+    |raw_ops|::vpcmpeqw(@write result_values, @left.values, @right.values);
+    |raw_ops|::vcast_i16x8_to_u16x8(@write lanes, @result_values);
     |mask|::Mask { lanes: lanes }
 }
 
@@ -1050,24 +930,16 @@ public machine clamp(
     min(@bounded_lo, hi)
 }
 
-asm machine vcast_u16x8_to_i16x8(
-    destination: @write [i16; 8],
-    source: @[u16; 8]
-) {
-    vcast_u16x8_to_i16x8 $destination, source;
-    ret;
-}
-
 public machine shift_elements_left(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
     mutable unsigned_values: [u16; 8];
-    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    |raw_ops|::vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
     let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
     let shifted: |simd|::Lanes<u16, 8> = |u16x8|::shift_elements_left(@unsigned_lanes, count);
     mutable signed_values: [i16; 8];
-    vcast_u16x8_to_i16x8(@write signed_values, @shifted.values);
+    |raw_ops|::vcast_u16x8_to_i16x8(@write signed_values, @shifted.values);
     |simd|::Lanes { values: signed_values }
 }
 
@@ -1076,11 +948,11 @@ public machine shift_elements_right(
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
     mutable unsigned_values: [u16; 8];
-    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    |raw_ops|::vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
     let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
     let shifted: |simd|::Lanes<u16, 8> = |u16x8|::shift_elements_right(@unsigned_lanes, count);
     mutable signed_values: [i16; 8];
-    vcast_u16x8_to_i16x8(@write signed_values, @shifted.values);
+    |raw_ops|::vcast_u16x8_to_i16x8(@write signed_values, @shifted.values);
     |simd|::Lanes { values: signed_values }
 }
 
@@ -1089,11 +961,11 @@ public machine rotate_elements_left(
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
     mutable unsigned_values: [u16; 8];
-    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    |raw_ops|::vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
     let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
     let rotated: |simd|::Lanes<u16, 8> = |u16x8|::rotate_elements_left(@unsigned_lanes, count);
     mutable signed_values: [i16; 8];
-    vcast_u16x8_to_i16x8(@write signed_values, @rotated.values);
+    |raw_ops|::vcast_u16x8_to_i16x8(@write signed_values, @rotated.values);
     |simd|::Lanes { values: signed_values }
 }
 
@@ -1102,58 +974,34 @@ public machine rotate_elements_right(
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
     mutable unsigned_values: [u16; 8];
-    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    |raw_ops|::vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
     let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
     let rotated: |simd|::Lanes<u16, 8> = |u16x8|::rotate_elements_right(@unsigned_lanes, count);
     mutable signed_values: [i16; 8];
-    vcast_u16x8_to_i16x8(@write signed_values, @rotated.values);
+    |raw_ops|::vcast_u16x8_to_i16x8(@write signed_values, @rotated.values);
     |simd|::Lanes { values: signed_values }
 }
 
 public machine reduce_sum(
     input: @|simd|::Lanes<i16, 8>
 ) -> i16 {
-    mutable out: [u32; 1];
-    vaddv_i16x8(@write out, input);
-    |convert|::narrow_u16_to_i16_wrapping((out[0] & 65535u32) as u16)
-}
-
-asm machine vaddv_i16x8(
-    destination: @write [u32; 1],
-    source: @|simd|::Lanes<i16, 8>
-) {
-    vaddv_i16x8 $destination, source.values;
-    ret;
+    mutable result_values: [u32; 1];
+    |raw_ops|::vaddv_i16x8(@write result_values, @input.values);
+    |convert|::narrow_u16_to_i16_wrapping((result_values[0] & 65535u32) as u16)
 }
 
 public machine reduce_min(
     input: @|simd|::Lanes<i16, 8>
 ) -> i16 {
-    mutable out: [u32; 1];
-    vsminv_i16x8(@write out, input);
-    |convert|::narrow_u16_to_i16_wrapping((out[0] & 65535u32) as u16)
-}
-
-asm machine vsminv_i16x8(
-    destination: @write [u32; 1],
-    source: @|simd|::Lanes<i16, 8>
-) {
-    vsminv_i16x8 $destination, source.values;
-    ret;
+    mutable result_values: [u32; 1];
+    |raw_ops|::vsminv_i16x8(@write result_values, @input.values);
+    |convert|::narrow_u16_to_i16_wrapping((result_values[0] & 65535u32) as u16)
 }
 
 public machine reduce_max(
     input: @|simd|::Lanes<i16, 8>
 ) -> i16 {
-    mutable out: [u32; 1];
-    vsmaxv_i16x8(@write out, input);
-    |convert|::narrow_u16_to_i16_wrapping((out[0] & 65535u32) as u16)
-}
-
-asm machine vsmaxv_i16x8(
-    destination: @write [u32; 1],
-    source: @|simd|::Lanes<i16, 8>
-) {
-    vsmaxv_i16x8 $destination, source.values;
-    ret;
+    mutable result_values: [u32; 1];
+    |raw_ops|::vsmaxv_i16x8(@write result_values, @input.values);
+    |convert|::narrow_u16_to_i16_wrapping((result_values[0] & 65535u32) as u16)
 }

@@ -227,183 +227,6 @@ public boundary trait WindowsGuiIo {
         reaches |presentation|::SurfacePresentation;
 }
 
-machine windows_gui_native_key_state(
-    virtual_key: u32
-) -> u64
-    reaches |presentation|::GlobalInputObservation
-{
-    // SHORT's high bit marks the key down; the low-bit pressed-latch is noise
-    // for a live-state query and is dropped by the mask.
-    let raw: i32 = WindowsGuiIo::key_state(virtual_key);
-    transition (raw & 32768) != 0 {
-        true -> (1),
-        _ -> (0)
-    }
-}
-
-machine windows_gui_native_window_create(
-    class_name: @[u8],
-    title: @[u8],
-    style: u32,
-    first_value: i32,
-    second_value: i32,
-    width: i32,
-    height: i32
-) -> u64
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
-    transition class_name.length > 0 && title.length > 0 {
-        true -> terminated(class_name, title, style, first_value, second_value, width, height),
-        _ -> (0)
-    }
-
-    machine terminated(
-        class_name: @[u8],
-        title: @[u8],
-        style: u32,
-        first_value: i32,
-        second_value: i32,
-        width: i32,
-        height: i32
-    ) -> u64
-        requires class_name.length > 0 && title.length > 0
-    {
-        mutable class_copy: [u8; 4096];
-        mutable title_copy: [u8; 4096];
-        let class_fits: bool8 = |terminated|::copy_terminated(class_name, @mutable class_copy[..]);
-        let title_fits: bool8 = |terminated|::copy_terminated(title, @mutable title_copy[..]);
-        transition class_name[class_name.length - 1] == 0 && title[title.length - 1] == 0 && class_fits && title_fits {
-            true -> WindowsGuiIo::create_window(0, @class_copy, @title_copy, style, first_value, second_value, width, height, 0, 0, 0, 0),
-            _ -> (0)
-        }
-    }
-}
-
-machine windows_gui_native_foreground_window(
-) -> u64
-    reaches |presentation|::WindowManagement
-{
-    WindowsGuiIo::foreground_window()
-}
-
-machine windows_gui_native_is_window(
-    window: u64
-) -> bool8
-    reaches |presentation|::WindowManagement
-{
-    let answer: i32 = WindowsGuiIo::is_window(window);
-    answer != 0
-}
-
-machine windows_gui_native_window_destroy(
-    window: u64
-) -> bool8
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
-    let answer: i32 = WindowsGuiIo::destroy_window(window);
-    answer != 0
-}
-
-machine windows_gui_native_pump_message(
-    message: @mutable |gui|::WindowsMessage
-) -> bool8
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
-    let answer: i32 = WindowsGuiIo::peek_message(message, 0, 0, 0, 1);
-    transition answer != 0 {
-        true -> dispatch(message),
-        _ -> (false)
-    }
-
-    machine dispatch(
-        message: @|gui|::WindowsMessage
-    ) -> bool8 {
-        let translated: i32 = WindowsGuiIo::translate_message(message);
-        let result: i64 = WindowsGuiIo::dispatch_message(message);
-        translated == 0 || translated != 0 || result == 0 || result != 0
-    }
-}
-
-// The four device-context leaves are `WindowsGuiIo` members bound in
-// `system/build.omg`; these adapters are what the `NativeWindowsGui` map forwards to.
-machine windows_gui_native_get_dc(
-    window: u64
-) -> u64
-    reaches |presentation|::SurfacePresentation
-{
-    WindowsGuiIo::get_dc(window)
-}
-
-machine windows_gui_native_release_dc(
-    window: u64,
-    device: u64
-) -> i32
-    reaches |presentation|::SurfacePresentation
-{
-    WindowsGuiIo::release_dc(window, device)
-}
-
-machine windows_gui_native_client_rectangle(
-    window: u64,
-    rectangle: @mutable |gui|::WindowsRectangle
-) -> i32
-    reaches |presentation|::WindowManagement
-{
-    WindowsGuiIo::client_rectangle(window, rectangle)
-}
-
-machine windows_gui_native_stretch_dibits(
-    device: u64,
-    destination_x: i32,
-    destination_y: i32,
-    destination_width: i32,
-    destination_height: i32,
-    source_x: i32,
-    source_y: i32,
-    source_width: i32,
-    source_height: i32,
-    pixels: @i32,
-    info: @i32,
-    usage: u32,
-    raster_operation: u32
-) -> i32
-    reaches |presentation|::SurfacePresentation
-{
-    WindowsGuiIo::stretch_dibits(
-        device,
-        destination_x,
-        destination_y,
-        destination_width,
-        destination_height,
-        source_x,
-        source_y,
-        source_width,
-        source_height,
-        pixels,
-        info,
-        usage,
-        raster_operation
-    )
-}
-
-machine windows_gui_native_window_create_client(
-    class_name: @[u8],
-    title: @[u8],
-    style: u32,
-    first_value: i32,
-    second_value: i32,
-    width: i32,
-    height: i32
-) -> u64
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
-    let size: FrameSize = frame_size(style, width, height);
-    transition size.width > 0 && size.height > 0 {
-        true -> windows_gui_native_window_create(class_name, title, style, first_value, second_value, size.width, size.height),
-        false -> 0
-    }
-}
-
 // UTF-8 class and caption, without trailing NUL bytes.
 public machine window_create_client_utf8(
     class_name: @[u8],
@@ -418,46 +241,29 @@ public machine window_create_client_utf8(
     let outcome: u64 = match size.width > 0 && size.height > 0 {
         true ->
             match class_name.length < 256 && title.length < 1024 {
-                true -> window_create_client_utf8_small(class_name, title, style, first_value, second_value, size.width, size.height),
-                false -> window_create_client_utf8_large(class_name, title, style, first_value, second_value, size.width, size.height)
+                true -> window_create_client_utf8_sized::<256,
+                1024>(class_name, title, style, first_value, second_value, size.width, size.height), false -> window_create_client_utf8_sized::<4096,
+                4096>(class_name, title, style, first_value, second_value, size.width, size.height)
             },
         false -> 0
     };
     outcome
 }
 
-machine window_create_client_utf8_small(
+machine window_create_client_utf8_sized<const ClassCapacity: u64, const TitleCapacity: u64>(
     class_name: @[u8],
     title: @[u8],
     style: u32,
-    first_value: i32,
-    second_value: i32,
+    origin_x: i32,
+    origin_y: i32,
     width: i32,
     height: i32
 ) -> u64 {
-    mutable wide_class: [u16; 256];
-    mutable wide_title: [u16; 1024];
+    mutable wide_class: [u16; ClassCapacity];
+    mutable wide_title: [u16; TitleCapacity];
     let outcome: u64 = match |utf8|::to_terminated_utf16(class_name, @mutable wide_class[..]) > 1 && |utf8|::to_terminated_utf16(title, @mutable wide_title[..]) > 0 {
-        true -> WindowsGuiIo::create_window_wide::<256,
-        1024>(0, @wide_class, @wide_title, style, first_value, second_value, width, height, 0, 0, 0, 0), false -> 0
-    };
-    outcome
-}
-
-machine window_create_client_utf8_large(
-    class_name: @[u8],
-    title: @[u8],
-    style: u32,
-    first_value: i32,
-    second_value: i32,
-    width: i32,
-    height: i32
-) -> u64 {
-    mutable wide_class: [u16; 4096];
-    mutable wide_title: [u16; 4096];
-    let outcome: u64 = match |utf8|::to_terminated_utf16(class_name, @mutable wide_class[..]) > 1 && |utf8|::to_terminated_utf16(title, @mutable wide_title[..]) > 0 {
-        true -> WindowsGuiIo::create_window_wide::<4096,
-        4096>(0, @wide_class, @wide_title, style, first_value, second_value, width, height, 0, 0, 0, 0), false -> 0
+        true -> WindowsGuiIo::create_window_wide::<ClassCapacity,
+        TitleCapacity>(0, @wide_class, @wide_title, style, origin_x, origin_y, width, height, 0, 0, 0, 0), false -> 0
     };
     outcome
 }
@@ -482,16 +288,43 @@ machine frame_size(
     }
 
     machine narrow(
-        width: i64,
-        height: i64
+        outer_width: i64,
+        outer_height: i64
     ) -> FrameSize
-        requires width > 0 && width <= 0x7fff_ffff && height > 0 && height <= 0x7fff_ffff
+        requires outer_width > 0 && outer_width <= 0x7fff_ffff && outer_height > 0 && outer_height <= 0x7fff_ffff
     {
-        FrameSize { width: width as i32, height: height as i32 }
+        FrameSize { width: outer_width as i32, height: outer_height as i32 }
     }
 }
 
-// Complete explicit provider map; members forward to the existing native adapters.
+machine create_terminated_window(
+    class_name: @[u8],
+    title: @[u8],
+    style: u32,
+    origin_x: i32,
+    origin_y: i32,
+    width: i32,
+    height: i32
+) -> u64
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
+    let outcome: u64 = match class_name.length > 0 && title.length > 0 {
+        true -> {
+            mutable class_copy: [u8; 4096];
+            mutable title_copy: [u8; 4096];
+            let class_fits: bool8 = |terminated|::copy_terminated(class_name, @mutable class_copy[..]);
+            let title_fits: bool8 = |terminated|::copy_terminated(title, @mutable title_copy[..]);
+            match class_name[class_name.length - 1] == 0 && title[title.length - 1] == 0 && class_fits && title_fits {
+                true -> WindowsGuiIo::create_window(0, @class_copy, @title_copy, style, origin_x, origin_y, width, height, 0, 0, 0, 0),
+                false -> 0
+            }
+        },
+        false -> 0
+    };
+    outcome
+}
+
+// Complete explicit provider map over `WindowsGuiIo` bindings.
 NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     machine window_create(
         class_name: @[u8],
@@ -504,14 +337,14 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> u64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
     {
-        windows_gui_native_window_create(class_name, title, style, first_value, second_value, width, height)
+        create_terminated_window(class_name, title, style, first_value, second_value, width, height)
     }
 
     machine foreground_window(
     ) -> u64
         reaches |presentation|::WindowManagement
     {
-        windows_gui_native_foreground_window()
+        WindowsGuiIo::foreground_window()
     }
 
     machine is_window(
@@ -519,7 +352,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> bool8
         reaches |presentation|::WindowManagement
     {
-        windows_gui_native_is_window(window)
+        WindowsGuiIo::is_window(window) != 0
     }
 
     machine window_destroy(
@@ -527,7 +360,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> bool8
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
     {
-        windows_gui_native_window_destroy(window)
+        WindowsGuiIo::destroy_window(window) != 0
     }
 
     machine pump_message(
@@ -535,7 +368,15 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> bool8
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
     {
-        windows_gui_native_pump_message(message)
+        let has_message: bool8 = WindowsGuiIo::peek_message(message, 0, 0, 0, 1) != 0;
+        match has_message {
+            true -> {
+                _ = WindowsGuiIo::translate_message(message);
+                _ = WindowsGuiIo::dispatch_message(message);
+            },
+            false -> {}
+        };
+        has_message
     }
 
     machine get_dc(
@@ -543,7 +384,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> u64
         reaches |presentation|::SurfacePresentation
     {
-        windows_gui_native_get_dc(window)
+        WindowsGuiIo::get_dc(window)
     }
 
     machine release_dc(
@@ -552,7 +393,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> i32
         reaches |presentation|::SurfacePresentation
     {
-        windows_gui_native_release_dc(window, device)
+        WindowsGuiIo::release_dc(window, device)
     }
 
     machine client_rectangle(
@@ -561,7 +402,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> i32
         reaches |presentation|::WindowManagement
     {
-        windows_gui_native_client_rectangle(window, rectangle)
+        WindowsGuiIo::client_rectangle(window, rectangle)
     }
 
     machine stretch_dibits(
@@ -581,7 +422,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> i32
         reaches |presentation|::SurfacePresentation
     {
-        windows_gui_native_stretch_dibits(
+        WindowsGuiIo::stretch_dibits(
             device,
             destination_x,
             destination_y,
@@ -643,7 +484,12 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> u64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
     {
-        windows_gui_native_window_create_client(class_name, title, style, first_value, second_value, width, height)
+        let size: FrameSize = frame_size(style, width, height);
+        let outcome: u64 = match size.width > 0 && size.height > 0 {
+            true -> create_terminated_window(class_name, title, style, first_value, second_value, size.width, size.height),
+            false -> 0
+        };
+        outcome
     }
 
     machine key_state(
@@ -651,6 +497,13 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     ) -> u64
         reaches |presentation|::GlobalInputObservation
     {
-        windows_gui_native_key_state(virtual_key)
+        // SHORT's high bit marks the key down; the low-bit pressed-latch is noise
+        // for a live-state query and is dropped by the mask.
+        let raw_state: i32 = WindowsGuiIo::key_state(virtual_key);
+        let pressed_flag: u64 = match (raw_state & 32768) != 0 {
+            true -> 1,
+            false -> 0
+        };
+        pressed_flag
     }
 }

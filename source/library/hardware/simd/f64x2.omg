@@ -2,6 +2,7 @@ use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/mask.omg;
 use simd/simd.omg;
 use simd/u8x16.omg;
+use simd/raw_ops.omg;
 
 // Portable 2-lane IEEE-754 binary64 SIMD operations.
 
@@ -28,23 +29,16 @@ machine load_le_bytes_array(
     raw: @[u8; 16]
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    vload_le_f64x2(@write values, raw);
+    |raw_ops|::vload_le_f64x2(@write values, raw);
     |simd|::Lanes { values: values }
-}
-
-asm machine vload_le_f64x2(
-    destination: @write [f64; 2],
-    source: @[u8; 16]
-) {
-    vload_le_f64x2 $destination, source;
-    ret;
 }
 
 public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<f64, 2>
-    requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     load_le_bytes_array(raw)
 }
@@ -54,26 +48,19 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f64, 2>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
-    vstore_le_f64x2(@write encoded, value);
+    |raw_ops|::vstore_le_f64x2(@write encoded, @value.values);
     $raw = encoded;
-}
-
-asm machine vstore_le_f64x2(
-    destination: @write [u8; 16],
-    source: @|simd|::Lanes<f64, 2>
-) {
-    vstore_le_f64x2 $destination, source.values;
-    ret;
 }
 
 public machine to_le_bytes(
     input: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
-    vstore_le_f64x2(@write values, input);
+    |raw_ops|::vstore_le_f64x2(@write values, @input.values);
     |simd|::Lanes { values: values }
 }
 
@@ -170,7 +157,8 @@ public machine fma(
     right: @|simd|::Lanes<f64, 2>,
     count: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable values: [f64; 2];
     vfmaddpd(@write values, left, right, count);
     |simd|::Lanes { values: values }
@@ -182,7 +170,8 @@ asm machine vfmaddpd(
     right: @|simd|::Lanes<f64, 2>,
     third: @|simd|::Lanes<f64, 2>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     vfmaddpd $destination, left.values, right.values, third.values;
     ret;
 }
@@ -396,9 +385,9 @@ public machine rotate_elements_right(
 public machine reduce_sum(
     input: @|simd|::Lanes<f64, 2>
 ) -> f64 {
-    mutable out: [f64; 1];
-    hsum_f64x2(@write out, input);
-    out[0]
+    mutable result_values: [f64; 1];
+    hsum_f64x2(@write result_values, input);
+    result_values[0]
 }
 
 asm machine hsum_f64x2(
@@ -412,9 +401,9 @@ asm machine hsum_f64x2(
 public machine reduce_min(
     input: @|simd|::Lanes<f64, 2>
 ) -> f64 {
-    mutable out: [f64; 1];
-    hmin_f64x2(@write out, input);
-    out[0]
+    mutable result_values: [f64; 1];
+    hmin_f64x2(@write result_values, input);
+    result_values[0]
 }
 
 asm machine hmin_f64x2(
@@ -428,9 +417,9 @@ asm machine hmin_f64x2(
 public machine reduce_max(
     input: @|simd|::Lanes<f64, 2>
 ) -> f64 {
-    mutable out: [f64; 1];
-    hmax_f64x2(@write out, input);
-    out[0]
+    mutable result_values: [f64; 1];
+    hmax_f64x2(@write result_values, input);
+    result_values[0]
 }
 
 asm machine hmax_f64x2(
