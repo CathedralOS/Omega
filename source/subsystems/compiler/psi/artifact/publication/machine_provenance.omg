@@ -1349,7 +1349,7 @@ public machine prov_for_root_in_place_slices(
                     true -> {
                         let start: u64 = first_edge[slot];
                         let end: u64 = edge_end[slot];
-                        match start < end && end <= edges.length && edges[start].machine == current {
+                        match start < edges.length && start < end && end <= edges.length && edges[start].machine == current {
                             true ->
                                 scan_edges(
                                     @edges[start..end],
