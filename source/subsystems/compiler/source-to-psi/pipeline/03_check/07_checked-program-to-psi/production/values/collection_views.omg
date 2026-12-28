@@ -49,7 +49,7 @@ public machine scalar_slice(
     };
     // Explicit bool8 has an interned type ID. Its wire scalar is the same
     // one used by a bool8 array. Keep wider Boolean storage distinct.
-    let scalar_element: bool8 = |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE || |types|::boolean_width(pool, element) == 8u64;
+    let scalar_element: bool8 = |storage|::is_fixed_storage_scalar(pool, element);
     let supported_access: bool8 = |storage|::borrow_access(access) != 0;
     |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_data_c(pool, ty) == 0 && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
         && |views|::byte_view_access(pool, ty) == 0 && scalar_element

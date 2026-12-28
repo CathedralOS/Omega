@@ -17,11 +17,11 @@ public machine is_record(
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > |symbols|::MAX_SYMBOLS -> false,
         |symbols|::parameter_count_at(resolved, owner - 1) != 0 -> valid_application(resolved, typed, ty),
         |symbols|::data_lifetime_count_at(resolved, owner - 1) == 0 -> kind == |types|::TY_KIND_DATA,
-        _ ->
-            |symbols|::data_lifetime_count_at(resolved, owner - 1) == 1 && |types|::data_parameters_at(typed, owner - 1).lifetimes == 1 && |types|::valid_data_application(
-                typed,
-                ty
-            ) && |types|::type_data_c(@typed.pool, ty) == 0
+        _ -> {
+            let lifetimes: u32 = |symbols|::data_lifetime_count_at(resolved, owner - 1);
+            lifetimes >= 1 && |types|::data_parameters_at(typed, owner - 1).lifetimes == lifetimes && |types|::valid_data_application(typed, ty)
+                && |types|::type_data_c(@typed.pool, ty) == 0
+        }
     };
     outcome
 }
@@ -32,10 +32,24 @@ public machine fixed_storage_scalar(
     element: u32
 ) -> u32 {
     transition {
-        element == |types|::TYPE_BOOL || element == |types|::TYPE_U8 || element == |types|::TYPE_U16 || element == |types|::TYPE_U32 || element == |types|::TYPE_U64 || element == |types|::TYPE_I8 || element == |types|::TYPE_I16 || element == |types|::TYPE_I32 || element == |types|::TYPE_I64 || element == |types|::TYPE_ADDRESS ->
+        element == |types|::TYPE_BOOL || element == |types|::TYPE_U8 || element == |types|::TYPE_U16 || element == |types|::TYPE_U32 || element == |types|::TYPE_U64 || element == |types|::TYPE_I8 || element == |types|::TYPE_I16 || element == |types|::TYPE_I32 || element == |types|::TYPE_I64 || element == |types|::TYPE_ADDRESS || element == |types|::TYPE_F32 || element == |types|::TYPE_F64 ->
             element,
         _ -> |types|::TYPE_NONE
     }
+}
+
+// Covers both pre-seeded builtin scalar IDs and interned fixed scalars
+// (e.g. `bool8`, `u128`, `i128`, interned fixed-width integers and floats).
+public machine is_fixed_storage_scalar(
+    pool: @|types|::TypePool,
+    element: u32
+) -> bool8 {
+    let kind: u8 = |types|::type_kind(pool, element);
+    let data_a: u32 = |types|::type_data_a(pool, element);
+    let data_b: u32 = |types|::type_data_b(pool, element);
+    let bool_bits: u64 = |types|::boolean_width(pool, element);
+    fixed_storage_scalar(element) != |types|::TYPE_NONE || (kind == |types|::TY_KIND_BOOL && (bool_bits == 1u64 || bool_bits == 8u64)) || (kind == |types|::TY_KIND_INT
+        && data_a <= 1u32 && data_b > 0u32 && (data_b <= 64u32 || data_b == 128u32)) || (kind == |types|::TY_KIND_FLOAT && (data_a == 32u32 || data_a == 64u32))
 }
 
 // A concrete type argument keeps its declared spelling in the identity.
@@ -46,7 +60,7 @@ public machine stored_argument(
     argument: u32
 ) -> bool8 {
     let kind: u8 = |types|::type_kind(pool, argument);
-    kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_GENERIC_INSTANCE
+    kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_ATOMIC
 }
 
 public machine is_integer_parameter(
@@ -154,7 +168,7 @@ machine valid_application_arg(
             match is_integer_parameter(resolved, typed, owner, offset) {
                 true -> |types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal,
                 false ->
-                    fixed_storage_scalar(argument) != |types|::TYPE_NONE || stored_argument(@typed.pool, argument) || valid_nominal_data_argument(
+                    is_fixed_storage_scalar(@typed.pool, argument) || stored_argument(@typed.pool, argument) || valid_nominal_data_argument(
                         resolved,
                         typed,
                         argument
@@ -395,7 +409,7 @@ machine substitutes_stack(
                             substitutes_stack(resolved, typed, receiver, pending, depth, budget - 1u64)
                         }
                     },
-                kind == |types|::TY_KIND_SLICE -> {
+                kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ATOMIC -> {
                     pending[depth - 1u64] = SubstitutionPair {
                         declared: |types|::type_data_a(@typed.pool, declared),
                         applied: |types|::type_data_a(@typed.pool, applied)
