@@ -1,32 +1,13 @@
-use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg;
-use {xtask_samples}/foundation/page_arena.omg;
-use {xtask_shared}/byte_buffer.omg as shared_bytes;
-use {xtask_shared}/optimization_inventory.omg as inventory_audit;
 use arithmetic.omg;
 use bridge.omg;
 use dag_reports.omg;
 use optimizer.omg;
 use producer_pin.omg;
 use qualify.omg;
-
-machine finish_arena_grow(
-    outcome: |page_arena|::ArenaGrowOutcome
-) -> |page_arena|::ArenaOpenOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let selected_outcome: |page_arena|::ArenaOpenOutcome = match outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-            |page_arena|::arena_close(move kept);
-            |page_arena|::ArenaOpenOutcome::Failed
-        },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-    };
-    selected_outcome
-}
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/optimization_inventory.omg as inventory_audit;
+use {xtask_shared}/text_list.omg;
 
 // Native + Psi unit tests for `xtask_qualify`:
 // covers strict decimal seed parsing, 64-bit LCG arithmetic corpus + `--report-file`
@@ -55,159 +36,21 @@ machine expect_true(
     }
 }
 
-machine arena_slice(
-    arena: @|page_arena|::PageArena
-) -> @[u8]
-    reaches none
-{
-    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
-    @full[0..used]
-}
-
-machine push_slice(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    slice: @[u8]
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_slice(move ready, slice)
-    }
-}
-
-machine push_u64_decimal(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    number_value: u64
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_u64_decimal(move ready, number_value)
-    }
-}
-
-machine push_byte_checked(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    byte_value: u8
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_byte(move ready, byte_value)
-    }
-}
-
-machine push_u128_decimal(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    value: u128
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let selected_outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::open_arena(64u64) {
-        |page_arena|::ArenaOpenOutcome::Failed ->
-            match outcome {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept }
-            },
-        |page_arena|::ArenaOpenOutcome::Ready { arena as scratch } ->
-            match collect_reverse_digits(|page_arena|::ArenaGrowOutcome::Ready { arena: move scratch }, value, 40u64) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept_scratch } -> {
-                    |page_arena|::arena_close(move kept_scratch);
-                    match outcome {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept }
-                    }
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as reversed } -> {
-                    let digits_slice: @[u8] = arena_slice(@reversed);
-                    let emitted: |page_arena|::ArenaGrowOutcome = push_reversed_digits(move outcome, digits_slice, digits_slice.length);
-                    |page_arena|::arena_close(move reversed);
-                    emitted
-                }
-            }
-    };
-    selected_outcome
-
-    machine collect_reverse_digits(
-        outcome: |page_arena|::ArenaGrowOutcome,
-        value: u128,
-        remaining_digits: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        terminates by remaining_digits
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let decimal_base: u128 = 10u128;
-        let rem_u8: u8 = (value % decimal_base) as u8;
-        let digit_byte: u8 = rem_u8 +% 48u8;
-        let pushed: |page_arena|::ArenaGrowOutcome = push_byte_checked(move outcome, digit_byte);
-        transition remaining_digits == 0u64 || value < decimal_base {
-            true -> pushed,
-            false -> collect_reverse_digits(move pushed, value / decimal_base, remaining_digits - 1u64)
-        }
-    }
-
-    machine push_reversed_digits(
-        outcome: |page_arena|::ArenaGrowOutcome,
-        digits: @[u8],
-        remaining: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires remaining <= digits.length
-        terminates by remaining
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let selected_outcome: |page_arena|::ArenaGrowOutcome = match remaining == 0u64 {
-            true -> move outcome,
-            false -> {
-                let next_index: u64 = remaining - 1u64;
-                push_reversed_digits(push_byte_checked(move outcome, digits[next_index]), digits, next_index)
-            }
-        };
-        selected_outcome
-    }
-}
-
 machine replace_first_bytes(
     source: @[u8],
     needle: @[u8],
     replacement: @[u8]
-) -> |page_arena|::ArenaOpenOutcome
+) -> |arithmetic|::OptionalBuffer
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
-    let match_offset: u64 = |byte_text|::find_subslice(source, needle, 0u64);
-    let outcome: |page_arena|::ArenaOpenOutcome = match match_offset >= source.length || needle.length == 0u64 || source.length - match_offset < needle.length {
-        true -> |page_arena|::ArenaOpenOutcome::Failed,
-        false ->
-            match |page_arena|::open_arena(|page_arena|::checked_add_u64(|page_arena|::checked_add_u64(source.length, replacement.length), 16u64)) {
-                |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                    let tail_start: u64 = match_offset + needle.length;
-                    let built: |page_arena|::ArenaGrowOutcome = push_slice(
-                        push_slice(|page_arena|::arena_push_slice(move arena, @source[0..match_offset]), replacement),
-                        @source[tail_start..source.length]
-                    );
-                    finish_arena_grow(built)
-                }
-            }
+    let match_offset: u64 = |byte_buffer|::find_bytes(source, needle);
+    let tail_start: u64 = match_offset +| needle.length;
+    let outcome: |arithmetic|::OptionalBuffer = match needle.length == 0u64 || match_offset >= source.length || tail_start > source.length {
+        true -> |arithmetic|::optional_buffer_missing(),
+        false -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_join3(@source[0..match_offset], replacement, @source[tail_start..source.length]))
     };
-    outcome
+    move outcome
 }
 
 machine test_seed_parsing_strict_decimal()
@@ -234,7 +77,7 @@ machine test_seed_parsing_strict_decimal()
     {
         let outcome: bool8 = match |arithmetic|::parse_seed_decimal(text) {
             |arithmetic|::SeedParseOutcome::Invalid -> true,
-            |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
+            |arithmetic|::SeedParseOutcome::Ready { seed_value as _ } -> false
         };
         outcome
     }
@@ -251,49 +94,19 @@ machine test_arithmetic_lcg_generation_stats_and_roster()
     let lcg_one_passed: bool8 = |arithmetic|::lcg64_step(1u64).next_value == 7806831264735756412u64;
     let lcg_default_passed: bool8 = |arithmetic|::lcg64_step(|arithmetic|::DEFAULT_ARITHMETIC_SEED).next_value == 367340430327025020u64;
 
-    let generated_and_verified: bool8 = match |page_arena|::open_arena(4096u64) {
-        |page_arena|::ArenaOpenOutcome::Failed -> false,
-        |page_arena|::ArenaOpenOutcome::Ready { arena as build_arena_init } ->
-            match |page_arena|::open_arena(65536u64) {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move build_arena_init);
-                    false
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as main_arena_init } ->
-                    match |page_arena|::open_arena(65536u64) {
-                        |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move build_arena_init);
-                            |page_arena|::arena_close(move main_arena_init);
-                            false
-                        },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as alternate_arena_init } -> {
-                            mutable build_arena: |page_arena|::PageArena = move build_arena_init;
-                            mutable main_arena: |page_arena|::PageArena = move main_arena_init;
-                            mutable alt_arena: |page_arena|::PageArena = move alternate_arena_init;
-                            let gen_default: bool8 = |arithmetic|::generate_arithmetic_package_sources(
-                                |arithmetic|::DEFAULT_ARITHMETIC_SEED,
-                                @mutable build_arena,
-                                @mutable main_arena
-                            );
-                            let gen_zero: bool8 = |arithmetic|::generate_arithmetic_package_sources(0u64, @mutable build_arena, @mutable alt_arena);
-                            let main_slice: @[u8] = arena_slice(@main_arena);
-                            let alternate_slice: @[u8] = arena_slice(@alt_arena);
-                            let deterministic_diff: bool8 = !|byte_text|::bytes_equal(main_slice, alternate_slice);
-                            let has_cases: bool8 = |byte_text|::contains_bytes(main_slice, "machine case_0()") && |byte_text|::contains_bytes(
-                                main_slice,
-                                "machine case_23()"
-                            ) && |byte_text|::contains_bytes(main_slice, "+%") && |byte_text|::contains_bytes(main_slice, "<<%") && |byte_text|::contains_bytes(
-                                main_slice,
-                                ">>%"
-                            );
-                            |page_arena|::arena_close(move build_arena);
-                            |page_arena|::arena_close(move main_arena);
-                            |page_arena|::arena_close(move alt_arena);
-                            gen_default && gen_zero && deterministic_diff && has_cases
-                        }
-                    }
-            }
-    };
+    let default_sources: |arithmetic|::ArithmeticSources = |arithmetic|::generate_arithmetic_package_sources(|arithmetic|::DEFAULT_ARITHMETIC_SEED);
+    let zero_sources: |arithmetic|::ArithmeticSources = |arithmetic|::generate_arithmetic_package_sources(0u64);
+    let main_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@default_sources.main_source);
+    let alternate_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@zero_sources.main_source);
+    let deterministic_diff: bool8 = !|byte_buffer|::bytes_equal(main_slice, alternate_slice);
+    let has_cases: bool8 = |byte_buffer|::bytes_contains(main_slice, "machine case_0()") && |byte_buffer|::bytes_contains(main_slice, "machine case_23()")
+        && |byte_buffer|::bytes_contains(main_slice, "+%") && |byte_buffer|::bytes_contains(main_slice, "<<%") && |byte_buffer|::bytes_contains(
+        main_slice,
+        ">>%"
+    );
+    let generated_and_verified: bool8 = !|byte_buffer|::buffer_is_empty(@default_sources.build_source) && deterministic_diff && has_cases;
+    |arithmetic|::arithmetic_sources_release(move default_sources);
+    |arithmetic|::arithmetic_sources_release(move zero_sources);
 
     let enabled_stats: @[u8] = "optimizer: psi_passes=6 psi_rules=[sccp] psi_changed=true record_bytes=64 native_selected=1 native_rules=[fold]\n";
     let disabled_stats: @[u8] = "optimizer: psi_passes=0 psi_rules=[] psi_changed=false record_bytes=0 native_selected=0 native_rules=[]\n";
@@ -311,107 +124,94 @@ machine test_arithmetic_lcg_generation_stats_and_roster()
     machine build_arithmetic_report(
         host: @[u8],
         case_count: u64
-    ) -> |page_arena|::ArenaOpenOutcome
+    ) -> |byte_buffer|::ByteBuffer
         requires case_count <= 32u64
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(4096u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let with_header: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(|page_arena|::arena_push_slice(move arena, "target: "), host), "\n");
-                let built: |page_arena|::ArenaGrowOutcome = append_cases(move with_header, host, 0u64, case_count);
-                finish_arena_grow(built)
-            }
-        };
-        outcome
+        let header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("target: ", host, "\n");
+        append_cases(move header, host, 0u64, case_count)
 
         machine append_cases(
-            outcome: |page_arena|::ArenaGrowOutcome,
+            working: |byte_buffer|::ByteBuffer,
             host: @[u8],
-            index: u64,
+            case_index: u64,
             limit: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= limit
-            terminates by limit - index
+        ) -> |byte_buffer|::ByteBuffer
+            requires case_index <= limit
+            terminates by limit - case_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= limit {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match case_index >= limit {
+                true -> move working,
                 false -> {
-                    let plan_prefix: |page_arena|::ArenaGrowOutcome = push_u64_decimal(push_slice(move outcome, "test plan for `case_"), index);
-                    let plan_group: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move plan_prefix, "` in group `Arithmetic::check` (target `"), host);
-                    let plan_line: |page_arena|::ArenaGrowOutcome = push_slice(
+                    let plan_prefix: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(
+                        |byte_buffer|::buffer_push_bytes(move working, "test plan for `case_"),
+                        case_index
+                    );
+                    let plan_group: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move plan_prefix, "` in group `Arithmetic::check` (target `"),
+                        host
+                    );
+                    let plan_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                         move plan_group,
                         "`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\n"
                     );
-                    let pass_prefix: |page_arena|::ArenaGrowOutcome = push_u64_decimal(push_slice(move plan_line, "test `case_"), index);
-                    let pass_group: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move pass_prefix, "` in group `Arithmetic::check` (target `"), host);
-                    let pass_line: |page_arena|::ArenaGrowOutcome = push_slice(
+                    let pass_prefix: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(
+                        |byte_buffer|::buffer_push_bytes(move plan_line, "test `case_"),
+                        case_index
+                    );
+                    let pass_group: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move pass_prefix, "` in group `Arithmetic::check` (target `"),
+                        host
+                    );
+                    let pass_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                         move pass_group,
                         "`): passed on Psi interpreter, native; native/Psi comparison agrees\n"
                     );
-                    append_cases(move pass_line, host, index + 1u64, limit)
+                    append_cases(move pass_line, host, case_index + 1u64, limit)
                 }
             };
-            selected_outcome
+            move updated
         }
     }
 
     machine verify_arithmetic_roster_positive_and_twins(
     ) -> bool8
-        terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
         let host: @[u8] = "windows_x86_64";
-        let outcome: bool8 = match build_arithmetic_report(host, 24u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as valid_arena } -> {
-                let valid_slice: @[u8] = arena_slice(@valid_arena);
-                let positive_passed: bool8 = |arithmetic|::verify_arithmetic_compare_report(valid_slice, host);
-                let bad_host_rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(valid_slice, "linux_x86_64");
-                let bad_extra_rejected: bool8 = match build_arithmetic_report(host, 25u64) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as extra_arena } -> {
-                        let rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(arena_slice(@extra_arena), host);
-                        |page_arena|::arena_close(move extra_arena);
-                        rejected
-                    }
-                };
-                let bad_missing_rejected: bool8 = match build_arithmetic_report(host, 23u64) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as short_arena } -> {
-                        let rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(arena_slice(@short_arena), host);
-                        |page_arena|::arena_close(move short_arena);
-                        rejected
-                    }
-                };
-                let bad_bindings_rejected: bool8 = match replace_first_bytes(valid_slice, "bindings: none", "bindings: foo") {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as mutated } -> {
-                        let rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(arena_slice(@mutated), host);
-                        |page_arena|::arena_close(move mutated);
-                        rejected
-                    }
-                };
-                let bad_group_rejected: bool8 = match replace_first_bytes(valid_slice, "Arithmetic::check", "Other::check") {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as mutated } -> {
-                        let rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(arena_slice(@mutated), host);
-                        |page_arena|::arena_close(move mutated);
-                        rejected
-                    }
-                };
-                |page_arena|::arena_close(move valid_arena);
-                positive_passed && bad_host_rejected && bad_extra_rejected && bad_missing_rejected && bad_bindings_rejected && bad_group_rejected
-            }
-        };
-        outcome
+        let valid_report: |byte_buffer|::ByteBuffer = build_arithmetic_report(host, 24u64);
+        let valid_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@valid_report);
+        let positive_passed: bool8 = |arithmetic|::verify_arithmetic_compare_report(valid_slice, host);
+        let bad_host_rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(valid_slice, "linux_x86_64");
+
+        let extra_report: |byte_buffer|::ByteBuffer = build_arithmetic_report(host, 25u64);
+        let bad_extra_rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(|byte_buffer|::buffer_as_bytes(@extra_report), host);
+        |byte_buffer|::buffer_release(move extra_report);
+
+        let short_report: |byte_buffer|::ByteBuffer = build_arithmetic_report(host, 23u64);
+        let bad_missing_rejected: bool8 = !|arithmetic|::verify_arithmetic_compare_report(|byte_buffer|::buffer_as_bytes(@short_report), host);
+        |byte_buffer|::buffer_release(move short_report);
+
+        let bad_bindings: |arithmetic|::OptionalBuffer = replace_first_bytes(valid_slice, "bindings: none", "bindings: foo");
+        let bad_bindings_rejected: bool8 = bad_bindings.valid && !|arithmetic|::verify_arithmetic_compare_report(
+            |byte_buffer|::buffer_as_bytes(@bad_bindings.value),
+            host
+        );
+        |arithmetic|::optional_buffer_release(move bad_bindings);
+
+        let bad_group: |arithmetic|::OptionalBuffer = replace_first_bytes(valid_slice, "Arithmetic::check", "Other::check");
+        let bad_group_rejected: bool8 = bad_group.valid && !|arithmetic|::verify_arithmetic_compare_report(
+            |byte_buffer|::buffer_as_bytes(@bad_group.value),
+            host
+        );
+        |arithmetic|::optional_buffer_release(move bad_group);
+
+        |byte_buffer|::buffer_release(move valid_report);
+        positive_passed && bad_host_rejected && bad_extra_rejected && bad_missing_rejected && bad_bindings_rejected && bad_group_rejected
     }
 }
 
@@ -467,20 +267,13 @@ machine test_bridge_roster_all_suites_and_twins()
         host: @[u8]
     ) -> bool8
         requires suite_index < |bridge|::BRIDGE_SUITE_COUNT
-        terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match replace_first_bytes(base_report, needle, replacement) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated } -> {
-                let rejected: bool8 = !|bridge|::compare_roster_report(suite_index, arena_slice(@mutated), host);
-                |page_arena|::arena_close(move mutated);
-                rejected
-            }
-        };
-        outcome
+        let mutated: |arithmetic|::OptionalBuffer = replace_first_bytes(base_report, needle, replacement);
+        let rejected: bool8 = mutated.valid && !|bridge|::compare_roster_report(suite_index, |byte_buffer|::buffer_as_bytes(@mutated.value), host);
+        |arithmetic|::optional_buffer_release(move mutated);
+        rejected
     }
 
     machine check_all_15_suites(
@@ -488,25 +281,21 @@ machine test_bridge_roster_all_suites_and_twins()
         host: @[u8]
     ) -> bool8
         requires suite_index <= |bridge|::BRIDGE_SUITE_COUNT
-        terminates?
+        terminates by |bridge|::BRIDGE_SUITE_COUNT - suite_index
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
         let outcome: bool8 = match suite_index >= |bridge|::BRIDGE_SUITE_COUNT {
             true -> true,
-            false ->
-                match build_valid_suite_report(suite_index, host) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as report_arena } -> {
-                        let suite_valid: bool8 = |bridge|::compare_roster_report(suite_index, arena_slice(@report_arena), host);
-                        |page_arena|::arena_close(move report_arena);
-                        match suite_valid {
-                            true -> check_all_15_suites(suite_index + 1u64, host),
-                            false -> false
-                        }
-                    }
+            false -> {
+                let report: |byte_buffer|::ByteBuffer = build_valid_suite_report(suite_index, host);
+                let suite_valid: bool8 = |bridge|::compare_roster_report(suite_index, |byte_buffer|::buffer_as_bytes(@report), host);
+                |byte_buffer|::buffer_release(move report);
+                match suite_valid {
+                    true -> check_all_15_suites(suite_index + 1u64, host),
+                    false -> false
                 }
+            }
         };
         outcome
     }
@@ -514,59 +303,68 @@ machine test_bridge_roster_all_suites_and_twins()
     machine build_valid_suite_report(
         suite_index: u64,
         host: @[u8]
-    ) -> |page_arena|::ArenaOpenOutcome
+    ) -> |byte_buffer|::ByteBuffer
         requires suite_index < |bridge|::BRIDGE_SUITE_COUNT
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let count: u64 = |bridge|::suite_roster_count(suite_index);
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(4096u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let header: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(|page_arena|::arena_push_slice(move arena, "target: "), host), "\n");
-                let filled: |page_arena|::ArenaGrowOutcome = append_suite_items(move header, suite_index, host, 0u64, count);
-                finish_arena_grow(filled)
-            }
-        };
-        outcome
+        let expected_count: u64 = |bridge|::suite_roster_count(suite_index);
+        let header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("target: ", host, "\n");
+        append_suite_items(move header, suite_index, host, 0u64, expected_count)
 
         machine append_suite_items(
-            outcome: |page_arena|::ArenaGrowOutcome,
+            working: |byte_buffer|::ByteBuffer,
             suite_index: u64,
             host: @[u8],
             slot_index: u64,
-            total: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires suite_index < |bridge|::BRIDGE_SUITE_COUNT, slot_index <= total
-            terminates by total - slot_index
+            total_count: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires suite_index < |bridge|::BRIDGE_SUITE_COUNT, slot_index <= total_count
+            terminates by total_count - slot_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match slot_index >= total {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match slot_index >= total_count {
+                true -> move working,
                 false -> {
                     let group_name: @[u8] = |bridge|::suite_roster_group(suite_index, slot_index);
                     let test_name: @[u8] = |bridge|::suite_roster_test(suite_index, slot_index);
-                    let plan_test: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move outcome, "test plan for `"), test_name);
-                    let plan_group: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move plan_test, "` in group `"), group_name);
-                    let plan_target: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move plan_group, "` (target `"), host);
-                    let plan_line: |page_arena|::ArenaGrowOutcome = push_slice(
+                    let plan_test: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move working, "test plan for `"),
+                        test_name
+                    );
+                    let plan_group: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move plan_test, "` in group `"),
+                        group_name
+                    );
+                    let plan_target: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move plan_group, "` (target `"),
+                        host
+                    );
+                    let plan_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                         move plan_target,
                         "`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\n"
                     );
-                    let pass_test: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move plan_line, "test `"), test_name);
-                    let pass_group: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move pass_test, "` in group `"), group_name);
-                    let pass_target: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move pass_group, "` (target `"), host);
-                    let pass_line: |page_arena|::ArenaGrowOutcome = push_slice(
+                    let pass_test: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move plan_line, "test `"),
+                        test_name
+                    );
+                    let pass_group: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move pass_test, "` in group `"),
+                        group_name
+                    );
+                    let pass_target: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move pass_group, "` (target `"),
+                        host
+                    );
+                    let pass_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
                         move pass_target,
                         "`): passed on Psi interpreter, native; native/Psi comparison agrees\n"
                     );
-                    append_suite_items(move pass_line, suite_index, host, slot_index + 1u64, total)
+                    append_suite_items(move pass_line, suite_index, host, slot_index + 1u64, total_count)
                 }
             };
-            selected_outcome
+            move updated
         }
     }
 }
@@ -579,13 +377,13 @@ machine test_inventory_audit_positive()
     crashes? Abort
 {
     let sample_code: @[u8] = "const X: u64 = 1u64; // line comment\n/* block /* nested? */ */ const Y: @[u8] = \"// keep\";\n";
-    let stripped_buffer: |shared_bytes|::ByteBuffer = |inventory_audit|::strip_omega_comments(sample_code);
-    let stripped: @[u8] = |shared_bytes|::buffer_as_bytes(@stripped_buffer);
-    let strip_ok: bool8 = !|byte_text|::contains_bytes(stripped, "line comment") && |byte_text|::contains_bytes(stripped, "\"// keep\"") && |byte_text|::contains_bytes(
+    let stripped_buffer: |byte_buffer|::ByteBuffer = |inventory_audit|::strip_omega_comments(sample_code);
+    let stripped: @[u8] = |byte_buffer|::buffer_as_bytes(@stripped_buffer);
+    let strip_ok: bool8 = !|byte_buffer|::bytes_contains(stripped, "line comment") && |byte_buffer|::bytes_contains(stripped, "\"// keep\"") && |byte_buffer|::bytes_contains(
         stripped,
         "const X: u64 = 1u64;"
     );
-    |shared_bytes|::buffer_release(move stripped_buffer);
+    |byte_buffer|::buffer_release(move stripped_buffer);
     let rejected_bad_tables: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict("| Exact rule | Phase |\n", "const OPT_COUNT: u64 = 0u64;");
     let phase_ok: bool8 = |inventory_audit|::phase_code_from_name("Psi") == 0u8 && |inventory_audit|::phase_code_from_name("FunctionRelativeLayout") == 7u8
         && |inventory_audit|::phase_code_from_name("UnknownPhase") == 255u8;
@@ -632,113 +430,193 @@ machine verify_synthetic_77_rule_inventory(
     crashes? Trap
     crashes? Abort
 {
-    run_synthetic_77_rule_case(mode)
+    let rules_buffer: |byte_buffer|::ByteBuffer = build_synthetic_rules_md();
+    let catalog_buffer: |byte_buffer|::ByteBuffer = build_synthetic_catalog_omg();
+    let rust_buffer: |byte_buffer|::ByteBuffer = build_synthetic_rust_selections();
+    let rules_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@rules_buffer);
+    let catalog_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@catalog_buffer);
+    let rust_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@rust_buffer);
+
+    let case_passed: bool8 = match mode {
+        0u64 -> {
+            let valid_three_way: bool8 = |inventory_audit|::validate_catalog_rules_and_rust_strict(rules_bytes, catalog_bytes, rust_bytes);
+            let json_ok: bool8 = match |inventory_audit|::validate_and_emit_optimization_inventory(rules_bytes, catalog_bytes, rust_bytes) {
+                |inventory_audit|::InventoryJsonOutcome::Failed -> false,
+                |inventory_audit|::InventoryJsonOutcome::Ready { json_bytes } -> {
+                    let json_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@json_bytes);
+                    let json_valid: bool8 = |byte_buffer|::bytes_contains(json_slice, "\"scope\":\"Build selection metadata only\"") && |byte_buffer|::bytes_contains(
+                        json_slice,
+                        "\"tag\":1"
+                    ) && |byte_buffer|::bytes_contains(json_slice, "\"tag\":77");
+                    |byte_buffer|::buffer_release(move json_bytes);
+                    json_valid
+                }
+            };
+            valid_three_way && json_ok
+        },
+        1u64 -> {
+            let valid_two_way: bool8 = |inventory_audit|::validate_catalog_and_rules_strict(rules_bytes, catalog_bytes);
+            let overflow_rejected: bool8 = reject_catalog_mutation(
+                rules_bytes,
+                catalog_bytes,
+                "OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 0u128;",
+                "OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 340282366920938463463374607431768211456u128;"
+            );
+            valid_two_way && overflow_rejected
+        },
+        2u64 -> {
+            let bad_opt_bit_rejected: bool8 = reject_catalog_mutation(rules_bytes, catalog_bytes, "1u8 -> 2u128,", "1u8 -> 4u128,");
+            let duplicate_const_rejected: bool8 = reject_catalog_mutation(
+                rules_bytes,
+                catalog_bytes,
+                "public const OPT_NONE: u8 = 0u8;",
+                "public const OPT_NONE: u8 = 0u8;\npublic const OPT_NONE: u8 = 0u8;"
+            );
+            bad_opt_bit_rejected && duplicate_const_rejected
+        },
+        _ -> {
+            let extra_const_rejected: bool8 = reject_catalog_mutation(
+                rules_bytes,
+                catalog_bytes,
+                "public const OPT_NONE: u8 = 0u8;",
+                "public const OPT_NONE: u8 = 0u8;\npublic const OPT_UNEXPECTED_EXTRA: u8 = 99u8;"
+            );
+            let bad_rust: |arithmetic|::OptionalBuffer = replace_first_bytes(rust_bytes, "    Self::RuleAa,\n", "");
+            let rust_mismatch_rejected: bool8 = bad_rust.valid && !|inventory_audit|::validate_catalog_rules_and_rust_strict(
+                rules_bytes,
+                catalog_bytes,
+                |byte_buffer|::buffer_as_bytes(@bad_rust.value)
+            );
+            |arithmetic|::optional_buffer_release(move bad_rust);
+            let pool_type_mismatch_rejected: bool8 = reject_catalog_mutation(
+                rules_bytes,
+                catalog_bytes,
+                "const OPT_NAME_POOL: [u8; 462] = ",
+                "const OPT_NAME_POOL: [u8; 999] = "
+            );
+            extra_const_rejected && rust_mismatch_rejected && pool_type_mismatch_rejected
+        }
+    };
+
+    |byte_buffer|::buffer_release(move rules_buffer);
+    |byte_buffer|::buffer_release(move catalog_buffer);
+    |byte_buffer|::buffer_release(move rust_buffer);
+    case_passed
+
+    machine reject_catalog_mutation(
+        rules_bytes: @[u8],
+        catalog_bytes: @[u8],
+        needle: @[u8],
+        replacement: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let mutated: |arithmetic|::OptionalBuffer = replace_first_bytes(catalog_bytes, needle, replacement);
+        let rejected: bool8 = mutated.valid && !|inventory_audit|::validate_catalog_and_rules_strict(
+            rules_bytes,
+            |byte_buffer|::buffer_as_bytes(@mutated.value)
+        );
+        |arithmetic|::optional_buffer_release(move mutated);
+        rejected
+    }
 
     machine synthetic_rule_phase(
-        index: u64
+        rule_index: u64
     ) -> u8
-        requires index < 77u64
+        requires rule_index < 77u64
         reaches none
     {
-        transition index < 9u64 {
+        transition rule_index < 9u64 {
             true -> 0u8,
             false -> 2u8
         }
     }
 
     machine synthetic_rule_is_default(
-        index: u64
+        rule_index: u64
     ) -> bool8
-        requires index < 77u64
+        requires rule_index < 77u64
         reaches none
     {
-        index < 20u64
+        rule_index < 20u64
     }
 
     machine push_synthetic_rule_name(
-        outcome: |page_arena|::ArenaGrowOutcome,
-        index: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires index < 77u64
+        working: |byte_buffer|::ByteBuffer,
+        rule_index: u64
+    ) -> |byte_buffer|::ByteBuffer
+        requires rule_index < 77u64
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let tens: u8 = ((index / 10u64) as u8) + 65u8;
-        let ones: u8 = ((index % 10u64) as u8) + 97u8;
-        push_byte_checked(push_byte_checked(push_slice(move outcome, "Rule"), tens), ones)
+        let tens: u8 = ((rule_index / 10u64) as u8) + 65u8;
+        let ones: u8 = ((rule_index % 10u64) as u8) + 97u8;
+        |byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_bytes(move working, "Rule"), tens), ones)
     }
 
     machine push_synthetic_rule_upper(
-        outcome: |page_arena|::ArenaGrowOutcome,
-        index: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires index < 77u64
+        working: |byte_buffer|::ByteBuffer,
+        rule_index: u64
+    ) -> |byte_buffer|::ByteBuffer
+        requires rule_index < 77u64
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let tens: u8 = ((index / 10u64) as u8) + 65u8;
-        let ones: u8 = ((index % 10u64) as u8) + 65u8;
-        push_byte_checked(push_byte_checked(push_slice(move outcome, "OPT_RULE_"), tens), ones)
+        let tens: u8 = ((rule_index / 10u64) as u8) + 65u8;
+        let ones: u8 = ((rule_index % 10u64) as u8) + 65u8;
+        |byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_bytes(move working, "OPT_RULE_"), tens), ones)
     }
 
     machine build_synthetic_rules_md(
-    ) -> |page_arena|::ArenaOpenOutcome
+    ) -> |byte_buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(8192u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let table_header: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
-                    move arena,
-                    "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n"
-                );
-                let filled: |page_arena|::ArenaGrowOutcome = append_rows(move table_header, 0u64);
-                finish_arena_grow(filled)
-            }
-        };
-        outcome
+        let header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n");
+        append_rows(move header, 0u64)
 
         machine append_rows(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 77u64
-            terminates by 77u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            rule_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires rule_index <= 77u64
+            terminates by 77u64 - rule_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 77u64 {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match rule_index >= 77u64 {
+                true -> move working,
                 false -> {
-                    let phase_slice: @[u8] = |inventory_audit|::phase_name_slice(synthetic_rule_phase(index));
-                    let status_slice: @[u8] = match synthetic_rule_is_default(index) {
+                    let phase_slice: @[u8] = |inventory_audit|::phase_name_slice(synthetic_rule_phase(rule_index));
+                    let status_slice: @[u8] = match synthetic_rule_is_default(rule_index) {
                         true -> "Default",
                         false -> "Experimental"
                     };
-                    let with_name: |page_arena|::ArenaGrowOutcome = push_synthetic_rule_name(push_slice(move outcome, "| `"), index);
-                    let with_phase: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move with_name, "` | "), phase_slice);
-                    let with_status: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(move with_phase, " | Target-independent | "), status_slice);
-                    let with_rollback: |page_arena|::ArenaGrowOutcome = push_synthetic_rule_name(
-                        push_slice(move with_status, " | `--disable-optimization "),
-                        index
+                    let with_name: |byte_buffer|::ByteBuffer = push_synthetic_rule_name(|byte_buffer|::buffer_push_bytes(move working, "| `"), rule_index);
+                    let with_phase: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move with_name, "` | "),
+                        phase_slice
                     );
-                    let with_row_end: |page_arena|::ArenaGrowOutcome = push_slice(move with_rollback, "` | Required |\n");
-                    append_rows(move with_row_end, index + 1u64)
+                    let with_status: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(move with_phase, " | Target-independent | "),
+                        status_slice
+                    );
+                    let with_rollback: |byte_buffer|::ByteBuffer = push_synthetic_rule_name(
+                        |byte_buffer|::buffer_push_bytes(move with_status, " | `--disable-optimization "),
+                        rule_index
+                    );
+                    let with_row_end: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move with_rollback, "` | Required |\n");
+                    append_rows(move with_row_end, rule_index + 1u64)
                 }
             };
-            selected_outcome
+            move updated
         }
     }
 
     machine build_synthetic_catalog_omg(
-    ) -> |page_arena|::ArenaOpenOutcome
+    ) -> |byte_buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
         let all_mask: u128 = 302231454903657293676542u128;
@@ -746,441 +624,277 @@ machine verify_synthetic_77_rule_inventory(
         let psi_mask: u128 = 1022u128;
         let target_ops_mask: u128 = all_mask ^ psi_mask;
         let post_mask: u128 = all_mask ^ psi_mask;
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(16384u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let header_step: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
-                    move arena,
-                    "public const OPT_COUNT: u64 = 77u64;\npublic const OPT_NONE: u8 = 0u8;\n"
-                );
-                let all_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move header_step, "OPT_ALL_MASK", all_mask);
-                let default_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move all_step, "OPT_DEFAULT_ENABLED_MASK", default_mask);
-                let post_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move default_step, "OPT_POST_TERMINAL_MASK", post_mask);
-                let phases_header_step: |page_arena|::ArenaGrowOutcome = push_slice(
-                    move post_step,
-                    "public const OPT_PHASE_PSI: u8 = 0u8;\npublic const OPT_PHASE_TARGET_OPERATIONS: u8 = 2u8;\npublic const OPT_PHASE_SELECTED_LOWERING: u8 = 3u8;\npublic const OPT_PHASE_PRE_ALLOCATION: u8 = 4u8;\npublic const OPT_PHASE_ALLOCATION_RECOVERY: u8 = 5u8;\npublic const OPT_PHASE_POST_ALLOCATION_MACHINE: u8 = 6u8;\npublic const OPT_PHASE_FUNCTION_RELATIVE_LAYOUT: u8 = 7u8;\n"
-                );
-                let psi_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move phases_header_step, "OPT_PHASE_MASK_PSI", psi_mask);
-                let target_ops_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(
-                    move psi_mask_step,
-                    "OPT_PHASE_MASK_TARGET_OPERATIONS",
-                    target_ops_mask
-                );
-                let selected_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move target_ops_mask_step, "OPT_PHASE_MASK_SELECTED_LOWERING", 0u128);
-                let pre_alloc_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move selected_mask_step, "OPT_PHASE_MASK_PRE_ALLOCATION", 0u128);
-                let alloc_rec_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(move pre_alloc_mask_step, "OPT_PHASE_MASK_ALLOCATION_RECOVERY", 0u128);
-                let post_alloc_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(
-                    move alloc_rec_mask_step,
-                    "OPT_PHASE_MASK_POST_ALLOCATION_MACHINE",
-                    0u128
-                );
-                let layout_mask_step: |page_arena|::ArenaGrowOutcome = push_u128_decl(
-                    move post_alloc_mask_step,
-                    "OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT",
-                    0u128
-                );
-                let rule_consts_step: |page_arena|::ArenaGrowOutcome = append_rule_consts(move layout_mask_step, 0u64);
-                let pool_header_step: |page_arena|::ArenaGrowOutcome = push_slice(
-                    move rule_consts_step,
-                    "const OPT_NAME_POOL_LEN: u64 = 462u64;\nconst OPT_NAME_POOL: [u8; 462] = \""
-                );
-                let pool_body_step: |page_arena|::ArenaGrowOutcome = append_pool_names(move pool_header_step, 0u64);
-                let starts_header_step: |page_arena|::ArenaGrowOutcome = push_slice(move pool_body_step, "\";\nconst OPT_NAME_START: [u16; 78] = [0u16");
-                let starts_body_step: |page_arena|::ArenaGrowOutcome = append_starts(move starts_header_step, 1u64);
-                let lengths_header_step: |page_arena|::ArenaGrowOutcome = push_slice(move starts_body_step, "];\nconst OPT_NAME_LEN: [u16; 78] = [0u16");
-                let lengths_body_step: |page_arena|::ArenaGrowOutcome = append_lengths(move lengths_header_step, 1u64);
-                let phases_table_header: |page_arena|::ArenaGrowOutcome = push_slice(move lengths_body_step, "];\nconst OPT_PHASE_TABLE: [u8; 78] = [0u8");
-                let phases_table_body: |page_arena|::ArenaGrowOutcome = append_phases(move phases_table_header, 1u64);
-                let psi_tags_header: |page_arena|::ArenaGrowOutcome = push_slice(
-                    move phases_table_body,
-                    "];\nconst OPT_PSI_TAG_TABLE: [u8; 78] = [0u8,1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8"
-                );
-                let psi_tags_body: |page_arena|::ArenaGrowOutcome = append_zero_psi_tags(move psi_tags_header, 10u64);
-                let opt_bit_header: |page_arena|::ArenaGrowOutcome = push_slice(
-                    move psi_tags_body,
-                    "];\nconst PSI_TO_OPT_TABLE: [u8; 10] = [0u8,1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8];\npublic machine opt_bit(\n    tag: u8\n) -> u128\n    requires tag >= 1u8 && tag <= 77u8 {\n    transition tag {\n"
-                );
-                let opt_bit_body: |page_arena|::ArenaGrowOutcome = append_opt_bit_arms(move opt_bit_header, 1u64);
-                let opt_bit_closed: |page_arena|::ArenaGrowOutcome = push_slice(move opt_bit_body, "        _ -> 0u128\n    }\n}\n");
-                finish_arena_grow(opt_bit_closed)
-            }
-        };
-        outcome
+
+        let header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("public const OPT_COUNT: u64 = 77u64;\npublic const OPT_NONE: u8 = 0u8;\n");
+        let all_step: |byte_buffer|::ByteBuffer = push_u128_decl(move header_step, "OPT_ALL_MASK", all_mask);
+        let default_step: |byte_buffer|::ByteBuffer = push_u128_decl(move all_step, "OPT_DEFAULT_ENABLED_MASK", default_mask);
+        let post_step: |byte_buffer|::ByteBuffer = push_u128_decl(move default_step, "OPT_POST_TERMINAL_MASK", post_mask);
+        let phases_header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move post_step,
+            "public const OPT_PHASE_PSI: u8 = 0u8;\npublic const OPT_PHASE_TARGET_OPERATIONS: u8 = 2u8;\npublic const OPT_PHASE_SELECTED_LOWERING: u8 = 3u8;\npublic const OPT_PHASE_PRE_ALLOCATION: u8 = 4u8;\npublic const OPT_PHASE_ALLOCATION_RECOVERY: u8 = 5u8;\npublic const OPT_PHASE_POST_ALLOCATION_MACHINE: u8 = 6u8;\npublic const OPT_PHASE_FUNCTION_RELATIVE_LAYOUT: u8 = 7u8;\n"
+        );
+        let psi_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move phases_header_step, "OPT_PHASE_MASK_PSI", psi_mask);
+        let target_ops_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move psi_mask_step, "OPT_PHASE_MASK_TARGET_OPERATIONS", target_ops_mask);
+        let selected_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move target_ops_mask_step, "OPT_PHASE_MASK_SELECTED_LOWERING", 0u128);
+        let pre_alloc_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move selected_mask_step, "OPT_PHASE_MASK_PRE_ALLOCATION", 0u128);
+        let alloc_rec_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move pre_alloc_mask_step, "OPT_PHASE_MASK_ALLOCATION_RECOVERY", 0u128);
+        let post_alloc_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move alloc_rec_mask_step, "OPT_PHASE_MASK_POST_ALLOCATION_MACHINE", 0u128);
+        let layout_mask_step: |byte_buffer|::ByteBuffer = push_u128_decl(move post_alloc_mask_step, "OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT", 0u128);
+        let rule_consts_step: |byte_buffer|::ByteBuffer = append_rule_consts(move layout_mask_step, 0u64);
+        let pool_header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move rule_consts_step,
+            "const OPT_NAME_POOL_LEN: u64 = 462u64;\nconst OPT_NAME_POOL: [u8; 462] = \""
+        );
+        let pool_body_step: |byte_buffer|::ByteBuffer = append_pool_names(move pool_header_step, 0u64);
+        let starts_header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move pool_body_step,
+            "\";\nconst OPT_NAME_START: [u16; 78] = [0u16"
+        );
+        let starts_body_step: |byte_buffer|::ByteBuffer = append_starts(move starts_header_step, 1u64);
+        let lengths_header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move starts_body_step,
+            "];\nconst OPT_NAME_LEN: [u16; 78] = [0u16"
+        );
+        let lengths_body_step: |byte_buffer|::ByteBuffer = append_lengths(move lengths_header_step, 1u64);
+        let phases_table_header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move lengths_body_step,
+            "];\nconst OPT_PHASE_TABLE: [u8; 78] = [0u8"
+        );
+        let phases_table_body: |byte_buffer|::ByteBuffer = append_phases(move phases_table_header, 1u64);
+        let psi_tags_header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move phases_table_body,
+            "];\nconst OPT_PSI_TAG_TABLE: [u8; 78] = [0u8,1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8"
+        );
+        let psi_tags_body: |byte_buffer|::ByteBuffer = append_zero_psi_tags(move psi_tags_header, 10u64);
+        let opt_bit_header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+            move psi_tags_body,
+            "];\nconst PSI_TO_OPT_TABLE: [u8; 10] = [0u8,1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8];\npublic machine opt_bit(\n    tag: u8\n) -> u128\n    requires tag >= 1u8 && tag <= 77u8 {\n    transition tag {\n"
+        );
+        let opt_bit_body: |byte_buffer|::ByteBuffer = append_opt_bit_arms(move opt_bit_header, 1u64);
+        |byte_buffer|::buffer_push_bytes(move opt_bit_body, "        _ -> 0u128\n    }\n}\n")
 
         machine push_u128_decl(
-            outcome: |page_arena|::ArenaGrowOutcome,
+            working: |byte_buffer|::ByteBuffer,
             const_name: @[u8],
             value: u128
-        ) -> |page_arena|::ArenaGrowOutcome
+        ) -> |byte_buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let decl_header: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(push_slice(move outcome, "public const "), const_name), ": u128 = ");
-            push_slice(push_u128_decimal(move decl_header, value), "u128;\n")
+            let with_head: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                |byte_buffer|::buffer_push_bytes(|byte_buffer|::buffer_push_bytes(move working, "public const "), const_name),
+                ": u128 = "
+            );
+            |byte_buffer|::buffer_push_bytes(|byte_buffer|::buffer_push_u128(move with_head, value), "u128;\n")
         }
 
         machine append_rule_consts(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 77u64
-            terminates by 77u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            rule_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires rule_index <= 77u64
+            terminates by 77u64 - rule_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 77u64 {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match rule_index >= 77u64 {
+                true -> move working,
                 false -> {
-                    let const_header: |page_arena|::ArenaGrowOutcome = push_synthetic_rule_upper(push_slice(move outcome, "public const "), index);
-                    let const_line: |page_arena|::ArenaGrowOutcome = push_slice(
-                        push_u64_decimal(push_slice(move const_header, ": u8 = "), index + 1u64),
+                    let const_header: |byte_buffer|::ByteBuffer = push_synthetic_rule_upper(
+                        |byte_buffer|::buffer_push_bytes(move working, "public const "),
+                        rule_index
+                    );
+                    let const_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_push_bytes(move const_header, ": u8 = "), rule_index + 1u64),
                         "u8;\n"
                     );
-                    append_rule_consts(move const_line, index + 1u64)
+                    append_rule_consts(move const_line, rule_index + 1u64)
                 }
             };
-            selected_outcome
+            move updated
         }
 
         machine append_pool_names(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 77u64
-            terminates by 77u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            rule_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires rule_index <= 77u64
+            terminates by 77u64 - rule_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 77u64 {
-                true -> move outcome,
-                false -> append_pool_names(push_synthetic_rule_name(move outcome, index), index + 1u64)
+            let updated: |byte_buffer|::ByteBuffer = match rule_index >= 77u64 {
+                true -> move working,
+                false -> append_pool_names(push_synthetic_rule_name(move working, rule_index), rule_index + 1u64)
             };
-            selected_outcome
+            move updated
         }
 
         machine append_starts(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index >= 1u64, index <= 78u64
-            terminates by 78u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            slot_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires slot_index >= 1u64, slot_index <= 78u64
+            terminates by 78u64 - slot_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 78u64 {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match slot_index >= 78u64 {
+                true -> move working,
                 false -> {
-                    let item_entry: |page_arena|::ArenaGrowOutcome = push_slice(push_u64_decimal(push_slice(move outcome, ","), (index - 1u64) * 6u64), "u16");
-                    append_starts(move item_entry, index + 1u64)
+                    let item_entry: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_push_byte(move working, 44u8), (slot_index - 1u64) * 6u64),
+                        "u16"
+                    );
+                    append_starts(move item_entry, slot_index + 1u64)
                 }
             };
-            selected_outcome
+            move updated
         }
 
         machine append_lengths(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 78u64
-            terminates by 78u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            slot_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires slot_index <= 78u64
+            terminates by 78u64 - slot_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 78u64 {
-                true -> move outcome,
-                false -> append_lengths(push_slice(move outcome, ",6u16"), index + 1u64)
+            let updated: |byte_buffer|::ByteBuffer = match slot_index >= 78u64 {
+                true -> move working,
+                false -> append_lengths(|byte_buffer|::buffer_push_bytes(move working, ",6u16"), slot_index + 1u64)
             };
-            selected_outcome
+            move updated
         }
 
         machine append_phases(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index >= 1u64, index <= 78u64
-            terminates by 78u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            slot_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires slot_index >= 1u64, slot_index <= 78u64
+            terminates by 78u64 - slot_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 78u64 {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match slot_index >= 78u64 {
+                true -> move working,
                 false -> {
-                    let phase_code: u64 = synthetic_rule_phase(index - 1u64) as u64;
-                    append_phases(push_slice(push_u64_decimal(push_slice(move outcome, ","), phase_code), "u8"), index + 1u64)
+                    let phase_code: u64 = synthetic_rule_phase(slot_index - 1u64) as u64;
+                    let with_entry: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_push_byte(move working, 44u8), phase_code),
+                        "u8"
+                    );
+                    append_phases(move with_entry, slot_index + 1u64)
                 }
             };
-            selected_outcome
+            move updated
         }
 
         machine append_zero_psi_tags(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 78u64
-            terminates by 78u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            slot_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires slot_index <= 78u64
+            terminates by 78u64 - slot_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 78u64 {
-                true -> move outcome,
-                false -> append_zero_psi_tags(push_slice(move outcome, ",0u8"), index + 1u64)
+            let updated: |byte_buffer|::ByteBuffer = match slot_index >= 78u64 {
+                true -> move working,
+                false -> append_zero_psi_tags(|byte_buffer|::buffer_push_bytes(move working, ",0u8"), slot_index + 1u64)
             };
-            selected_outcome
+            move updated
         }
 
         machine append_opt_bit_arms(
-            outcome: |page_arena|::ArenaGrowOutcome,
+            working: |byte_buffer|::ByteBuffer,
             tag: u64
-        ) -> |page_arena|::ArenaGrowOutcome
+        ) -> |byte_buffer|::ByteBuffer
             requires tag >= 1u64, tag <= 78u64
             terminates by 78u64 - tag
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match tag > 77u64 {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match tag > 77u64 {
+                true -> move working,
                 false -> {
-                    let bit_val: u128 = 1u128 <<% (tag as u128);
-                    let arm_head: |page_arena|::ArenaGrowOutcome = push_slice(push_u64_decimal(push_slice(move outcome, "        "), tag), "u8 -> ");
-                    let arm_line: |page_arena|::ArenaGrowOutcome = push_slice(push_u128_decimal(move arm_head, bit_val), "u128,\n");
+                    let bit_value: u128 = 1u128 <<% (tag as u128);
+                    let arm_head: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_push_bytes(move working, "        "), tag),
+                        "u8 -> "
+                    );
+                    let arm_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_u128(move arm_head, bit_value),
+                        "u128,\n"
+                    );
                     append_opt_bit_arms(move arm_line, tag + 1u64)
                 }
             };
-            selected_outcome
+            move updated
         }
     }
 
     machine build_synthetic_rust_selections(
-    ) -> |page_arena|::ArenaOpenOutcome
+    ) -> |byte_buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(8192u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let header_step: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
-                    move arena,
-                    "pub enum OptimizationExecutionPhase {\n    Psi = 0,\n    TargetOperations = 2,\n    SelectedLowering = 3,\n    PreAllocation = 4,\n    AllocationRecovery = 5,\n    PostAllocationMachine = 6,\n    FunctionRelativeLayout = 7,\n}\npub const DEFAULT_ENABLED: &'static [Self] = &[\n"
-                );
-                let defaults_step: |page_arena|::ArenaGrowOutcome = append_defaults(move header_step, 0u64);
-                let vocab_header_step: |page_arena|::ArenaGrowOutcome = push_slice(move defaults_step, "];\noptimization_vocabulary! {\n    77;\n");
-                let vocab_body_step: |page_arena|::ArenaGrowOutcome = append_vocab(move vocab_header_step, 0u64);
-                let vocab_closed_step: |page_arena|::ArenaGrowOutcome = push_slice(move vocab_body_step, "}\n");
-                finish_arena_grow(vocab_closed_step)
-            }
-        };
-        outcome
+        let header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("pub enum OptimizationExecutionPhase {\n    Psi = 0,\n    TargetOperations = 2,\n    SelectedLowering = 3,\n    PreAllocation = 4,\n    AllocationRecovery = 5,\n    PostAllocationMachine = 6,\n    FunctionRelativeLayout = 7,\n}\npub const DEFAULT_ENABLED: &'static [Self] = &[\n");
+        let defaults_step: |byte_buffer|::ByteBuffer = append_defaults(move header_step, 0u64);
+        let vocab_header_step: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move defaults_step, "];\noptimization_vocabulary! {\n    77;\n");
+        let vocab_body_step: |byte_buffer|::ByteBuffer = append_vocab(move vocab_header_step, 0u64);
+        |byte_buffer|::buffer_push_bytes(move vocab_body_step, "}\n")
 
         machine append_defaults(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 20u64
-            terminates by 20u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            rule_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires rule_index <= 20u64
+            terminates by 20u64 - rule_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 20u64 {
-                true -> move outcome,
-                false -> append_defaults(push_slice(push_synthetic_rule_name(push_slice(move outcome, "    Self::"), index), ",\n"), index + 1u64)
+            let updated: |byte_buffer|::ByteBuffer = match rule_index >= 20u64 {
+                true -> move working,
+                false -> {
+                    let with_name: |byte_buffer|::ByteBuffer = push_synthetic_rule_name(
+                        |byte_buffer|::buffer_push_bytes(move working, "    Self::"),
+                        rule_index
+                    );
+                    append_defaults(|byte_buffer|::buffer_push_bytes(move with_name, ",\n"), rule_index + 1u64)
+                }
             };
-            selected_outcome
+            move updated
         }
 
         machine append_vocab(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 77u64
-            terminates by 77u64 - index
+            working: |byte_buffer|::ByteBuffer,
+            rule_index: u64
+        ) -> |byte_buffer|::ByteBuffer
+            requires rule_index <= 77u64
+            terminates by 77u64 - rule_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= 77u64 {
-                true -> move outcome,
+            let updated: |byte_buffer|::ByteBuffer = match rule_index >= 77u64 {
+                true -> move working,
                 false -> {
-                    let phase_slice: @[u8] = |inventory_audit|::phase_name_slice(synthetic_rule_phase(index));
-                    let entry_head: |page_arena|::ArenaGrowOutcome = push_u64_decimal(
-                        push_slice(push_synthetic_rule_name(push_slice(move outcome, "    "), index), " = "),
-                        index + 1u64
+                    let phase_slice: @[u8] = |inventory_audit|::phase_name_slice(synthetic_rule_phase(rule_index));
+                    let with_name: |byte_buffer|::ByteBuffer = push_synthetic_rule_name(|byte_buffer|::buffer_push_bytes(move working, "    "), rule_index);
+                    let entry_head: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(
+                        |byte_buffer|::buffer_push_bytes(move with_name, " = "),
+                        rule_index + 1u64
                     );
-                    let entry_line: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(push_slice(move entry_head, " => "), phase_slice), ",\n");
-                    append_vocab(move entry_line, index + 1u64)
+                    let entry_line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                        |byte_buffer|::buffer_push_bytes(|byte_buffer|::buffer_push_bytes(move entry_head, " => "), phase_slice),
+                        ",\n"
+                    );
+                    append_vocab(move entry_line, rule_index + 1u64)
                 }
             };
-            selected_outcome
+            move updated
         }
-    }
-
-    machine run_synthetic_77_rule_case(
-        mode: u64
-    ) -> bool8
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let outcome: bool8 = match build_synthetic_rules_md() {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as rules_arena } ->
-                match build_synthetic_catalog_omg() {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move rules_arena);
-                        false
-                    },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as catalog_arena } ->
-                        match build_synthetic_rust_selections() {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move rules_arena);
-                                |page_arena|::arena_close(move catalog_arena);
-                                false
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as rust_arena } -> {
-                                let rules_bytes: @[u8] = arena_slice(@rules_arena);
-                                let catalog_bytes: @[u8] = arena_slice(@catalog_arena);
-                                let rust_bytes: @[u8] = arena_slice(@rust_arena);
-
-                                let case_passed: bool8 = match mode {
-                                    0u64 -> {
-                                        let valid_three_way: bool8 = |inventory_audit|::validate_catalog_rules_and_rust_strict(
-                                            rules_bytes,
-                                            catalog_bytes,
-                                            rust_bytes
-                                        );
-                                        let json_ok: bool8 = match |inventory_audit|::validate_and_emit_optimization_inventory(
-                                                rules_bytes,
-                                                catalog_bytes,
-                                                rust_bytes
-                                            ) {
-                                            |inventory_audit|::InventoryJsonOutcome::Failed -> false,
-                                            |inventory_audit|::InventoryJsonOutcome::Ready { json_bytes } -> {
-                                                let json_slice: @[u8] = |shared_bytes|::buffer_as_bytes(@json_bytes);
-                                                let json_valid: bool8 = |byte_text|::contains_bytes(json_slice, "\"scope\":\"Build selection metadata only\"")
-                                                    && |byte_text|::contains_bytes(json_slice, "\"tag\":1") && |byte_text|::contains_bytes(
-                                                    json_slice,
-                                                    "\"tag\":77"
-                                                );
-                                                |shared_bytes|::buffer_release(move json_bytes);
-                                                json_valid
-                                            }
-                                        };
-                                        valid_three_way && json_ok
-                                    },
-                                    1u64 -> {
-                                        let valid_two_way: bool8 = |inventory_audit|::validate_catalog_and_rules_strict(rules_bytes, catalog_bytes);
-                                        let overflow_rejected: bool8 = match replace_first_bytes(
-                                                catalog_bytes,
-                                                "OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 0u128;",
-                                                "OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 340282366920938463463374607431768211456u128;"
-                                            ) {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated_arena } -> {
-                                                let rejected: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict(
-                                                    rules_bytes,
-                                                    arena_slice(@mutated_arena)
-                                                );
-                                                |page_arena|::arena_close(move mutated_arena);
-                                                rejected
-                                            }
-                                        };
-                                        valid_two_way && overflow_rejected
-                                    },
-                                    2u64 -> {
-                                        let bad_opt_bit_rejected: bool8 = match replace_first_bytes(catalog_bytes, "1u8 -> 2u128,", "1u8 -> 4u128,") {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated_arena } -> {
-                                                let rejected: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict(
-                                                    rules_bytes,
-                                                    arena_slice(@mutated_arena)
-                                                );
-                                                |page_arena|::arena_close(move mutated_arena);
-                                                rejected
-                                            }
-                                        };
-                                        let duplicate_const_rejected: bool8 = match replace_first_bytes(
-                                                catalog_bytes,
-                                                "public const OPT_NONE: u8 = 0u8;",
-                                                "public const OPT_NONE: u8 = 0u8;\npublic const OPT_NONE: u8 = 0u8;"
-                                            ) {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated_arena } -> {
-                                                let rejected: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict(
-                                                    rules_bytes,
-                                                    arena_slice(@mutated_arena)
-                                                );
-                                                |page_arena|::arena_close(move mutated_arena);
-                                                rejected
-                                            }
-                                        };
-                                        bad_opt_bit_rejected && duplicate_const_rejected
-                                    },
-                                    _ -> {
-                                        let extra_const_rejected: bool8 = match replace_first_bytes(
-                                                catalog_bytes,
-                                                "public const OPT_NONE: u8 = 0u8;",
-                                                "public const OPT_NONE: u8 = 0u8;\npublic const OPT_UNEXPECTED_EXTRA: u8 = 99u8;"
-                                            ) {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated_arena } -> {
-                                                let rejected: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict(
-                                                    rules_bytes,
-                                                    arena_slice(@mutated_arena)
-                                                );
-                                                |page_arena|::arena_close(move mutated_arena);
-                                                rejected
-                                            }
-                                        };
-                                        let rust_mismatch_rejected: bool8 = match replace_first_bytes(rust_bytes, "    Self::RuleAa,\n", "") {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as bad_rust } -> {
-                                                let rejected: bool8 = !|inventory_audit|::validate_catalog_rules_and_rust_strict(
-                                                    rules_bytes,
-                                                    catalog_bytes,
-                                                    arena_slice(@bad_rust)
-                                                );
-                                                |page_arena|::arena_close(move bad_rust);
-                                                rejected
-                                            }
-                                        };
-                                        let pool_type_mismatch_rejected: bool8 = match replace_first_bytes(
-                                                catalog_bytes,
-                                                "const OPT_NAME_POOL: [u8; 462] = ",
-                                                "const OPT_NAME_POOL: [u8; 999] = "
-                                            ) {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated_arena } -> {
-                                                let rejected: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict(
-                                                    rules_bytes,
-                                                    arena_slice(@mutated_arena)
-                                                );
-                                                |page_arena|::arena_close(move mutated_arena);
-                                                rejected
-                                            }
-                                        };
-                                        extra_const_rejected && rust_mismatch_rejected && pool_type_mismatch_rejected
-                                    }
-                                };
-
-                                |page_arena|::arena_close(move rules_arena);
-                                |page_arena|::arena_close(move catalog_arena);
-                                |page_arena|::arena_close(move rust_arena);
-                                case_passed
-                            }
-                        }
-                }
-        };
-        outcome
     }
 }
 
@@ -1192,130 +906,73 @@ machine test_dag_passing_and_psi_regressions()
     crashes? Abort
 {
     let roster_lines: @[u8] = "alpha\nbeta\n";
-    let passing_checks_ok: bool8 = match |dag_reports|::build_roster_from_lines(roster_lines) {
-        |dag_reports|::RosterOutcome::Failed -> false,
-        |dag_reports|::RosterOutcome::Ready { list as roster } -> {
+    let built_roster: |dag_reports|::RosterOutcome = |dag_reports|::build_roster_from_lines(roster_lines);
+    let passing_checks_ok: bool8 = match !built_roster.valid {
+        true -> false,
+        false -> {
             let valid_log: @[u8] = "test alpha ... ok\ntest beta ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n";
             let bad_filtered_log: @[u8] = "test alpha ... ok\ntest beta ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out\n";
             let extra_test_log: @[u8] = "test alpha ... ok\ntest beta ... ok\ntest gamma ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n";
-            let passing_verified: bool8 = match |dag_reports|::verify_passing_tests(valid_log, @roster, true, 3u64, true) {
-                |dag_reports|::RosterOutcome::Failed -> false,
-                |dag_reports|::RosterOutcome::Ready { list as passed } -> {
-                    |page_arena|::text_list_close(move passed);
-                    true
-                }
-            };
-            let fail_filtered: bool8 = match |dag_reports|::verify_passing_tests(bad_filtered_log, @roster, true, 3u64, true) {
-                |dag_reports|::RosterOutcome::Failed -> true,
-                |dag_reports|::RosterOutcome::Ready { list as passed } -> {
-                    |page_arena|::text_list_close(move passed);
-                    false
-                }
-            };
-            let fail_extra: bool8 = match |dag_reports|::verify_passing_tests(extra_test_log, @roster, true, 3u64, true) {
-                |dag_reports|::RosterOutcome::Failed -> true,
-                |dag_reports|::RosterOutcome::Ready { list as passed } -> {
-                    |page_arena|::text_list_close(move passed);
-                    false
-                }
-            };
-            |page_arena|::text_list_close(move roster);
+            let valid_result: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(valid_log, @built_roster.entries, true, 3u64, true);
+            let passing_verified: bool8 = valid_result.valid;
+            |dag_reports|::roster_outcome_release(move valid_result);
+
+            let filtered_result: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(bad_filtered_log, @built_roster.entries, true, 3u64, true);
+            let fail_filtered: bool8 = !filtered_result.valid;
+            |dag_reports|::roster_outcome_release(move filtered_result);
+
+            let extra_result: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(extra_test_log, @built_roster.entries, true, 3u64, true);
+            let fail_extra: bool8 = !extra_result.valid;
+            |dag_reports|::roster_outcome_release(move extra_result);
+
             passing_verified && fail_filtered && fail_extra
         }
     };
+    |dag_reports|::roster_outcome_release(move built_roster);
 
-    let psi_regressions_passed: bool8 = check_psi_regression_rosters();
-    expect_true(passing_checks_ok && psi_regressions_passed);
+    let full_psi: |text_list|::TextList = build_psi_list(0u64, 9u64);
+    let complete_roster_accepted: bool8 = |dag_reports|::verify_psi_regressions(@full_psi);
+    |text_list|::text_list_release(move full_psi);
 
-    machine check_psi_regression_rosters(
-    ) -> bool8
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let complete_roster_accepted: bool8 = match build_psi_list(0u64, 9u64) {
-            |page_arena|::TextListOpenOutcome::Failed -> false,
-            |page_arena|::TextListOpenOutcome::Ready { list } -> {
-                let psi_valid: bool8 = |dag_reports|::verify_psi_regressions(@list);
-                |page_arena|::text_list_close(move list);
-                psi_valid
-            }
-        };
-        let missing_ninth_rejected: bool8 = match build_psi_list(0u64, 8u64) {
-            |page_arena|::TextListOpenOutcome::Failed -> false,
-            |page_arena|::TextListOpenOutcome::Ready { list } -> {
-                let rejected: bool8 = !|dag_reports|::verify_psi_regressions(@list);
-                |page_arena|::text_list_close(move list);
-                rejected
-            }
-        };
-        complete_roster_accepted && missing_ninth_rejected
-    }
+    let partial_psi: |text_list|::TextList = build_psi_list(0u64, 8u64);
+    let missing_ninth_rejected: bool8 = !|dag_reports|::verify_psi_regressions(@partial_psi);
+    |text_list|::text_list_release(move partial_psi);
+
+    expect_true(passing_checks_ok && complete_roster_accepted && missing_ninth_rejected);
 
     machine build_psi_list(
         start_index: u64,
         end_index: u64
-    ) -> |page_arena|::TextListOpenOutcome
+    ) -> |text_list|::TextList
         requires start_index <= end_index, end_index <= |dag_reports|::PSI_RULE_COUNT
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let outcome: |page_arena|::TextListOpenOutcome = match |page_arena|::text_list_open() {
-            |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
-            |page_arena|::TextListOpenOutcome::Ready { list } -> push_psi_items(move list, start_index, end_index)
-        };
-        outcome
+        push_psi_items(|text_list|::text_list_create(), start_index, end_index)
 
         machine push_psi_items(
-            list: |page_arena|::TextList,
-            index: u64,
+            accumulated: |text_list|::TextList,
+            rule_index: u64,
             end_index: u64
-        ) -> |page_arena|::TextListOpenOutcome
-            requires index <= end_index, end_index <= |dag_reports|::PSI_RULE_COUNT
-            terminates by end_index - index
+        ) -> |text_list|::TextList
+            requires rule_index <= end_index, end_index <= |dag_reports|::PSI_RULE_COUNT
+            terminates by end_index - rule_index
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
             crashes? Abort
         {
-            let outcome: |page_arena|::TextListOpenOutcome = match index >= end_index {
-                true -> |page_arena|::TextListOpenOutcome::Ready { list: move list },
+            let outcome: |text_list|::TextList = match rule_index >= end_index {
+                true -> move accumulated,
                 false -> {
-                    let item_open_outcome: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(128u64);
-                    match item_open_outcome {
-                        |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::text_list_close(move list);
-                            |page_arena|::TextListOpenOutcome::Failed
-                        },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                            let built: |page_arena|::ArenaGrowOutcome = push_slice(
-                                |page_arena|::arena_push_slice(move arena, |dag_reports|::psi_module_prefix()),
-                                |dag_reports|::psi_rule_test_at(index)
-                            );
-                            match built {
-                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                    |page_arena|::arena_close(move kept);
-                                    |page_arena|::text_list_close(move list);
-                                    |page_arena|::TextListOpenOutcome::Failed
-                                },
-                                |page_arena|::ArenaGrowOutcome::Ready { arena as item_arena } -> {
-                                    let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move list, arena_slice(@item_arena));
-                                    |page_arena|::arena_close(move item_arena);
-                                    match pushed {
-                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                            |page_arena|::text_list_close(move kept);
-                                            |page_arena|::TextListOpenOutcome::Failed
-                                        },
-                                        |page_arena|::TextListOutcome::Ready { list as next_list } -> push_psi_items(move next_list, index + 1u64, end_index)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let full_name: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(
+                        |dag_reports|::psi_module_prefix(),
+                        |dag_reports|::psi_rule_test_at(rule_index)
+                    );
+                    let next_list: |text_list|::TextList = |text_list|::text_list_push(move accumulated, |byte_buffer|::buffer_as_bytes(@full_name));
+                    |byte_buffer|::buffer_release(move full_name);
+                    push_psi_items(move next_list, rule_index + 1u64, end_index)
                 }
             };
-            outcome
+            move outcome
         }
     }
 }
@@ -1343,20 +1000,13 @@ machine test_dag_reports_twin_checks()
         needle: @[u8],
         replacement: @[u8]
     ) -> bool8
-        terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match replace_first_bytes(valid_dag, needle, replacement) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as mutated } -> {
-                let rejected: bool8 = !|dag_reports|::check_dag_reports(arena_slice(@mutated));
-                |page_arena|::arena_close(move mutated);
-                rejected
-            }
-        };
-        outcome
+        let mutated: |arithmetic|::OptionalBuffer = replace_first_bytes(valid_dag, needle, replacement);
+        let rejected: bool8 = mutated.valid && !|dag_reports|::check_dag_reports(|byte_buffer|::buffer_as_bytes(@mutated.value));
+        |arithmetic|::optional_buffer_release(move mutated);
+        rejected
     }
 }
 
@@ -1369,13 +1019,13 @@ machine test_sample_rel_path_and_targets()
 {
     let paths_ok: bool8 = |qualify|::is_valid_sample_rel_path("samples/programs/hello") && !|qualify|::is_valid_sample_rel_path("") && !|qualify|::is_valid_sample_rel_path("samples/")
         && !|qualify|::is_valid_sample_rel_path("samples/../etc/passwd") && !|qualify|::is_valid_sample_rel_path("samples\\programs\\hello") && !|qualify|::is_valid_sample_rel_path("tools/other");
-    let targets_ok: bool8 = |byte_text|::bytes_equal(|qualify|::parse_effective_target_name("linux_x86_64"), "linux_x86_64") && |byte_text|::bytes_equal(
+    let targets_ok: bool8 = |byte_buffer|::bytes_equal(|qualify|::parse_effective_target_name("linux_x86_64"), "linux_x86_64") && |byte_buffer|::bytes_equal(
         |qualify|::parse_effective_target_name("macos_arm64"),
         "macos_arm64"
-    ) && |byte_text|::bytes_equal(|qualify|::parse_effective_target_name("windows_arm64"), "windows_arm64") && |byte_text|::bytes_equal(
+    ) && |byte_buffer|::bytes_equal(|qualify|::parse_effective_target_name("windows_arm64"), "windows_arm64") && |byte_buffer|::bytes_equal(
         |qualify|::parse_effective_target_name("wasm32_wasi"),
         "wasm32_wasi"
-    ) && |byte_text|::bytes_equal(|qualify|::parse_effective_target_name("wasm32_freestanding"), "wasm32_freestanding") && |qualify|::parse_effective_target_name("plan9_mips").length == 0u64;
+    ) && |byte_buffer|::bytes_equal(|qualify|::parse_effective_target_name("wasm32_freestanding"), "wasm32_freestanding") && |qualify|::parse_effective_target_name("plan9_mips").length == 0u64;
     let host_and_wasm_admission_ok: bool8 = |qualify|::is_supported_qualify_target("windows_x86_64", "windows_x86_64") && |qualify|::is_supported_qualify_target(
         "wasm32_wasi",
         "windows_x86_64"
@@ -1390,7 +1040,7 @@ machine test_sample_rel_path_and_targets()
         "linux_arm64",
         "linux_x86_64"
     );
-    let explicit_empty_target_preserved: bool8 = |qualify|::resolve_requested_target_slice(true, "", "linux_x86_64").length == 0u64 && |byte_text|::bytes_equal(
+    let explicit_empty_target_preserved: bool8 = |qualify|::resolve_requested_target_slice(true, "", "linux_x86_64").length == 0u64 && |byte_buffer|::bytes_equal(
         |qualify|::resolve_requested_target_slice(false, "", "macos_arm64"),
         "macos_arm64"
     ) && !|qualify|::is_supported_qualify_target(|qualify|::resolve_requested_target_slice(true, "", "linux_x86_64"), "linux_x86_64");
@@ -1406,37 +1056,24 @@ machine test_sample_rel_path_and_targets()
         "{\"incomplete\":{\"code\":123,\"resource\":\"   \",\"obligation_contains\":\"foo\"}}",
         "expected-incomplete"
     ) && |qualify|::validate_sample_incomplete_contract("{}", "program");
-    let candidate_paths_ok: bool8 = match |producer_pin|::format_candidate_digest_path("/work/target/release/deps", "", "omega", "abc123", ".exe") {
-        |page_arena|::ArenaOpenOutcome::Failed -> false,
-        |page_arena|::ArenaOpenOutcome::Ready { arena as exe_candidate } -> {
-            let exe_matched: bool8 = |byte_text|::bytes_equal(arena_slice(@exe_candidate), "/work/target/release/deps/omega-abc123.exe");
-            |page_arena|::arena_close(move exe_candidate);
-            match |producer_pin|::format_candidate_digest_path("/work/target/release/deps", "lib", "compiler", "def456", ".rlib") {
-                |page_arena|::ArenaOpenOutcome::Failed -> false,
-                |page_arena|::ArenaOpenOutcome::Ready { arena as rlib_candidate } -> {
-                    let rlib_matched: bool8 = |byte_text|::bytes_equal(arena_slice(@rlib_candidate), "/work/target/release/deps/libcompiler-def456.rlib");
-                    |page_arena|::arena_close(move rlib_candidate);
-                    exe_matched && rlib_matched
-                }
-            }
-        }
-    };
-    let library_env_passed: bool8 = match |page_arena|::text_list_open() {
-        |page_arena|::TextListOpenOutcome::Failed -> false,
-        |page_arena|::TextListOpenOutcome::Ready { list as initial_env } ->
-            match |arithmetic|::append_library_root_env(move initial_env, "/custom/omega/library") {
-                |page_arena|::TextListOutcome::Failed { list as kept_env } -> {
-                    |page_arena|::text_list_close(move kept_env);
-                    false
-                },
-                |page_arena|::TextListOutcome::Ready { list as populated_env } -> {
-                    let env_count: u64 = |page_arena|::text_list_count(@populated_env);
-                    let has_expected_root: bool8 = has_env_entry(@populated_env, 0u64, env_count, "OMEGA_LIBRARY_ROOT=/custom/omega/library");
-                    |page_arena|::text_list_close(move populated_env);
-                    has_expected_root
-                }
-            }
-    };
+
+    let exe_candidate: |byte_buffer|::ByteBuffer = |producer_pin|::format_candidate_digest_path("/work/target/release/deps", "", "omega", "abc123", ".exe");
+    let rlib_candidate: |byte_buffer|::ByteBuffer = |producer_pin|::format_candidate_digest_path(
+        "/work/target/release/deps",
+        "lib",
+        "compiler",
+        "def456",
+        ".rlib"
+    );
+    let candidate_paths_ok: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@exe_candidate), "/work/target/release/deps/omega-abc123.exe")
+        && |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@rlib_candidate), "/work/target/release/deps/libcompiler-def456.rlib");
+    |byte_buffer|::buffer_release(move exe_candidate);
+    |byte_buffer|::buffer_release(move rlib_candidate);
+
+    let populated_env: |text_list|::TextList = |arithmetic|::append_library_root_env(|text_list|::text_list_create(), "/custom/omega/library");
+    let library_env_passed: bool8 = |text_list|::text_list_contains(@populated_env, "OMEGA_LIBRARY_ROOT=/custom/omega/library");
+    |text_list|::text_list_release(move populated_env);
+
     let fingerprint_auth_ok: bool8 = |producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"-C\",\"target-cpu=x86-64-v3\"]}", "1")
         && !|producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"-C\",\"opt-level=0\"]}", "1") && !|producer_pin|::authenticate_fingerprint_contents(
         "{\"rustflags\":[\"-Copt-level=0\"]}",
@@ -1448,32 +1085,7 @@ machine test_sample_rel_path_and_targets()
         "{\"rustflags\":[]}",
         "0"
     ) && |producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"-C\",\"target-cpu=native\"]}", "2");
+
     expect_true(paths_ok && targets_ok && host_and_wasm_admission_ok && fixture_target_ok && explicit_empty_target_preserved && windows_drive_paths_ok
         && incomplete_contract_ok && candidate_paths_ok && library_env_passed && fingerprint_auth_ok);
-
-    machine has_env_entry(
-        env_list: @|page_arena|::TextList,
-        position: u64,
-        total: u64,
-        expected: @[u8]
-    ) -> bool8
-        requires position <= total
-        terminates by total - position
-        reaches none
-    {
-        let outcome: bool8 = match position >= total {
-            true -> false,
-            false -> {
-                let backing: @[u8] = |pages|::as_slice::<u8>(@env_list.payload.run);
-                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(env_list, position, backing.length);
-                let span_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-                let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
-                match |byte_text|::bytes_equal(@backing[span_start..span_end], expected) {
-                    true -> true,
-                    false -> has_env_entry(env_list, position + 1u64, total, expected)
-                }
-            }
-        };
-        outcome
-    }
 }

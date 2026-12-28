@@ -5,23 +5,23 @@
 // closed on stdout overflow or unfinished stdin on zero exit, publishes output
 // atomically, and propagates the full 32-bit child exit code.
 
-use {omega}/language/core/collections/byte_observation.omg;
-use {system}/arguments/arguments.omg;
-use foundation/bytes.omg;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
 use foundation/string_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/virtual_memory/pages.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/process/program_launch.omg;
+use {system}/arguments/arguments.omg;
 use {system}/console/stderr.omg;
 use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 
-const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
+const DEFAULT_TIMEOUT_SECONDS: u64 = 120u64;
+const MAX_CAPTURED_BYTES: u64 = 18446744073709551615u64;
 
 public data TimeoutDuration [copy] {
     seconds: u64;
@@ -36,18 +36,6 @@ public data TimeoutDurationOutcome [copy] {
 public data TimeoutParseOutcome [copy] {
     case Ok(milliseconds: u64);
     case Invalid;
-}
-
-data EvaluatorRunOutcome {
-    case Completed(exit_code: i32, output: |bytes|::DynamicBytes);
-    case TimedOut(output: |bytes|::DynamicBytes);
-    case Failed(output: |bytes|::DynamicBytes);
-}
-
-public data FrameOutcome {
-    case Ok(request: |bytes|::DynamicBytes);
-    case SourceTooLarge(request: |bytes|::DynamicBytes);
-    case OutOfMemory(request: |bytes|::DynamicBytes);
 }
 
 data DecimalFloatParts [copy] {
@@ -67,6 +55,87 @@ data StdinPumpOutcome [copy] {
     next_offset: u64;
     broken_pipe: bool8;
     write_error: bool8;
+}
+
+data PipeDrainState [copy] {
+    truncated: bool8;
+    read_error: bool8;
+}
+
+data EvaluatorRunStatus [copy] {
+    case Completed;
+    case TimedOut;
+    case Failed;
+}
+
+data EvaluatorCompletion [copy] {
+    status: EvaluatorRunStatus;
+    exit_code: i32;
+}
+
+data EvaluatorRunResult [linear] {
+    status: EvaluatorRunStatus;
+    exit_code: i32;
+    output: |byte_buffer|::ByteBuffer;
+}
+
+data TempAttemptOutcome [copy] {
+    case Ok;
+    case Retry;
+    case Failed;
+}
+
+data InvocationOptions [copy] {
+    has_evaluator: bool8;
+    evaluator_index: u64;
+    has_source: bool8;
+    source_index: u64;
+    has_input: bool8;
+    input_index: u64;
+    has_output: bool8;
+    output_index: u64;
+    timeout_duration: TimeoutDuration;
+}
+
+data MantissaStep [copy] {
+    finished: bool8;
+    parts: DecimalFloatParts;
+    seen_digit: bool8;
+    seen_decimal_point: bool8;
+    mantissa: u64;
+    significant_digits: u64;
+    fractional_exponent: i64;
+    has_nonzero_overflow: bool8;
+}
+
+data ExponentStep [copy] {
+    finished: bool8;
+    parts: DecimalFloatParts;
+    next_magnitude: i64;
+}
+
+data PipeStepOutcome [copy] {
+    continue_reading: bool8;
+    state: PipeDrainState;
+}
+
+data StdinPumpStep [copy] {
+    continue_pumping: bool8;
+    outcome: StdinPumpOutcome;
+}
+
+data StdinDeliveryStep [copy] {
+    should_retry: bool8;
+    outcome: StdinDeliveryOutcome;
+}
+
+data DriveStepResult [linear] {
+    continue_driving: bool8;
+    completion: EvaluatorCompletion;
+    child_process: |console_process|::ChildProcess;
+    stdin_pipe: |console_process|::PipeWriter;
+    stdout_pipe: |console_process|::PipeReader;
+    resumed_offset: u64;
 }
 
 public machine parse_timeout_duration(
@@ -92,21 +161,21 @@ public machine parse_timeout_duration(
     outcome
 
     machine parse_decimal_float(
-        text: @[u8]
+        source_text: @[u8]
     ) -> DecimalFloatParts
         reaches none
     {
-        let outcome: DecimalFloatParts = match text.length == 0 {
+        let outcome: DecimalFloatParts = match source_text.length == 0u64 {
             true -> invalid_parts(),
             false -> {
-                let first: u8 = text[0];
-                let negative: bool8 = first == 45;
-                let has_sign: bool8 = first == 43 || first == 45;
-                let start: u64 = match has_sign {
-                    true -> 1,
-                    false -> 0
+                let first_byte: u8 = source_text[0];
+                let is_negative: bool8 = first_byte == 45u8;
+                let has_sign: bool8 = first_byte == 43u8 || first_byte == 45u8;
+                let start_offset: u64 = match has_sign {
+                    true -> 1u64,
+                    false -> 0u64
                 };
-                scan_mantissa(text, start, false, false, 0u64, 0u64, 0i64, false, negative)
+                scan_mantissa(source_text, start_offset, false, false, 0u64, 0u64, 0i64, false, is_negative)
             }
         };
         outcome
@@ -126,79 +195,149 @@ public machine parse_timeout_duration(
     }
 
     machine scan_mantissa(
-        text: @[u8],
-        position: u64,
+        source_text: @[u8],
+        byte_offset: u64,
         seen_digit: bool8,
-        seen_dot: bool8,
+        seen_decimal_point: bool8,
         mantissa: u64,
-        sig_digits: u64,
-        frac_exponent: i64,
+        significant_digits: u64,
+        fractional_exponent: i64,
         has_nonzero_overflow: bool8,
-        negative: bool8
+        is_negative: bool8
     ) -> DecimalFloatParts
-        requires position <= text.length && mantissa <= 999999999999999999u64
+        requires byte_offset <= source_text.length && mantissa <= 999999999999999999u64
+        terminates by source_text.length - byte_offset
         reaches none
-        terminates by text.length - position
     {
-        let outcome: DecimalFloatParts = match position >= text.length {
-            true ->
-                match seen_digit {
+        let step: MantissaStep = match byte_offset >= source_text.length {
+            true -> {
+                let done_parts: DecimalFloatParts = match seen_digit {
                     false -> invalid_parts(),
-                    true -> finalize_parts(mantissa, frac_exponent, has_nonzero_overflow, negative)
-                },
+                    true -> finalize_parts(mantissa, fractional_exponent, has_nonzero_overflow, is_negative)
+                };
+                MantissaStep {
+                    finished: true,
+                    parts: done_parts,
+                    seen_digit: seen_digit,
+                    seen_decimal_point: seen_decimal_point,
+                    mantissa: mantissa,
+                    significant_digits: significant_digits,
+                    fractional_exponent: fractional_exponent,
+                    has_nonzero_overflow: has_nonzero_overflow
+                }
+            },
             false -> {
-                let byte: u8 = text[position];
-                match byte == 46 {
+                let current_byte: u8 = source_text[byte_offset];
+                match current_byte == 46u8 {
                     true ->
-                        match seen_dot {
-                            true -> invalid_parts(),
-                            false -> scan_mantissa(text, position + 1, seen_digit, true, mantissa, sig_digits, frac_exponent, has_nonzero_overflow, negative)
-                        },
-                    false ->
-                        match byte == 101 || byte == 69 {
+                        match seen_decimal_point {
                             true ->
-                                match seen_digit {
-                                    false -> invalid_parts(),
-                                    true -> parse_exponent(text, position + 1, mantissa, frac_exponent, has_nonzero_overflow, negative)
+                                MantissaStep {
+                                    finished: true,
+                                    parts: invalid_parts(),
+                                    seen_digit: seen_digit,
+                                    seen_decimal_point: seen_decimal_point,
+                                    mantissa: mantissa,
+                                    significant_digits: significant_digits,
+                                    fractional_exponent: fractional_exponent,
+                                    has_nonzero_overflow: has_nonzero_overflow
                                 },
                             false ->
-                                match byte >= 48 && byte <= 57 {
+                                MantissaStep {
+                                    finished: false,
+                                    parts: invalid_parts(),
+                                    seen_digit: seen_digit,
+                                    seen_decimal_point: true,
+                                    mantissa: mantissa,
+                                    significant_digits: significant_digits,
+                                    fractional_exponent: fractional_exponent,
+                                    has_nonzero_overflow: has_nonzero_overflow
+                                }
+                        },
+                    false ->
+                        match current_byte == 101u8 || current_byte == 69u8 {
+                            true -> {
+                                let exp_parts: DecimalFloatParts = match seen_digit {
                                     false -> invalid_parts(),
+                                    true -> parse_exponent(source_text, byte_offset + 1u64, mantissa, fractional_exponent, has_nonzero_overflow, is_negative)
+                                };
+                                MantissaStep {
+                                    finished: true,
+                                    parts: exp_parts,
+                                    seen_digit: seen_digit,
+                                    seen_decimal_point: seen_decimal_point,
+                                    mantissa: mantissa,
+                                    significant_digits: significant_digits,
+                                    fractional_exponent: fractional_exponent,
+                                    has_nonzero_overflow: has_nonzero_overflow
+                                }
+                            },
+                            false ->
+                                match current_byte >= 48u8 && current_byte <= 57u8 {
+                                    false ->
+                                        MantissaStep {
+                                            finished: true,
+                                            parts: invalid_parts(),
+                                            seen_digit: seen_digit,
+                                            seen_decimal_point: seen_decimal_point,
+                                            mantissa: mantissa,
+                                            significant_digits: significant_digits,
+                                            fractional_exponent: fractional_exponent,
+                                            has_nonzero_overflow: has_nonzero_overflow
+                                        },
                                     true -> {
-                                        let digit: u64 = (byte - 48) as u64;
-                                        let next_frac: i64 = match seen_dot {
+                                        let digit_value: u64 = (current_byte - 48u8) as u64;
+                                        let next_fractional_exponent: i64 = match seen_decimal_point {
                                             true ->
-                                                match frac_exponent > - 1000000i64 {
-                                                    true -> frac_exponent - 1i64,
-                                                    false -> frac_exponent
+                                                match fractional_exponent > - 1000000i64 {
+                                                    true -> fractional_exponent - 1i64,
+                                                    false -> fractional_exponent
                                                 },
-                                            false -> frac_exponent
+                                            false -> fractional_exponent
                                         };
-                                        match mantissa == 0u64 && digit == 0u64 {
-                                            true -> scan_mantissa(text, position + 1, true, seen_dot, 0u64, 0u64, next_frac, has_nonzero_overflow, negative),
+                                        match mantissa == 0u64 && digit_value == 0u64 {
+                                            true ->
+                                                MantissaStep {
+                                                    finished: false,
+                                                    parts: invalid_parts(),
+                                                    seen_digit: true,
+                                                    seen_decimal_point: seen_decimal_point,
+                                                    mantissa: 0u64,
+                                                    significant_digits: 0u64,
+                                                    fractional_exponent: next_fractional_exponent,
+                                                    has_nonzero_overflow: has_nonzero_overflow
+                                                },
                                             false ->
-                                                match sig_digits < 18u64 && mantissa <= 99999999999999999u64 {
+                                                match significant_digits < 18u64 && mantissa <= 99999999999999999u64 {
                                                     true -> {
-                                                        let next_mantissa: u64 = (mantissa * 10u64) + digit;
-                                                        scan_mantissa(
-                                                            text,
-                                                            position + 1,
-                                                            true,
-                                                            seen_dot,
-                                                            next_mantissa,
-                                                            sig_digits + 1u64,
-                                                            next_frac,
-                                                            has_nonzero_overflow,
-                                                            negative
-                                                        )
+                                                        let next_mantissa: u64 = (mantissa * 10u64) + digit_value;
+                                                        MantissaStep {
+                                                            finished: false,
+                                                            parts: invalid_parts(),
+                                                            seen_digit: true,
+                                                            seen_decimal_point: seen_decimal_point,
+                                                            mantissa: next_mantissa,
+                                                            significant_digits: significant_digits + 1u64,
+                                                            fractional_exponent: next_fractional_exponent,
+                                                            has_nonzero_overflow: has_nonzero_overflow
+                                                        }
                                                     },
                                                     false -> {
-                                                        let next_exp: i64 = match !seen_dot && frac_exponent < 1000000i64 {
-                                                            true -> frac_exponent + 1i64,
-                                                            false -> frac_exponent
+                                                        let next_exponent: i64 = match !seen_decimal_point && fractional_exponent < 1000000i64 {
+                                                            true -> fractional_exponent + 1i64,
+                                                            false -> fractional_exponent
                                                         };
-                                                        let next_ovf: bool8 = has_nonzero_overflow || digit != 0u64;
-                                                        scan_mantissa(text, position + 1, true, seen_dot, mantissa, sig_digits, next_exp, next_ovf, negative)
+                                                        let next_overflow: bool8 = has_nonzero_overflow || digit_value != 0u64;
+                                                        MantissaStep {
+                                                            finished: false,
+                                                            parts: invalid_parts(),
+                                                            seen_digit: true,
+                                                            seen_decimal_point: seen_decimal_point,
+                                                            mantissa: mantissa,
+                                                            significant_digits: significant_digits,
+                                                            fractional_exponent: next_exponent,
+                                                            has_nonzero_overflow: next_overflow
+                                                        }
                                                     }
                                                 }
                                         }
@@ -208,95 +347,147 @@ public machine parse_timeout_duration(
                 }
             }
         };
-        outcome
+        transition {
+            byte_offset >= source_text.length -> step.parts,
+            step.finished -> step.parts,
+            step.mantissa > 999999999999999999u64 -> step.parts,
+            _ ->
+                scan_mantissa(
+                    source_text,
+                    byte_offset + 1u64,
+                    step.seen_digit,
+                    step.seen_decimal_point,
+                    step.mantissa,
+                    step.significant_digits,
+                    step.fractional_exponent,
+                    step.has_nonzero_overflow,
+                    is_negative
+                )
+        }
     }
 
     machine parse_exponent(
-        text: @[u8],
-        position: u64,
+        source_text: @[u8],
+        byte_offset: u64,
         mantissa: u64,
-        frac_exponent: i64,
+        fractional_exponent: i64,
         has_nonzero_overflow: bool8,
-        negative: bool8
+        is_negative: bool8
     ) -> DecimalFloatParts
-        requires position <= text.length
+        requires byte_offset <= source_text.length
         reaches none
     {
-        let outcome: DecimalFloatParts = match position >= text.length {
+        let outcome: DecimalFloatParts = match byte_offset >= source_text.length {
             true -> invalid_parts(),
             false -> {
-                let first: u8 = text[position];
-                let exp_negative: bool8 = first == 45;
-                let has_sign: bool8 = first == 43 || first == 45;
+                let first_byte: u8 = source_text[byte_offset];
+                let exponent_negative: bool8 = first_byte == 45u8;
+                let has_sign: bool8 = first_byte == 43u8 || first_byte == 45u8;
                 let digit_start: u64 = match has_sign {
-                    true -> position + 1,
-                    false -> position
+                    true -> byte_offset + 1u64,
+                    false -> byte_offset
                 };
-                match digit_start >= text.length {
+                match digit_start >= source_text.length {
                     true -> invalid_parts(),
-                    false -> read_exp_digits(text, digit_start, exp_negative, 0i64, mantissa, frac_exponent, has_nonzero_overflow, negative)
+                    false ->
+                        read_exponent_digits(
+                            source_text,
+                            digit_start,
+                            exponent_negative,
+                            0i64,
+                            mantissa,
+                            fractional_exponent,
+                            has_nonzero_overflow,
+                            is_negative
+                        )
                 }
             }
         };
         outcome
     }
 
-    machine read_exp_digits(
-        text: @[u8],
-        position: u64,
-        exp_negative: bool8,
-        exp_abs: i64,
+    machine read_exponent_digits(
+        source_text: @[u8],
+        byte_offset: u64,
+        exponent_negative: bool8,
+        exponent_magnitude: i64,
         mantissa: u64,
-        frac_exponent: i64,
+        fractional_exponent: i64,
         has_nonzero_overflow: bool8,
-        negative: bool8
+        is_negative: bool8
     ) -> DecimalFloatParts
-        requires position <= text.length && exp_abs >= 0i64
+        requires byte_offset <= source_text.length && exponent_magnitude >= 0i64
+        terminates by source_text.length - byte_offset
         reaches none
-        terminates by text.length - position
     {
-        let outcome: DecimalFloatParts = match position >= text.length {
+        let step: ExponentStep = match byte_offset >= source_text.length {
             true -> {
-                let signed_exp: i64 = match exp_negative {
-                    true -> 0i64 - exp_abs,
-                    false -> exp_abs
+                let signed_exponent: i64 = match exponent_negative {
+                    true -> 0i64 - exponent_magnitude,
+                    false -> exponent_magnitude
                 };
-                let combined: i64 = match signed_exp > 1000000i64 || signed_exp < -1000000i64 {
-                    true -> signed_exp,
-                    false -> frac_exponent +| signed_exp
+                let combined_exponent: i64 = match signed_exponent > 1000000i64 || signed_exponent < -1000000i64 {
+                    true -> signed_exponent,
+                    false -> fractional_exponent +| signed_exponent
                 };
-                finalize_parts(mantissa, combined, has_nonzero_overflow, negative)
+                ExponentStep {
+                    finished: true,
+                    parts: finalize_parts(mantissa, combined_exponent, has_nonzero_overflow, is_negative),
+                    next_magnitude: exponent_magnitude
+                }
             },
             false -> {
-                let byte: u8 = text[position];
-                match byte >= 48 && byte <= 57 {
-                    false -> invalid_parts(),
+                let current_byte: u8 = source_text[byte_offset];
+                match current_byte >= 48u8 && current_byte <= 57u8 {
+                    false -> ExponentStep {
+                            finished: true,
+                            parts: invalid_parts(),
+                            next_magnitude: exponent_magnitude
+                        },
                     true -> {
-                        let digit: i64 = (byte - 48) as i64;
-                        let next_abs: i64 = match exp_abs < 100000000i64 {
-                            true -> (exp_abs * 10i64) + digit,
-                            false -> exp_abs
+                        let digit_value: i64 = (current_byte - 48u8) as i64;
+                        let next_magnitude: i64 = match exponent_magnitude < 100000000i64 {
+                            true -> (exponent_magnitude * 10i64) + digit_value,
+                            false -> exponent_magnitude
                         };
-                        read_exp_digits(text, position + 1, exp_negative, next_abs, mantissa, frac_exponent, has_nonzero_overflow, negative)
+                        ExponentStep {
+                            finished: false,
+                            parts: invalid_parts(),
+                            next_magnitude: next_magnitude
+                        }
                     }
                 }
             }
         };
-        outcome
+        transition {
+            byte_offset >= source_text.length -> step.parts,
+            step.finished -> step.parts,
+            _ ->
+                read_exponent_digits(
+                    source_text,
+                    byte_offset + 1u64,
+                    exponent_negative,
+                    step.next_magnitude,
+                    mantissa,
+                    fractional_exponent,
+                    has_nonzero_overflow,
+                    is_negative
+                )
+        }
     }
 
     machine finalize_parts(
         mantissa: u64,
         exponent_ten: i64,
         has_nonzero_overflow: bool8,
-        negative: bool8
+        is_negative: bool8
     ) -> DecimalFloatParts
         reaches none
     {
         let is_zero: bool8 = mantissa == 0u64 && !has_nonzero_overflow;
         DecimalFloatParts {
             valid: true,
-            negative: negative,
+            negative: is_negative,
             mantissa: mantissa,
             exponent_ten: exponent_ten,
             is_zero: is_zero
@@ -309,25 +500,25 @@ public machine parse_timeout_duration(
     ) -> TimeoutDurationOutcome
         reaches none
     {
-        let nano_exponent: i64 = exponent_ten +| 9i64;
-        let outcome: TimeoutDurationOutcome = match mantissa > 999999999999999999u64 || nano_exponent > 29i64 {
+        let nanosecond_exponent: i64 = exponent_ten +| 9i64;
+        let outcome: TimeoutDurationOutcome = match mantissa > 999999999999999999u64 || nanosecond_exponent > 29i64 {
             true -> TimeoutDurationOutcome::Invalid,
             false ->
-                match nano_exponent < -18i64 {
+                match nanosecond_exponent < -18i64 {
                     true -> TimeoutDurationOutcome::Ok {
                             duration: TimeoutDuration { seconds: 0u64, subsec_nanos: 0u32 }
                         },
                     false ->
-                        match nano_exponent >= 0i64 {
-                            true -> scale_up_nanos(mantissa, nano_exponent as u64),
-                            false -> scale_down_nanos(mantissa, (0i64 - nano_exponent) as u64)
+                        match nanosecond_exponent >= 0i64 {
+                            true -> scale_up_nanoseconds(mantissa, nanosecond_exponent as u64),
+                            false -> scale_down_nanoseconds(mantissa, (0i64 - nanosecond_exponent) as u64)
                         }
                 }
         };
         outcome
     }
 
-    machine scale_up_nanos(
+    machine scale_up_nanoseconds(
         mantissa: u64,
         power: u64
     ) -> TimeoutDurationOutcome
@@ -348,31 +539,31 @@ public machine parse_timeout_duration(
         reaches none
     {
         transition power {
-            0 -> pack_exact(mantissa, 1000000000u64, 1u64),
-            1 -> pack_exact(mantissa, 100000000u64, 10u64),
-            2 -> pack_exact(mantissa, 10000000u64, 100u64),
-            3 -> pack_exact(mantissa, 1000000u64, 1000u64),
-            4 -> pack_exact(mantissa, 100000u64, 10000u64),
-            5 -> pack_exact(mantissa, 10000u64, 100000u64),
-            6 -> pack_exact(mantissa, 1000u64, 1000000u64),
-            7 -> pack_exact(mantissa, 100u64, 10000000u64),
+            0u64 -> pack_exact(mantissa, 1000000000u64, 1u64),
+            1u64 -> pack_exact(mantissa, 100000000u64, 10u64),
+            2u64 -> pack_exact(mantissa, 10000000u64, 100u64),
+            3u64 -> pack_exact(mantissa, 1000000u64, 1000u64),
+            4u64 -> pack_exact(mantissa, 100000u64, 10000u64),
+            5u64 -> pack_exact(mantissa, 10000u64, 100000u64),
+            6u64 -> pack_exact(mantissa, 1000u64, 1000000u64),
+            7u64 -> pack_exact(mantissa, 100u64, 10000000u64),
             _ -> pack_exact(mantissa, 10u64, 100000000u64)
         }
 
         machine pack_exact(
-            mantissa: u64,
+            mantissa_value: u64,
             divisor: u64,
             scale: u64
         ) -> TimeoutDurationOutcome
             requires divisor >= 10u64 && divisor <= 1000000000u64 && scale <= 100000000u64
             reaches none
         {
-            let secs: u64 = mantissa / divisor;
-            let rem_units: u64 = mantissa % divisor;
-            let nanos: u64 = rem_units * scale;
-            transition nanos < 1000000000u64 {
+            let whole_seconds: u64 = mantissa_value / divisor;
+            let remainder_units: u64 = mantissa_value % divisor;
+            let nanoseconds: u64 = remainder_units * scale;
+            transition nanoseconds < 1000000000u64 {
                 true -> TimeoutDurationOutcome::Ok {
-                        duration: TimeoutDuration { seconds: secs, subsec_nanos: nanos as u32 }
+                        duration: TimeoutDuration { seconds: whole_seconds, subsec_nanos: nanoseconds as u32 }
                     },
                 false -> TimeoutDurationOutcome::Invalid
             }
@@ -381,76 +572,73 @@ public machine parse_timeout_duration(
 
     machine scale_up_seconds(
         mantissa: u64,
-        sec_power: u64
+        seconds_power: u64
     ) -> TimeoutDurationOutcome
         requires mantissa <= 999999999999999999u64
         reaches none
     {
-        step(mantissa, sec_power)
+        multiply_step(mantissa, seconds_power)
 
-        machine step(
-            current: u64,
-            remaining: u64
+        machine multiply_step(
+            current_seconds: u64,
+            remaining_powers: u64
         ) -> TimeoutDurationOutcome
+            terminates by remaining_powers
             reaches none
-            terminates by remaining
         {
-            let outcome: TimeoutDurationOutcome = match remaining == 0u64 {
-                true -> TimeoutDurationOutcome::Ok {
-                        duration: TimeoutDuration { seconds: current, subsec_nanos: 0u32 }
+            transition {
+                remaining_powers == 0u64 -> TimeoutDurationOutcome::Ok {
+                        duration: TimeoutDuration { seconds: current_seconds, subsec_nanos: 0u32 }
                     },
-                false ->
-                    match current > 1844674407370955161u64 {
-                        true -> TimeoutDurationOutcome::Invalid,
-                        false -> step(current * 10u64, remaining - 1u64)
-                    }
-            };
-            outcome
+                current_seconds > 1844674407370955161u64 -> TimeoutDurationOutcome::Invalid,
+                _ -> multiply_step(current_seconds * 10u64, remaining_powers - 1u64)
+            }
         }
     }
 
-    machine scale_down_nanos(
+    machine scale_down_nanoseconds(
         mantissa: u64,
         shift_right: u64
     ) -> TimeoutDurationOutcome
         requires mantissa <= 999999999999999999u64
         reaches none
     {
-        let divisor: u64 = pow10_u64(shift_right);
-        let nanos: u64 = mantissa / divisor;
-        let remaining_items: u64 = mantissa % divisor;
-        let round_up: u64 = match remaining_items >= (divisor / 2u64) && remaining_items > 0u64 {
+        let divisor: u64 = power_of_ten(shift_right);
+        let nanoseconds: u64 = mantissa / divisor;
+        let remainder_units: u64 = mantissa % divisor;
+        let round_up: u64 = match remainder_units >= (divisor / 2u64) && remainder_units > 0u64 {
             true -> 1u64,
             false -> 0u64
         };
-        let rounded_nanos: u64 = nanos + round_up;
-        let secs: u64 = rounded_nanos / 1000000000u64;
-        let subsec: u32 = (rounded_nanos % 1000000000u64) as u32;
+        let rounded_nanoseconds: u64 = nanoseconds + round_up;
+        let whole_seconds: u64 = rounded_nanoseconds / 1000000000u64;
+        let subsecond_nanos: u32 = (rounded_nanoseconds % 1000000000u64) as u32;
         TimeoutDurationOutcome::Ok {
-            duration: TimeoutDuration { seconds: secs, subsec_nanos: subsec }
+            duration: TimeoutDuration { seconds: whole_seconds, subsec_nanos: subsecond_nanos }
         }
     }
 
-    machine pow10_u64(
+    machine power_of_ten(
         exponent: u64
     ) -> u64
         ensures result >= 1u64
         reaches none
     {
-        step(1u64, |bytes|::min_u64(exponent, 18u64))
+        let clamped_exponent: u64 = |byte_buffer|::min_u64(exponent, 18u64);
+        multiply_step(1u64, clamped_exponent)
 
-        machine step(
+        machine multiply_step(
             accumulator: u64,
             remaining: u64
         ) -> u64
             requires accumulator >= 1u64 && remaining <= 18u64
             ensures result >= 1u64
-            reaches none
             terminates by remaining
+            reaches none
         {
             transition remaining == 0u64 {
                 true -> accumulator,
-                false -> step(accumulator *| 10u64, remaining - 1u64)
+                false -> multiply_step(accumulator *| 10u64, remaining - 1u64)
             }
         }
     }
@@ -464,19 +652,21 @@ public machine parse_timeout_milliseconds(
     let outcome: TimeoutParseOutcome = match parse_timeout_duration(text) {
         TimeoutDurationOutcome::Invalid -> TimeoutParseOutcome::Invalid,
         TimeoutDurationOutcome::Ok { duration } -> {
-            let extra_ms: u64 = (duration.subsec_nanos as u64) / 1000000u64;
-            let clamped_extra: u64 = match duration.seconds == 0u64 && duration.subsec_nanos > 0u32 && extra_ms == 0u64 {
+            let subsecond_milliseconds: u64 = (duration.subsec_nanos as u64) / 1000000u64;
+            let clamped_milliseconds: u64 = match duration.seconds == 0u64 && duration.subsec_nanos > 0u32 && subsecond_milliseconds == 0u64 {
                 true -> 1u64,
-                false -> extra_ms
+                false -> subsecond_milliseconds
             };
-            match duration.subsec_nanos < 1000000000u32 && clamped_extra <= 999u64 {
+            match duration.subsec_nanos < 1000000000u32 && clamped_milliseconds <= 999u64 {
                 false -> TimeoutParseOutcome::Invalid,
                 true ->
                     match duration.seconds < 18446744073709551u64 {
-                        true -> TimeoutParseOutcome::Ok { milliseconds: (duration.seconds * 1000u64) + clamped_extra },
+                        true -> TimeoutParseOutcome::Ok {
+                                milliseconds: (duration.seconds * 1000u64) + clamped_milliseconds
+                            },
                         false ->
-                            match duration.seconds == 18446744073709551u64 && clamped_extra <= 615u64 {
-                                true -> TimeoutParseOutcome::Ok { milliseconds: 18446744073709551000u64 + clamped_extra },
+                            match duration.seconds == 18446744073709551u64 && clamped_milliseconds <= 615u64 {
+                                true -> TimeoutParseOutcome::Ok { milliseconds: 18446744073709551000u64 + clamped_milliseconds },
                                 false -> TimeoutParseOutcome::Invalid
                             }
                     }
@@ -487,131 +677,135 @@ public machine parse_timeout_milliseconds(
 }
 
 machine frame_request(
-    tape: @[u8],
-    source: @[u8],
-    sealed_input: @[u8],
-    request_buffer: |bytes|::DynamicBytes
-) -> FrameOutcome
-    crashes? Trap
-    crashes? Abort
+    tape_bytes: @[u8],
+    source_bytes: @[u8],
+    sealed_input_bytes: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    requires source_bytes.length <= 4294967295u64
     reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
-    let outcome: FrameOutcome = match source.length > 4294967295 {
-        true -> FrameOutcome::SourceTooLarge { request: move request_buffer },
-        false -> {
-            let len_u32: u32 = source.length as u32;
-            let header: [u8; 4] = [
-                (len_u32 & 255) as u8,
-                ((len_u32 >> 8) & 255) as u8,
-                ((len_u32 >> 16) & 255) as u8,
-                ((len_u32 >> 24) & 255) as u8
-            ];
-            mutable prefix: [u8; 8];
-            |byte_observation|::store_u64_le(@mutable prefix[..], 0u64, tape.length);
-            match |bytes|::buffer_append_bytes(move request_buffer, @prefix[..]) {
-                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                |bytes|::BufferAppendOutcome::Ok { buffer as sized } ->
-                    match |bytes|::buffer_append_bytes(move sized, tape) {
-                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                        |bytes|::BufferAppendOutcome::Ok { buffer as mut_req } ->
-                            match |bytes|::buffer_append_bytes(move mut_req, @header[..]) {
-                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                                |bytes|::BufferAppendOutcome::Ok { buffer as framed_header } ->
-                                    match |bytes|::buffer_append_bytes(move framed_header, source) {
-                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                                        |bytes|::BufferAppendOutcome::Ok { buffer as framed_source } ->
-                                            match |bytes|::buffer_append_bytes(move framed_source, sealed_input) {
-                                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                                                |bytes|::BufferAppendOutcome::Ok { buffer as framed_complete } ->
-                                                    FrameOutcome::Ok { request: move framed_complete }
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
-    };
-    outcome
+    let source_length_word: u32 = source_bytes.length as u32;
+    let source_header: [u8; 4] = [
+        (source_length_word & 255u32) as u8,
+        ((source_length_word >> 8u32) & 255u32) as u8,
+        ((source_length_word >> 16u32) & 255u32) as u8,
+        ((source_length_word >> 24u32) & 255u32) as u8
+    ];
+    mutable tape_prefix: [u8; 8];
+    |byte_observation|::store_u64_le(@mutable tape_prefix[..], 0u64, tape_bytes.length);
+    let total_capacity: u64 = 12u64 +| tape_bytes.length +| source_bytes.length +| sealed_input_bytes.length;
+    mutable request_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(total_capacity);
+    |byte_buffer|::buffer_append_bytes(@mutable request_buffer, @tape_prefix[..]);
+    |byte_buffer|::buffer_append_bytes(@mutable request_buffer, tape_bytes);
+    |byte_buffer|::buffer_append_bytes(@mutable request_buffer, @source_header[..]);
+    |byte_buffer|::buffer_append_bytes(@mutable request_buffer, source_bytes);
+    |byte_buffer|::buffer_append_bytes(@mutable request_buffer, sealed_input_bytes);
+    move request_buffer
 }
 
 machine run_evaluator(
-    evaluator: @[u8],
-    request: @[u8],
-    timeout_duration: TimeoutDuration,
-    output_buffer: |bytes|::DynamicBytes
-) -> EvaluatorRunOutcome
+    evaluator_executable: @[u8],
+    request_bytes: @[u8],
+    timeout_duration: TimeoutDuration
+) -> EvaluatorRunResult
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
     reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
-    let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-    let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-    let deadline_ticks: u64 = compute_deadline(start_ticks, freq, timeout_duration);
-    let empty_args: [@[u8]; 0] = [];
-    let empty_env: [@[u8]; 0] = [];
-    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
-        stdin: |console_process|::StreamMode::Pipe,
-        stdout: |console_process|::StreamMode::Pipe,
-        stderr: |console_process|::StreamMode::Inherit
-    };
-    let outcome: EvaluatorRunOutcome = match blocks? |console_process|::ConsoleProcessService::spawn(evaluator, @empty_args[..], "", @empty_env[..], stdio) {
-        |console_process|::SpawnOutcome::Error { kind as _ } -> {
-            |stderr|::ErrorConsole::write_line("gamma-invoke: failed to spawn evaluator");
-            EvaluatorRunOutcome::Failed { output: move output_buffer }
-        },
-        |console_process|::SpawnOutcome::Ok { child as spawned } -> {
-            let |console_process|::SpawnedChild {
-                process as proc_handle,
-                stdin as stdin_pipe,
-                stdout as stdout_pipe,
-                stderr as stderr_pipe
-            } = move spawned;
-            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
-            match request.length == 0u64 {
-                true -> {
-                    _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
-                    blocks? drive_loop(
-                        move proc_handle,
-                        |console_process|::PipeWriter { handle: 0u64 },
-                        move stdout_pipe,
-                        request,
-                        0u64,
-                        false,
-                        false,
-                        move output_buffer,
-                        false,
-                        deadline_ticks
-                    )
-                },
-                false ->
-                    match |console_process|::ConsoleProcessService::set_writer_nonblocking(@stdin_pipe) {
-                        |console_process|::ProcessUnitOutcome::Error { kind as _ } -> {
-                            _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
-                            _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
-                            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
-                            |stderr|::ErrorConsole::write_line("gamma-invoke: failed to configure nonblocking stdin pipe");
-                            EvaluatorRunOutcome::Failed { output: move output_buffer }
-                        },
-                        |console_process|::ProcessUnitOutcome::Ok ->
-                            blocks? drive_loop(
-                                move proc_handle,
-                                move stdin_pipe,
-                                move stdout_pipe,
-                                request,
-                                0u64,
-                                false,
-                                false,
-                                move output_buffer,
-                                false,
-                                deadline_ticks
-                            )
-                    }
+    mutable captured_output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(65536u64);
+    let completion: EvaluatorCompletion = blocks? spawn_and_drive(evaluator_executable, request_bytes, timeout_duration, @mutable captured_output);
+    EvaluatorRunResult {
+        status: completion.status,
+        exit_code: completion.exit_code,
+        output: move captured_output
+    }
+
+    machine spawn_and_drive(
+        executable_path: @[u8],
+        request: @[u8],
+        duration: TimeoutDuration,
+        output_buffer: @mutable |byte_buffer|::ByteBuffer
+    ) -> EvaluatorCompletion
+        blocks?
+        terminates?
+        reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let deadline_ticks: u64 = compute_deadline(start_ticks, ticks_per_second, duration);
+        let empty_arguments: [@[u8]; 0] = [];
+        let empty_environment: [@[u8]; 0] = [];
+        let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+            stdin: |console_process|::StreamMode::Pipe,
+            stdout: |console_process|::StreamMode::Pipe,
+            stderr: |console_process|::StreamMode::Inherit
+        };
+        let outcome: EvaluatorCompletion = match blocks? |console_process|::ConsoleProcessService::spawn(
+                executable_path,
+                @empty_arguments[..],
+                "",
+                @empty_environment[..],
+                stdio
+            ) {
+            |console_process|::SpawnOutcome::Error { kind as _ } -> {
+                |stderr|::ErrorConsole::write_line("gamma-invoke: failed to spawn evaluator");
+                EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 }
+            },
+            |console_process|::SpawnOutcome::Ok { child as spawned } -> {
+                let |console_process|::SpawnedChild {
+                    process as child_process,
+                    stdin as stdin_pipe,
+                    stdout as stdout_pipe,
+                    stderr as stderr_pipe
+                } = move spawned;
+                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                match request.length == 0u64 {
+                    true -> {
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        blocks? drive_loop(
+                            move child_process,
+                            |console_process|::PipeWriter { handle: 0u64 },
+                            move stdout_pipe,
+                            request,
+                            0u64,
+                            false,
+                            false,
+                            output_buffer,
+                            false,
+                            deadline_ticks
+                        )
+                    },
+                    false ->
+                        match |console_process|::ConsoleProcessService::set_writer_nonblocking(@stdin_pipe) {
+                            |console_process|::ProcessUnitOutcome::Error { kind as _ } -> {
+                                _ = blocks? |console_process|::ConsoleProcessService::terminate(move child_process);
+                                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                |stderr|::ErrorConsole::write_line("gamma-invoke: failed to configure nonblocking stdin pipe");
+                                EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 }
+                            },
+                            |console_process|::ProcessUnitOutcome::Ok ->
+                                blocks? drive_loop(
+                                    move child_process,
+                                    move stdin_pipe,
+                                    move stdout_pipe,
+                                    request,
+                                    0u64,
+                                    false,
+                                    false,
+                                    output_buffer,
+                                    false,
+                                    deadline_ticks
+                                )
+                        }
+                }
             }
-        }
-    };
-    outcome
+        };
+        outcome
+    }
 
     machine compute_deadline(
         start_ticks: u64,
@@ -625,16 +819,233 @@ machine run_evaluator(
             true -> start_ticks,
             false -> {
                 let whole_ticks: u64 = duration.seconds *| ticks_per_second;
-                let frac_ticks: u64 = ((duration.subsec_nanos as u64) *| ticks_per_second) / 1000000000u64;
-                let extra: u64 = whole_ticks +| frac_ticks;
-                let effective_extra: u64 = match extra == 0u64 {
+                let fractional_ticks: u64 = ((duration.subsec_nanos as u64) *| ticks_per_second) / 1000000000u64;
+                let extra_ticks: u64 = whole_ticks +| fractional_ticks;
+                let effective_extra_ticks: u64 = match extra_ticks == 0u64 {
                     true -> 1u64,
-                    false -> extra
+                    false -> extra_ticks
                 };
-                start_ticks +| effective_extra
+                start_ticks +| effective_extra_ticks
             }
         };
         outcome
+    }
+
+    machine compute_wait_milliseconds(
+        now_ticks: u64,
+        deadline_ticks: u64,
+        ticks_per_second: u64
+    ) -> u32
+        reaches none
+    {
+        let outcome: u32 = match {
+            now_ticks >= deadline_ticks -> 0u32,
+            ticks_per_second == 0u64 -> 1u32,
+            _ -> {
+                let remaining_ms: u64 = ((deadline_ticks - now_ticks) *| 1000u64) / ticks_per_second;
+                match {
+                    remaining_ms == 0u64 -> 1u32,
+                    remaining_ms >= 100u64 -> 100u32,
+                    _ -> remaining_ms as u32
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_capped_chunk(
+        output_buffer: @mutable |byte_buffer|::ByteBuffer,
+        chunk_bytes: @[u8],
+        was_truncated: bool8
+    ) -> PipeDrainState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let current_length: u64 = |byte_buffer|::buffer_length(output_buffer);
+        let outcome: PipeDrainState = match was_truncated || current_length >= MAX_CAPTURED_BYTES {
+            true -> PipeDrainState { truncated: true, read_error: false },
+            false -> {
+                let available_room: u64 = MAX_CAPTURED_BYTES - current_length;
+                let bytes_to_take: u64 = |byte_buffer|::min_u64(chunk_bytes.length, available_room);
+                let now_truncated: bool8 = chunk_bytes.length > available_room;
+                |byte_buffer|::buffer_append_bytes(output_buffer, @chunk_bytes[0..bytes_to_take]);
+                PipeDrainState { truncated: now_truncated, read_error: false }
+            }
+        };
+        outcome
+    }
+
+    machine is_interrupted_error(
+        kind: |console_process|::ProcessErrorKind
+    ) -> bool8
+        reaches none
+    {
+        transition kind {
+            |console_process|::ProcessErrorKind::Interrupted -> true,
+            |console_process|::ProcessErrorKind::Other -> false,
+            |console_process|::ProcessErrorKind::NotFound -> false,
+            |console_process|::ProcessErrorKind::PermissionDenied -> false,
+            |console_process|::ProcessErrorKind::InvalidInput -> false,
+            |console_process|::ProcessErrorKind::StartFailed -> false,
+            |console_process|::ProcessErrorKind::ResourceExhausted -> false,
+            |console_process|::ProcessErrorKind::BrokenPipe -> false,
+            |console_process|::ProcessErrorKind::Closed -> false,
+            |console_process|::ProcessErrorKind::Unsupported -> false
+        }
+    }
+
+    machine drain_available_stdout(
+        stdout_pipe: @|console_process|::PipeReader,
+        output_buffer: @mutable |byte_buffer|::ByteBuffer,
+        was_truncated: bool8
+    ) -> PipeDrainState
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable scratch_chunk: [u8; 65536];
+        blocks? step_available(stdout_pipe, output_buffer, @mutable scratch_chunk[..], was_truncated)
+
+        machine step_available(
+            pipe: @|console_process|::PipeReader,
+            target_buffer: @mutable |byte_buffer|::ByteBuffer,
+            chunk_storage: @mutable [u8],
+            truncated_so_far: bool8
+        ) -> PipeDrainState
+            requires chunk_storage.length == 65536u64
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Abort
+        {
+            let step: PipeStepOutcome = match truncated_so_far {
+                true -> PipeStepOutcome {
+                        continue_reading: false,
+                        state: PipeDrainState { truncated: true, read_error: false }
+                    },
+                false ->
+                    match blocks? |console_process|::PipeProbe::available(pipe) {
+                        |console_process|::PipeTransferOutcome::Error { kind } ->
+                            match is_interrupted_error(kind) {
+                                true -> PipeStepOutcome {
+                                        continue_reading: true,
+                                        state: PipeDrainState { truncated: false, read_error: false }
+                                    },
+                                false -> PipeStepOutcome {
+                                        continue_reading: false,
+                                        state: PipeDrainState { truncated: false, read_error: true }
+                                    }
+                            },
+                        |console_process|::PipeTransferOutcome::Ok { count } ->
+                            match count == 0u64 {
+                                true -> PipeStepOutcome {
+                                        continue_reading: false,
+                                        state: PipeDrainState { truncated: false, read_error: false }
+                                    },
+                                false -> {
+                                    let bytes_to_read: u64 = |byte_buffer|::min_u64(count, 65536u64);
+                                    match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk_storage, bytes_to_read) {
+                                        |console_process|::PipeTransferOutcome::Error { kind } ->
+                                            match is_interrupted_error(kind) {
+                                                true ->
+                                                    PipeStepOutcome {
+                                                        continue_reading: true,
+                                                        state: PipeDrainState { truncated: false, read_error: false }
+                                                    },
+                                                false ->
+                                                    PipeStepOutcome {
+                                                        continue_reading: false,
+                                                        state: PipeDrainState { truncated: false, read_error: true }
+                                                    }
+                                            },
+                                        |console_process|::PipeTransferOutcome::Ok { count as read_count } ->
+                                            match read_count == 0u64 {
+                                                true ->
+                                                    PipeStepOutcome {
+                                                        continue_reading: false,
+                                                        state: PipeDrainState { truncated: false, read_error: false }
+                                                    },
+                                                false -> {
+                                                    let clamped_read: u64 = |byte_buffer|::min_u64(read_count, 65536u64);
+                                                    let appended: PipeDrainState = append_capped_chunk(target_buffer, @chunk_storage[0..clamped_read], false);
+                                                    PipeStepOutcome { continue_reading: !appended.truncated, state: appended }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            };
+            transition step.continue_reading {
+                false -> step.state,
+                true -> blocks? step_available(pipe, target_buffer, chunk_storage, false)
+            }
+        }
+    }
+
+    machine drain_stdout_to_eof(
+        stdout_pipe: @|console_process|::PipeReader,
+        output_buffer: @mutable |byte_buffer|::ByteBuffer,
+        was_truncated: bool8
+    ) -> PipeDrainState
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable scratch_chunk: [u8; 131072];
+        blocks? step_eof(stdout_pipe, output_buffer, @mutable scratch_chunk[..], was_truncated)
+
+        machine step_eof(
+            pipe: @|console_process|::PipeReader,
+            target_buffer: @mutable |byte_buffer|::ByteBuffer,
+            chunk_storage: @mutable [u8],
+            truncated_so_far: bool8
+        ) -> PipeDrainState
+            requires chunk_storage.length == 131072u64
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Abort
+        {
+            let step: PipeStepOutcome = match truncated_so_far {
+                true -> PipeStepOutcome {
+                        continue_reading: false,
+                        state: PipeDrainState { truncated: true, read_error: false }
+                    },
+                false ->
+                    match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk_storage, 131072u64) {
+                        |console_process|::PipeTransferOutcome::Error { kind } ->
+                            match is_interrupted_error(kind) {
+                                true -> PipeStepOutcome {
+                                        continue_reading: true,
+                                        state: PipeDrainState { truncated: false, read_error: false }
+                                    },
+                                false -> PipeStepOutcome {
+                                        continue_reading: false,
+                                        state: PipeDrainState { truncated: false, read_error: true }
+                                    }
+                            },
+                        |console_process|::PipeTransferOutcome::Ok { count as read_count } ->
+                            match read_count == 0u64 {
+                                true -> PipeStepOutcome {
+                                        continue_reading: false,
+                                        state: PipeDrainState { truncated: false, read_error: false }
+                                    },
+                                false -> {
+                                    let clamped_read: u64 = |byte_buffer|::min_u64(read_count, 131072u64);
+                                    let appended: PipeDrainState = append_capped_chunk(target_buffer, @chunk_storage[0..clamped_read], false);
+                                    PipeStepOutcome { continue_reading: !appended.truncated, state: appended }
+                                }
+                            }
+                    }
+            };
+            transition step.continue_reading {
+                false -> step.state,
+                true -> blocks? step_eof(pipe, target_buffer, chunk_storage, false)
+            }
+        }
     }
 
     machine pump_stdin_nonblocking(
@@ -648,56 +1059,99 @@ machine run_evaluator(
         requires remaining_writes <= 16u64
         blocks?
         terminates by remaining_writes
-        crashes? Trap
-        crashes? Abort
         reaches |program_launch|::ProgramLaunch
     {
-        let selected_outcome: StdinPumpOutcome = match remaining_writes == 0u64 || !|console_process|::pipe_writer_is_open(stdin_pipe) || broken_pipe
-                || write_error || request_offset >= request.length {
-            true -> StdinPumpOutcome {
-                    next_offset: request_offset,
-                    broken_pipe: broken_pipe,
-                    write_error: write_error
+        let step: StdinPumpStep = match remaining_writes == 0u64 || !|console_process|::pipe_writer_is_open(stdin_pipe) || broken_pipe || write_error
+                || request_offset >= request.length {
+            true ->
+                StdinPumpStep {
+                    continue_pumping: false,
+                    outcome: StdinPumpOutcome {
+                        next_offset: request_offset,
+                        broken_pipe: broken_pipe,
+                        write_error: write_error
+                    }
                 },
             false -> {
-                let outcome: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe_nonblocking(
+                let transfer: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe_nonblocking(
                     stdin_pipe,
                     @request[request_offset..request.length]
                 );
-                match outcome {
+                match transfer {
                     |console_process|::PipeTransferOutcome::Ok { count } ->
                         match count == 0u64 {
-                            true -> StdinPumpOutcome {
-                                    next_offset: request_offset,
-                                    broken_pipe: false,
-                                    write_error: false
+                            true ->
+                                StdinPumpStep {
+                                    continue_pumping: false,
+                                    outcome: StdinPumpOutcome {
+                                        next_offset: request_offset,
+                                        broken_pipe: false,
+                                        write_error: false
+                                    }
                                 },
                             false -> {
                                 let remaining_bytes: u64 = request.length - request_offset;
-                                let step: u64 = |bytes|::min_u64(count, remaining_bytes);
-                                blocks? pump_stdin_nonblocking(stdin_pipe, request, request_offset + step, false, false, remaining_writes - 1u64)
+                                let written_step: u64 = |byte_buffer|::min_u64(count, remaining_bytes);
+                                StdinPumpStep {
+                                    continue_pumping: true,
+                                    outcome: StdinPumpOutcome {
+                                        next_offset: request_offset + written_step,
+                                        broken_pipe: false,
+                                        write_error: false
+                                    }
+                                }
                             }
                         },
                     |console_process|::PipeTransferOutcome::Error { kind } ->
-                        match kind {
-                            |console_process|::ProcessErrorKind::BrokenPipe ->
-                                StdinPumpOutcome {
-                                    next_offset: request_offset,
-                                    broken_pipe: true,
-                                    write_error: false
+                        match is_interrupted_error(kind) {
+                            true ->
+                                StdinPumpStep {
+                                    continue_pumping: true,
+                                    outcome: StdinPumpOutcome {
+                                        next_offset: request_offset,
+                                        broken_pipe: false,
+                                        write_error: false
+                                    }
                                 },
-                            |console_process|::ProcessErrorKind::Interrupted ->
-                                blocks? pump_stdin_nonblocking(stdin_pipe, request, request_offset, false, false, remaining_writes - 1u64),
-                            _ -> StdinPumpOutcome {
-                                    next_offset: request_offset,
-                                    broken_pipe: false,
-                                    write_error: true
+                            false -> {
+                                let is_broken: bool8 = is_broken_pipe_error(kind);
+                                StdinPumpStep {
+                                    continue_pumping: false,
+                                    outcome: StdinPumpOutcome {
+                                        next_offset: request_offset,
+                                        broken_pipe: is_broken,
+                                        write_error: !is_broken
+                                    }
                                 }
+                            }
                         }
                 }
             }
         };
-        selected_outcome
+        transition {
+            remaining_writes == 0u64 -> step.outcome,
+            !step.continue_pumping -> step.outcome,
+            _ -> blocks? pump_stdin_nonblocking(stdin_pipe, request, step.outcome.next_offset, false, false, remaining_writes - 1u64)
+        }
+
+        machine is_broken_pipe_error(
+            kind: |console_process|::ProcessErrorKind
+        ) -> bool8
+            reaches none
+        {
+            transition kind {
+                |console_process|::ProcessErrorKind::BrokenPipe -> true,
+                |console_process|::ProcessErrorKind::Interrupted -> false,
+                |console_process|::ProcessErrorKind::Other -> false,
+                |console_process|::ProcessErrorKind::NotFound -> false,
+                |console_process|::ProcessErrorKind::PermissionDenied -> false,
+                |console_process|::ProcessErrorKind::InvalidInput -> false,
+                |console_process|::ProcessErrorKind::StartFailed -> false,
+                |console_process|::ProcessErrorKind::ResourceExhausted -> false,
+                |console_process|::ProcessErrorKind::Closed -> false,
+                |console_process|::ProcessErrorKind::Unsupported -> false
+            }
+        }
     }
 
     machine close_writer_if_open(
@@ -715,31 +1169,45 @@ machine run_evaluator(
         };
     }
 
+    machine discard_empty_handles(
+        child_process: |console_process|::ChildProcess,
+        stdin_pipe: |console_process|::PipeWriter,
+        stdout_pipe: |console_process|::PipeReader,
+        completion: EvaluatorCompletion
+    ) -> EvaluatorCompletion
+        reaches none
+    {
+        let |console_process|::ChildProcess { handle as _, job_handle as _ } = move child_process;
+        let |console_process|::PipeWriter { handle as _ } = move stdin_pipe;
+        let |console_process|::PipeReader { handle as _ } = move stdout_pipe;
+        completion
+    }
+
     machine drive_loop(
-        proc_handle: |console_process|::ChildProcess,
+        child_process: |console_process|::ChildProcess,
         stdin_pipe: |console_process|::PipeWriter,
         stdout_pipe: |console_process|::PipeReader,
         request: @[u8],
         request_offset: u64,
         broken_pipe: bool8,
         write_error: bool8,
-        output_buffer: |bytes|::DynamicBytes,
+        output_buffer: @mutable |byte_buffer|::ByteBuffer,
         was_truncated: bool8,
         deadline_ticks: u64
-    ) -> EvaluatorRunOutcome
+    ) -> EvaluatorCompletion
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
         let pump_state: StdinPumpOutcome = blocks? pump_stdin_nonblocking(@stdin_pipe, request, request_offset, broken_pipe, write_error, 16u64);
         let StdinPumpOutcome {
             next_offset as next_request_offset,
             broken_pipe as broken_now,
-            write_error as err_now
+            write_error as write_error_now
         } = pump_state;
-        let should_close_stdin: bool8 = |console_process|::pipe_writer_is_open(@stdin_pipe) && (next_request_offset >= request.length || broken_now || err_now);
+        let should_close_stdin: bool8 = |console_process|::pipe_writer_is_open(@stdin_pipe) && (next_request_offset >= request.length || broken_now
+            || write_error_now);
         let active_stdin: |console_process|::PipeWriter = match should_close_stdin {
             true -> {
                 close_writer_if_open(move stdin_pipe);
@@ -747,48 +1215,35 @@ machine run_evaluator(
             },
             false -> move stdin_pipe
         };
-        let out_step: |execution|::DrainPipeOutcome = blocks? |execution|::drain_available_pipe(
-            @stdout_pipe,
-            move output_buffer,
-            |execution|::MAX_CAPTURED_BYTES,
-            was_truncated
-        );
-        let |execution|::DrainPipeOutcome {
-            buffer as out_buffer,
-            truncated as trunc_now,
-            read_error as step_read_err
-        } = move out_step;
-        let outcome: EvaluatorRunOutcome = match step_read_err {
+        let drain_step: PipeDrainState = blocks? drain_available_stdout(@stdout_pipe, output_buffer, was_truncated);
+        let step_result: DriveStepResult = match drain_step.read_error {
             true -> {
-                _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move child_process);
                 close_writer_if_open(move active_stdin);
                 _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
                 |stderr|::ErrorConsole::write_line("gamma-invoke: read evaluator stdout failed");
-                EvaluatorRunOutcome::Failed { output: move out_buffer }
+                DriveStepResult {
+                    continue_driving: false,
+                    completion: EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 },
+                    child_process: |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 },
+                    stdin_pipe: |console_process|::PipeWriter { handle: 0u64 },
+                    stdout_pipe: |console_process|::PipeReader { handle: 0u64 },
+                    resumed_offset: next_request_offset
+                }
             },
             false ->
-                match |console_process|::ConsoleProcessService::try_wait_launched(move proc_handle) {
+                match |console_process|::ConsoleProcessService::try_wait_launched(move child_process) {
                     |console_process|::WaitPollOutcome::Exited { status } -> {
-                        let final_out: |execution|::DrainPipeOutcome = blocks? |execution|::drain_pipe_to_eof(
-                            @stdout_pipe,
-                            move out_buffer,
-                            |execution|::MAX_CAPTURED_BYTES,
-                            trunc_now
-                        );
-                        let |execution|::DrainPipeOutcome {
-                            buffer as final_buffer,
-                            truncated as final_trunc,
-                            read_error as final_read_err
-                        } = move final_out;
+                        let final_drain: PipeDrainState = blocks? drain_stdout_to_eof(@stdout_pipe, output_buffer, drain_step.truncated);
                         _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
-                        match final_trunc || final_read_err {
+                        let done_completion: EvaluatorCompletion = match final_drain.truncated || final_drain.read_error {
                             true -> {
                                 close_writer_if_open(move active_stdin);
-                                match final_read_err {
+                                match final_drain.read_error {
                                     true -> |stderr|::ErrorConsole::write_line("gamma-invoke: read evaluator stdout failed"),
                                     false -> |stderr|::ErrorConsole::write_line("gamma-invoke: evaluator stdout exceeded limit")
                                 };
-                                EvaluatorRunOutcome::Failed { output: move final_buffer }
+                                EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 }
                             },
                             false -> {
                                 let delivery: StdinDeliveryOutcome = blocks? settle_stdin_after_exit(
@@ -796,49 +1251,71 @@ machine run_evaluator(
                                     request,
                                     next_request_offset,
                                     broken_now,
-                                    err_now,
+                                    write_error_now,
                                     deadline_ticks
                                 );
                                 close_writer_if_open(move active_stdin);
                                 match delivery {
-                                    StdinDeliveryOutcome::TimedOut -> EvaluatorRunOutcome::TimedOut { output: move final_buffer },
-                                    StdinDeliveryOutcome::Settled { broken_pipe as final_broken, write_error as final_write_err, delivered_all } -> {
-                                        let exit_i32: i32 = decode_exit_status(status);
-                                        match final_write_err {
+                                    StdinDeliveryOutcome::TimedOut -> EvaluatorCompletion { status: EvaluatorRunStatus::TimedOut, exit_code: 3i32 },
+                                    StdinDeliveryOutcome::Settled { broken_pipe as final_broken, write_error as final_write_error, delivered_all } -> {
+                                        let exit_code_i32: i32 = decode_exit_status(status);
+                                        match final_write_error {
                                             true -> {
                                                 |stderr|::ErrorConsole::write_line("gamma-invoke: write evaluator stdin failed");
-                                                EvaluatorRunOutcome::Failed { output: move final_buffer }
+                                                EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 }
                                             },
                                             false ->
                                                 match final_broken || !delivered_all {
                                                     true ->
-                                                        match exit_i32 == 0 {
+                                                        match exit_code_i32 == 0i32 {
                                                             true -> {
                                                                 |stderr|::ErrorConsole::write_line("write evaluator stdin: broken pipe");
-                                                                EvaluatorRunOutcome::Failed { output: move final_buffer }
+                                                                EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 }
                                                             },
                                                             false ->
                                                                 match final_broken {
-                                                                    true -> EvaluatorRunOutcome::Completed { exit_code: exit_i32, output: move final_buffer },
+                                                                    true ->
+                                                                        EvaluatorCompletion {
+                                                                            status: EvaluatorRunStatus::Completed,
+                                                                            exit_code: exit_code_i32
+                                                                        },
                                                                     false -> {
                                                                         |stderr|::ErrorConsole::write_line("gamma-invoke: write evaluator stdin incomplete");
-                                                                        EvaluatorRunOutcome::Failed { output: move final_buffer }
+                                                                        EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 }
                                                                     }
                                                                 }
                                                         },
-                                                    false -> EvaluatorRunOutcome::Completed { exit_code: exit_i32, output: move final_buffer }
+                                                    false -> EvaluatorCompletion {
+                                                            status: EvaluatorRunStatus::Completed,
+                                                            exit_code: exit_code_i32
+                                                        }
                                                 }
                                         }
                                     }
                                 }
                             }
+                        };
+                        DriveStepResult {
+                            continue_driving: false,
+                            completion: done_completion,
+                            child_process: |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 },
+                            stdin_pipe: |console_process|::PipeWriter { handle: 0u64 },
+                            stdout_pipe: |console_process|::PipeReader { handle: 0u64 },
+                            resumed_offset: next_request_offset
                         }
                     },
                     |console_process|::WaitPollOutcome::Error { kind as _ } -> {
                         close_writer_if_open(move active_stdin);
                         _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
                         |stderr|::ErrorConsole::write_line("gamma-invoke: failed waiting for evaluator");
-                        EvaluatorRunOutcome::Failed { output: move out_buffer }
+                        DriveStepResult {
+                            continue_driving: false,
+                            completion: EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 },
+                            child_process: |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 },
+                            stdin_pipe: |console_process|::PipeWriter { handle: 0u64 },
+                            stdout_pipe: |console_process|::PipeReader { handle: 0u64 },
+                            resumed_offset: next_request_offset
+                        }
                     },
                     |console_process|::WaitPollOutcome::Running { child as still_running } -> {
                         let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -847,53 +1324,78 @@ machine run_evaluator(
                                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move still_running);
                                 close_writer_if_open(move active_stdin);
                                 _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
-                                EvaluatorRunOutcome::TimedOut { output: move out_buffer }
+                                DriveStepResult {
+                                    continue_driving: false,
+                                    completion: EvaluatorCompletion { status: EvaluatorRunStatus::TimedOut, exit_code: 3i32 },
+                                    child_process: |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 },
+                                    stdin_pipe: |console_process|::PipeWriter { handle: 0u64 },
+                                    stdout_pipe: |console_process|::PipeReader { handle: 0u64 },
+                                    resumed_offset: next_request_offset
+                                }
                             },
                             false -> {
-                                let wait_interval_ms: u32 = |execution|::capture_wait_ms(
+                                let wait_interval_ms: u32 = compute_wait_milliseconds(
                                     now_ticks,
                                     deadline_ticks,
-                                    |time_host|::TimeHost::monotonic_ticks_per_second(),
-                                    true
+                                    |time_host|::TimeHost::monotonic_ticks_per_second()
                                 );
                                 let resumed_offset: u64 = match |console_process|::pipe_writer_is_open(@active_stdin) && next_request_offset < request.length {
                                     true -> {
-                                        let sent: bool8 = blocks? |console_process|::PipeProbe::wait_or_write(
+                                        let sent_byte: bool8 = blocks? |console_process|::PipeProbe::wait_or_write(
                                             @still_running,
                                             @stdout_pipe,
                                             @active_stdin,
                                             request[next_request_offset],
                                             wait_interval_ms
                                         );
-                                        match sent {
+                                        match sent_byte {
                                             true -> next_request_offset + 1u64,
                                             false -> next_request_offset
                                         }
                                     },
                                     false -> {
-                                        let absent: |console_process|::PipeReader = |console_process|::PipeReader { handle: 0 };
-                                        blocks? |console_process|::PipeProbe::wait_activity(@still_running, @stdout_pipe, @absent, wait_interval_ms);
+                                        let absent_reader: |console_process|::PipeReader = |console_process|::PipeReader { handle: 0u64 };
+                                        blocks? |console_process|::PipeProbe::wait_activity(@still_running, @stdout_pipe, @absent_reader, wait_interval_ms);
                                         next_request_offset
                                     }
                                 };
-                                blocks? drive_loop(
-                                    move still_running,
-                                    move active_stdin,
-                                    move stdout_pipe,
-                                    request,
-                                    resumed_offset,
-                                    broken_now,
-                                    err_now,
-                                    move out_buffer,
-                                    trunc_now,
-                                    deadline_ticks
-                                )
+                                DriveStepResult {
+                                    continue_driving: true,
+                                    completion: EvaluatorCompletion { status: EvaluatorRunStatus::Failed, exit_code: 1i32 },
+                                    child_process: move still_running,
+                                    stdin_pipe: move active_stdin,
+                                    stdout_pipe: move stdout_pipe,
+                                    resumed_offset: resumed_offset
+                                }
                             }
                         }
                     }
                 }
         };
-        outcome
+        let DriveStepResult {
+            continue_driving,
+            completion,
+            child_process as next_child,
+            stdin_pipe as next_stdin,
+            stdout_pipe as next_stdout,
+            resumed_offset
+        } = move step_result;
+        transition continue_driving {
+            false -> discard_empty_handles(move next_child, move next_stdin, move next_stdout, completion),
+            true ->
+                blocks? drive_loop(
+                    move next_child,
+                    move next_stdin,
+                    move next_stdout,
+                    request,
+                    resumed_offset,
+                    broken_now,
+                    write_error_now,
+                    output_buffer,
+                    drain_step.truncated,
+                    deadline_ticks
+                )
+        }
     }
 
     machine settle_stdin_after_exit(
@@ -907,33 +1409,49 @@ machine run_evaluator(
         blocks?
         terminates?
         reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
     {
         let pump_state: StdinPumpOutcome = blocks? pump_stdin_nonblocking(stdin_pipe, request, request_offset, broken_pipe, write_error, 16u64);
         let StdinPumpOutcome {
             next_offset as next_request_offset,
             broken_pipe as broken_now,
-            write_error as err_now
+            write_error as write_error_now
         } = pump_state;
-        let outcome: StdinDeliveryOutcome = match {
-            err_now -> StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: true, delivered_all: false },
-            broken_now -> StdinDeliveryOutcome::Settled { broken_pipe: true, write_error: false, delivered_all: false },
-            next_request_offset >= request.length -> StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: false, delivered_all: true },
+        let step: StdinDeliveryStep = match {
+            write_error_now ->
+                StdinDeliveryStep {
+                    should_retry: false,
+                    outcome: StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: true, delivered_all: false }
+                },
+            broken_now ->
+                StdinDeliveryStep {
+                    should_retry: false,
+                    outcome: StdinDeliveryOutcome::Settled { broken_pipe: true, write_error: false, delivered_all: false }
+                },
+            next_request_offset >= request.length ->
+                StdinDeliveryStep {
+                    should_retry: false,
+                    outcome: StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: false, delivered_all: true }
+                },
             !|console_process|::pipe_writer_is_open(stdin_pipe) ->
-                StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: false, delivered_all: false },
+                StdinDeliveryStep {
+                    should_retry: false,
+                    outcome: StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: false, delivered_all: false }
+                },
             _ -> {
                 let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
                 match now_ticks >= deadline_ticks {
-                    true -> StdinDeliveryOutcome::TimedOut,
+                    true -> StdinDeliveryStep { should_retry: false, outcome: StdinDeliveryOutcome::TimedOut },
                     false -> {
                         blocks? |time_host|::TimeHost::sleep(1u32);
-                        blocks? settle_stdin_after_exit(stdin_pipe, request, next_request_offset, false, false, deadline_ticks)
+                        StdinDeliveryStep { should_retry: true, outcome: StdinDeliveryOutcome::TimedOut }
                     }
                 }
             }
         };
-        outcome
+        transition step.should_retry {
+            false -> step.outcome,
+            true -> blocks? settle_stdin_after_exit(stdin_pipe, request, next_request_offset, false, false, deadline_ticks)
+        }
     }
 
     machine decode_exit_status(
@@ -950,9 +1468,136 @@ machine run_evaluator(
             |console_process|::ExitStatus::Signaled { signal } ->
                 match signal > 0u32 && signal < 2147483647u32 {
                     true -> (0i32 - (signal as i32)) & 255i32,
-                    false -> 1
+                    false -> 1i32
                 },
-            |console_process|::ExitStatus::Unknown -> 1
+            |console_process|::ExitStatus::Unknown -> 1i32
+        };
+        outcome
+    }
+}
+
+machine find_last_separator(
+    path_bytes: @[u8]
+) -> u64
+    ensures result <= path_bytes.length
+    reaches none
+{
+    let slash_offset: u64 = |byte_buffer|::rfind_byte(path_bytes, 47u8);
+    let backslash_offset: u64 = |byte_buffer|::rfind_byte(path_bytes, 92u8);
+    let outcome: u64 = match {
+        slash_offset == path_bytes.length -> backslash_offset,
+        backslash_offset == path_bytes.length -> slash_offset,
+        slash_offset >= backslash_offset -> slash_offset,
+        _ -> backslash_offset
+    };
+    outcome
+}
+
+machine atomic_write_file(
+    destination_path: @[u8],
+    payload_bytes: @[u8],
+    tag_prefix: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(destination_path) {
+        false -> false,
+        true ->
+            match blocks? ensure_parent_directory(destination_path) {
+                false -> false,
+                true -> {
+                    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                    blocks? try_write_temp(destination_path, destination_path as + |filesystem_paths|::Path, payload_bytes, tag_prefix, ticks, 0u64)
+                }
+            }
+    };
+    outcome
+
+    machine ensure_parent_directory(
+        target_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let separator_offset: u64 = find_last_separator(target_path);
+        let outcome: bool8 = match separator_offset == 0u64 || separator_offset >= target_path.length {
+            true -> true,
+            false -> {
+                let parent_slice: @[u8] = @target_path[0..separator_offset];
+                match |byte_buffer|::bytes_equal(parent_slice, ".") {
+                    true -> true,
+                    false -> blocks? |host_io|::ensure_directory(parent_slice)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_write_temp(
+        destination_text: @[u8],
+        destination: @[u8] in |filesystem_paths|::Path,
+        contents: @[u8],
+        tag_text: @[u8],
+        ticks: u64,
+        attempt: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let attempt_result: TempAttemptOutcome = match attempt >= 32u64 {
+            true -> TempAttemptOutcome::Failed,
+            false -> {
+                let with_tag: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(destination_text, tag_text);
+                let with_ticks: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move with_tag, ticks);
+                let with_dot: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(move with_ticks, 46u8);
+                let temp_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move with_dot, attempt);
+                let step_result: TempAttemptOutcome = blocks? write_and_rename(|byte_buffer|::buffer_as_bytes(@temp_path), destination, contents);
+                |byte_buffer|::buffer_release(move temp_path);
+                step_result
+            }
+        };
+        transition attempt_result {
+            TempAttemptOutcome::Ok -> true,
+            TempAttemptOutcome::Failed -> false,
+            TempAttemptOutcome::Retry -> blocks? try_write_temp(destination_text, destination, contents, tag_text, ticks, attempt +| 1u64)
+        }
+    }
+
+    machine write_and_rename(
+        temp_slice: @[u8],
+        destination: @[u8] in |filesystem_paths|::Path,
+        contents: @[u8]
+    ) -> TempAttemptOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: TempAttemptOutcome = match |byte_observation|::no_nul(temp_slice) {
+            false -> TempAttemptOutcome::Failed,
+            true ->
+                match blocks? |host_io|::path_exists(temp_slice) {
+                    true -> TempAttemptOutcome::Retry,
+                    false ->
+                        match blocks? |host_io|::write_whole_file(temp_slice, contents) {
+                            |host_io|::FileWriteOutcome::Failed { kind as _ } -> TempAttemptOutcome::Failed,
+                            |host_io|::FileWriteOutcome::Ok -> {
+                                let temp_path: @[u8] in |filesystem_paths|::Path = temp_slice as + |filesystem_paths|::Path;
+                                match blocks? |filesystem|::Filesystem::rename(temp_path, destination) {
+                                    |filesystem|::UnitResult::Ok -> TempAttemptOutcome::Ok,
+                                    |filesystem|::UnitResult::Error { kind as _ } -> {
+                                        _ = blocks? |filesystem|::Filesystem::remove(temp_path);
+                                        TempAttemptOutcome::Failed
+                                    }
+                                }
+                            }
+                        }
+                }
         };
         outcome
     }
@@ -968,78 +1613,44 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    mutable evaluator_arg_position: u64 = 0;
-    mutable has_evaluator: bool8 = false;
-    mutable source_arg_position: u64 = 0;
-    mutable has_source: bool8 = false;
-    mutable input_arg_position: u64 = 0;
-    mutable has_input: bool8 = false;
-    mutable output_arg_position: u64 = 0;
-    mutable has_output: bool8 = false;
-    mutable timeout_duration: TimeoutDuration = TimeoutDuration { seconds: DEFAULT_TIMEOUT_SECONDS, subsec_nanos: 0u32 };
+    mutable parsed_options: InvocationOptions = InvocationOptions {
+        has_evaluator: false,
+        evaluator_index: 0u64,
+        has_source: false,
+        source_index: 0u64,
+        has_input: false,
+        input_index: 0u64,
+        has_output: false,
+        output_index: 0u64,
+        timeout_duration: TimeoutDuration { seconds: DEFAULT_TIMEOUT_SECONDS, subsec_nanos: 0u32 }
+    };
     let parse_ok: bool8 = match arg_start <= arguments.count {
-        true ->
-            parse_args(
-                arguments,
-                arg_start,
-                @mutable evaluator_arg_position,
-                @mutable has_evaluator,
-                @mutable source_arg_position,
-                @mutable has_source,
-                @mutable input_arg_position,
-                @mutable has_input,
-                @mutable output_arg_position,
-                @mutable has_output,
-                @mutable timeout_duration
-            ),
+        true -> parse_arguments(arguments, arg_start, @mutable parsed_options),
         false -> false
     };
     let outcome: i32 = match parse_ok {
-        false -> 2,
+        false -> 2i32,
         true ->
-            match !has_evaluator || !has_source || !has_output || evaluator_arg_position >= arguments.count || source_arg_position >= arguments.count
-                    || output_arg_position >= arguments.count {
+            match !parsed_options.has_evaluator || !parsed_options.has_source || !parsed_options.has_output || parsed_options.evaluator_index >= arguments.count
+                    || parsed_options.source_index >= arguments.count || parsed_options.output_index >= arguments.count {
                 true -> print_usage(),
                 false -> {
-                    let evaluator_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                    let evaluator_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                        arguments,
-                        evaluator_arg_position,
-                        evaluator_argument_list_bytes.length
-                    );
-                    let evaluator_argument_view: @[u8] = @evaluator_argument_list_bytes[evaluator_argument_bounds.start..evaluator_argument_bounds.end];
-                    let evaluator: @[u8] = evaluator_argument_view;
-                    let source_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                    let source_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                        arguments,
-                        source_arg_position,
-                        source_argument_list_bytes.length
-                    );
-                    let source_argument_view: @[u8] = @source_argument_list_bytes[source_argument_bounds.start..source_argument_bounds.end];
-                    let source: @[u8] = source_argument_view;
-                    let output_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                    let output_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                        arguments,
-                        output_arg_position,
-                        output_argument_list_bytes.length
-                    );
-                    let output_argument_view: @[u8] = @output_argument_list_bytes[output_argument_bounds.start..output_argument_bounds.end];
-                    let output: @[u8] = output_argument_view;
-                    match evaluator.length == 0 || source.length == 0 || output.length == 0 {
+                    let evaluator_path: @[u8] = |string_list|::list_get(arguments, parsed_options.evaluator_index);
+                    let source_path: @[u8] = |string_list|::list_get(arguments, parsed_options.source_index);
+                    let output_path: @[u8] = |string_list|::list_get(arguments, parsed_options.output_index);
+                    match evaluator_path.length == 0u64 || source_path.length == 0u64 || output_path.length == 0u64 {
                         true -> print_usage(),
                         false ->
-                            match has_input && input_arg_position < arguments.count {
-                                true -> {
-                                    let input_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                                    let input_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                                        arguments,
-                                        input_arg_position,
-                                        input_argument_list_bytes.length
-                                    );
-                                    let input_argument_view: @[u8] = @input_argument_list_bytes[input_argument_bounds.start..input_argument_bounds.end];
-                                    blocks? invoke_parsed(evaluator, source, input_argument_view, output, timeout_duration)
-                                },
-                                false -> blocks? invoke_parsed(evaluator, source, "", output, timeout_duration)
+                            match parsed_options.has_input && parsed_options.input_index < arguments.count {
+                                true ->
+                                    blocks? invoke_parsed(
+                                        evaluator_path,
+                                        source_path,
+                                        |string_list|::list_get(arguments, parsed_options.input_index),
+                                        output_path,
+                                        parsed_options.timeout_duration
+                                    ),
+                                false -> blocks? invoke_parsed(evaluator_path, source_path, "", output_path, parsed_options.timeout_duration)
                             }
                     }
                 }
@@ -1052,166 +1663,81 @@ public machine run_cli(
         reaches |process_authority|::StandardError
     {
         |stderr|::ErrorConsole::write_line("usage: OMEGA_ALPHA_SEED=PATH ./target/release/xtask gamma-invoke --evaluator gamma.tape --source PATH --output PATH [--input PATH] [--timeout SECONDS]");
-        2
+        2i32
     }
 
-    machine parse_args(
-        arguments: @|string_list|::DynamicStringList,
-        index: u64,
-        evaluator_arg_position: @mutable u64,
-        has_evaluator: @mutable bool8,
-        source_arg_position: @mutable u64,
-        has_source: @mutable bool8,
-        input_arg_position: @mutable u64,
-        has_input: @mutable bool8,
-        output_arg_position: @mutable u64,
-        has_output: @mutable bool8,
-        timeout_duration: @mutable TimeoutDuration
+    machine parse_arguments(
+        argument_list: @|string_list|::DynamicStringList,
+        argument_index: u64,
+        options: @mutable InvocationOptions
     ) -> bool8
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates?
+        requires argument_index <= argument_list.count
+        terminates by argument_list.count - argument_index
+        reaches |process_authority|::StandardError
     {
-        let outcome: bool8 = match index < arguments.count {
-            false -> true,
-            true -> {
-                let option_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                let option_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(arguments, index, option_argument_list_bytes.length);
-                let option_argument_view: @[u8] = @option_argument_list_bytes[option_argument_bounds.start..option_argument_bounds.end];
-                let flag: @[u8] = option_argument_view;
-                let value_index: u64 = index + 1;
-                match value_index < arguments.count {
-                    false -> {
+        let step_ok: bool8 = match argument_index >= argument_list.count {
+            true -> true,
+            false -> {
+                let flag_text: @[u8] = |string_list|::list_get(argument_list, argument_index);
+                let value_index: u64 = argument_index + 1u64;
+                match value_index >= argument_list.count {
+                    true -> {
                         |stderr|::ErrorConsole::write("gamma-invoke: missing value for ");
-                        |stderr|::ErrorConsole::write_line(flag);
+                        |stderr|::ErrorConsole::write_line(flag_text);
                         false
                     },
-                    true -> {
-                        let value_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                        let value_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                            arguments,
-                            value_index,
-                            value_argument_list_bytes.length
-                        );
-                        let value_argument_view: @[u8] = @value_argument_list_bytes[value_argument_bounds.start..value_argument_bounds.end];
-                        let value: @[u8] = value_argument_view;
-                        match |bytes|::slice_equal(flag, "--evaluator") {
-                            true -> {
-                                $evaluator_arg_position = value_index;
-                                $has_evaluator = true;
-                                parse_args(
-                                    arguments,
-                                    index + 2,
-                                    evaluator_arg_position,
-                                    has_evaluator,
-                                    source_arg_position,
-                                    has_source,
-                                    input_arg_position,
-                                    has_input,
-                                    output_arg_position,
-                                    has_output,
-                                    timeout_duration
-                                )
+                    false -> {
+                        let value_text: @[u8] = |string_list|::list_get(argument_list, value_index);
+                        match {
+                            |byte_buffer|::bytes_equal(flag_text, "--evaluator") -> {
+                                options.has_evaluator = true;
+                                options.evaluator_index = value_index;
+                                true
                             },
-                            false ->
-                                match |bytes|::slice_equal(flag, "--source") {
-                                    true -> {
-                                        $source_arg_position = value_index;
-                                        $has_source = true;
-                                        parse_args(
-                                            arguments,
-                                            index + 2,
-                                            evaluator_arg_position,
-                                            has_evaluator,
-                                            source_arg_position,
-                                            has_source,
-                                            input_arg_position,
-                                            has_input,
-                                            output_arg_position,
-                                            has_output,
-                                            timeout_duration
-                                        )
+                            |byte_buffer|::bytes_equal(flag_text, "--source") -> {
+                                options.has_source = true;
+                                options.source_index = value_index;
+                                true
+                            },
+                            |byte_buffer|::bytes_equal(flag_text, "--input") -> {
+                                options.has_input = true;
+                                options.input_index = value_index;
+                                true
+                            },
+                            |byte_buffer|::bytes_equal(flag_text, "--output") -> {
+                                options.has_output = true;
+                                options.output_index = value_index;
+                                true
+                            },
+                            |byte_buffer|::bytes_equal(flag_text, "--timeout") ->
+                                match parse_timeout_duration(value_text) {
+                                    TimeoutDurationOutcome::Invalid -> {
+                                        |stderr|::ErrorConsole::write_line("gamma-invoke: timeout is not a positive duration");
+                                        false
                                     },
-                                    false ->
-                                        match |bytes|::slice_equal(flag, "--input") {
-                                            true -> {
-                                                $input_arg_position = value_index;
-                                                $has_input = true;
-                                                parse_args(
-                                                    arguments,
-                                                    index + 2,
-                                                    evaluator_arg_position,
-                                                    has_evaluator,
-                                                    source_arg_position,
-                                                    has_source,
-                                                    input_arg_position,
-                                                    has_input,
-                                                    output_arg_position,
-                                                    has_output,
-                                                    timeout_duration
-                                                )
-                                            },
-                                            false ->
-                                                match |bytes|::slice_equal(flag, "--output") {
-                                                    true -> {
-                                                        $output_arg_position = value_index;
-                                                        $has_output = true;
-                                                        parse_args(
-                                                            arguments,
-                                                            index + 2,
-                                                            evaluator_arg_position,
-                                                            has_evaluator,
-                                                            source_arg_position,
-                                                            has_source,
-                                                            input_arg_position,
-                                                            has_input,
-                                                            output_arg_position,
-                                                            has_output,
-                                                            timeout_duration
-                                                        )
-                                                    },
-                                                    false ->
-                                                        match |bytes|::slice_equal(flag, "--timeout") {
-                                                            true ->
-                                                                match parse_timeout_duration(value) {
-                                                                    TimeoutDurationOutcome::Invalid -> {
-                                                                        |stderr|::ErrorConsole::write_line("gamma-invoke: timeout is not a positive duration");
-                                                                        false
-                                                                    },
-                                                                    TimeoutDurationOutcome::Ok { duration } -> {
-                                                                        $timeout_duration = duration;
-                                                                        parse_args(
-                                                                            arguments,
-                                                                            index + 2,
-                                                                            evaluator_arg_position,
-                                                                            has_evaluator,
-                                                                            source_arg_position,
-                                                                            has_source,
-                                                                            input_arg_position,
-                                                                            has_input,
-                                                                            output_arg_position,
-                                                                            has_output,
-                                                                            timeout_duration
-                                                                        )
-                                                                    }
-                                                                },
-                                                            false -> {
-                                                                _ = print_usage();
-                                                                false
-                                                            }
-                                                        }
-                                                }
-                                        }
-                                }
+                                    TimeoutDurationOutcome::Ok { duration } -> {
+                                        options.timeout_duration = duration;
+                                        true
+                                    }
+                                },
+                            _ -> {
+                                _ = print_usage();
+                                false
+                            }
                         }
                     }
                 }
             }
         };
-        outcome
+        transition {
+            argument_index >= argument_list.count -> true,
+            !step_ok -> false,
+            _ -> parse_arguments(argument_list, argument_index + 2u64, options)
+        }
     }
 
     machine invoke_parsed(
-        evaluator: @[u8],
+        evaluator_path: @[u8],
         source_path: @[u8],
         input_path: @[u8],
         output_path: @[u8],
@@ -1219,57 +1745,59 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: i32 = match |bytes|::buffer_allocate(65536) {
-            |bytes|::BufferCreateOutcome::Failed -> 1,
-            |bytes|::BufferCreateOutcome::Ok { buffer as source_buffer } ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact(source_path, move source_buffer) {
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } ->
-                        fail_release("gamma-invoke: source too large", move bytes_buffer, 3),
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
-                        fail_release("gamma-invoke: invalid source path", move bytes_buffer, 1),
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
-                        fail_release("gamma-invoke: failed to read source", move bytes_buffer, 1),
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_source } -> {
-                        let invocation_status: i32 = match |bytes|::buffer_allocate(4096) {
-                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                            |bytes|::BufferCreateOutcome::Ok { buffer as input_buffer } ->
-                                match input_path.length == 0 {
-                                    true -> {
-                                        let source_slice: @[u8] = |bytes|::buffer_slice(@loaded_source);
-                                        let empty_slice: @[u8] = "";
-                                        let inner_status: i32 = blocks? execute_framed(evaluator, source_slice, empty_slice, output_path, timeout_duration);
-                                        |bytes|::buffer_release(move input_buffer);
-                                        inner_status
+        let outcome: i32 = match |byte_observation|::no_nul(source_path) {
+            false -> {
+                |stderr|::ErrorConsole::write_line("gamma-invoke: invalid source path");
+                1i32
+            },
+            true ->
+                match blocks? |host_io|::read_whole_file(source_path) {
+                    |host_io|::FileReadOutcome::Missing -> {
+                        |stderr|::ErrorConsole::write_line("gamma-invoke: failed to read source");
+                        1i32
+                    },
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                        |stderr|::ErrorConsole::write_line("gamma-invoke: failed to read source");
+                        1i32
+                    },
+                    |host_io|::FileReadOutcome::Ok { contents as loaded_source } -> {
+                        let source_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@loaded_source);
+                        let invocation_status: i32 = match input_path.length == 0u64 {
+                            true -> blocks? execute_framed(evaluator_path, source_slice, "", output_path, timeout_duration),
+                            false ->
+                                match |byte_observation|::no_nul(input_path) {
+                                    false -> {
+                                        |stderr|::ErrorConsole::write_line("gamma-invoke: invalid input path");
+                                        1i32
                                     },
-                                    false ->
-                                        match blocks? |filesystem_helpers|::read_entire_file_exact(input_path, move input_buffer) {
-                                            |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } ->
-                                                fail_release("gamma-invoke: input too large", move bytes_buffer, 1),
-                                            |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
-                                                fail_release("gamma-invoke: invalid input path", move bytes_buffer, 1),
-                                            |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
-                                                fail_release("gamma-invoke: failed to read input", move bytes_buffer, 1),
-                                            |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_input } -> {
-                                                let source_slice: @[u8] = |bytes|::buffer_slice(@loaded_source);
-                                                let input_slice: @[u8] = |bytes|::buffer_slice(@loaded_input);
+                                    true ->
+                                        match blocks? |host_io|::read_whole_file(input_path) {
+                                            |host_io|::FileReadOutcome::Missing -> {
+                                                |stderr|::ErrorConsole::write_line("gamma-invoke: failed to read input");
+                                                1i32
+                                            },
+                                            |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                                |stderr|::ErrorConsole::write_line("gamma-invoke: failed to read input");
+                                                1i32
+                                            },
+                                            |host_io|::FileReadOutcome::Ok { contents as loaded_input } -> {
                                                 let inner_status: i32 = blocks? execute_framed(
-                                                    evaluator,
+                                                    evaluator_path,
                                                     source_slice,
-                                                    input_slice,
+                                                    |byte_buffer|::buffer_as_bytes(@loaded_input),
                                                     output_path,
                                                     timeout_duration
                                                 );
-                                                |bytes|::buffer_release(move loaded_input);
+                                                |byte_buffer|::buffer_release(move loaded_input);
                                                 inner_status
                                             }
                                         }
                                 }
                         };
-                        |bytes|::buffer_release(move loaded_source);
+                        |byte_buffer|::buffer_release(move loaded_source);
                         invocation_status
                     }
                 }
@@ -1278,7 +1806,7 @@ public machine run_cli(
     }
 
     machine execute_framed(
-        evaluator: @[u8],
+        evaluator_path: @[u8],
         source_bytes: @[u8],
         input_bytes: @[u8],
         output_path: @[u8],
@@ -1286,52 +1814,64 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        mutable seed: [u8; 4096];
-        let outcome: i32 = match |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_ALPHA_SEED", @mutable seed[..]) {
+        mutable seed_storage: [u8; 4096];
+        let outcome: i32 = match |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_ALPHA_SEED", @mutable seed_storage[..]) {
             |arguments|::EnvironmentRead::Ok { length } ->
-                match length > 0u64 && length <= seed.length {
-                    false -> 1,
+                match length > 0u64 && length <= seed_storage.length {
+                    false -> 1i32,
                     true ->
-                        match |bytes|::buffer_allocate(8192) {
-                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                            |bytes|::BufferCreateOutcome::Ok { buffer } ->
-                                match blocks? |filesystem_helpers|::read_entire_file_exact(evaluator, move buffer) {
-                                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as b } -> fail_release("gamma-invoke: tape too large", move b, 1),
-                                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as b } ->
-                                        fail_release("gamma-invoke: invalid tape path", move b, 1),
-                                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as b } ->
-                                        fail_release("gamma-invoke: failed to read tape", move b, 1),
-                                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as b } -> {
-                                        let raw: @[u8] = |pages|::as_slice::<u8>(@b.run);
+                        match |byte_observation|::no_nul(evaluator_path) {
+                            false -> {
+                                |stderr|::ErrorConsole::write_line("gamma-invoke: invalid tape path");
+                                1i32
+                            },
+                            true ->
+                                match blocks? |host_io|::read_whole_file(evaluator_path) {
+                                    |host_io|::FileReadOutcome::Missing -> {
+                                        |stderr|::ErrorConsole::write_line("gamma-invoke: failed to read tape");
+                                        1i32
+                                    },
+                                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                        |stderr|::ErrorConsole::write_line("gamma-invoke: failed to read tape");
+                                        1i32
+                                    },
+                                    |host_io|::FileReadOutcome::Ok { contents as loaded_tape } -> {
                                         let status: i32 = blocks? execute_tape(
-                                            @seed[0..length],
-                                            @raw[0..|bytes|::min_u64(b.length, raw.length)],
+                                            @seed_storage[0..length],
+                                            |byte_buffer|::buffer_as_bytes(@loaded_tape),
                                             source_bytes,
                                             input_bytes,
                                             output_path,
                                             timeout_duration
                                         );
-                                        |bytes|::buffer_release(move b);
+                                        |byte_buffer|::buffer_release(move loaded_tape);
                                         status
                                     }
                                 }
                         }
                 },
-            _ -> {
-                |stderr|::ErrorConsole::write_line("gamma-invoke: set OMEGA_ALPHA_SEED to the verified host seed");
-                1
-            }
+            |arguments|::EnvironmentRead::Missing -> report_missing_seed(),
+            |arguments|::EnvironmentRead::InsufficientStorage { required as _ } -> report_missing_seed(),
+            |arguments|::EnvironmentRead::InvalidEncoding -> report_missing_seed(),
+            |arguments|::EnvironmentRead::Unsupported -> report_missing_seed()
         };
         outcome
     }
 
+    machine report_missing_seed(
+    ) -> i32
+        reaches |process_authority|::StandardError
+    {
+        |stderr|::ErrorConsole::write_line("gamma-invoke: set OMEGA_ALPHA_SEED to the verified host seed");
+        1i32
+    }
+
     machine execute_tape(
-        tape_seed: @[u8],
-        tape: @[u8],
+        seed_executable: @[u8],
+        tape_bytes: @[u8],
         source_bytes: @[u8],
         input_bytes: @[u8],
         output_path: @[u8],
@@ -1339,93 +1879,38 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
         let outcome: i32 = match source_bytes.length <= 4294967295u64 && input_bytes.length <= 4294967295u64 {
-            false -> 3,
-            true ->
-                match |bytes|::buffer_allocate(12u64 +| tape.length +| source_bytes.length +| input_bytes.length) {
-                    |bytes|::BufferCreateOutcome::Failed -> 1,
-                    |bytes|::BufferCreateOutcome::Ok { buffer as req_storage } ->
-                        match frame_request(tape, source_bytes, input_bytes, move req_storage) {
-                            FrameOutcome::SourceTooLarge { request as req_buffer } -> {
-                                |bytes|::buffer_release(move req_buffer);
-                                3
-                            },
-                            FrameOutcome::OutOfMemory { request as req_buffer } -> {
-                                |bytes|::buffer_release(move req_buffer);
-                                1
-                            },
-                            FrameOutcome::Ok { request as framed_req } -> {
-                                let req_slice: @[u8] = |bytes|::buffer_slice(@framed_req);
-                                let execution_status: i32 = match |bytes|::buffer_allocate(65536) {
-                                    |bytes|::BufferCreateOutcome::Failed -> 1,
-                                    |bytes|::BufferCreateOutcome::Ok { buffer as out_storage } ->
-                                        match blocks? run_evaluator(tape_seed, req_slice, timeout_duration, move out_storage) {
-                                            EvaluatorRunOutcome::TimedOut { output as out_buffer } -> {
-                                                |bytes|::buffer_release(move out_buffer);
-                                                3
-                                            },
-                                            EvaluatorRunOutcome::Failed { output as out_buffer } -> {
-                                                |bytes|::buffer_release(move out_buffer);
-                                                1
-                                            },
-                                            EvaluatorRunOutcome::Completed { exit_code, output as captured } -> {
-                                                let captured_slice: @[u8] = |bytes|::buffer_slice(@captured);
-                                                let publish_code: i32 = match exit_code != 0 && captured_slice.length == 0 {
-                                                    true -> exit_code,
-                                                    false -> {
-                                                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-                                                        match |bytes|::buffer_allocate(4096) {
-                                                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                                                            |bytes|::BufferCreateOutcome::Ok { buffer as scratch } ->
-                                                                match blocks? |filesystem_helpers|::atomic_write_bytes(
-                                                                        output_path,
-                                                                        captured_slice,
-                                                                        is_win,
-                                                                        ".invoke.",
-                                                                        move scratch
-                                                                    ) {
-                                                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
-                                                                        |bytes|::buffer_release(move scratch_buffer);
-                                                                        |stderr|::ErrorConsole::write_line("gamma-invoke: failed to publish output");
-                                                                        1
-                                                                    },
-                                                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
-                                                                        |bytes|::buffer_release(move scratch_buffer);
-                                                                        exit_code
-                                                                    }
-                                                                }
-                                                        }
-                                                    }
-                                                };
-                                                |bytes|::buffer_release(move captured);
-                                                publish_code
-                                            }
-                                        }
-                                };
-                                |bytes|::buffer_release(move framed_req);
-                                execution_status
-                            }
+            false -> 3i32,
+            true -> {
+                let framed_request: |byte_buffer|::ByteBuffer = frame_request(tape_bytes, source_bytes, input_bytes);
+                let run_result: EvaluatorRunResult = blocks? run_evaluator(seed_executable, |byte_buffer|::buffer_as_bytes(@framed_request), timeout_duration);
+                |byte_buffer|::buffer_release(move framed_request);
+                let EvaluatorRunResult { status, exit_code, output as captured_output } = move run_result;
+                let publish_status: i32 = match status {
+                    EvaluatorRunStatus::TimedOut -> 3i32,
+                    EvaluatorRunStatus::Failed -> 1i32,
+                    EvaluatorRunStatus::Completed -> {
+                        let captured_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@captured_output);
+                        match exit_code != 0i32 && captured_slice.length == 0u64 {
+                            true -> exit_code,
+                            false ->
+                                match blocks? atomic_write_file(output_path, captured_slice, ".invoke.") {
+                                    false -> {
+                                        |stderr|::ErrorConsole::write_line("gamma-invoke: failed to publish output");
+                                        1i32
+                                    },
+                                    true -> exit_code
+                                }
                         }
-                }
+                    }
+                };
+                |byte_buffer|::buffer_release(move captured_output);
+                publish_status
+            }
         };
         outcome
-    }
-
-    machine fail_release(
-        message: @[u8],
-        buffer: |bytes|::DynamicBytes,
-        code: i32
-    ) -> i32
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-    {
-        |bytes|::buffer_release(move buffer);
-        |stderr|::ErrorConsole::write_line(message);
-        code
     }
 }

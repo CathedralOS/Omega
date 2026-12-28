@@ -1,20 +1,21 @@
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg;
-use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/text_list.omg;
 
 // Rust `cargo test` roster validation and `dag-bytes` lineage/coverage/minima
 // report validators matching `tools/xtask/src/qualification/optimizer.rs`.
 
 public machine psi_module_prefix(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "tests::control_flow::optimization::"
 }
 
 public machine wire_module_prefix(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "verification::obligation_evidence::projection_tests::"
 }
 
@@ -26,9 +27,9 @@ public const WIRE_TEST_COUNT: u64 = 16u64;
 public const PUBLISHED_OBJECT_COUNT: u64 = 38u64;
 public const POSITIVE_TEST_COUNT: u64 = 2u64;
 
-public data RosterOutcome {
-    case Failed;
-    case Ready(list: |page_arena|::TextList);
+public data RosterOutcome [linear] {
+    valid: bool8;
+    entries: |text_list|::TextList;
 }
 
 public data VisitPair [copy] {
@@ -48,12 +49,22 @@ data CounterParseOutcome [copy] {
     case Found(value: u64);
 }
 
+public machine roster_outcome_release(
+    outcome: RosterOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let RosterOutcome { valid as _, entries } = move outcome;
+    |text_list|::text_list_release(move entries);
+}
+
 public machine shift_proof_at(
-    index: u64
+    entry_index: u64
 ) -> @[u8]
-    requires index < SHIFT_PROOF_COUNT
-    reaches none {
-    transition index {
+    requires entry_index < SHIFT_PROOF_COUNT
+    reaches none
+{
+    transition entry_index {
         0u64 -> "bounded_denotation::arithmetic_bounds::tests::shift_bounds_derive_without_rule_axioms",
         1u64 -> "bounded_denotation::equality::tests::shift_left_with_opaque_unit_value_preserves_compositional_transport",
         2u64 -> "bounded_denotation::equality::tests::value_equality_transport_derives_wrapping_shifts_without_decisions",
@@ -76,11 +87,12 @@ public machine shift_proof_at(
 }
 
 public machine wire_test_at(
-    index: u64
+    entry_index: u64
 ) -> @[u8]
-    requires index < WIRE_TEST_COUNT
-    reaches none {
-    transition index {
+    requires entry_index < WIRE_TEST_COUNT
+    reaches none
+{
+    transition entry_index {
         0u64 -> "verification::obligation_evidence::projection_tests::a_restricted_primitive_store_owns_its_receiving_range_seal",
         1u64 -> "verification::obligation_evidence::projection_tests::byte_bounds_seals_belong_to_the_exact_operation_endpoints",
         2u64 -> "verification::obligation_evidence::projection_tests::duplicate_and_unowned_dormant_seals_are_refused",
@@ -101,11 +113,12 @@ public machine wire_test_at(
 }
 
 public machine published_object_at(
-    index: u64
+    entry_index: u64
 ) -> @[u8]
-    requires index < PUBLISHED_OBJECT_COUNT
-    reaches none {
-    transition index {
+    requires entry_index < PUBLISHED_OBJECT_COUNT
+    reaches none
+{
+    transition entry_index {
         0u64 -> "backing_geometry::incoming_calls::invocation_index_tests::caller_invocation_index_matches_linear_lookup",
         1u64 -> "backing_geometry::incoming_calls::source_sites::tests::cleanup_sites_keep_action_subjects_and_requirements",
         2u64 -> "backing_geometry::incoming_calls::source_sites::tests::source_operation_index_matches_linear_lookup",
@@ -148,22 +161,24 @@ public machine published_object_at(
 }
 
 public machine positive_test_at(
-    index: u64
+    entry_index: u64
 ) -> @[u8]
-    requires index < POSITIVE_TEST_COUNT
-    reaches none {
-    transition index {
+    requires entry_index < POSITIVE_TEST_COUNT
+    reaches none
+{
+    transition entry_index {
         0u64 -> "aegraph::byte_replay::compare_production_traces",
         _ -> "aegraph::byte_replay::generated_scalar_matrix"
     }
 }
 
 public machine timing_test_at(
-    index: u64
+    entry_index: u64
 ) -> @[u8]
-    requires index < TIMING_TEST_COUNT
-    reaches none {
-    transition index {
+    requires entry_index < TIMING_TEST_COUNT
+    reaches none
+{
+    transition entry_index {
         0u64 -> "aegraph::cost_calibrator::tests::calibrate_and_print_host_cost_table",
         1u64 -> "aegraph::cost_calibrator::tests::cost_calibrator_produces_valid_non_zero_table",
         _ -> "aegraph::region_benchmarks::time_region_boundaries"
@@ -171,11 +186,12 @@ public machine timing_test_at(
 }
 
 public machine psi_rule_name_at(
-    index: u64
+    rule_index: u64
 ) -> @[u8]
-    requires index < PSI_RULE_COUNT
-    reaches none {
-    transition index {
+    requires rule_index < PSI_RULE_COUNT
+    reaches none
+{
+    transition rule_index {
         0u64 -> "control_flow_cleanup",
         1u64 -> "sccp",
         2u64 -> "copy_propagation",
@@ -189,11 +205,12 @@ public machine psi_rule_name_at(
 }
 
 public machine psi_rule_case_name_at(
-    index: u64
+    rule_index: u64
 ) -> @[u8]
-    requires index < PSI_RULE_COUNT
-    reaches none {
-    transition index {
+    requires rule_index < PSI_RULE_COUNT
+    reaches none
+{
+    transition rule_index {
         0u64 -> "ControlFlowCleanup",
         1u64 -> "SparseConditionalConstantPropagation",
         2u64 -> "CopyPropagation",
@@ -207,11 +224,12 @@ public machine psi_rule_case_name_at(
 }
 
 public machine psi_rule_test_at(
-    index: u64
+    rule_index: u64
 ) -> @[u8]
-    requires index < PSI_RULE_COUNT
-    reaches none {
-    transition index {
+    requires rule_index < PSI_RULE_COUNT
+    reaches none
+{
+    transition rule_index {
         0u64 -> "control_flow_cleanup_swaps_negated_conditional_and_preserves_proofs",
         1u64 -> "sccp_folds_absorbing_constants_and_reflexive_ops_without_folding_signed_saturation",
         2u64 -> "copy_propagation_reads_the_mutated_place_after_an_indirect_call",
@@ -224,293 +242,138 @@ public machine psi_rule_test_at(
     }
 }
 
-public machine text_list_contains(
-    list: @|page_arena|::TextList,
-    needle: @[u8]
-) -> bool8
-    reaches none {
-    let total: u64 = |page_arena|::text_list_count(list);
-    scan_list(list, needle, 0u64, total)
-
-    machine scan_list(
-        list: @|page_arena|::TextList,
-        needle: @[u8],
-        position: u64,
-        total: u64
-    ) -> bool8
-        requires position <= total
-        terminates by total - position
-        reaches none {
-        let outcome: bool8 = match position >= total {
-            true -> false,
-            false -> {
-                let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
-                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
-                let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-                let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
-                match |byte_text|::bytes_equal(@backing[item_start..item_end], needle) {
-                    true -> true,
-                    false -> scan_list(list, needle, position + 1u64, total)
-                }
-            }
-        };
-        outcome
-    }
-}
-
 public machine build_roster_from_lines(
     lines_bytes: @[u8]
 ) -> RosterOutcome
-    terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: RosterOutcome = match |page_arena|::text_list_open() {
-        |page_arena|::TextListOpenOutcome::Failed -> RosterOutcome::Failed,
-        |page_arena|::TextListOpenOutcome::Ready { list } -> collect_lines(lines_bytes, 0u64, move list, 0u64, false, 0u64, 0u64)
-    };
-    outcome
+    crashes? Abort
+{
+    mutable collected: |text_list|::TextList = |text_list|::text_list_create();
+    let roster_valid: bool8 = collect_ordered_lines(lines_bytes, 0u64, @mutable collected, false, 0u64, 0u64);
+    let non_empty: bool8 = roster_valid && |text_list|::text_list_count(@collected) > 0u64;
+    RosterOutcome { valid: non_empty, entries: move collected }
 
-    machine collect_lines(
-        bytes: @[u8],
-        offset: u64,
-        list: |page_arena|::TextList,
-        count: u64,
+    machine collect_ordered_lines(
+        source_bytes: @[u8],
+        cursor: u64,
+        destination: @mutable |text_list|::TextList,
         has_previous: bool8,
         previous_start: u64,
         previous_end: u64
-    ) -> RosterOutcome
-        requires offset <= bytes.length, previous_start <= previous_end, previous_end <= bytes.length
-        terminates by bytes.length - offset
+    ) -> bool8
+        requires cursor <= source_bytes.length && previous_start <= previous_end && previous_end <= source_bytes.length
+        terminates by source_bytes.length - cursor
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RosterOutcome = match offset >= bytes.length {
-            true ->
-                match count > 0u64 {
-                    true -> RosterOutcome::Ready { list: move list },
-                    false -> {
-                        |page_arena|::text_list_close(move list);
-                        RosterOutcome::Failed
-                    }
-                },
+        crashes? Abort
+    {
+        let outcome: bool8 = match cursor >= source_bytes.length {
+            true -> true,
             false -> {
-                let newline_pos: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
-                let line_end: u64 = match newline_pos > offset && bytes[newline_pos - 1u64] == 13u8 {
-                    true -> newline_pos - 1u64,
-                    false -> newline_pos
+                let newline_offset: u64 = |byte_buffer|::find_byte_from(source_bytes, 10u8, cursor);
+                let line_end: u64 = match newline_offset > cursor && source_bytes[newline_offset - 1u64] == 13u8 {
+                    true -> newline_offset - 1u64,
+                    false -> newline_offset
                 };
-                let next_offset: u64 = match newline_pos < bytes.length {
-                    true -> newline_pos + 1u64,
-                    false -> newline_pos
+                let next_cursor: u64 = match newline_offset < source_bytes.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
                 };
-                let line: @[u8] = @bytes[offset..line_end];
-                let ordered_ok: bool8 = line.length > 0u64 && (!has_previous || bytes_lex_less_than(@bytes[previous_start..previous_end], line));
+                let line_slice: @[u8] = @source_bytes[cursor..line_end];
+                let ordered_ok: bool8 = line_slice.length > 0u64 && (!has_previous || |byte_buffer|::bytes_compare(
+                    @source_bytes[previous_start..previous_end],
+                    line_slice
+                ) < 0i8);
                 match ordered_ok {
-                    false -> {
-                        |page_arena|::text_list_close(move list);
-                        RosterOutcome::Failed
-                    },
-                    true ->
-                        match |page_arena|::text_list_push(move list, line) {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                RosterOutcome::Failed
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as next_list } ->
-                                collect_lines(bytes, next_offset, move next_list, count +% 1u64, true, offset, line_end)
-                        }
+                    false -> false,
+                    true -> {
+                        |text_list|::text_list_append(destination, line_slice);
+                        collect_ordered_lines(source_bytes, next_cursor, destination, true, cursor, line_end)
+                    }
                 }
             }
         };
         outcome
-    }
-
-    machine bytes_lex_less_than(
-        left: @[u8],
-        right: @[u8]
-    ) -> bool8
-        reaches none {
-        compare_at(left, right, 0u64)
-
-        machine compare_at(
-            left: @[u8],
-            right: @[u8],
-            position: u64
-        ) -> bool8
-            requires position <= left.length, position <= right.length
-            terminates by left.length - position
-            reaches none {
-            let outcome: bool8 = match position >= left.length || position >= right.length {
-                true -> left.length < right.length,
-                false ->
-                    match left[position] == right[position] {
-                        false -> left[position] < right[position],
-                        true -> compare_at(left, right, position + 1u64)
-                    }
-            };
-            outcome
-        }
     }
 }
 
 public machine verify_passing_tests(
-    output: @[u8],
-    required_roster: @|page_arena|::TextList,
+    cargo_output: @[u8],
+    required_roster: @|text_list|::TextList,
     require_filtered: bool8,
     expected_filtered: u64,
     require_exact_count: bool8
 ) -> RosterOutcome
-    terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: RosterOutcome = match |page_arena|::text_list_open() {
-        |page_arena|::TextListOpenOutcome::Failed -> RosterOutcome::Failed,
-        |page_arena|::TextListOpenOutcome::Ready { list as names } ->
-            match |page_arena|::text_list_open() {
-                |page_arena|::TextListOpenOutcome::Failed -> {
-                    |page_arena|::text_list_close(move names);
-                    RosterOutcome::Failed
-                },
-                |page_arena|::TextListOpenOutcome::Ready { list as outcomes } ->
-                    scan_cargo_lines(output, 0u64, required_roster, require_filtered, expected_filtered, require_exact_count, move names, move outcomes)
-            }
+    crashes? Abort
+{
+    mutable passed_names: |text_list|::TextList = |text_list|::text_list_create();
+    mutable seen_clean_names: |text_list|::StringSet = |text_list|::string_set_create();
+    mutable passed_outcomes: |text_list|::StringSet = |text_list|::string_set_create();
+    let scanned_ok: bool8 = scan_cargo_lines(cargo_output, 0u64, @mutable passed_names, @mutable seen_clean_names, @mutable passed_outcomes);
+    let passed_count: u64 = |text_list|::text_list_count(@passed_names);
+    let required_count: u64 = |text_list|::text_list_count(required_roster);
+    let roster_ok: bool8 = scanned_ok && passed_count > 0u64 && (!require_exact_count || passed_count == required_count) && all_required_present(
+        required_roster,
+        @passed_outcomes,
+        0u64,
+        required_count
+    );
+    |text_list|::string_set_release(move seen_clean_names);
+    |text_list|::string_set_release(move passed_outcomes);
+    let summary_ok: bool8 = match roster_ok {
+        false -> false,
+        true -> check_test_result_line(cargo_output, passed_count, require_filtered, expected_filtered)
     };
-    outcome
+    RosterOutcome { valid: summary_ok, entries: move passed_names }
 
     machine scan_cargo_lines(
-        output: @[u8],
-        offset: u64,
-        required_roster: @|page_arena|::TextList,
-        require_filtered: bool8,
-        expected_filtered: u64,
-        require_exact_count: bool8,
-        names: |page_arena|::TextList,
-        outcomes: |page_arena|::TextList
-    ) -> RosterOutcome
-        requires offset <= output.length
-        terminates by output.length - offset
+        output_bytes: @[u8],
+        cursor: u64,
+        passed_names: @mutable |text_list|::TextList,
+        seen_clean_names: @mutable |text_list|::StringSet,
+        passed_outcomes: @mutable |text_list|::StringSet
+    ) -> bool8
+        requires cursor <= output_bytes.length
+        terminates by output_bytes.length - cursor
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RosterOutcome = match offset >= output.length {
-            true -> finish_cargo_validation(output, required_roster, require_filtered, expected_filtered, require_exact_count, move names, move outcomes),
+        crashes? Abort
+    {
+        let outcome: bool8 = match cursor >= output_bytes.length {
+            true -> true,
             false -> {
-                let newline_pos: u64 = |byte_text|::find_byte(output, 10u8, offset);
-                let line_end: u64 = match newline_pos > offset && output[newline_pos - 1u64] == 13u8 {
-                    true -> newline_pos - 1u64,
-                    false -> newline_pos
+                let newline_offset: u64 = |byte_buffer|::find_byte_from(output_bytes, 10u8, cursor);
+                let line_end: u64 = match newline_offset > cursor && output_bytes[newline_offset - 1u64] == 13u8 {
+                    true -> newline_offset - 1u64,
+                    false -> newline_offset
                 };
-                let next_offset: u64 = match newline_pos < output.length {
-                    true -> newline_pos + 1u64,
-                    false -> newline_pos
+                let next_cursor: u64 = match newline_offset < output_bytes.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
                 };
-                let line: @[u8] = @output[offset..line_end];
-                let is_test_line: bool8 = |byte_text|::starts_with(line, "test ") && !|byte_text|::starts_with(line, "test result:");
+                let line_slice: @[u8] = @output_bytes[cursor..line_end];
+                let is_test_line: bool8 = |byte_buffer|::bytes_starts_with(line_slice, "test ") && !|byte_buffer|::bytes_starts_with(line_slice, "test result:");
                 match !is_test_line {
-                    true ->
-                        scan_cargo_lines(
-                            output,
-                            next_offset,
-                            required_roster,
-                            require_filtered,
-                            expected_filtered,
-                            require_exact_count,
-                            move names,
-                            move outcomes
-                        ),
-                    false -> {
-                        let ok_suffix: bool8 = line.length >= 12u64 && |byte_text|::ends_with(line, " ... ok");
-                        match !ok_suffix {
+                    true -> scan_cargo_lines(output_bytes, next_cursor, passed_names, seen_clean_names, passed_outcomes),
+                    false ->
+                        match line_slice.length >= 12u64 && |byte_buffer|::bytes_ends_with(line_slice, " ... ok") {
+                            false -> false,
                             true -> {
-                                |page_arena|::text_list_close(move names);
-                                |page_arena|::text_list_close(move outcomes);
-                                RosterOutcome::Failed
-                            },
-                            false -> {
-                                let outcome_name: @[u8] = @line[5..(line.length - 7u64)];
-                                let clean_name: @[u8] = match outcome_name.length >= 15u64 && |byte_text|::ends_with(outcome_name, " - should panic") {
+                                let outcome_name: @[u8] = @line_slice[5..(line_slice.length - 7u64)];
+                                let clean_name: @[u8] = match outcome_name.length >= 15u64 && |byte_buffer|::bytes_ends_with(outcome_name, " - should panic") {
                                     true -> @outcome_name[0..(outcome_name.length - 15u64)],
                                     false -> outcome_name
                                 };
-                                match clean_name.length == 0u64 || text_list_contains(@names, clean_name) {
-                                    true -> {
-                                        |page_arena|::text_list_close(move names);
-                                        |page_arena|::text_list_close(move outcomes);
-                                        RosterOutcome::Failed
-                                    },
-                                    false ->
-                                        match |page_arena|::text_list_push(move names, clean_name) {
-                                            |page_arena|::TextListOutcome::Failed { list as kept_names } -> {
-                                                |page_arena|::text_list_close(move kept_names);
-                                                |page_arena|::text_list_close(move outcomes);
-                                                RosterOutcome::Failed
-                                            },
-                                            |page_arena|::TextListOutcome::Ready { list as next_names } ->
-                                                match |page_arena|::text_list_push(move outcomes, outcome_name) {
-                                                    |page_arena|::TextListOutcome::Failed { list as kept_outcomes } -> {
-                                                        |page_arena|::text_list_close(move next_names);
-                                                        |page_arena|::text_list_close(move kept_outcomes);
-                                                        RosterOutcome::Failed
-                                                    },
-                                                    |page_arena|::TextListOutcome::Ready { list as next_outcomes } ->
-                                                        scan_cargo_lines(
-                                                            output,
-                                                            next_offset,
-                                                            required_roster,
-                                                            require_filtered,
-                                                            expected_filtered,
-                                                            require_exact_count,
-                                                            move next_names,
-                                                            move next_outcomes
-                                                        )
-                                                }
-                                        }
+                                match clean_name.length == 0u64 || |text_list|::string_set_contains(seen_clean_names, clean_name) {
+                                    true -> false,
+                                    false -> {
+                                        let _inserted_clean: bool8 = |text_list|::string_set_insert(seen_clean_names, clean_name);
+                                        let _inserted_outcome: bool8 = |text_list|::string_set_insert(passed_outcomes, outcome_name);
+                                        |text_list|::text_list_append(passed_names, clean_name);
+                                        scan_cargo_lines(output_bytes, next_cursor, passed_names, seen_clean_names, passed_outcomes)
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine finish_cargo_validation(
-        output: @[u8],
-        required_roster: @|page_arena|::TextList,
-        require_filtered: bool8,
-        expected_filtered: u64,
-        require_exact_count: bool8,
-        names: |page_arena|::TextList,
-        outcomes: |page_arena|::TextList
-    ) -> RosterOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let passed_count: u64 = |page_arena|::text_list_count(@names);
-        let required_count: u64 = |page_arena|::text_list_count(required_roster);
-        let roster_ok: bool8 = passed_count > 0u64 && (!require_exact_count || passed_count == required_count) && all_required_present(
-            required_roster,
-            @outcomes,
-            0u64,
-            required_count
-        );
-        |page_arena|::text_list_close(move outcomes);
-        let outcome: RosterOutcome = match !roster_ok {
-            true -> {
-                |page_arena|::text_list_close(move names);
-                RosterOutcome::Failed
-            },
-            false -> {
-                let summary_ok: bool8 = check_test_result_line(output, passed_count, require_filtered, expected_filtered);
-                match summary_ok {
-                    true -> RosterOutcome::Ready { list: move names },
-                    false -> {
-                        |page_arena|::text_list_close(move names);
-                        RosterOutcome::Failed
-                    }
                 }
             }
         };
@@ -518,107 +381,87 @@ public machine verify_passing_tests(
     }
 
     machine all_required_present(
-        required: @|page_arena|::TextList,
-        outcomes: @|page_arena|::TextList,
-        position: u64,
-        total: u64
+        required: @|text_list|::TextList,
+        outcomes: @|text_list|::StringSet,
+        entry_index: u64,
+        total_count: u64
     ) -> bool8
-        requires position <= total
-        terminates by total - position
-        reaches none {
-        let outcome: bool8 = match position >= total {
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        reaches none
+    {
+        let outcome: bool8 = match entry_index >= total_count {
             true -> true,
-            false -> {
-                let backing: @[u8] = |pages|::as_slice::<u8>(@required.payload.run);
-                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(required, position, backing.length);
-                let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-                let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
-                match text_list_contains(outcomes, @backing[item_start..item_end]) {
+            false ->
+                match |text_list|::string_set_contains(outcomes, |text_list|::text_list_at(required, entry_index)) {
                     false -> false,
-                    true -> all_required_present(required, outcomes, position + 1u64, total)
+                    true -> all_required_present(required, outcomes, entry_index + 1u64, total_count)
                 }
-            }
         };
         outcome
     }
 
     machine check_test_result_line(
-        output: @[u8],
+        output_bytes: @[u8],
         passed_count: u64,
         require_filtered: bool8,
         expected_filtered: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: bool8 = match find_unique_line(output, "test result: ") {
+        crashes? Abort
+    {
+        let outcome: bool8 = match find_unique_line(output_bytes, "test result: ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
-                let safe_end: u64 = |page_arena|::minimum_u64(end, output.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
-                let line: @[u8] = @output[safe_start..safe_end];
-                match |page_arena|::open_arena(128u64) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                        let built: |page_arena|::ArenaGrowOutcome = push_summary_prefix(move arena, passed_count);
-                        match built {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move kept);
-                                false
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as prefix_arena } -> {
-                                let prefix_full: @[u8] = |pages|::as_slice::<u8>(@prefix_arena.run);
-                                let prefix_used: u64 = |page_arena|::minimum_u64(prefix_arena.used_bytes, prefix_full.length);
-                                let prefix_slice: @[u8] = @prefix_full[0..prefix_used];
-                                let valid: bool8 = prefix_slice.length <= line.length && |byte_text|::starts_with(line, prefix_slice) && parse_filtered_tail(
-                                    @line[prefix_slice.length..line.length],
-                                    require_filtered,
-                                    expected_filtered
-                                );
-                                |page_arena|::arena_close(move prefix_arena);
-                                valid
-                            }
-                        }
-                    }
-                }
+                let safe_end: u64 = |byte_buffer|::min_u64(end, output_bytes.length);
+                let safe_start: u64 = |byte_buffer|::min_u64(start, safe_end);
+                let summary_line: @[u8] = @output_bytes[safe_start..safe_end];
+                mutable expected_prefix: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(96u64);
+                |byte_buffer|::buffer_append_bytes(@mutable expected_prefix, "ok. ");
+                |byte_buffer|::buffer_append_u64(@mutable expected_prefix, passed_count);
+                |byte_buffer|::buffer_append_bytes(@mutable expected_prefix, " passed; 0 failed; 0 ignored; 0 measured; ");
+                let valid: bool8 = matches_summary_prefix(summary_line, |byte_buffer|::buffer_as_bytes(@expected_prefix), require_filtered, expected_filtered);
+                |byte_buffer|::buffer_release(move expected_prefix);
+                valid
             }
         };
         outcome
 
-        machine push_summary_prefix(
-            arena: |page_arena|::PageArena,
-            passed_count: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move arena, "ok. ") {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as with_prefix_count } ->
-                    match |page_arena|::arena_push_u64_decimal(move with_prefix_count, passed_count) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as with_middle_label } ->
-                            |page_arena|::arena_push_slice(move with_middle_label, " passed; 0 failed; 0 ignored; 0 measured; ")
+        machine matches_summary_prefix(
+            summary_line: @[u8],
+            prefix_slice: @[u8],
+            require_filtered: bool8,
+            expected_filtered: u64
+        ) -> bool8
+            reaches none
+        {
+            let outcome: bool8 = match prefix_slice.length <= summary_line.length {
+                false -> false,
+                true ->
+                    match |byte_buffer|::bytes_starts_with(summary_line, prefix_slice) {
+                        false -> false,
+                        true -> parse_filtered_tail(@summary_line[prefix_slice.length..summary_line.length], require_filtered, expected_filtered)
                     }
             };
             outcome
         }
 
         machine parse_filtered_tail(
-            tail: @[u8],
+            tail_bytes: @[u8],
             require_filtered: bool8,
             expected_filtered: u64
         ) -> bool8
-            reaches none {
-            let semi_pos: u64 = |byte_text|::find_byte(tail, 59u8, 0u64);
-            let segment: @[u8] = @tail[0..semi_pos];
-            let outcome: bool8 = match segment.length >= 13u64 && |byte_text|::ends_with(segment, " filtered out") {
+            reaches none
+        {
+            let semicolon_offset: u64 = |byte_buffer|::find_byte(tail_bytes, 59u8);
+            let segment: @[u8] = @tail_bytes[0..semicolon_offset];
+            let outcome: bool8 = match segment.length >= 13u64 && |byte_buffer|::bytes_ends_with(segment, " filtered out") {
                 false -> false,
                 true ->
-                    match parse_decimal_strict(@segment[0..(segment.length - 13u64)]) {
-                        CounterParseOutcome::Invalid -> false,
-                        CounterParseOutcome::Found { value } -> !require_filtered || value == expected_filtered
+                    match |byte_buffer|::parse_u64_decimal(@segment[0..(segment.length - 13u64)]) {
+                        |byte_buffer|::ParsedU64::Invalid -> false,
+                        |byte_buffer|::ParsedU64::Ok { value } -> !require_filtered || value == expected_filtered
                     }
             };
             outcome
@@ -627,55 +470,31 @@ public machine verify_passing_tests(
 }
 
 public machine verify_psi_regressions(
-    passed_names: @|page_arena|::TextList
+    passed_names: @|text_list|::TextList
 ) -> bool8
-    terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     check_rule_step(passed_names, 0u64)
 
     machine check_rule_step(
-        passed_names: @|page_arena|::TextList,
+        passed_names: @|text_list|::TextList,
         rule_index: u64
     ) -> bool8
         requires rule_index <= PSI_RULE_COUNT
         terminates by PSI_RULE_COUNT - rule_index
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match rule_index >= PSI_RULE_COUNT {
             true -> true,
             false -> {
-                let test_suffix: @[u8] = psi_rule_test_at(rule_index);
-                let module_prefix: @[u8] = psi_module_prefix();
-                let reserve: u64 = |page_arena|::checked_add_u64(module_prefix.length, test_suffix.length);
-                match |page_arena|::open_arena(reserve) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                        match |page_arena|::arena_push_slice(move arena, module_prefix) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move kept);
-                                false
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as prefixed } ->
-                                match |page_arena|::arena_push_slice(move prefixed, test_suffix) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        false
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as full_name } -> {
-                                        let full_slice: @[u8] = |pages|::as_slice::<u8>(@full_name.run);
-                                        let full_used: u64 = |page_arena|::minimum_u64(full_name.used_bytes, full_slice.length);
-                                        let present: bool8 = text_list_contains(passed_names, @full_slice[0..full_used]);
-                                        |page_arena|::arena_close(move full_name);
-                                        match present {
-                                            false -> false,
-                                            true -> check_rule_step(passed_names, rule_index + 1u64)
-                                        }
-                                    }
-                                }
-                        }
+                let full_test_name: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(psi_module_prefix(), psi_rule_test_at(rule_index));
+                let present: bool8 = |text_list|::text_list_contains(passed_names, |byte_buffer|::buffer_as_bytes(@full_test_name));
+                |byte_buffer|::buffer_release(move full_test_name);
+                match present {
+                    false -> false,
+                    true -> check_rule_step(passed_names, rule_index + 1u64)
                 }
             }
         };
@@ -684,28 +503,27 @@ public machine verify_psi_regressions(
 }
 
 public machine check_dag_reports(
-    log: @[u8]
+    report_log: @[u8]
 ) -> bool8
-    terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    check_proofs(log) && check_correspondence(log) && check_exact_single(log, "DAG lineage ", "regions=184 checked_transports=2") && check_inventory(log)
-        && check_isa_matrix_and_costs(log, "x86_64") && check_isa_matrix_and_costs(log, "arm64")
+    crashes? Abort
+{
+    check_proofs(report_log) && check_correspondence(report_log) && check_exact_single(report_log, "DAG lineage ", "regions=184 checked_transports=2")
+        && check_inventory(report_log) && check_isa_matrix_and_costs(report_log, "x86_64") && check_isa_matrix_and_costs(report_log, "arm64")
 
     machine check_proofs(
-        log: @[u8]
+        report_log: @[u8]
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: bool8 = match find_unique_line(log, "DAG proof_coverage ") {
+        crashes? Abort
+    {
+        let outcome: bool8 = match find_unique_line(report_log, "DAG proof_coverage ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start as coverage_start, end as coverage_end } -> {
-                let safe_end: u64 = |page_arena|::minimum_u64(coverage_end, log.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(coverage_start, safe_end);
-                let coverage_line: @[u8] = @log[safe_start..safe_end];
+                let safe_end: u64 = |byte_buffer|::min_u64(coverage_end, report_log.length);
+                let safe_start: u64 = |byte_buffer|::min_u64(coverage_start, safe_end);
+                let coverage_line: @[u8] = @report_log[safe_start..safe_end];
                 let retained: CounterParseOutcome = find_counter_in_row(coverage_line, "retained=");
                 let discharged: CounterParseOutcome = find_counter_in_row(coverage_line, "discharged=");
                 match retained {
@@ -717,13 +535,10 @@ public machine check_dag_reports(
                                 match retained_count <= 8u64 && discharged_count <= 8u64 && retained_count + discharged_count == 8u64 {
                                     false -> false,
                                     true ->
-                                        match verify_proof_coverage_exact(coverage_line, retained_count, discharged_count) && verify_disposition(
-                                                log,
-                                                discharged_count
-                                            ) {
-                                            false -> false,
-                                            true -> verify_checked_exact_facts(log, retained_count, discharged_count)
-                                        }
+                                        verify_proof_coverage_exact(coverage_line, retained_count, discharged_count) && verify_disposition(
+                                            report_log,
+                                            discharged_count
+                                        ) && verify_checked_exact_facts(report_log, retained_count, discharged_count)
                                 }
                         }
                 }
@@ -738,114 +553,77 @@ public machine check_dag_reports(
         discharged_count: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: bool8 = match |page_arena|::open_arena(160u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let step_one: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "observed=8 checked=8 unchecked=0 retained=");
-                let step_two: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_one, retained_count, " discharged=");
-                let step_three: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_two, discharged_count, " unresolved_checked=0");
-                match step_three {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                        let matched: bool8 = |byte_text|::bytes_equal(coverage_line, arena_used_slice(@ready));
-                        |page_arena|::arena_close(move ready);
-                        matched
-                    }
-                }
-            }
-        };
-        outcome
+        crashes? Abort
+    {
+        mutable expected_row: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(128u64);
+        |byte_buffer|::buffer_append_bytes(@mutable expected_row, "observed=8 checked=8 unchecked=0 retained=");
+        |byte_buffer|::buffer_append_u64(@mutable expected_row, retained_count);
+        |byte_buffer|::buffer_append_bytes(@mutable expected_row, " discharged=");
+        |byte_buffer|::buffer_append_u64(@mutable expected_row, discharged_count);
+        |byte_buffer|::buffer_append_bytes(@mutable expected_row, " unresolved_checked=0");
+        let matched: bool8 = |byte_buffer|::bytes_equal(coverage_line, |byte_buffer|::buffer_as_bytes(@expected_row));
+        |byte_buffer|::buffer_release(move expected_row);
+        matched
     }
 
     machine verify_disposition(
-        log: @[u8],
+        report_log: @[u8],
         discharged_count: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: bool8 = match find_unique_line(log, "DAG exact_disposition ") {
+        crashes? Abort
+    {
+        let outcome: bool8 = match find_unique_line(report_log, "DAG exact_disposition ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
-                let safe_end: u64 = |page_arena|::minimum_u64(end, log.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
-                let line: @[u8] = @log[safe_start..safe_end];
-                match |page_arena|::open_arena(96u64) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                        let built: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
-                            |page_arena|::arena_push_slice(move arena, "discharged="),
-                            discharged_count,
-                            " unresolved=0"
-                        );
-                        match built {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move kept);
-                                false
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                                let matched: bool8 = |byte_text|::bytes_equal(line, arena_used_slice(@ready));
-                                |page_arena|::arena_close(move ready);
-                                matched
-                            }
-                        }
-                    }
-                }
+                let safe_end: u64 = |byte_buffer|::min_u64(end, report_log.length);
+                let safe_start: u64 = |byte_buffer|::min_u64(start, safe_end);
+                let disposition_line: @[u8] = @report_log[safe_start..safe_end];
+                mutable expected_row: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+                |byte_buffer|::buffer_append_bytes(@mutable expected_row, "discharged=");
+                |byte_buffer|::buffer_append_u64(@mutable expected_row, discharged_count);
+                |byte_buffer|::buffer_append_bytes(@mutable expected_row, " unresolved=0");
+                let matched: bool8 = |byte_buffer|::bytes_equal(disposition_line, |byte_buffer|::buffer_as_bytes(@expected_row));
+                |byte_buffer|::buffer_release(move expected_row);
+                matched
             }
         };
         outcome
     }
 
     machine verify_checked_exact_facts(
-        log: @[u8],
+        report_log: @[u8],
         retained_count: u64,
         discharged_count: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: bool8 = match find_unique_line(log, "DAG checked_exact_facts ") {
+        crashes? Abort
+    {
+        let outcome: bool8 = match find_unique_line(report_log, "DAG checked_exact_facts ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
-                let safe_end: u64 = |page_arena|::minimum_u64(end, log.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
-                let line: @[u8] = @log[safe_start..safe_end];
-                match find_counter_in_row(line, "commuted=") {
+                let safe_end: u64 = |byte_buffer|::min_u64(end, report_log.length);
+                let safe_start: u64 = |byte_buffer|::min_u64(start, safe_end);
+                let facts_line: @[u8] = @report_log[safe_start..safe_end];
+                match find_counter_in_row(facts_line, "commuted=") {
                     CounterParseOutcome::Invalid -> false,
                     CounterParseOutcome::Found { value as commuted_count } ->
                         match commuted_count > retained_count {
                             true -> false,
-                            false ->
-                                match |page_arena|::open_arena(128u64) {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                                        let with_retained: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
-                                            |page_arena|::arena_push_slice(move arena, "input=8 retained="),
-                                            retained_count,
-                                            " commuted="
-                                        );
-                                        let with_commuted: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move with_retained, commuted_count, " absent=");
-                                        let with_absent: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move with_commuted, discharged_count, "");
-                                        match with_absent {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                                |page_arena|::arena_close(move kept);
-                                                false
-                                            },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                                                let matched: bool8 = |byte_text|::bytes_equal(line, arena_used_slice(@ready));
-                                                |page_arena|::arena_close(move ready);
-                                                matched
-                                            }
-                                        }
-                                    }
-                                }
+                            false -> {
+                                mutable expected_row: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(96u64);
+                                |byte_buffer|::buffer_append_bytes(@mutable expected_row, "input=8 retained=");
+                                |byte_buffer|::buffer_append_u64(@mutable expected_row, retained_count);
+                                |byte_buffer|::buffer_append_bytes(@mutable expected_row, " commuted=");
+                                |byte_buffer|::buffer_append_u64(@mutable expected_row, commuted_count);
+                                |byte_buffer|::buffer_append_bytes(@mutable expected_row, " absent=");
+                                |byte_buffer|::buffer_append_u64(@mutable expected_row, discharged_count);
+                                let matched: bool8 = |byte_buffer|::bytes_equal(facts_line, |byte_buffer|::buffer_as_bytes(@expected_row));
+                                |byte_buffer|::buffer_release(move expected_row);
+                                matched
+                            }
                         }
                 }
             }
@@ -854,18 +632,18 @@ public machine check_dag_reports(
     }
 
     machine check_correspondence(
-        log: @[u8]
+        report_log: @[u8]
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: bool8 = match find_unique_line(log, "DAG correspondence ") {
+        crashes? Abort
+    {
+        let outcome: bool8 = match find_unique_line(report_log, "DAG correspondence ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
-                let safe_end: u64 = |page_arena|::minimum_u64(end, log.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
-                let row_slice: @[u8] = @log[safe_start..safe_end];
+                let safe_end: u64 = |byte_buffer|::min_u64(end, report_log.length);
+                let safe_start: u64 = |byte_buffer|::min_u64(start, safe_end);
+                let row_slice: @[u8] = @report_log[safe_start..safe_end];
                 match find_counter_in_row(row_slice, "scalar=") {
                     CounterParseOutcome::Invalid -> false,
                     CounterParseOutcome::Found { value as scalar_count } ->
@@ -877,38 +655,21 @@ public machine check_dag_reports(
                                     CounterParseOutcome::Found { value as transfer_count } ->
                                         match scalar_count <= 184u64 && packed_count <= 184u64 && scalar_count + packed_count == 184u64 && transfer_count <= scalar_count {
                                             false -> false,
-                                            true ->
-                                                match |page_arena|::open_arena(224u64) {
-                                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                                    |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                                                        let with_scalar: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
-                                                            |page_arena|::arena_push_slice(move arena, "checked=184 scalar="),
-                                                            scalar_count,
-                                                            " packed="
-                                                        );
-                                                        let with_packed: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
-                                                            move with_scalar,
-                                                            packed_count,
-                                                            " unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers="
-                                                        );
-                                                        let with_transfers: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
-                                                            move with_packed,
-                                                            transfer_count,
-                                                            ""
-                                                        );
-                                                        match with_transfers {
-                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                                                |page_arena|::arena_close(move kept);
-                                                                false
-                                                            },
-                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                                                                let matched: bool8 = |byte_text|::bytes_equal(row_slice, arena_used_slice(@ready));
-                                                                |page_arena|::arena_close(move ready);
-                                                                matched
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                            true -> {
+                                                mutable expected_row: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(192u64);
+                                                |byte_buffer|::buffer_append_bytes(@mutable expected_row, "checked=184 scalar=");
+                                                |byte_buffer|::buffer_append_u64(@mutable expected_row, scalar_count);
+                                                |byte_buffer|::buffer_append_bytes(@mutable expected_row, " packed=");
+                                                |byte_buffer|::buffer_append_u64(@mutable expected_row, packed_count);
+                                                |byte_buffer|::buffer_append_bytes(
+                                                    @mutable expected_row,
+                                                    " unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers="
+                                                );
+                                                |byte_buffer|::buffer_append_u64(@mutable expected_row, transfer_count);
+                                                let matched: bool8 = |byte_buffer|::bytes_equal(row_slice, |byte_buffer|::buffer_as_bytes(@expected_row));
+                                                |byte_buffer|::buffer_release(move expected_row);
+                                                matched
+                                            }
                                         }
                                 }
                         }
@@ -919,103 +680,105 @@ public machine check_dag_reports(
     }
 
     machine check_inventory(
-        log: @[u8]
+        report_log: @[u8]
     ) -> bool8
-        reaches none {
-        check_exact_single(log, "DAG ARM64 direct inputs ", "calls=33 integer_views=40 vector_lanes=0 private_views=0 scalar_registers=25") && check_exact_single(
-            log,
-            "DAG x86 direct inputs ",
-            "calls=33 integer_views=40 scalar_registers=25 stack_scalars=0 stack_structural=0"
-        ) && check_target_pair(log, "DAG functions ", "Aarch64 input=30 unvisited=0 revisited=0", "X86_64 input=30 unvisited=0 revisited=0") && check_target_pair(
-            log,
+        reaches none
+    {
+        check_exact_single(report_log, "DAG ARM64 direct inputs ", "calls=33 integer_views=40 vector_lanes=0 private_views=0 scalar_registers=25")
+            && check_exact_single(report_log, "DAG x86 direct inputs ", "calls=33 integer_views=40 scalar_registers=25 stack_scalars=0 stack_structural=0")
+            && check_target_pair(report_log, "DAG functions ", "Aarch64 input=30 unvisited=0 revisited=0", "X86_64 input=30 unvisited=0 revisited=0")
+            && check_target_pair(
+            report_log,
             "DAG inventory ",
             "Aarch64 input=399 output=352 visits=30 admitted=152 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61",
             "X86_64 input=404 output=352 visits=30 admitted=154 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG provenance ",
             "Aarch64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133",
             "X86_64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG absent ",
             "Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0",
             "X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG call bindings ",
             "Aarch64 visits=30 bound=33 bypassed_visits=1 bypassed_calls=0",
             "X86_64 visits=30 bound=33 bypassed_visits=1 bypassed_calls=0"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG inline arguments ",
             "Aarch64 stage=0 scalar=29 forwarded=4 observed_slots=0 copies=0 without_inline_copy=29 unresolved_copies=0 unresolved_differences=0 disagreements=0",
             "X86_64 stage=0 scalar=29 forwarded=4 observed_slots=0 copies=0 without_inline_copy=29 unresolved_copies=0 unresolved_differences=0 disagreements=0"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG call origins ",
             "Aarch64 stage=0 input=33 visited=33 nested=0 hops=0 output=33",
             "X86_64 stage=0 input=33 visited=33 nested=0 hops=0 output=33"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG sealed invocations ",
             "Aarch64 serial=0 entries=0 calls=35 slots=29 unresolved=3 opaque_with_boundary=3",
             "X86_64 serial=0 entries=0 calls=35 slots=29 unresolved=3 opaque_with_boundary=3"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG retained calls ",
             "Aarch64 stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2",
             "X86_64 stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2"
         ) && check_target_pair(
-            log,
+            report_log,
             "DAG final operands ",
             "Aarch64 functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0",
             "X86_64 functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0"
         )
 
         machine check_target_pair(
-            log: @[u8],
+            report_log: @[u8],
             prefix: @[u8],
             expected_arm: @[u8],
             expected_x86: @[u8]
         ) -> bool8
-            reaches none {
-            scan_pair(log, prefix, expected_arm, expected_x86, 0u64, false, false)
+            reaches none
+        {
+            scan_pair(report_log, prefix, expected_arm, expected_x86, 0u64, false, false)
 
             machine scan_pair(
-                log: @[u8],
+                report_log: @[u8],
                 prefix: @[u8],
                 expected_arm: @[u8],
                 expected_x86: @[u8],
-                offset: u64,
+                cursor: u64,
                 saw_arm: bool8,
                 saw_x86: bool8
             ) -> bool8
-                requires offset <= log.length
-                terminates by log.length - offset
-                reaches none {
-                let outcome: bool8 = match offset >= log.length {
+                requires cursor <= report_log.length
+                terminates by report_log.length - cursor
+                reaches none
+            {
+                let outcome: bool8 = match cursor >= report_log.length {
                     true -> saw_arm && saw_x86,
                     false -> {
-                        let newline_pos: u64 = |byte_text|::find_byte(log, 10u8, offset);
-                        let line_end: u64 = match newline_pos > offset && log[newline_pos - 1u64] == 13u8 {
-                            true -> newline_pos - 1u64,
-                            false -> newline_pos
+                        let newline_offset: u64 = |byte_buffer|::find_byte_from(report_log, 10u8, cursor);
+                        let line_end: u64 = match newline_offset > cursor && report_log[newline_offset - 1u64] == 13u8 {
+                            true -> newline_offset - 1u64,
+                            false -> newline_offset
                         };
-                        let next_offset: u64 = match newline_pos < log.length {
-                            true -> newline_pos + 1u64,
-                            false -> newline_pos
+                        let next_cursor: u64 = match newline_offset < report_log.length {
+                            true -> newline_offset + 1u64,
+                            false -> newline_offset
                         };
-                        let line: @[u8] = @log[offset..line_end];
-                        match |byte_text|::starts_with(line, prefix) && line.length >= prefix.length {
-                            false -> scan_pair(log, prefix, expected_arm, expected_x86, next_offset, saw_arm, saw_x86),
+                        let line_slice: @[u8] = @report_log[cursor..line_end];
+                        match |byte_buffer|::bytes_starts_with(line_slice, prefix) && line_slice.length >= prefix.length {
+                            false -> scan_pair(report_log, prefix, expected_arm, expected_x86, next_cursor, saw_arm, saw_x86),
                             true -> {
-                                let tail: @[u8] = @line[prefix.length..line.length];
-                                match !saw_arm && |byte_text|::bytes_equal(tail, expected_arm) {
-                                    true -> scan_pair(log, prefix, expected_arm, expected_x86, next_offset, true, saw_x86),
+                                let tail_slice: @[u8] = @line_slice[prefix.length..line_slice.length];
+                                match !saw_arm && |byte_buffer|::bytes_equal(tail_slice, expected_arm) {
+                                    true -> scan_pair(report_log, prefix, expected_arm, expected_x86, next_cursor, true, saw_x86),
                                     false ->
-                                        match !saw_x86 && |byte_text|::bytes_equal(tail, expected_x86) {
-                                            true -> scan_pair(log, prefix, expected_arm, expected_x86, next_offset, saw_arm, true),
+                                        match !saw_x86 && |byte_buffer|::bytes_equal(tail_slice, expected_x86) {
+                                            true -> scan_pair(report_log, prefix, expected_arm, expected_x86, next_cursor, saw_arm, true),
                                             false -> false
                                         }
                                 }
@@ -1029,20 +792,20 @@ public machine check_dag_reports(
     }
 
     machine check_isa_matrix_and_costs(
-        log: @[u8],
+        report_log: @[u8],
         isa_name: @[u8]
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let checked_ok: bool8 = check_isa_matrix_line(log, isa_name, " checked=", "990/1492992 pairs=932 triples=10904 elapsed=");
-        let replayed_ok: bool8 = check_isa_matrix_line(log, isa_name, " replayed=", "990 elapsed=");
-        let proposal_pair_one: VisitPair = extract_isa_pair(log, "DAG proposal ", isa_name, " visits ", true, false);
-        let proposal_pair_two: VisitPair = extract_isa_pair(log, "DAG proposal ", isa_name, " visits ", true, true);
-        let region_pair_one: VisitPair = extract_isa_pair(log, "DAG region ", isa_name, " visits ", true, false);
-        let region_pair_two: VisitPair = extract_isa_pair(log, "DAG region ", isa_name, " visits ", true, true);
-        let retained_pair_one: VisitPair = extract_isa_pair(log, "DAG retained ", isa_name, " ", false, false);
-        let retained_pair_two: VisitPair = extract_isa_pair(log, "DAG retained ", isa_name, " ", false, true);
+        crashes? Abort
+    {
+        let checked_ok: bool8 = check_isa_matrix_line(report_log, isa_name, " checked=", "990/1492992 pairs=932 triples=10904 elapsed=");
+        let replayed_ok: bool8 = check_isa_matrix_line(report_log, isa_name, " replayed=", "990 elapsed=");
+        let proposal_pair_one: VisitPair = extract_isa_pair(report_log, "DAG proposal ", isa_name, " visits ", true, false);
+        let proposal_pair_two: VisitPair = extract_isa_pair(report_log, "DAG proposal ", isa_name, " visits ", true, true);
+        let region_pair_one: VisitPair = extract_isa_pair(report_log, "DAG region ", isa_name, " visits ", true, false);
+        let region_pair_two: VisitPair = extract_isa_pair(report_log, "DAG region ", isa_name, " visits ", true, true);
+        let retained_pair_one: VisitPair = extract_isa_pair(report_log, "DAG retained ", isa_name, " ", false, false);
+        let retained_pair_two: VisitPair = extract_isa_pair(report_log, "DAG retained ", isa_name, " ", false, true);
         let proposal_ok: bool8 = proposal_pair_one.valid && proposal_pair_two.valid && two_visit_counts_match_92_990(
             proposal_pair_one.count_value,
             proposal_pair_two.count_value
@@ -1058,120 +821,87 @@ public machine check_dag_reports(
         checked_ok && replayed_ok && proposal_ok && region_ok && retained_ok
 
         machine check_isa_matrix_line(
-            log: @[u8],
+            report_log: @[u8],
             isa_name: @[u8],
             middle_tag: @[u8],
             expected_prefix: @[u8]
         ) -> bool8
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let reserve: u64 = |page_arena|::checked_add_u64(12u64, |page_arena|::checked_add_u64(isa_name.length, middle_tag.length));
-            let outcome: bool8 = match |page_arena|::open_arena(reserve) {
-                |page_arena|::ArenaOpenOutcome::Failed -> false,
-                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                    let built: |page_arena|::ArenaGrowOutcome = push_three_slices(move arena, "DAG matrix ", isa_name, middle_tag);
-                    match built {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            false
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as prefix_arena } -> {
-                            let prefix: @[u8] = arena_used_slice(@prefix_arena);
-                            let matched: bool8 = match find_unique_line(log, prefix) {
-                                LineMatchOutcome::Found { start, end } -> {
-                                    let safe_end: u64 = |page_arena|::minimum_u64(end, log.length);
-                                    let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
-                                    |byte_text|::starts_with(@log[safe_start..safe_end], expected_prefix)
-                                },
-                                LineMatchOutcome::Missing -> false,
-                                LineMatchOutcome::Duplicate -> false
-                            };
-                            |page_arena|::arena_close(move prefix_arena);
-                            matched
-                        }
-                    }
-                }
+            crashes? Abort
+        {
+            let prefix_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("DAG matrix ", isa_name, middle_tag);
+            let matched: bool8 = match find_unique_line(report_log, |byte_buffer|::buffer_as_bytes(@prefix_buffer)) {
+                LineMatchOutcome::Found { start, end } -> {
+                    let safe_end: u64 = |byte_buffer|::min_u64(end, report_log.length);
+                    let safe_start: u64 = |byte_buffer|::min_u64(start, safe_end);
+                    |byte_buffer|::bytes_starts_with(@report_log[safe_start..safe_end], expected_prefix)
+                },
+                LineMatchOutcome::Missing -> false,
+                LineMatchOutcome::Duplicate -> false
             };
-            outcome
+            |byte_buffer|::buffer_release(move prefix_buffer);
+            matched
         }
 
         machine extract_isa_pair(
-            log: @[u8],
-            head: @[u8],
+            report_log: @[u8],
+            head_label: @[u8],
             isa_name: @[u8],
-            tail: @[u8],
+            tail_label: @[u8],
             is_visits: bool8,
             want_second: bool8
         ) -> VisitPair
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let reserve: u64 = |page_arena|::checked_add_u64(
-                head.length,
-                |page_arena|::checked_add_u64(isa_name.length, |page_arena|::checked_add_u64(tail.length, 1u64))
+            crashes? Abort
+        {
+            let prefix_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(head_label, isa_name, tail_label);
+            let pair: VisitPair = scan_two_rows(
+                report_log,
+                |byte_buffer|::buffer_as_bytes(@prefix_buffer),
+                is_visits,
+                want_second,
+                0u64,
+                0u64,
+                VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 }
             );
-            let outcome: VisitPair = match |page_arena|::open_arena(reserve) {
-                |page_arena|::ArenaOpenOutcome::Failed -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
-                |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                    match push_three_slices(move arena, head, isa_name, tail) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 }
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as prefix_arena } -> {
-                            let prefix: @[u8] = arena_used_slice(@prefix_arena);
-                            let pair: VisitPair = scan_two_rows(
-                                log,
-                                prefix,
-                                is_visits,
-                                want_second,
-                                0u64,
-                                0u64,
-                                VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 }
-                            );
-                            |page_arena|::arena_close(move prefix_arena);
-                            pair
-                        }
-                    }
-            };
-            outcome
+            |byte_buffer|::buffer_release(move prefix_buffer);
+            pair
 
             machine scan_two_rows(
-                log: @[u8],
+                report_log: @[u8],
                 prefix: @[u8],
                 is_visits: bool8,
                 want_second: bool8,
-                offset: u64,
+                cursor: u64,
                 matched_rows: u64,
                 chosen: VisitPair
             ) -> VisitPair
-                requires offset <= log.length
-                terminates by log.length - offset
+                requires cursor <= report_log.length
+                terminates by report_log.length - cursor
                 reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort {
-                let outcome: VisitPair = match offset >= log.length {
+                crashes? Abort
+            {
+                let outcome: VisitPair = match cursor >= report_log.length {
                     true ->
                         match matched_rows == 2u64 {
                             true -> chosen,
                             false -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 }
                         },
                     false -> {
-                        let newline_pos: u64 = |byte_text|::find_byte(log, 10u8, offset);
-                        let line_end: u64 = match newline_pos > offset && log[newline_pos - 1u64] == 13u8 {
-                            true -> newline_pos - 1u64,
-                            false -> newline_pos
+                        let newline_offset: u64 = |byte_buffer|::find_byte_from(report_log, 10u8, cursor);
+                        let line_end: u64 = match newline_offset > cursor && report_log[newline_offset - 1u64] == 13u8 {
+                            true -> newline_offset - 1u64,
+                            false -> newline_offset
                         };
-                        let next_offset: u64 = match newline_pos < log.length {
-                            true -> newline_pos + 1u64,
-                            false -> newline_pos
+                        let next_cursor: u64 = match newline_offset < report_log.length {
+                            true -> newline_offset + 1u64,
+                            false -> newline_offset
                         };
-                        let line: @[u8] = @log[offset..line_end];
-                        match |byte_text|::starts_with(line, prefix) && line.length >= prefix.length {
-                            false -> scan_two_rows(log, prefix, is_visits, want_second, next_offset, matched_rows, chosen),
+                        let line_slice: @[u8] = @report_log[cursor..line_end];
+                        match |byte_buffer|::bytes_starts_with(line_slice, prefix) && line_slice.length >= prefix.length {
+                            false -> scan_two_rows(report_log, prefix, is_visits, want_second, next_cursor, matched_rows, chosen),
                             true -> {
-                                let row_slice: @[u8] = @line[prefix.length..line.length];
+                                let row_slice: @[u8] = @line_slice[prefix.length..line_slice.length];
                                 let parsed: VisitPair = match is_visits {
                                     true -> parse_complete_visits(row_slice),
                                     false -> parse_retained_cost(row_slice)
@@ -1183,7 +913,7 @@ public machine check_dag_reports(
                                             true -> parsed,
                                             false -> chosen
                                         };
-                                        scan_two_rows(log, prefix, is_visits, want_second, next_offset, matched_rows + 1u64, next_chosen)
+                                        scan_two_rows(report_log, prefix, is_visits, want_second, next_cursor, matched_rows + 1u64, next_chosen)
                                     }
                                 }
                             }
@@ -1195,18 +925,18 @@ public machine check_dag_reports(
         }
 
         machine parse_complete_visits(
-            row: @[u8]
+            row_bytes: @[u8]
         ) -> VisitPair
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: VisitPair = match find_counter_in_row(row, "captured=") {
+            crashes? Abort
+        {
+            let outcome: VisitPair = match find_counter_in_row(row_bytes, "captured=") {
                 CounterParseOutcome::Invalid -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                 CounterParseOutcome::Found { value as captured_count } ->
-                    match find_counter_in_row(row, "minimum_bytes=") {
+                    match find_counter_in_row(row_bytes, "minimum_bytes=") {
                         CounterParseOutcome::Invalid -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                         CounterParseOutcome::Found { value as minimum_bytes } ->
-                            match build_expected_visits_row(captured_count, minimum_bytes, row) {
+                            match matches_expected_visits_row(captured_count, minimum_bytes, row_bytes) {
                                 true -> VisitPair {
                                         valid: true,
                                         count_value: captured_count,
@@ -1219,63 +949,59 @@ public machine check_dag_reports(
             outcome
         }
 
-        machine build_expected_visits_row(
+        machine matches_expected_visits_row(
             captured_count: u64,
             minimum_bytes: u64,
             actual_row: @[u8]
         ) -> bool8
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: bool8 = match |page_arena|::open_arena(224u64) {
-                |page_arena|::ArenaOpenOutcome::Failed -> false,
-                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                    let step_one: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
-                        |page_arena|::arena_push_slice(move arena, "captured="),
-                        captured_count,
-                        " uncaptured=0 solved="
-                    );
-                    let step_two: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_one, captured_count, "/");
-                    let step_three: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_two, captured_count, " optimal=");
-                    let step_four: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_three, captured_count, "/");
-                    let step_five: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_four, captured_count, " minimum_bytes=");
-                    let step_six: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(move step_five, minimum_bytes, " excess_bytes=0");
-                    match step_six {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            false
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                            let matched: bool8 = |byte_text|::bytes_equal(actual_row, arena_used_slice(@ready));
-                            |page_arena|::arena_close(move ready);
-                            matched
-                        }
-                    }
-                }
-            };
-            outcome
+            crashes? Abort
+        {
+            mutable expected_row: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(160u64);
+            |byte_buffer|::buffer_append_bytes(@mutable expected_row, "captured=");
+            |byte_buffer|::buffer_append_u64(@mutable expected_row, captured_count);
+            |byte_buffer|::buffer_append_bytes(@mutable expected_row, " uncaptured=0 solved=");
+            |byte_buffer|::buffer_append_u64(@mutable expected_row, captured_count);
+            |byte_buffer|::buffer_append_byte(@mutable expected_row, 47u8);
+            |byte_buffer|::buffer_append_u64(@mutable expected_row, captured_count);
+            |byte_buffer|::buffer_append_bytes(@mutable expected_row, " optimal=");
+            |byte_buffer|::buffer_append_u64(@mutable expected_row, captured_count);
+            |byte_buffer|::buffer_append_byte(@mutable expected_row, 47u8);
+            |byte_buffer|::buffer_append_u64(@mutable expected_row, captured_count);
+            |byte_buffer|::buffer_append_bytes(@mutable expected_row, " minimum_bytes=");
+            |byte_buffer|::buffer_append_u64(@mutable expected_row, minimum_bytes);
+            |byte_buffer|::buffer_append_bytes(@mutable expected_row, " excess_bytes=0");
+            let matched: bool8 = |byte_buffer|::bytes_equal(actual_row, |byte_buffer|::buffer_as_bytes(@expected_row));
+            |byte_buffer|::buffer_release(move expected_row);
+            matched
         }
 
         machine parse_retained_cost(
-            row: @[u8]
+            row_bytes: @[u8]
         ) -> VisitPair
-            reaches none {
-            let regions_out: CounterParseOutcome = find_counter_in_row(row, "regions=");
-            let retained_out: CounterParseOutcome = find_counter_in_row(row, "retained_bytes=");
-            let comparable_out: CounterParseOutcome = find_counter_in_row(row, "comparable=");
-            let larger_out: CounterParseOutcome = find_counter_in_row(row, "larger=");
-            let missed_out: CounterParseOutcome = find_counter_in_row(row, "missed_plans=");
-            let rewrites_out: CounterParseOutcome = find_counter_in_row(row, "rewrites=");
-            let unique_out: CounterParseOutcome = find_counter_in_row(row, "unique_with_choices=");
-            let input_out: CounterParseOutcome = find_counter_in_row(row, "input_bytes=");
-            let outcome: VisitPair = match regions_out {
+            reaches none
+        {
+            let regions_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "regions=");
+            let retained_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "retained_bytes=");
+            let comparable_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "comparable=");
+            let larger_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "larger=");
+            let missed_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "missed_plans=");
+            let rewrites_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "rewrites=");
+            let unique_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "unique_with_choices=");
+            let input_counter: CounterParseOutcome = find_counter_in_row(row_bytes, "input_bytes=");
+            let outcome: VisitPair = match regions_counter {
                 CounterParseOutcome::Invalid -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                 CounterParseOutcome::Found { value as regions_count } ->
-                    match retained_out {
+                    match retained_counter {
                         CounterParseOutcome::Invalid -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                         CounterParseOutcome::Found { value as retained_bytes } ->
-                            match counter_equals(comparable_out, regions_count) && counter_equals(larger_out, 0u64) && counter_equals(missed_out, 0u64)
-                                    && counter_le(rewrites_out, regions_count) && counter_le(unique_out, regions_count) && counter_ge(input_out, retained_bytes) {
+                            match counter_equals(comparable_counter, regions_count) && counter_equals(larger_counter, 0u64) && counter_equals(
+                                    missed_counter,
+                                    0u64
+                                ) && counter_at_most(rewrites_counter, regions_count) && counter_at_most(unique_counter, regions_count) && counter_at_least(
+                                    input_counter,
+                                    retained_bytes
+                                ) {
                                 true -> VisitPair {
                                         valid: true,
                                         count_value: regions_count,
@@ -1289,33 +1015,36 @@ public machine check_dag_reports(
         }
 
         machine counter_equals(
-            outcome: CounterParseOutcome,
+            parsed: CounterParseOutcome,
             expected: u64
         ) -> bool8
-            reaches none {
-            transition outcome {
+            reaches none
+        {
+            transition parsed {
                 CounterParseOutcome::Invalid -> false,
                 CounterParseOutcome::Found { value } -> value == expected
             }
         }
 
-        machine counter_le(
-            outcome: CounterParseOutcome,
+        machine counter_at_most(
+            parsed: CounterParseOutcome,
             upper_bound: u64
         ) -> bool8
-            reaches none {
-            transition outcome {
+            reaches none
+        {
+            transition parsed {
                 CounterParseOutcome::Invalid -> false,
                 CounterParseOutcome::Found { value } -> value <= upper_bound
             }
         }
 
-        machine counter_ge(
-            outcome: CounterParseOutcome,
+        machine counter_at_least(
+            parsed: CounterParseOutcome,
             lower_bound: u64
         ) -> bool8
-            reaches none {
-            transition outcome {
+            reaches none
+        {
+            transition parsed {
                 CounterParseOutcome::Invalid -> false,
                 CounterParseOutcome::Found { value } -> value >= lower_bound
             }
@@ -1325,7 +1054,8 @@ public machine check_dag_reports(
             first_count: u64,
             second_count: u64
         ) -> bool8
-            reaches none {
+            reaches none
+        {
             (first_count == 92u64 && second_count == MATRIX_CASES) || (first_count == MATRIX_CASES && second_count == 92u64)
         }
 
@@ -1333,7 +1063,8 @@ public machine check_dag_reports(
             left: VisitPair,
             right: VisitPair
         ) -> bool8
-            reaches none {
+            reaches none
+        {
             left.count_value < right.count_value || (left.count_value == right.count_value && left.bytes_value <= right.bytes_value)
         }
 
@@ -1343,7 +1074,8 @@ public machine check_dag_reports(
             retained_one: VisitPair,
             retained_two: VisitPair
         ) -> bool8
-            reaches none {
+            reaches none
+        {
             let region_first: VisitPair = match pair_less_or_equal(region_one, region_two) {
                 true -> region_one,
                 false -> region_two
@@ -1366,108 +1098,63 @@ public machine check_dag_reports(
     }
 
     machine check_exact_single(
-        log: @[u8],
+        report_log: @[u8],
         prefix: @[u8],
         expected_tail: @[u8]
     ) -> bool8
-        reaches none {
-        let outcome: bool8 = match find_unique_line(log, prefix) {
+        reaches none
+    {
+        let outcome: bool8 = match find_unique_line(report_log, prefix) {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
-                let safe_end: u64 = |page_arena|::minimum_u64(end, log.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
-                |byte_text|::bytes_equal(@log[safe_start..safe_end], expected_tail)
+                let safe_end: u64 = |byte_buffer|::min_u64(end, report_log.length);
+                let safe_start: u64 = |byte_buffer|::min_u64(start, safe_end);
+                |byte_buffer|::bytes_equal(@report_log[safe_start..safe_end], expected_tail)
             }
         };
         outcome
     }
 }
 
-machine arena_used_slice(
-    arena: @|page_arena|::PageArena
-) -> @[u8]
-    reaches none {
-    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
-    @full[0..used]
-}
-
-machine push_u64_and_slice(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    number_value: u64,
-    suffix: @[u8]
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let selected_outcome: |page_arena|::ArenaGrowOutcome = match outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
-            match |page_arena|::arena_push_u64_decimal(move ready, number_value) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as numbered } -> |page_arena|::arena_push_slice(move numbered, suffix)
-            }
-    };
-    selected_outcome
-}
-
-machine push_three_slices(
-    arena: |page_arena|::PageArena,
-    first: @[u8],
-    second: @[u8],
-    third: @[u8]
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move arena, first) {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as with_first } ->
-            match |page_arena|::arena_push_slice(move with_first, second) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as with_second } -> |page_arena|::arena_push_slice(move with_second, third)
-            }
-    };
-    outcome
-}
-
 machine find_unique_line(
-    log: @[u8],
+    report_log: @[u8],
     prefix: @[u8]
 ) -> LineMatchOutcome
-    reaches none {
-    scan_lines(log, prefix, 0u64, LineMatchOutcome::Missing)
+    reaches none
+{
+    scan_lines(report_log, prefix, 0u64, LineMatchOutcome::Missing)
 
     machine scan_lines(
-        log: @[u8],
+        report_log: @[u8],
         prefix: @[u8],
-        offset: u64,
+        cursor: u64,
         found_so_far: LineMatchOutcome
     ) -> LineMatchOutcome
-        requires offset <= log.length
-        terminates by log.length - offset
-        reaches none {
-        let outcome: LineMatchOutcome = match offset >= log.length {
+        requires cursor <= report_log.length
+        terminates by report_log.length - cursor
+        reaches none
+    {
+        let outcome: LineMatchOutcome = match cursor >= report_log.length {
             true -> found_so_far,
             false -> {
-                let newline_pos: u64 = |byte_text|::find_byte(log, 10u8, offset);
-                let line_end: u64 = match newline_pos > offset && log[newline_pos - 1u64] == 13u8 {
-                    true -> newline_pos - 1u64,
-                    false -> newline_pos
+                let newline_offset: u64 = |byte_buffer|::find_byte_from(report_log, 10u8, cursor);
+                let line_end: u64 = match newline_offset > cursor && report_log[newline_offset - 1u64] == 13u8 {
+                    true -> newline_offset - 1u64,
+                    false -> newline_offset
                 };
-                let next_offset: u64 = match newline_pos < log.length {
-                    true -> newline_pos + 1u64,
-                    false -> newline_pos
+                let next_cursor: u64 = match newline_offset < report_log.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
                 };
-                let line: @[u8] = @log[offset..line_end];
-                match |byte_text|::starts_with(line, prefix) && line.length >= prefix.length {
-                    false -> scan_lines(log, prefix, next_offset, found_so_far),
+                let line_slice: @[u8] = @report_log[cursor..line_end];
+                match |byte_buffer|::bytes_starts_with(line_slice, prefix) && line_slice.length >= prefix.length {
+                    false -> scan_lines(report_log, prefix, next_cursor, found_so_far),
                     true ->
                         match found_so_far {
                             LineMatchOutcome::Missing ->
-                                scan_lines(log, prefix, next_offset, LineMatchOutcome::Found { start: offset + prefix.length, end: line_end }),
-                            LineMatchOutcome::Found { start as prev_start, end as prev_end } -> LineMatchOutcome::Duplicate,
+                                scan_lines(report_log, prefix, next_cursor, LineMatchOutcome::Found { start: cursor +| prefix.length, end: line_end }),
+                            LineMatchOutcome::Found { start as _, end as _ } -> LineMatchOutcome::Duplicate,
                             LineMatchOutcome::Duplicate -> LineMatchOutcome::Duplicate
                         }
                 }
@@ -1478,47 +1165,42 @@ machine find_unique_line(
 }
 
 machine find_counter_in_row(
-    row: @[u8],
-    key: @[u8]
+    row_bytes: @[u8],
+    key_prefix: @[u8]
 ) -> CounterParseOutcome
-    reaches none {
-    scan_tokens(row, key, 0u64, CounterParseOutcome::Invalid)
-
-    machine is_whitespace_byte(
-        byte_value: u8
-    ) -> bool8
-        reaches none {
-        byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
-    }
+    reaches none
+{
+    scan_tokens(row_bytes, key_prefix, 0u64, CounterParseOutcome::Invalid)
 
     machine scan_tokens(
-        row: @[u8],
-        key: @[u8],
-        offset: u64,
+        row_bytes: @[u8],
+        key_prefix: @[u8],
+        cursor: u64,
         found_so_far: CounterParseOutcome
     ) -> CounterParseOutcome
-        requires offset <= row.length
-        terminates by row.length - offset
-        reaches none {
-        let skipped: u64 = skip_whitespace_at(row, offset);
-        let outcome: CounterParseOutcome = match skipped >= row.length {
+        requires cursor <= row_bytes.length
+        terminates by row_bytes.length - cursor
+        reaches none
+    {
+        let skipped_offset: u64 = |byte_buffer|::skip_ascii_whitespace(row_bytes, cursor);
+        let outcome: CounterParseOutcome = match skipped_offset >= row_bytes.length {
             true -> found_so_far,
             false -> {
-                let token_end: u64 = scan_non_whitespace(row, skipped);
-                match skipped < token_end && token_end <= row.length {
+                let token_end: u64 = scan_non_whitespace(row_bytes, skipped_offset);
+                match skipped_offset < token_end && token_end <= row_bytes.length {
                     false -> found_so_far,
                     true -> {
-                        let token: @[u8] = @row[skipped..token_end];
-                        match |byte_text|::starts_with(token, key) && token.length > key.length {
-                            false -> scan_tokens(row, key, token_end, found_so_far),
+                        let token_slice: @[u8] = @row_bytes[skipped_offset..token_end];
+                        match |byte_buffer|::bytes_starts_with(token_slice, key_prefix) && token_slice.length > key_prefix.length {
+                            false -> scan_tokens(row_bytes, key_prefix, token_end, found_so_far),
                             true ->
                                 match found_so_far {
-                                    CounterParseOutcome::Found { value as unused_prev } -> CounterParseOutcome::Invalid,
+                                    CounterParseOutcome::Found { value as _ } -> CounterParseOutcome::Invalid,
                                     CounterParseOutcome::Invalid ->
-                                        match parse_decimal_strict(@token[key.length..token.length]) {
-                                            CounterParseOutcome::Invalid -> CounterParseOutcome::Invalid,
-                                            CounterParseOutcome::Found { value } ->
-                                                scan_tokens(row, key, token_end, CounterParseOutcome::Found { value: value })
+                                        match |byte_buffer|::parse_u64_decimal(@token_slice[key_prefix.length..token_slice.length]) {
+                                            |byte_buffer|::ParsedU64::Invalid -> CounterParseOutcome::Invalid,
+                                            |byte_buffer|::ParsedU64::Ok { value } ->
+                                                scan_tokens(row_bytes, key_prefix, token_end, CounterParseOutcome::Found { value: value })
                                         }
                                 }
                         }
@@ -1529,78 +1211,22 @@ machine find_counter_in_row(
         outcome
     }
 
-    machine skip_whitespace_at(
-        bytes: @[u8],
-        position: u64
-    ) -> u64
-        requires position <= bytes.length
-        ensures position <= result, result <= bytes.length
-        terminates by bytes.length - position
-        reaches none {
-        let outcome: u64 = match position >= bytes.length {
-            true -> bytes.length,
-            false ->
-                match is_whitespace_byte(bytes[position]) {
-                    true -> skip_whitespace_at(bytes, position + 1u64),
-                    false -> position
-                }
-        };
-        outcome
-    }
-
     machine scan_non_whitespace(
-        bytes: @[u8],
-        position: u64
+        source_bytes: @[u8],
+        cursor: u64
     ) -> u64
-        requires position <= bytes.length
-        ensures position <= result, result <= bytes.length
-        terminates by bytes.length - position
-        reaches none {
-        let outcome: u64 = match position >= bytes.length {
-            true -> bytes.length,
+        requires cursor <= source_bytes.length
+        ensures cursor <= result && result <= source_bytes.length
+        terminates by source_bytes.length - cursor
+        reaches none
+    {
+        let outcome: u64 = match cursor >= source_bytes.length {
+            true -> source_bytes.length,
             false ->
-                match is_whitespace_byte(bytes[position]) {
-                    true -> position,
-                    false -> scan_non_whitespace(bytes, position + 1u64)
+                match |byte_buffer|::is_ascii_whitespace(source_bytes[cursor]) {
+                    true -> cursor,
+                    false -> scan_non_whitespace(source_bytes, cursor + 1u64)
                 }
-        };
-        outcome
-    }
-}
-
-machine parse_decimal_strict(
-    digits: @[u8]
-) -> CounterParseOutcome
-    reaches none {
-    transition digits.length == 0u64 {
-        true -> CounterParseOutcome::Invalid,
-        false -> step_parse(digits, 0u64, 0u64)
-    }
-
-    machine step_parse(
-        digits: @[u8],
-        position: u64,
-        accumulator: u64
-    ) -> CounterParseOutcome
-        requires position <= digits.length
-        terminates by digits.length - position
-        reaches none {
-        let outcome: CounterParseOutcome = match position >= digits.length {
-            true -> CounterParseOutcome::Found { value: accumulator },
-            false -> {
-                let byte_value: u8 = digits[position];
-                match byte_value >= 48u8 && byte_value <= 57u8 {
-                    false -> CounterParseOutcome::Invalid,
-                    true -> {
-                        let digit: u64 = (byte_value - 48u8) as u64;
-                        let max_u64: u64 = 18446744073709551615u64;
-                        match accumulator >(max_u64 - digit) / 10u64 {
-                            true -> CounterParseOutcome::Invalid,
-                            false -> step_parse(digits, position + 1u64, (accumulator *% 10u64) +% digit)
-                        }
-                    }
-                }
-            }
         };
         outcome
     }

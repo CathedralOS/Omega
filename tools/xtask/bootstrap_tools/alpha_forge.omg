@@ -1,25 +1,29 @@
 // Two-pass PE listing assembler (`alpha-forge` subcommand).
 // Mirrors `tools/xtask/src/alpha_forge.rs`.
 
-use foundation/bytes.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
 use foundation/string_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/virtual_memory/pages.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 
-const FIXUP_REL8: u8 = 1;
-const FIXUP_REL32: u8 = 2;
-const FIXUP_RVA: u8 = 3;
+const LOWERCASE_HEX_DIGITS: [u8; 16] = "0123456789abcdef";
+const MAX_U64_VALUE: u64 = 18446744073709551615u64;
 
-const LABEL_RECORD_BYTES: u64 = 24;
-const FIXUP_RECORD_BYTES: u64 = 32;
-const SECTION_RECORD_BYTES: u64 = 12;
+data FixupKind [copy] {
+    case None;
+    case Rel8;
+    case Rel32;
+    case Rva;
+}
 
 data LabelEntry [copy] {
     name_start: u64;
@@ -28,7 +32,7 @@ data LabelEntry [copy] {
 }
 
 data FixupEntry [copy] {
-    kind: u8;
+    kind: FixupKind;
     name_start: u64;
     name_length: u64;
     file_offset: u64;
@@ -40,156 +44,24 @@ data PeSection [copy] {
     raw_pointer: u32;
 }
 
-data TableBytes [linear] {
-    run: |pages|::PageBuffer<u8>;
-    length: u64;
-}
-
-data TableCreateOutcome {
-    case Ok(buffer: TableBytes);
-    case Failed;
-}
-
-data TableAppendOutcome {
-    case Ok(buffer: TableBytes);
-    case Failed(buffer: TableBytes);
-}
-
-machine table_allocate(
-    minimum_capacity: u64
-) -> TableCreateOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let target: u64 = |bytes|::max_u64(minimum_capacity, 4096u64);
-    let rounded: u64 = |virtual_memory|::page_round_up_4k(target);
-    let outcome: TableCreateOutcome = match rounded == 0u64 || rounded < target {
-        true -> TableCreateOutcome::Failed,
-        false ->
-            match |pages|::allocate_bytes(rounded) {
-                |pages|::ZeroedAllocation::<u8>::Failed -> TableCreateOutcome::Failed,
-                |pages|::ZeroedAllocation::<u8>::Ready { storage as run } -> {
-                    TableCreateOutcome::Ok { buffer: TableBytes { run: move run, length: 0u64 } }
-                }
-            }
-    };
-    outcome
-}
-
-machine table_release(
-    buffer: TableBytes
-)
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let TableBytes { run as live_run, length as _ } = move buffer;
-    |pages|::release_plain::<u8>(move live_run);
-}
-
-machine table_reserve(
-    buffer: TableBytes,
-    required_capacity: u64
-) -> TableAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: TableAppendOutcome = match required_capacity <= buffer.run.count {
-        true -> TableAppendOutcome::Ok { buffer: move buffer },
-        false -> {
-            let doubled: u64 = match buffer.run.count <= 9223372036854775807u64 {
-                true -> buffer.run.count * 2u64,
-                false -> required_capacity
-            };
-            let next_target: u64 = |bytes|::max_u64(required_capacity, doubled);
-            let rounded: u64 = |virtual_memory|::page_round_up_4k(next_target);
-            match rounded == 0u64 || rounded < next_target {
-                true -> TableAppendOutcome::Failed { buffer: move buffer },
-                false ->
-                    match |pages|::allocate_bytes(rounded) {
-                        |pages|::ZeroedAllocation::<u8>::Failed -> TableAppendOutcome::Failed { buffer: move buffer },
-                        |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
-                            mutable next_run: |pages|::PageBuffer<u8> = move storage;
-                            let TableBytes { run as old_run, length as old_len } = move buffer;
-                            let used: u64 = |bytes|::min_u64(old_len, old_run.count);
-                            let count: u64 = |bytes|::min_u64(used, next_run.count);
-                            let next_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_run);
-                            let safe_copy: u64 = |bytes|::min_u64(count, next_slice.length);
-                            copy_table_run(@old_run, @mutable next_slice[0..safe_copy]);
-                            |pages|::release_plain::<u8>(move old_run);
-                            TableAppendOutcome::Ok { buffer: TableBytes { run: move next_run, length: count } }
-                        }
-                    }
-            }
-        }
-    };
-    outcome
-
-    machine copy_table_run<'old_life, 'new_life>(
-        source_run: @'old_life |pages|::PageBuffer<u8>,
-        destination: @'new_life mutable [u8]
-    )
-        reaches none
-    {
-        let source_slice: @'old_life [u8] = |pages|::as_slice::<u8>(source_run);
-        let copy_count: u64 = |bytes|::min_u64(destination.length, source_slice.length);
-        _ = |bytes|::copy_bytes(destination, @source_slice[0..copy_count]);
-    }
-}
-
-machine table_append_bytes(
-    buffer: TableBytes,
-    bytes: @[u8]
-) -> TableAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let current_len: u64 = |bytes|::min_u64(buffer.length, buffer.run.count);
-    let outcome: TableAppendOutcome = match bytes.length >(18446744073709551615u64 - current_len) {
-        true -> TableAppendOutcome::Failed { buffer: move buffer },
-        false -> {
-            let needed: u64 = current_len + bytes.length;
-            match table_reserve(move buffer, needed) {
-                TableAppendOutcome::Failed { buffer as failed_buffer } -> TableAppendOutcome::Failed { buffer: move failed_buffer },
-                TableAppendOutcome::Ok { buffer as ready_buffer } -> {
-                    mutable write_buffer: TableBytes = move ready_buffer;
-                    let table_capacity: u64 = write_buffer.run.count;
-                    let safe_len: u64 = |bytes|::min_u64(write_buffer.length, table_capacity);
-                    match bytes.length <= table_capacity && safe_len <= table_capacity - bytes.length {
-                        true -> {
-                            let dest: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable write_buffer.run);
-                            let dest_len: u64 = dest.length;
-                            _ = |bytes|::copy_bytes(@mutable dest[safe_len..dest_len], bytes);
-                            write_buffer.length = safe_len + bytes.length;
-                            TableAppendOutcome::Ok { buffer: move write_buffer }
-                        },
-                        false -> TableAppendOutcome::Failed { buffer: move write_buffer }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data ParsePassOutcome {
-    ok: bool8;
-    labels: TableBytes;
-    fixups: TableBytes;
-    image: |bytes|::DynamicBytes;
-}
-
-public data ForgeOutcome {
-    case Ok(image: |bytes|::DynamicBytes);
-    case Error(image: |bytes|::DynamicBytes);
+data ForgeResult [linear] {
+    succeeded: bool8;
+    image: |byte_buffer|::ByteBuffer;
 }
 
 data HexParseOutcome [copy] {
     case Ok(value: u64);
     case Invalid;
+}
+
+data HexByteOutcome [copy] {
+    case Ok(value: u8);
+    case Invalid;
+}
+
+data LabelLookupOutcome [copy] {
+    case Found(file_offset: u64);
+    case NotFound;
 }
 
 data TokenSpan [copy] {
@@ -199,600 +71,587 @@ data TokenSpan [copy] {
     next_cursor: u64;
 }
 
+data SectionScanStep [copy] {
+    case Matched(outcome: HexParseOutcome);
+    case Continue;
+}
+
+data TokenStepOutcome [copy] {
+    continue_parsing: bool8;
+    succeeded: bool8;
+    next_cursor: u64;
+}
+
+data TempAttemptOutcome [copy] {
+    case Ok;
+    case Retry;
+    case Failed;
+}
+
+machine allocate_record_buffer<Record [copy]>(
+    initial_capacity: u64
+) -> |dynamic_buffer|::DynamicBuffer<Record>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let capacity: u64 = |byte_buffer|::max_u64(initial_capacity, 16u64);
+    let allocated: |dynamic_buffer|::CreateOutcome<Record> = |dynamic_buffer|::allocate::<Record>(capacity);
+    transition move allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+machine append_record<Record [copy]>(
+    records: @mutable |dynamic_buffer|::DynamicBuffer<Record>,
+    entry: Record
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let pushed: bool8 = |dynamic_buffer|::push_in_place::<Record>(records, entry);
+    transition pushed {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+machine append_zero_bytes(
+    image_buffer: @mutable |byte_buffer|::ByteBuffer,
+    zero_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let current_length: u64 = |byte_buffer|::buffer_length(image_buffer);
+    transition {
+        zero_count == 0u64 -> true,
+        zero_count > MAX_U64_VALUE - current_length -> false,
+        _ -> grow_zero_bytes(image_buffer, current_length + zero_count)
+    }
+
+    machine grow_zero_bytes(
+        target_buffer: @mutable |byte_buffer|::ByteBuffer,
+        new_length: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable target_buffer.storage, new_length);
+        transition resized {
+            true -> true,
+            false -> {
+                crash Abort;
+            }
+        }
+    }
+}
+
+machine is_listing_whitespace(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    |byte_buffer|::is_ascii_whitespace(byte_value) || byte_value == 11u8 || byte_value == 12u8
+}
+
+machine find_last_separator(
+    path_bytes: @[u8]
+) -> u64
+    ensures result <= path_bytes.length
+    reaches none
+{
+    let slash_offset: u64 = |byte_buffer|::rfind_byte(path_bytes, 47u8);
+    let backslash_offset: u64 = |byte_buffer|::rfind_byte(path_bytes, 92u8);
+    let outcome: u64 = match {
+        slash_offset == path_bytes.length -> backslash_offset,
+        backslash_offset == path_bytes.length -> slash_offset,
+        slash_offset >= backslash_offset -> slash_offset,
+        _ -> backslash_offset
+    };
+    outcome
+}
+
+machine hex_nibble_value(
+    byte_value: u8
+) -> i8
+    ensures result >= -1i8 && result <= 15i8
+    reaches none
+{
+    transition {
+        byte_value < 48u8 -> -1i8,
+        byte_value <= 57u8 -> (byte_value - 48u8) as i8,
+        byte_value < 65u8 -> -1i8,
+        byte_value <= 70u8 -> ((byte_value - 65u8) + 10u8) as i8,
+        byte_value < 97u8 -> -1i8,
+        byte_value <= 102u8 -> ((byte_value - 97u8) + 10u8) as i8,
+        _ -> -1i8
+    }
+}
+
 machine parse_hex_u64(
     token: @[u8]
 ) -> HexParseOutcome
     reaches none
 {
-    let digits: @[u8] = match token.length >= 2 && (|bytes|::starts_with(token, "0x") || |bytes|::starts_with(token, "0X")) {
+    let digits: @[u8] = match token.length >= 2u64 && (|byte_buffer|::bytes_starts_with(token, "0x") || |byte_buffer|::bytes_starts_with(token, "0X")) {
         true -> @token[2..token.length],
         false -> token
     };
-    transition digits.length == 0 {
+    transition digits.length == 0u64 {
         true -> HexParseOutcome::Invalid,
-        false -> step(digits, 0, digits.length, 0)
+        false -> accumulate_hex(digits, 0u64, digits.length, 0u64)
     }
 
-    machine step(
+    machine accumulate_hex(
         digits: @[u8],
-        index: u64,
+        digit_index: u64,
         remaining: u64,
         accumulator: u64
     ) -> HexParseOutcome
-        requires remaining <= digits.length && index == digits.length - remaining
-        reaches none
+        requires remaining <= digits.length && digit_index == digits.length - remaining
         terminates by remaining
+        reaches none
     {
-        let outcome: HexParseOutcome = match remaining > 0 {
-            false -> HexParseOutcome::Ok { value: accumulator },
-            true -> {
-                let nibble: i8 = |bytes|::hex_nibble_value(digits[index]);
-                match nibble >= 0 && nibble < 16 {
-                    false -> HexParseOutcome::Invalid,
-                    true ->
-                        match accumulator <= 1152921504606846975u64 {
-                            false -> HexParseOutcome::Invalid,
-                            true -> step(digits, index + 1, remaining - 1, (accumulator << 4) | (nibble as u64))
-                        }
-                }
-            }
+        let nibble: i8 = match remaining > 0u64 {
+            false -> -1i8,
+            true -> hex_nibble_value(digits[digit_index])
         };
-        outcome
+        let valid_step: bool8 = nibble >= 0i8 && nibble < 16i8 && accumulator <= 1152921504606846975u64;
+        let next_accumulator: u64 = match valid_step {
+            true -> (accumulator << 4u64) | (nibble as u64),
+            false -> accumulator
+        };
+        transition {
+            remaining == 0u64 -> HexParseOutcome::Ok { value: accumulator },
+            !valid_step -> HexParseOutcome::Invalid,
+            _ -> accumulate_hex(digits, digit_index + 1u64, remaining - 1u64, next_accumulator)
+        }
     }
 }
 
 machine parse_zero_run(
     token: @[u8]
-) -> |bytes|::U64ParseOutcome
+) -> |byte_buffer|::ParsedU64
     reaches none
 {
-    transition token.length >= 2 && token[0] == 122 {
-        false -> |bytes|::U64ParseOutcome::Invalid,
-        true -> |bytes|::parse_u64_decimal(@token[1..token.length])
+    transition {
+        token.length < 2u64 -> |byte_buffer|::ParsedU64::Invalid,
+        token[0] != 122u8 -> |byte_buffer|::ParsedU64::Invalid,
+        _ -> |byte_buffer|::parse_u64_decimal(@token[1..token.length])
     }
 }
 
 machine parse_two_hex_byte(
     token: @[u8]
-) -> |bytes|::HexByteOutcome
+) -> HexByteOutcome
     reaches none
 {
-    transition token.length == 2 {
-        false -> |bytes|::HexByteOutcome::Invalid,
-        true -> |bytes|::parse_hex_byte(token[0], token[1])
-    }
+    let outcome: HexByteOutcome = match token.length == 2u64 {
+        false -> HexByteOutcome::Invalid,
+        true -> {
+            let high_nibble: i8 = hex_nibble_value(token[0]);
+            let low_nibble: i8 = hex_nibble_value(token[1]);
+            match high_nibble >= 0i8 && high_nibble < 16i8 && low_nibble >= 0i8 && low_nibble < 16i8 {
+                true -> HexByteOutcome::Ok { value: ((high_nibble as u8) << 4u8) | (low_nibble as u8) },
+                false -> HexByteOutcome::Invalid
+            }
+        }
+    };
+    outcome
 }
 
 machine next_listing_token(
-    listing: @[u8],
+    listing_bytes: @[u8],
     cursor: u64
 ) -> TokenSpan
     reaches none
 {
-    transition cursor <= listing.length {
+    transition cursor <= listing_bytes.length {
         false -> TokenSpan {
                 found: false,
-                start: listing.length,
-                end: listing.length,
-                next_cursor: listing.length
+                start: listing_bytes.length,
+                end: listing_bytes.length,
+                next_cursor: listing_bytes.length
             },
-        true -> skip_ws_and_comments(listing, cursor)
+        true -> skip_whitespace_and_comments(listing_bytes, cursor)
     }
 
-    machine skip_ws_and_comments(
-        listing: @[u8],
-        position: u64
+    machine skip_whitespace_and_comments(
+        source: @[u8],
+        offset: u64
     ) -> TokenSpan
-        requires position <= listing.length
+        requires offset <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by listing.length - position
     {
-        let outcome: TokenSpan = match position < listing.length {
-            false -> TokenSpan {
-                    found: false,
-                    start: listing.length,
-                    end: listing.length,
-                    next_cursor: listing.length
-                },
-            true -> {
-                let byte: u8 = listing[position];
-                match |bytes|::is_ascii_whitespace(byte) {
-                    true -> skip_ws_and_comments(listing, position + 1),
-                    false ->
-                        match byte == 59 {
-                            true -> {
-                                let line_end: u64 = skip_to_newline(listing, position + 1);
-                                skip_ws_and_comments(listing, line_end)
-                            },
-                            false -> {
-                                let tok_end: u64 = scan_token_end(listing, position);
-                                TokenSpan {
-                                    found: true,
-                                    start: position,
-                                    end: tok_end,
-                                    next_cursor: tok_end
-                                }
-                            }
-                        }
-                }
-            }
+        let current_byte: u8 = match offset < source.length {
+            true -> source[offset],
+            false -> 0u8
         };
-        outcome
+        let is_space: bool8 = offset < source.length && is_listing_whitespace(current_byte);
+        let is_comment: bool8 = offset < source.length && current_byte == 59u8;
+        let after_comment: u64 = match offset < source.length {
+            false -> source.length,
+            true ->
+                match current_byte == 59u8 {
+                    true -> skip_to_newline(source, offset + 1u64),
+                    false -> offset + 1u64
+                }
+        };
+        let token_end: u64 = match offset < source.length && !is_space && !is_comment {
+            true -> scan_token_end(source, offset),
+            false -> offset
+        };
+        transition {
+            offset >= source.length -> TokenSpan {
+                    found: false,
+                    start: source.length,
+                    end: source.length,
+                    next_cursor: source.length
+                },
+            is_space -> skip_whitespace_and_comments(source, offset + 1u64),
+            after_comment <= offset -> TokenSpan {
+                    found: false,
+                    start: source.length,
+                    end: source.length,
+                    next_cursor: source.length
+                },
+            is_comment -> skip_whitespace_and_comments(source, after_comment),
+            _ -> TokenSpan {
+                    found: true,
+                    start: offset,
+                    end: token_end,
+                    next_cursor: token_end
+                }
+        }
     }
 
     machine skip_to_newline(
-        listing: @[u8],
-        position: u64
+        source: @[u8],
+        offset: u64
     ) -> u64
-        requires position <= listing.length
-        ensures result >= position && result <= listing.length
+        requires offset <= source.length
+        ensures result >= offset && result <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by listing.length - position
     {
-        let outcome: u64 = match position < listing.length {
-            false -> position,
-            true ->
-                match listing[position] == 10 {
-                    true -> position + 1,
-                    false -> skip_to_newline(listing, position + 1)
-                }
+        let is_newline: bool8 = match offset < source.length {
+            true -> source[offset] == 10u8,
+            false -> false
         };
-        outcome
+        transition {
+            offset >= source.length -> offset,
+            is_newline -> offset + 1u64,
+            _ -> skip_to_newline(source, offset + 1u64)
+        }
     }
 
     machine scan_token_end(
-        listing: @[u8],
-        position: u64
+        source: @[u8],
+        offset: u64
     ) -> u64
-        requires position <= listing.length
-        ensures result >= position && result <= listing.length
+        requires offset <= source.length
+        ensures result >= offset && result <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by listing.length - position
     {
-        let outcome: u64 = match position < listing.length {
-            false -> position,
+        let is_delimiter: bool8 = match offset < source.length {
+            false -> true,
             true -> {
-                let byte: u8 = listing[position];
-                match |bytes|::is_ascii_whitespace(byte) || byte == 59 {
-                    true -> position,
-                    false -> scan_token_end(listing, position + 1)
-                }
+                let current_byte: u8 = source[offset];
+                is_listing_whitespace(current_byte) || current_byte == 59u8
             }
         };
-        outcome
-    }
-}
-
-machine append_zero_bytes(
-    image: |bytes|::DynamicBytes,
-    count: u64
-) -> |bytes|::BufferAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    transition count == 0 {
-        true -> |bytes|::BufferAppendOutcome::Ok { buffer: move image },
-        false -> |bytes|::buffer_append_zeros(move image, count)
+        transition {
+            offset >= source.length -> offset,
+            is_delimiter -> offset,
+            _ -> scan_token_end(source, offset + 1u64)
+        }
     }
 }
 
 machine read_le_u16(
-    image: @[u8],
+    image_bytes: @[u8],
     offset: u64
 ) -> u16
-    requires image.length >= 2 && offset <= image.length - 2
+    requires image_bytes.length >= 2u64 && offset <= image_bytes.length - 2u64
     reaches none
 {
-    (image[offset] as u16) | ((image[offset + 1] as u16) << 8)
+    (image_bytes[offset] as u16) | ((image_bytes[offset + 1u64] as u16) << 8u16)
 }
 
 machine read_le_u32(
-    image: @[u8],
+    image_bytes: @[u8],
     offset: u64
 ) -> u32
-    requires image.length >= 4 && offset <= image.length - 4
+    requires image_bytes.length >= 4u64 && offset <= image_bytes.length - 4u64
     reaches none
 {
-    (image[offset] as u32) | ((image[offset + 1] as u32) << 8) | ((image[offset + 2] as u32) << 16) | ((image[offset + 3] as u32) << 24)
-}
-
-machine read_le_u64(
-    bytes: @[u8],
-    offset: u64
-) -> u64
-    requires bytes.length >= 8 && offset <= bytes.length - 8
-    reaches none
-{
-    (bytes[offset] as u64) | ((bytes[offset + 1] as u64) << 8) | ((bytes[offset + 2] as u64) << 16) | ((bytes[offset + 3] as u64) << 24) | ((bytes[offset + 4] as u64) << 32) | ((bytes[offset + 5] as u64) << 40) | ((bytes[offset + 6] as u64) << 48) | ((bytes[offset + 7] as u64) << 56)
+    (image_bytes[offset] as u32) | ((image_bytes[offset + 1u64] as u32) << 8u32) | ((image_bytes[offset + 2u64] as u32) << 16u32) | ((image_bytes[offset + 3u64] as u32) << 24u32)
 }
 
 machine write_le_u32(
-    image: @mutable [u8],
+    image_bytes: @mutable [u8],
     offset: u64,
     value: u32
 )
-    requires image.length >= 4 && offset <= image.length - 4
+    requires image_bytes.length >= 4u64 && offset <= image_bytes.length - 4u64
     reaches none
 {
-    image[offset] = (value & 255) as u8;
-    image[offset + 1] = ((value >> 8) & 255) as u8;
-    image[offset + 2] = ((value >> 16) & 255) as u8;
-    image[offset + 3] = ((value >> 24) & 255) as u8;
-}
-
-machine write_le_u64(
-    dest: @mutable [u8],
-    offset: u64,
-    value: u64
-)
-    requires dest.length >= 8 && offset <= dest.length - 8
-    reaches none
-{
-    dest[offset] = (value & 255u64) as u8;
-    dest[offset + 1] = ((value >> 8) & 255u64) as u8;
-    dest[offset + 2] = ((value >> 16) & 255u64) as u8;
-    dest[offset + 3] = ((value >> 24) & 255u64) as u8;
-    dest[offset + 4] = ((value >> 32) & 255u64) as u8;
-    dest[offset + 5] = ((value >> 40) & 255u64) as u8;
-    dest[offset + 6] = ((value >> 48) & 255u64) as u8;
-    dest[offset + 7] = ((value >> 56) & 255u64) as u8;
-}
-
-machine append_label_record(
-    labels: TableBytes,
-    name_start: u64,
-    name_length: u64,
-    file_offset: u64
-) -> TableAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable record: [u8; 24];
-    write_le_u64(@mutable record[..], 0u64, name_start);
-    write_le_u64(@mutable record[..], 8u64, name_length);
-    write_le_u64(@mutable record[..], 16u64, file_offset);
-    table_append_bytes(move labels, @record[..])
-}
-
-machine read_label_record(
-    labels_bytes: @[u8],
-    index: u64
-) -> LabelEntry
-    reaches none
-{
-    let base: u64 = index *| LABEL_RECORD_BYTES;
-    let offset_1: u64 = base +| 8u64;
-    let offset_2: u64 = base +| 16u64;
-    let outcome: LabelEntry = match labels_bytes.length >= 24u64 && base <= labels_bytes.length - 24u64 && offset_1 <= labels_bytes.length - 8u64
-            && offset_2 <= labels_bytes.length - 8u64 {
-        false -> LabelEntry { name_start: 0u64, name_length: 0u64, file_offset: 0u64 },
-        true ->
-            LabelEntry {
-                name_start: read_le_u64(labels_bytes, base),
-                name_length: read_le_u64(labels_bytes, offset_1),
-                file_offset: read_le_u64(labels_bytes, offset_2)
-            }
-    };
-    outcome
-}
-
-machine append_fixup_record(
-    fixups: TableBytes,
-    kind: u8,
-    name_start: u64,
-    name_length: u64,
-    file_offset: u64
-) -> TableAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable record: [u8; 32];
-    write_le_u64(@mutable record[..], 0u64, kind as u64);
-    write_le_u64(@mutable record[..], 8u64, name_start);
-    write_le_u64(@mutable record[..], 16u64, name_length);
-    write_le_u64(@mutable record[..], 24u64, file_offset);
-    table_append_bytes(move fixups, @record[..])
-}
-
-machine read_fixup_record(
-    fixups_bytes: @[u8],
-    index: u64
-) -> FixupEntry
-    reaches none
-{
-    let base: u64 = index *| FIXUP_RECORD_BYTES;
-    let offset_1: u64 = base +| 8u64;
-    let offset_2: u64 = base +| 16u64;
-    let offset_3: u64 = base +| 24u64;
-    let outcome: FixupEntry = match fixups_bytes.length >= 32u64 && base < fixups_bytes.length && base <= fixups_bytes.length - 32u64 && offset_1 <= fixups_bytes.length - 8u64
-            && offset_2 <= fixups_bytes.length - 8u64 && offset_3 <= fixups_bytes.length - 8u64 {
-        false -> FixupEntry {
-                kind: 0u8,
-                name_start: 0u64,
-                name_length: 0u64,
-                file_offset: 0u64
-            },
-        true ->
-            FixupEntry {
-                kind: fixups_bytes[base],
-                name_start: read_le_u64(fixups_bytes, offset_1),
-                name_length: read_le_u64(fixups_bytes, offset_2),
-                file_offset: read_le_u64(fixups_bytes, offset_3)
-            }
-    };
-    outcome
-}
-
-machine append_section_record(
-    sections: TableBytes,
-    virtual_address: u32,
-    raw_size: u32,
-    raw_pointer: u32
-) -> TableAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable record: [u8; 12];
-    write_le_u32(@mutable record[..], 0u64, virtual_address);
-    write_le_u32(@mutable record[..], 4u64, raw_size);
-    write_le_u32(@mutable record[..], 8u64, raw_pointer);
-    table_append_bytes(move sections, @record[..])
-}
-
-machine read_section_record(
-    sections_bytes: @[u8],
-    index: u64
-) -> PeSection
-    reaches none
-{
-    let base: u64 = index *| SECTION_RECORD_BYTES;
-    let offset_1: u64 = base +| 4u64;
-    let offset_2: u64 = base +| 8u64;
-    let outcome: PeSection = match sections_bytes.length >= 12u64 && base <= sections_bytes.length - 12u64 && offset_1 <= sections_bytes.length - 4u64
-            && offset_2 <= sections_bytes.length - 4u64 {
-        false -> PeSection { virtual_address: 0u32, raw_size: 0u32, raw_pointer: 0u32 },
-        true ->
-            PeSection {
-                virtual_address: read_le_u32(sections_bytes, base),
-                raw_size: read_le_u32(sections_bytes, offset_1),
-                raw_pointer: read_le_u32(sections_bytes, offset_2)
-            }
-    };
-    outcome
+    image_bytes[offset] = (value & 255u32) as u8;
+    image_bytes[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    image_bytes[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    image_bytes[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
 }
 
 machine find_label_offset(
-    labels_bytes: @[u8],
-    listing: @[u8],
-    name: @[u8]
-) -> |bytes|::FindOutcome
+    labels: @[LabelEntry],
+    listing_bytes: @[u8],
+    target_name: @[u8]
+) -> LabelLookupOutcome
     reaches none
 {
-    let count: u64 = labels_bytes.length / LABEL_RECORD_BYTES;
-    scan_reverse(labels_bytes, listing, name, count)
+    scan_reverse(labels, listing_bytes, target_name, labels.length)
 
     machine scan_reverse(
-        labels_bytes: @[u8],
-        listing: @[u8],
+        entries: @[LabelEntry],
+        source: @[u8],
         name: @[u8],
         remaining: u64
-    ) -> |bytes|::FindOutcome
-        requires remaining <= (labels_bytes.length / LABEL_RECORD_BYTES)
-        reaches none
+    ) -> LabelLookupOutcome
+        requires remaining <= entries.length
         terminates by remaining
+        reaches none
     {
-        let outcome: |bytes|::FindOutcome = match remaining > 0 {
-            false -> |bytes|::FindOutcome::NotFound,
+        let step_result: LabelLookupOutcome = match remaining > 0u64 {
+            false -> LabelLookupOutcome::NotFound,
             true -> {
-                let entry: LabelEntry = read_label_record(labels_bytes, remaining - 1);
-                match entry.name_length <= listing.length && entry.name_start <= listing.length - entry.name_length {
+                let entry: LabelEntry = entries[remaining - 1u64];
+                match entry.name_length <= source.length && entry.name_start <= source.length - entry.name_length {
+                    false -> LabelLookupOutcome::NotFound,
                     true -> {
-                        let candidate: @[u8] = @listing[entry.name_start..(entry.name_start + entry.name_length)];
-                        match |bytes|::slice_equal(candidate, name) {
-                            true -> |bytes|::FindOutcome::Found { index: entry.file_offset },
-                            false -> scan_reverse(labels_bytes, listing, name, remaining - 1)
+                        let candidate_name: @[u8] = @source[entry.name_start..(entry.name_start + entry.name_length)];
+                        match |byte_buffer|::bytes_equal(candidate_name, name) {
+                            true -> LabelLookupOutcome::Found { file_offset: entry.file_offset },
+                            false -> LabelLookupOutcome::NotFound
                         }
-                    },
-                    false -> scan_reverse(labels_bytes, listing, name, remaining - 1)
+                    }
                 }
             }
         };
-        outcome
+        let found_here: bool8 = match step_result {
+            LabelLookupOutcome::Found { file_offset as _ } -> true,
+            LabelLookupOutcome::NotFound -> false
+        };
+        transition {
+            remaining == 0u64 -> LabelLookupOutcome::NotFound,
+            found_here -> step_result,
+            _ -> scan_reverse(entries, source, name, remaining - 1u64)
+        }
     }
 }
 
 machine file_offset_to_rva(
-    sections_bytes: @[u8],
-    offset: u64
+    sections: @[PeSection],
+    file_offset: u64
 ) -> HexParseOutcome
     reaches none
 {
-    let count: u64 = sections_bytes.length / SECTION_RECORD_BYTES;
-    scan(sections_bytes, offset, 0, count)
+    scan_sections(sections, file_offset, 0u64)
 
-    machine scan(
-        sections_bytes: @[u8],
-        offset: u64,
-        index: u64,
-        count: u64
+    machine scan_sections(
+        entries: @[PeSection],
+        target_offset: u64,
+        section_index: u64
     ) -> HexParseOutcome
-        requires index <= count && count <= (sections_bytes.length / SECTION_RECORD_BYTES)
+        requires section_index <= entries.length
+        terminates by entries.length - section_index
         reaches none
-        terminates by count - index
     {
-        let outcome: HexParseOutcome = match index < count {
-            false -> HexParseOutcome::Invalid,
+        let step: SectionScanStep = match section_index < entries.length {
+            false -> SectionScanStep::Matched { outcome: HexParseOutcome::Invalid },
             true -> {
-                let section: PeSection = read_section_record(sections_bytes, index);
-                let start: u64 = section.raw_pointer as u64;
-                let size: u64 = section.raw_size as u64;
-                match offset >= start && (offset - start) < size {
+                let section: PeSection = entries[section_index];
+                let raw_start: u64 = section.raw_pointer as u64;
+                let raw_size: u64 = section.raw_size as u64;
+                match target_offset >= raw_start && (target_offset - raw_start) < raw_size {
+                    false -> SectionScanStep::Continue,
                     true -> {
-                        let rel_off: u64 = offset - start;
+                        let relative_offset: u64 = target_offset - raw_start;
                         let rva_base: u64 = section.virtual_address as u64;
-                        match rel_off <= 4294967295u64 && rva_base <= 4294967295u64 - rel_off {
-                            true -> HexParseOutcome::Ok { value: rva_base + rel_off },
+                        let resolved: HexParseOutcome = match relative_offset <= 4294967295u64 && rva_base <= 4294967295u64 - relative_offset {
+                            true -> HexParseOutcome::Ok { value: rva_base + relative_offset },
                             false -> HexParseOutcome::Invalid
-                        }
-                    },
-                    false -> scan(sections_bytes, offset, index + 1, count)
+                        };
+                        SectionScanStep::Matched { outcome: resolved }
+                    }
                 }
             }
         };
-        outcome
+        let matched_here: bool8 = match step {
+            SectionScanStep::Matched { outcome as _ } -> true,
+            SectionScanStep::Continue -> false
+        };
+        let matched_outcome: HexParseOutcome = match step {
+            SectionScanStep::Matched { outcome } -> outcome,
+            SectionScanStep::Continue -> HexParseOutcome::Invalid
+        };
+        transition {
+            section_index >= entries.length -> HexParseOutcome::Invalid,
+            matched_here -> matched_outcome,
+            _ -> scan_sections(entries, target_offset, section_index + 1u64)
+        }
     }
 }
 
-public machine forge_listing_bytes(
-    listing: @[u8],
-    image_out: |bytes|::DynamicBytes,
+machine forge_listing(
+    listing_bytes: @[u8],
     emit_diagnostics: bool8
-) -> ForgeOutcome
+) -> ForgeResult
     terminates?
-    crashes? Trap
-    crashes? Abort
     reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    crashes? Abort
 {
-    let outcome: ForgeOutcome = match table_allocate(4096) {
-        TableCreateOutcome::Failed -> ForgeOutcome::Error { image: move image_out },
-        TableCreateOutcome::Ok { buffer as labels } ->
-            match table_allocate(4096) {
-                TableCreateOutcome::Failed -> {
-                    table_release(move labels);
-                    ForgeOutcome::Error { image: move image_out }
-                },
-                TableCreateOutcome::Ok { buffer as fixups } -> {
-                    mutable cleared: |bytes|::DynamicBytes = move image_out;
-                    |bytes|::buffer_clear(@mutable cleared);
-                    run_pass1_and_pass2(listing, move labels, move fixups, move cleared, emit_diagnostics)
-                }
-            }
-    };
-    outcome
+    mutable labels: |dynamic_buffer|::DynamicBuffer<LabelEntry> = allocate_record_buffer::<LabelEntry>(128u64);
+    mutable fixups: |dynamic_buffer|::DynamicBuffer<FixupEntry> = allocate_record_buffer::<FixupEntry>(128u64);
+    mutable image_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(65536u64);
+    let pass_one_ok: bool8 = parse_tokens(listing_bytes, 0u64, @mutable labels, @mutable fixups, @mutable image_buffer, emit_diagnostics);
+    let pass_two_ok: bool8 = apply_pass_two_if_ready(pass_one_ok, listing_bytes, @labels, @fixups, @mutable image_buffer, emit_diagnostics);
+    |dynamic_buffer|::release::<LabelEntry>(move labels);
+    |dynamic_buffer|::release::<FixupEntry>(move fixups);
+    ForgeResult { succeeded: pass_two_ok, image: move image_buffer }
 
-    machine run_pass1_and_pass2(
-        listing: @[u8],
-        labels: TableBytes,
-        fixups: TableBytes,
-        image: |bytes|::DynamicBytes,
-        emit_diagnostics: bool8
-    ) -> ForgeOutcome
-        terminates?
-        crashes? Trap
-        crashes? Abort
+    machine apply_pass_two_if_ready(
+        pass_one_ok: bool8,
+        source_listing: @[u8],
+        labels_buffer: @|dynamic_buffer|::DynamicBuffer<LabelEntry>,
+        fixups_buffer: @|dynamic_buffer|::DynamicBuffer<FixupEntry>,
+        target_image: @mutable |byte_buffer|::ByteBuffer,
+        should_emit: bool8
+    ) -> bool8
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let parsed: ParsePassOutcome = parse_tokens(listing, 0, move labels, move fixups, move image, emit_diagnostics);
-        let ParsePassOutcome {
-            ok as parsed_ok,
-            labels as parsed_labels,
-            fixups as parsed_fixups,
-            image as parsed_img
-        } = move parsed;
-        let outcome: ForgeOutcome = match parsed_ok {
-            false -> {
-                table_release(move parsed_labels);
-                table_release(move parsed_fixups);
-                ForgeOutcome::Error { image: move parsed_img }
-            },
-            true -> {
-                mutable mutable_img: |bytes|::DynamicBytes = move parsed_img;
-                let safe_img_len: u64 = |bytes|::min_u64(mutable_img.length, mutable_img.run.count);
-                let full_mut_img: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mutable_img.run);
-                let safe_slice_len: u64 = |bytes|::min_u64(safe_img_len, full_mut_img.length);
-                let ok: bool8 = apply_pe_fixups(listing, @parsed_labels, @parsed_fixups, @mutable full_mut_img[0..safe_slice_len], emit_diagnostics);
-                table_release(move parsed_labels);
-                table_release(move parsed_fixups);
-                match ok {
-                    true -> ForgeOutcome::Ok { image: move mutable_img },
-                    false -> ForgeOutcome::Error { image: move mutable_img }
-                }
-            }
+        let outcome: bool8 = match pass_one_ok {
+            false -> false,
+            true ->
+                apply_pe_fixups(
+                    source_listing,
+                    |dynamic_buffer|::as_slice::<LabelEntry>(labels_buffer),
+                    |dynamic_buffer|::as_slice::<FixupEntry>(fixups_buffer),
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable target_image.storage),
+                    should_emit
+                )
+        };
+        outcome
+    }
+
+    machine classify_fixup_directive(
+        token: @[u8]
+    ) -> FixupKind
+        reaches none
+    {
+        let outcome: FixupKind = match {
+            |byte_buffer|::bytes_equal(token, ".rel8") -> FixupKind::Rel8,
+            |byte_buffer|::bytes_equal(token, ".rel32") -> FixupKind::Rel32,
+            |byte_buffer|::bytes_equal(token, ".rva") -> FixupKind::Rva,
+            _ -> FixupKind::None
         };
         outcome
     }
 
     machine parse_tokens(
-        listing: @[u8],
+        source_listing: @[u8],
         cursor: u64,
-        labels: TableBytes,
-        fixups: TableBytes,
-        image: |bytes|::DynamicBytes,
-        emit_diagnostics: bool8
-    ) -> ParsePassOutcome
+        labels_buffer: @mutable |dynamic_buffer|::DynamicBuffer<LabelEntry>,
+        fixups_buffer: @mutable |dynamic_buffer|::DynamicBuffer<FixupEntry>,
+        target_image: @mutable |byte_buffer|::ByteBuffer,
+        should_emit: bool8
+    ) -> bool8
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let span: TokenSpan = next_listing_token(listing, cursor);
-        let outcome: ParsePassOutcome = match span.found && span.start <= span.end && span.end <= listing.length {
-            false -> ParsePassOutcome {
-                    ok: true,
-                    labels: move labels,
-                    fixups: move fixups,
-                    image: move image
+        let token_span: TokenSpan = next_listing_token(source_listing, cursor);
+        let step: TokenStepOutcome = match token_span.found && token_span.start <= token_span.end && token_span.end <= source_listing.length {
+            false -> TokenStepOutcome {
+                    continue_parsing: false,
+                    succeeded: true,
+                    next_cursor: cursor
                 },
             true -> {
-                let token: @[u8] = @listing[span.start..span.end];
-                match token.length > 0 && token[token.length - 1] == 58 {
-                    true ->
-                        match append_label_record(move labels, span.start, token.length - 1, image.length) {
-                            TableAppendOutcome::Failed { buffer as failed_labels } ->
-                                report_and_fail("alpha forge: label table exceeds memory budget", move failed_labels, move fixups, move image, emit_diagnostics),
-                            TableAppendOutcome::Ok { buffer as next_labels } ->
-                                parse_tokens(listing, span.next_cursor, move next_labels, move fixups, move image, emit_diagnostics)
-                        },
+                let token: @[u8] = @source_listing[token_span.start..token_span.end];
+                match token.length > 0u64 && token[token.length - 1u64] == 58u8 {
+                    true -> {
+                        append_record::<LabelEntry>(
+                            labels_buffer,
+                            LabelEntry {
+                                name_start: token_span.start,
+                                name_length: token.length - 1u64,
+                                file_offset: |byte_buffer|::buffer_length(target_image)
+                            }
+                        );
+                        TokenStepOutcome {
+                            continue_parsing: true,
+                            succeeded: true,
+                            next_cursor: token_span.next_cursor
+                        }
+                    },
                     false ->
-                        match |bytes|::slice_equal(token, ".pad") {
+                        match |byte_buffer|::bytes_equal(token, ".pad") {
                             true -> {
-                                let arg_span: TokenSpan = next_listing_token(listing, span.next_cursor);
-                                match arg_span.found && arg_span.start <= arg_span.end && arg_span.end <= listing.length {
-                                    false -> report_and_fail("alpha forge: missing operand for .pad", move labels, move fixups, move image, emit_diagnostics),
+                                let operand_span: TokenSpan = next_listing_token(source_listing, token_span.next_cursor);
+                                match operand_span.found && operand_span.start <= operand_span.end && operand_span.end <= source_listing.length {
+                                    false -> {
+                                        _ = fail_diagnostic("alpha forge: missing operand for .pad", should_emit);
+                                        TokenStepOutcome {
+                                            continue_parsing: false,
+                                            succeeded: false,
+                                            next_cursor: cursor
+                                        }
+                                    },
                                     true ->
-                                        match parse_hex_u64(@listing[arg_span.start..arg_span.end]) {
-                                            HexParseOutcome::Invalid ->
-                                                report_and_fail(
-                                                    "alpha forge: .pad operand is not hexadecimal",
-                                                    move labels,
-                                                    move fixups,
-                                                    move image,
-                                                    emit_diagnostics
-                                                ),
-                                            HexParseOutcome::Ok { value as target } -> {
-                                                let current_offset: u64 = image.length;
-                                                match target < current_offset {
-                                                    true ->
-                                                        report_and_fail(
-                                                            "alpha forge: .pad target precedes current offset",
-                                                            move labels,
-                                                            move fixups,
-                                                            move image,
-                                                            emit_diagnostics
-                                                        ),
+                                        match parse_hex_u64(@source_listing[operand_span.start..operand_span.end]) {
+                                            HexParseOutcome::Invalid -> {
+                                                _ = fail_diagnostic("alpha forge: .pad operand is not hexadecimal", should_emit);
+                                                TokenStepOutcome {
+                                                    continue_parsing: false,
+                                                    succeeded: false,
+                                                    next_cursor: cursor
+                                                }
+                                            },
+                                            HexParseOutcome::Ok { value as target_offset } -> {
+                                                let current_offset: u64 = |byte_buffer|::buffer_length(target_image);
+                                                match target_offset < current_offset {
+                                                    true -> {
+                                                        _ = fail_diagnostic("alpha forge: .pad target precedes current offset", should_emit);
+                                                        TokenStepOutcome {
+                                                            continue_parsing: false,
+                                                            succeeded: false,
+                                                            next_cursor: cursor
+                                                        }
+                                                    },
                                                     false ->
-                                                        match append_zero_bytes(move image, target -current_offset) {
-                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                                report_and_fail(
-                                                                    "alpha forge: image exceeds memory budget",
-                                                                    move labels,
-                                                                    move fixups,
-                                                                    move failed,
-                                                                    emit_diagnostics
-                                                                ),
-                                                            |bytes|::BufferAppendOutcome::Ok { buffer as padded } ->
-                                                                parse_tokens(
-                                                                    listing,
-                                                                    arg_span.next_cursor,
-                                                                    move labels,
-                                                                    move fixups,
-                                                                    move padded,
-                                                                    emit_diagnostics
-                                                                )
+                                                        match append_zero_bytes(target_image, target_offset - current_offset) {
+                                                            false -> {
+                                                                _ = fail_diagnostic("alpha forge: image exceeds memory budget", should_emit);
+                                                                TokenStepOutcome {
+                                                                    continue_parsing: false,
+                                                                    succeeded: false,
+                                                                    next_cursor: cursor
+                                                                }
+                                                            },
+                                                            true ->
+                                                                TokenStepOutcome {
+                                                                    continue_parsing: true,
+                                                                    succeeded: true,
+                                                                    next_cursor: operand_span.next_cursor
+                                                                }
                                                         }
                                                 }
                                             }
@@ -800,113 +659,74 @@ public machine forge_listing_bytes(
                                 }
                             },
                             false -> {
-                                let fixup_kind: u8 = match |bytes|::slice_equal(token, ".rel8") {
-                                    true -> FIXUP_REL8,
-                                    false ->
-                                        match |bytes|::slice_equal(token, ".rel32") {
-                                            true -> FIXUP_REL32,
-                                            false ->
-                                                match |bytes|::slice_equal(token, ".rva") {
-                                                    true -> FIXUP_RVA,
-                                                    false -> 0
-                                                }
-                                        }
-                                };
-                                match fixup_kind != 0 {
-                                    true -> {
-                                        let arg_span: TokenSpan = next_listing_token(listing, span.next_cursor);
-                                        match arg_span.found && arg_span.start <= arg_span.end && arg_span.end <= listing.length {
-                                            false ->
-                                                report_and_fail(
-                                                    "alpha forge: missing operand for relocation directive",
-                                                    move labels,
-                                                    move fixups,
-                                                    move image,
-                                                    emit_diagnostics
-                                                ),
-                                            true ->
-                                                match append_fixup_record(move fixups, fixup_kind, arg_span.start, arg_span.end - arg_span.start, image.length) {
-                                                    TableAppendOutcome::Failed { buffer as failed_fixups } ->
-                                                        report_and_fail(
-                                                            "alpha forge: fixup table exceeds memory budget",
-                                                            move labels,
-                                                            move failed_fixups,
-                                                            move image,
-                                                            emit_diagnostics
-                                                        ),
-                                                    TableAppendOutcome::Ok { buffer as next_fixups } -> {
-                                                        let width: u64 = match fixup_kind == FIXUP_REL8 {
-                                                            true -> 1,
-                                                            false -> 4
-                                                        };
-                                                        match append_zero_bytes(move image, width) {
-                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                                report_and_fail(
-                                                                    "alpha forge: image exceeds memory budget",
-                                                                    move labels,
-                                                                    move next_fixups,
-                                                                    move failed,
-                                                                    emit_diagnostics
-                                                                ),
-                                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_image } ->
-                                                                parse_tokens(
-                                                                    listing,
-                                                                    arg_span.next_cursor,
-                                                                    move labels,
-                                                                    move next_fixups,
-                                                                    move next_image,
-                                                                    emit_diagnostics
-                                                                )
+                                let fixup_kind: FixupKind = classify_fixup_directive(token);
+                                match fixup_kind {
+                                    FixupKind::Rel8 ->
+                                        parse_relocation_operand(
+                                            source_listing,
+                                            token_span.next_cursor,
+                                            FixupKind::Rel8,
+                                            1u64,
+                                            fixups_buffer,
+                                            target_image,
+                                            should_emit
+                                        ),
+                                    FixupKind::Rel32 ->
+                                        parse_relocation_operand(
+                                            source_listing,
+                                            token_span.next_cursor,
+                                            FixupKind::Rel32,
+                                            4u64,
+                                            fixups_buffer,
+                                            target_image,
+                                            should_emit
+                                        ),
+                                    FixupKind::Rva ->
+                                        parse_relocation_operand(
+                                            source_listing,
+                                            token_span.next_cursor,
+                                            FixupKind::Rva,
+                                            4u64,
+                                            fixups_buffer,
+                                            target_image,
+                                            should_emit
+                                        ),
+                                    FixupKind::None ->
+                                        match parse_zero_run(token) {
+                                            |byte_buffer|::ParsedU64::Ok { value as zero_count } ->
+                                                match append_zero_bytes(target_image, zero_count) {
+                                                    false -> {
+                                                        _ = fail_diagnostic("alpha forge: image exceeds memory budget", should_emit);
+                                                        TokenStepOutcome {
+                                                            continue_parsing: false,
+                                                            succeeded: false,
+                                                            next_cursor: cursor
+                                                        }
+                                                    },
+                                                    true -> TokenStepOutcome {
+                                                            continue_parsing: true,
+                                                            succeeded: true,
+                                                            next_cursor: token_span.next_cursor
+                                                        }
+                                                },
+                                            |byte_buffer|::ParsedU64::Invalid ->
+                                                match parse_two_hex_byte(token) {
+                                                    HexByteOutcome::Ok { value as byte_value } -> {
+                                                        |byte_buffer|::buffer_append_byte(target_image, byte_value);
+                                                        TokenStepOutcome {
+                                                            continue_parsing: true,
+                                                            succeeded: true,
+                                                            next_cursor: token_span.next_cursor
+                                                        }
+                                                    },
+                                                    HexByteOutcome::Invalid -> {
+                                                        _ = fail_diagnostic("alpha forge: unrecognized token", should_emit);
+                                                        TokenStepOutcome {
+                                                            continue_parsing: false,
+                                                            succeeded: false,
+                                                            next_cursor: cursor
                                                         }
                                                     }
-                                                }
-                                        }
-                                    },
-                                    false ->
-                                        match parse_zero_run(token) {
-                                            |bytes|::U64ParseOutcome::Ok { value as zero_count } ->
-                                                match append_zero_bytes(move image, zero_count) {
-                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                        report_and_fail(
-                                                            "alpha forge: image exceeds memory budget",
-                                                            move labels,
-                                                            move fixups,
-                                                            move failed,
-                                                            emit_diagnostics
-                                                        ),
-                                                    |bytes|::BufferAppendOutcome::Ok { buffer as next_image } ->
-                                                        parse_tokens(listing, span.next_cursor, move labels, move fixups, move next_image, emit_diagnostics)
-                                                },
-                                            |bytes|::U64ParseOutcome::Invalid ->
-                                                match parse_two_hex_byte(token) {
-                                                    |bytes|::HexByteOutcome::Ok { value as byte_val } ->
-                                                        match |bytes|::buffer_append_byte(move image, byte_val) {
-                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                                report_and_fail(
-                                                                    "alpha forge: image exceeds memory budget",
-                                                                    move labels,
-                                                                    move fixups,
-                                                                    move failed,
-                                                                    emit_diagnostics
-                                                                ),
-                                                            |bytes|::BufferAppendOutcome::Ok { buffer as next_image } ->
-                                                                parse_tokens(
-                                                                    listing,
-                                                                    span.next_cursor,
-                                                                    move labels,
-                                                                    move fixups,
-                                                                    move next_image,
-                                                                    emit_diagnostics
-                                                                )
-                                                        },
-                                                    |bytes|::HexByteOutcome::Invalid ->
-                                                        report_and_fail(
-                                                            "alpha forge: unrecognized token",
-                                                            move labels,
-                                                            move fixups,
-                                                            move image,
-                                                            emit_diagnostics
-                                                        )
                                                 }
                                         }
                                 }
@@ -915,69 +735,105 @@ public machine forge_listing_bytes(
                 }
             }
         };
+        transition step.continue_parsing {
+            false -> step.succeeded,
+            true -> parse_tokens(source_listing, step.next_cursor, labels_buffer, fixups_buffer, target_image, should_emit)
+        }
+    }
+
+    machine parse_relocation_operand(
+        source_listing: @[u8],
+        cursor: u64,
+        fixup_kind: FixupKind,
+        placeholder_width: u64,
+        fixups_buffer: @mutable |dynamic_buffer|::DynamicBuffer<FixupEntry>,
+        target_image: @mutable |byte_buffer|::ByteBuffer,
+        should_emit: bool8
+    ) -> TokenStepOutcome
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let operand_span: TokenSpan = next_listing_token(source_listing, cursor);
+        let outcome: TokenStepOutcome = match operand_span.found && operand_span.start <= operand_span.end && operand_span.end <= source_listing.length {
+            false -> {
+                _ = fail_diagnostic("alpha forge: missing operand for relocation directive", should_emit);
+                TokenStepOutcome {
+                    continue_parsing: false,
+                    succeeded: false,
+                    next_cursor: cursor
+                }
+            },
+            true -> {
+                append_record::<FixupEntry>(
+                    fixups_buffer,
+                    FixupEntry {
+                        kind: fixup_kind,
+                        name_start: operand_span.start,
+                        name_length: operand_span.end - operand_span.start,
+                        file_offset: |byte_buffer|::buffer_length(target_image)
+                    }
+                );
+                match append_zero_bytes(target_image, placeholder_width) {
+                    false -> {
+                        _ = fail_diagnostic("alpha forge: image exceeds memory budget", should_emit);
+                        TokenStepOutcome {
+                            continue_parsing: false,
+                            succeeded: false,
+                            next_cursor: cursor
+                        }
+                    },
+                    true -> TokenStepOutcome {
+                            continue_parsing: true,
+                            succeeded: true,
+                            next_cursor: operand_span.next_cursor
+                        }
+                }
+            }
+        };
         outcome
     }
 
-    machine apply_pe_fixups<'listing, 'labels, 'fixups, 'image>(
-        listing: @'listing [u8],
-        labels_table: @'labels TableBytes,
-        fixups_table: @'fixups TableBytes,
-        image: @'image mutable [u8],
-        emit_diagnostics: bool8
+    machine apply_pe_fixups(
+        source_listing: @[u8],
+        labels_slice: @[LabelEntry],
+        fixups_slice: @[FixupEntry],
+        image_slice: @mutable [u8],
+        should_emit: bool8
     ) -> bool8
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let raw_labels: @'labels [u8] = |pages|::as_slice::<u8>(@labels_table.run);
-        let labels_bytes: @'labels [u8] = @raw_labels[0..|bytes|::min_u64(labels_table.length, raw_labels.length)];
-        let raw_fixups: @'fixups [u8] = |pages|::as_slice::<u8>(@fixups_table.run);
-        let fixups_bytes: @'fixups [u8] = @raw_fixups[0..|bytes|::min_u64(fixups_table.length, raw_fixups.length)];
-        let outcome: bool8 = match image.length < 64 {
-            true -> fail_err("alpha forge: PE header missing", emit_diagnostics),
+        let outcome: bool8 = match image_slice.length < 64u64 {
+            true -> fail_diagnostic("alpha forge: PE header missing", should_emit),
             false -> {
-                let pe: u64 = read_le_u32(image, 60) as u64;
-                match pe > image.length - 24 {
-                    true -> fail_err("alpha forge: PE header offset out of bounds", emit_diagnostics),
+                let pe_header_offset: u64 = read_le_u32(image_slice, 60u64) as u64;
+                match pe_header_offset > image_slice.length - 24u64 {
+                    true -> fail_diagnostic("alpha forge: PE header offset out of bounds", should_emit),
                     false -> {
-                        let section_count: u64 = read_le_u16(image, pe + 6) as u64;
-                        let optional_size: u64 = read_le_u16(image, pe + 20) as u64;
-                        match optional_size >(image.length - pe) - 24 {
-                            true -> fail_err("alpha forge: PE optional header out of bounds", emit_diagnostics),
+                        let section_count: u64 = read_le_u16(image_slice, pe_header_offset + 6u64) as u64;
+                        let optional_header_size: u64 = read_le_u16(image_slice, pe_header_offset + 20u64) as u64;
+                        match optional_header_size >(image_slice.length - pe_header_offset) - 24u64 {
+                            true -> fail_diagnostic("alpha forge: PE optional header out of bounds", should_emit),
                             false -> {
-                                let table: u64 = pe + 24 + optional_size;
-                                match (section_count * 40) >(image.length - table) {
-                                    true -> fail_err("alpha forge: PE section table out of bounds", emit_diagnostics),
-                                    false ->
-                                        match table_allocate(4096) {
-                                            TableCreateOutcome::Failed -> fail_err("alpha forge: section table exceeds memory budget", emit_diagnostics),
-                                            TableCreateOutcome::Ok { buffer as sections_buffer } -> {
-                                                let loaded: TableAppendOutcome = load_sections(move sections_buffer, image, table, section_count);
-                                                match loaded {
-                                                    TableAppendOutcome::Failed { buffer as failed } -> {
-                                                        table_release(move failed);
-                                                        fail_err("alpha forge: section table exceeds memory budget", emit_diagnostics)
-                                                    },
-                                                    TableAppendOutcome::Ok { buffer as ready_sections } -> {
-                                                        let raw_sections: @[u8] = |pages|::as_slice::<u8>(@ready_sections.run);
-                                                        let sections_slice: @[u8] = @raw_sections[0..|bytes|::min_u64(ready_sections.length, raw_sections.length)];
-                                                        let fixup_total: u64 = fixups_bytes.length / FIXUP_RECORD_BYTES;
-                                                        let applied: bool8 = apply_loop(
-                                                            listing,
-                                                            labels_bytes,
-                                                            fixups_bytes,
-                                                            sections_slice,
-                                                            image,
-                                                            0u64,
-                                                            fixup_total,
-                                                            emit_diagnostics
-                                                        );
-                                                        table_release(move ready_sections);
-                                                        applied
-                                                    }
-                                                }
-                                            }
-                                        }
+                                let section_table_offset: u64 = pe_header_offset + 24u64 + optional_header_size;
+                                match (section_count * 40u64) >(image_slice.length - section_table_offset) {
+                                    true -> fail_diagnostic("alpha forge: PE section table out of bounds", should_emit),
+                                    false -> {
+                                        mutable sections_buffer: |dynamic_buffer|::DynamicBuffer<PeSection> = allocate_record_buffer::<PeSection>(section_count);
+                                        load_sections(@mutable sections_buffer, image_slice, section_table_offset, section_count);
+                                        let applied: bool8 = apply_fixup_entries(
+                                            source_listing,
+                                            labels_slice,
+                                            fixups_slice,
+                                            |dynamic_buffer|::as_slice::<PeSection>(@sections_buffer),
+                                            image_slice,
+                                            0u64,
+                                            fixups_slice.length,
+                                            should_emit
+                                        );
+                                        |dynamic_buffer|::release::<PeSection>(move sections_buffer);
+                                        applied
+                                    }
                                 }
                             }
                         }
@@ -989,191 +845,279 @@ public machine forge_listing_bytes(
     }
 
     machine load_sections(
-        sections: TableBytes,
-        image: @[u8],
+        sections_buffer: @mutable |dynamic_buffer|::DynamicBuffer<PeSection>,
+        image_slice: @[u8],
         cursor: u64,
         remaining: u64
-    ) -> TableAppendOutcome
-        requires cursor <= image.length
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
+    )
+        requires cursor <= image_slice.length
         terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: TableAppendOutcome = match remaining > 0 && image.length >= 40 {
-            false -> TableAppendOutcome::Ok { buffer: move sections },
+        match remaining > 0u64 && image_slice.length >= 40u64 && cursor <= image_slice.length - 40u64 {
+            false -> {},
             true ->
-                match cursor <= image.length - 40 {
-                    false -> TableAppendOutcome::Ok { buffer: move sections },
-                    true ->
-                        match append_section_record(
-                                move sections,
-                                read_le_u32(image, cursor + 12),
-                                read_le_u32(image, cursor + 16),
-                                read_le_u32(image, cursor + 20)
-                            ) {
-                            TableAppendOutcome::Failed { buffer as failed } -> TableAppendOutcome::Failed { buffer: move failed },
-                            TableAppendOutcome::Ok { buffer as next_sections } -> load_sections(move next_sections, image, cursor + 40, remaining - 1)
-                        }
-                }
+                append_record::<PeSection>(
+                    sections_buffer,
+                    PeSection {
+                        virtual_address: read_le_u32(image_slice, cursor + 12u64),
+                        raw_size: read_le_u32(image_slice, cursor + 16u64),
+                        raw_pointer: read_le_u32(image_slice, cursor + 20u64)
+                    }
+                )
         };
-        outcome
+        transition {
+            remaining == 0u64 -> {},
+            image_slice.length < 40u64 -> {},
+            cursor > image_slice.length - 40u64 -> {},
+            _ -> load_sections(sections_buffer, image_slice, cursor + 40u64, remaining - 1u64)
+        }
     }
 
-    machine apply_loop<'listing, 'labels, 'fixups, 'sections, 'image>(
-        listing: @'listing [u8],
-        labels_bytes: @'labels [u8],
-        fixups_bytes: @'fixups [u8],
-        sections_bytes: @'sections [u8],
-        image: @'image mutable [u8],
-        index: u64,
+    machine apply_fixup_entries(
+        source_listing: @[u8],
+        labels_slice: @[LabelEntry],
+        fixups_slice: @[FixupEntry],
+        sections_slice: @[PeSection],
+        image_slice: @mutable [u8],
+        fixup_index: u64,
         total_fixups: u64,
-        emit_diagnostics: bool8
+        should_emit: bool8
     ) -> bool8
-        requires index <= total_fixups && total_fixups <= (fixups_bytes.length / FIXUP_RECORD_BYTES)
+        requires fixup_index <= total_fixups && total_fixups <= fixups_slice.length
+        terminates by total_fixups - fixup_index
         reaches |process_authority|::StandardError
-        terminates by total_fixups - index
     {
-        let outcome: bool8 = match index < total_fixups {
+        let step_ok: bool8 = match fixup_index < total_fixups {
             false -> true,
             true -> {
-                let fixup: FixupEntry = read_fixup_record(fixups_bytes, index);
-                match fixup.name_length <= listing.length && fixup.name_start <= listing.length - fixup.name_length {
-                    false -> fail_err("alpha forge: invalid fixup label span", emit_diagnostics),
+                let fixup_entry: FixupEntry = fixups_slice[fixup_index];
+                match fixup_entry.name_length <= source_listing.length && fixup_entry.name_start <= source_listing.length - fixup_entry.name_length {
+                    false -> fail_diagnostic("alpha forge: invalid fixup label span", should_emit),
                     true -> {
-                        let name: @[u8] = @listing[fixup.name_start..(fixup.name_start + fixup.name_length)];
-                        match find_label_offset(labels_bytes, listing, name) {
-                            |bytes|::FindOutcome::NotFound -> fail_err("alpha forge: undefined label", emit_diagnostics),
-                            |bytes|::FindOutcome::Found { index as target_offset } ->
-                                match file_offset_to_rva(sections_bytes, target_offset) {
-                                    HexParseOutcome::Invalid -> fail_err("alpha forge: label offset not inside any section raw data", emit_diagnostics),
+                        let target_label: @[u8] = @source_listing[fixup_entry.name_start..(fixup_entry.name_start + fixup_entry.name_length)];
+                        match find_label_offset(labels_slice, source_listing, target_label) {
+                            LabelLookupOutcome::NotFound -> fail_diagnostic("alpha forge: undefined label", should_emit),
+                            LabelLookupOutcome::Found { file_offset as target_offset } ->
+                                match file_offset_to_rva(sections_slice, target_offset) {
+                                    HexParseOutcome::Invalid -> fail_diagnostic("alpha forge: label offset not inside any section raw data", should_emit),
                                     HexParseOutcome::Ok { value as target_rva } ->
-                                        match fixup.kind == FIXUP_RVA {
-                                            true ->
-                                                match image.length >= 4 && fixup.file_offset <= image.length - 4 && target_rva <= 4294967295u64 {
-                                                    false -> fail_err("alpha forge: relocation exceeds image", emit_diagnostics),
-                                                    true -> {
-                                                        write_le_u32(image, fixup.file_offset, target_rva as u32);
-                                                        apply_loop(
-                                                            listing,
-                                                            labels_bytes,
-                                                            fixups_bytes,
-                                                            sections_bytes,
-                                                            image,
-                                                            index + 1,
-                                                            total_fixups,
-                                                            emit_diagnostics
-                                                        )
-                                                    }
-                                                },
-                                            false ->
-                                                match file_offset_to_rva(sections_bytes, fixup.file_offset) {
-                                                    HexParseOutcome::Invalid ->
-                                                        fail_err("alpha forge: relocation site not inside any section raw data", emit_diagnostics),
-                                                    HexParseOutcome::Ok { value as site_rva } ->
-                                                        match target_rva <= 4294967295u64 && site_rva <= 4294967295u64 {
-                                                            false -> fail_err("alpha forge: RVA out of range", emit_diagnostics),
-                                                            true -> {
-                                                                let width: i64 = match fixup.kind == FIXUP_REL8 {
-                                                                    true -> 1,
-                                                                    false -> 4
-                                                                };
-                                                                let displacement: i64 = (target_rva as i64) - ((site_rva as i64) + width);
-                                                                match fixup.kind == FIXUP_REL8 {
-                                                                    true ->
-                                                                        match displacement >= -128 && displacement <= 127 && image.length >= 1
-                                                                                && fixup.file_offset <= image.length - 1 {
-                                                                            false -> fail_err("alpha forge: rel8 out of range", emit_diagnostics),
-                                                                            true -> {
-                                                                                let encoded8: u8 = match displacement >= 0 {
-                                                                                    true -> displacement as u8,
-                                                                                    false -> (256i64 + displacement) as u8
-                                                                                };
-                                                                                image[fixup.file_offset] = encoded8;
-                                                                                apply_loop(
-                                                                                    listing,
-                                                                                    labels_bytes,
-                                                                                    fixups_bytes,
-                                                                                    sections_bytes,
-                                                                                    image,
-                                                                                    index + 1,
-                                                                                    total_fixups,
-                                                                                    emit_diagnostics
-                                                                                )
-                                                                            }
-                                                                        },
-                                                                    false ->
-                                                                        match displacement >= -2147483648i64 && displacement <= 2147483647i64
-                                                                                && image.length >= 4 && fixup.file_offset <= image.length - 4 {
-                                                                            false -> fail_err("alpha forge: rel32 out of range", emit_diagnostics),
-                                                                            true -> {
-                                                                                let encoded32: u32 = match displacement >= 0 {
-                                                                                    true -> displacement as u32,
-                                                                                    false -> (4294967296i64 + displacement) as u32
-                                                                                };
-                                                                                write_le_u32(image, fixup.file_offset, encoded32);
-                                                                                apply_loop(
-                                                                                    listing,
-                                                                                    labels_bytes,
-                                                                                    fixups_bytes,
-                                                                                    sections_bytes,
-                                                                                    image,
-                                                                                    index + 1,
-                                                                                    total_fixups,
-                                                                                    emit_diagnostics
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                        }
+                                        apply_single_fixup(fixup_entry, target_rva, sections_slice, image_slice, should_emit)
                                 }
                         }
                     }
                 }
             }
         };
-        outcome
-    }
-
-    machine report_and_fail(
-        message: @[u8],
-        labels: TableBytes,
-        fixups: TableBytes,
-        image: |bytes|::DynamicBytes,
-        emit_diagnostics: bool8
-    ) -> ParsePassOutcome
-        reaches |process_authority|::StandardError
-    {
-        match emit_diagnostics {
-            true -> {
-                |stderr|::ErrorConsole::write_line(message);
-            },
-            false -> {}
-        };
-        ParsePassOutcome {
-            ok: false,
-            labels: move labels,
-            fixups: move fixups,
-            image: move image
+        transition {
+            fixup_index >= total_fixups -> true,
+            !step_ok -> false,
+            _ -> apply_fixup_entries(source_listing, labels_slice, fixups_slice, sections_slice, image_slice, fixup_index + 1u64, total_fixups, should_emit)
         }
     }
 
-    machine fail_err(
-        message: @[u8],
-        emit_diagnostics: bool8
+    machine apply_single_fixup(
+        fixup_entry: FixupEntry,
+        target_rva: u64,
+        sections_slice: @[PeSection],
+        image_slice: @mutable [u8],
+        should_emit: bool8
     ) -> bool8
         reaches |process_authority|::StandardError
     {
-        match emit_diagnostics {
+        let outcome: bool8 = match fixup_entry.kind {
+            FixupKind::None -> fail_diagnostic("alpha forge: unrecognized token", should_emit),
+            FixupKind::Rva ->
+                match image_slice.length >= 4u64 && fixup_entry.file_offset <= image_slice.length - 4u64 && target_rva <= 4294967295u64 {
+                    false -> fail_diagnostic("alpha forge: relocation exceeds image", should_emit),
+                    true -> {
+                        write_le_u32(image_slice, fixup_entry.file_offset, target_rva as u32);
+                        true
+                    }
+                },
+            FixupKind::Rel8 -> apply_relative_fixup(fixup_entry.file_offset, target_rva, true, sections_slice, image_slice, should_emit),
+            FixupKind::Rel32 -> apply_relative_fixup(fixup_entry.file_offset, target_rva, false, sections_slice, image_slice, should_emit)
+        };
+        outcome
+    }
+
+    machine apply_relative_fixup(
+        site_offset: u64,
+        target_rva: u64,
+        is_rel8: bool8,
+        sections_slice: @[PeSection],
+        image_slice: @mutable [u8],
+        should_emit: bool8
+    ) -> bool8
+        reaches |process_authority|::StandardError
+    {
+        let outcome: bool8 = match file_offset_to_rva(sections_slice, site_offset) {
+            HexParseOutcome::Invalid -> fail_diagnostic("alpha forge: relocation site not inside any section raw data", should_emit),
+            HexParseOutcome::Ok { value as site_rva } ->
+                match target_rva <= 4294967295u64 && site_rva <= 4294967295u64 {
+                    false -> fail_diagnostic("alpha forge: RVA out of range", should_emit),
+                    true -> {
+                        let displacement_width: i64 = match is_rel8 {
+                            true -> 1i64,
+                            false -> 4i64
+                        };
+                        let displacement: i64 = (target_rva as i64) - ((site_rva as i64) + displacement_width);
+                        match is_rel8 {
+                            true ->
+                                match displacement >= -128i64 && displacement <= 127i64 && image_slice.length >= 1u64 && site_offset <= image_slice.length - 1u64 {
+                                    false -> fail_diagnostic("alpha forge: rel8 out of range", should_emit),
+                                    true -> {
+                                        let encoded_byte: u8 = match displacement >= 0i64 {
+                                            true -> displacement as u8,
+                                            false -> (256i64 + displacement) as u8
+                                        };
+                                        image_slice[site_offset] = encoded_byte;
+                                        true
+                                    }
+                                },
+                            false ->
+                                match displacement >= -2147483648i64 && displacement <= 2147483647i64 && image_slice.length >= 4u64 && site_offset <= image_slice.length - 4u64 {
+                                    false -> fail_diagnostic("alpha forge: rel32 out of range", should_emit),
+                                    true -> {
+                                        let encoded_word: u32 = match displacement >= 0i64 {
+                                            true -> displacement as u32,
+                                            false -> (4294967296i64 + displacement) as u32
+                                        };
+                                        write_le_u32(image_slice, site_offset, encoded_word);
+                                        true
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine fail_diagnostic(
+        message: @[u8],
+        should_emit: bool8
+    ) -> bool8
+        reaches |process_authority|::StandardError
+    {
+        match should_emit {
             true -> {
                 |stderr|::ErrorConsole::write_line(message);
             },
             false -> {}
         };
         false
+    }
+}
+
+machine atomic_write_file(
+    destination_path: @[u8],
+    payload_bytes: @[u8],
+    tag_prefix: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(destination_path) {
+        false -> false,
+        true ->
+            match blocks? ensure_parent_directory(destination_path) {
+                false -> false,
+                true -> {
+                    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                    blocks? try_write_temp(destination_path, destination_path as + |filesystem_paths|::Path, payload_bytes, tag_prefix, ticks, 0u64)
+                }
+            }
+    };
+    outcome
+
+    machine ensure_parent_directory(
+        target_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let separator_offset: u64 = find_last_separator(target_path);
+        let outcome: bool8 = match separator_offset == 0u64 || separator_offset >= target_path.length {
+            true -> true,
+            false -> {
+                let parent_slice: @[u8] = @target_path[0..separator_offset];
+                match |byte_buffer|::bytes_equal(parent_slice, ".") {
+                    true -> true,
+                    false -> blocks? |host_io|::ensure_directory(parent_slice)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_write_temp(
+        destination_text: @[u8],
+        destination: @[u8] in |filesystem_paths|::Path,
+        contents: @[u8],
+        tag_text: @[u8],
+        ticks: u64,
+        attempt: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let attempt_result: TempAttemptOutcome = match attempt >= 32u64 {
+            true -> TempAttemptOutcome::Failed,
+            false -> {
+                let with_tag: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(destination_text, tag_text);
+                let with_ticks: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move with_tag, ticks);
+                let with_dot: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(move with_ticks, 46u8);
+                let temp_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move with_dot, attempt);
+                let step_result: TempAttemptOutcome = blocks? write_and_rename(|byte_buffer|::buffer_as_bytes(@temp_path), destination, contents);
+                |byte_buffer|::buffer_release(move temp_path);
+                step_result
+            }
+        };
+        transition attempt_result {
+            TempAttemptOutcome::Ok -> true,
+            TempAttemptOutcome::Failed -> false,
+            TempAttemptOutcome::Retry -> blocks? try_write_temp(destination_text, destination, contents, tag_text, ticks, attempt +| 1u64)
+        }
+    }
+
+    machine write_and_rename(
+        temp_slice: @[u8],
+        destination: @[u8] in |filesystem_paths|::Path,
+        contents: @[u8]
+    ) -> TempAttemptOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: TempAttemptOutcome = match |byte_observation|::no_nul(temp_slice) {
+            false -> TempAttemptOutcome::Failed,
+            true ->
+                match blocks? |host_io|::path_exists(temp_slice) {
+                    true -> TempAttemptOutcome::Retry,
+                    false ->
+                        match blocks? |host_io|::write_whole_file(temp_slice, contents) {
+                            |host_io|::FileWriteOutcome::Failed { kind as _ } -> TempAttemptOutcome::Failed,
+                            |host_io|::FileWriteOutcome::Ok -> {
+                                let temp_path: @[u8] in |filesystem_paths|::Path = temp_slice as + |filesystem_paths|::Path;
+                                match blocks? |filesystem|::Filesystem::rename(temp_path, destination) {
+                                    |filesystem|::UnitResult::Ok -> TempAttemptOutcome::Ok,
+                                    |filesystem|::UnitResult::Error { kind as _ } -> {
+                                        _ = blocks? |filesystem|::Filesystem::remove(temp_path);
+                                        TempAttemptOutcome::Failed
+                                    }
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
     }
 }
 
@@ -1187,19 +1131,15 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let sub_count: u64 = match arg_start <= arguments.count {
+    let argument_count: u64 = match arg_start <= arguments.count {
         true -> arguments.count - arg_start,
         false -> 0u64
     };
-    let full_arg_text: @[u8] = |bytes|::buffer_slice(@arguments.text);
-    let span0: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start, full_arg_text.length);
-    let span1: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start +| 1u64, full_arg_text.length);
-    let span2: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start +| 2u64, full_arg_text.length);
-    let outcome: i32 = match sub_count {
-        2 -> blocks? run_write(@full_arg_text[span0.start..span0.end], @full_arg_text[span1.start..span1.end]),
-        3 ->
-            match |bytes|::slice_equal(@full_arg_text[span1.start..span1.end], "--check") {
-                true -> blocks? run_check(@full_arg_text[span0.start..span0.end], @full_arg_text[span2.start..span2.end]),
+    let outcome: i32 = match argument_count {
+        2u64 -> blocks? run_write(|string_list|::list_get(arguments, arg_start), |string_list|::list_get(arguments, arg_start +| 1u64)),
+        3u64 ->
+            match |byte_buffer|::bytes_equal(|string_list|::list_get(arguments, arg_start +| 1u64), "--check") {
+                true -> blocks? run_check(|string_list|::list_get(arguments, arg_start), |string_list|::list_get(arguments, arg_start +| 2u64)),
                 false -> print_usage()
             },
         _ -> print_usage()
@@ -1212,7 +1152,7 @@ public machine run_cli(
     {
         |stderr|::ErrorConsole::write_line("usage: ./target/release/xtask alpha-forge LISTING OUTPUT");
         |stderr|::ErrorConsole::write_line("       ./target/release/xtask alpha-forge LISTING --check COMMITTED");
-        2
+        2i32
     }
 
     machine run_write(
@@ -1221,62 +1161,46 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: i32 = match |bytes|::buffer_allocate(65536) {
-            |bytes|::BufferCreateOutcome::Failed -> 1,
-            |bytes|::BufferCreateOutcome::Ok { buffer as listing_buffer } ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact(listing_path, move listing_buffer) {
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } ->
-                        fail_release("alpha forge: listing too large", move bytes_buffer),
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
-                        fail_release("alpha forge: invalid listing path", move bytes_buffer),
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
-                        fail_release("alpha forge: failed to read listing", move bytes_buffer),
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
-                        let listing_slice: @[u8] = |bytes|::buffer_slice(@loaded_listing);
-                        let out_res: i32 = match |bytes|::buffer_allocate(65536) {
-                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                            |bytes|::BufferCreateOutcome::Ok { buffer as image_buffer } ->
-                                match forge_listing_bytes(listing_slice, move image_buffer, true) {
-                                    ForgeOutcome::Error { image as failed_img } -> {
-                                        |bytes|::buffer_release(move failed_img);
-                                        1
+        let outcome: i32 = match |byte_observation|::no_nul(listing_path) {
+            false -> {
+                |stderr|::ErrorConsole::write_line("alpha forge: invalid listing path");
+                1i32
+            },
+            true ->
+                match blocks? |host_io|::read_whole_file(listing_path) {
+                    |host_io|::FileReadOutcome::Missing -> {
+                        |stderr|::ErrorConsole::write_line("alpha forge: failed to read listing");
+                        1i32
+                    },
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                        |stderr|::ErrorConsole::write_line("alpha forge: failed to read listing");
+                        1i32
+                    },
+                    |host_io|::FileReadOutcome::Ok { contents as loaded_listing } -> {
+                        let forged_result: ForgeResult = forge_listing(|byte_buffer|::buffer_as_bytes(@loaded_listing), true);
+                        |byte_buffer|::buffer_release(move loaded_listing);
+                        let ForgeResult { succeeded, image as forged_image } = move forged_result;
+                        let write_status: i32 = match succeeded {
+                            false -> 1i32,
+                            true -> {
+                                let forged_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@forged_image);
+                                match blocks? atomic_write_file(output_path, forged_bytes, ".forge.") {
+                                    false -> {
+                                        |stderr|::ErrorConsole::write_line("alpha forge: failed to write output");
+                                        1i32
                                     },
-                                    ForgeOutcome::Ok { image as forged } -> {
-                                        let forged_bytes: @[u8] = |bytes|::buffer_slice(@forged);
-                                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-                                        let write_res: i32 = match |bytes|::buffer_allocate(4096) {
-                                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                                            |bytes|::BufferCreateOutcome::Ok { buffer as scratch } ->
-                                                match blocks? |filesystem_helpers|::atomic_write_bytes(
-                                                        output_path,
-                                                        forged_bytes,
-                                                        is_win,
-                                                        ".forge.",
-                                                        move scratch
-                                                    ) {
-                                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
-                                                        |bytes|::buffer_release(move scratch_buffer);
-                                                        |stderr|::ErrorConsole::write_line("alpha forge: failed to write output");
-                                                        1
-                                                    },
-                                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
-                                                        |bytes|::buffer_release(move scratch_buffer);
-                                                        print_wrote_line(output_path, forged_bytes.length);
-                                                        0
-                                                    }
-                                                }
-                                        };
-                                        |bytes|::buffer_release(move forged);
-                                        write_res
+                                    true -> {
+                                        print_wrote_line(output_path, forged_bytes.length);
+                                        0i32
                                     }
                                 }
+                            }
                         };
-                        |bytes|::buffer_release(move loaded_listing);
-                        out_res
+                        |byte_buffer|::buffer_release(move forged_image);
+                        write_status
                     }
                 }
         };
@@ -1289,57 +1213,59 @@ public machine run_cli(
     ) -> i32
         blocks?
         terminates?
-        crashes? Trap
-        crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Abort
     {
-        let outcome: i32 = match |bytes|::buffer_allocate(65536) {
-            |bytes|::BufferCreateOutcome::Failed -> 1,
-            |bytes|::BufferCreateOutcome::Ok { buffer as listing_buffer } ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact(listing_path, move listing_buffer) {
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } ->
-                        fail_release("alpha forge: listing too large", move bytes_buffer),
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
-                        fail_release("alpha forge: invalid listing path", move bytes_buffer),
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
-                        fail_release("alpha forge: failed to read listing", move bytes_buffer),
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
-                        let listing_slice: @[u8] = |bytes|::buffer_slice(@loaded_listing);
-                        let check_res: i32 = match |bytes|::buffer_allocate(65536) {
-                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                            |bytes|::BufferCreateOutcome::Ok { buffer as image_buffer } ->
-                                match forge_listing_bytes(listing_slice, move image_buffer, true) {
-                                    ForgeOutcome::Error { image as failed_img } -> {
-                                        |bytes|::buffer_release(move failed_img);
-                                        1
+        let outcome: i32 = match |byte_observation|::no_nul(listing_path) {
+            false -> {
+                |stderr|::ErrorConsole::write_line("alpha forge: invalid listing path");
+                1i32
+            },
+            true ->
+                match blocks? |host_io|::read_whole_file(listing_path) {
+                    |host_io|::FileReadOutcome::Missing -> {
+                        |stderr|::ErrorConsole::write_line("alpha forge: failed to read listing");
+                        1i32
+                    },
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                        |stderr|::ErrorConsole::write_line("alpha forge: failed to read listing");
+                        1i32
+                    },
+                    |host_io|::FileReadOutcome::Ok { contents as loaded_listing } -> {
+                        let forged_result: ForgeResult = forge_listing(|byte_buffer|::buffer_as_bytes(@loaded_listing), true);
+                        |byte_buffer|::buffer_release(move loaded_listing);
+                        let ForgeResult { succeeded, image as forged_image } = move forged_result;
+                        let check_status: i32 = match succeeded {
+                            false -> 1i32,
+                            true ->
+                                match |byte_observation|::no_nul(committed_path) {
+                                    false -> {
+                                        |stderr|::ErrorConsole::write_line("alpha forge: invalid committed binary path");
+                                        1i32
                                     },
-                                    ForgeOutcome::Ok { image as forged } -> {
-                                        let check_status: i32 = match |bytes|::buffer_allocate(65536) {
-                                            |bytes|::BufferCreateOutcome::Failed -> 1,
-                                            |bytes|::BufferCreateOutcome::Ok { buffer as committed_storage } ->
-                                                match blocks? |filesystem_helpers|::read_entire_file_exact(committed_path, move committed_storage) {
-                                                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as committed_buffer } ->
-                                                        fail_release("alpha forge: committed binary too large", move committed_buffer),
-                                                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as committed_buffer } ->
-                                                        fail_release("alpha forge: invalid committed binary path", move committed_buffer),
-                                                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as committed_buffer } ->
-                                                        fail_release("alpha forge: failed to read committed binary", move committed_buffer),
-                                                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as committed } -> {
-                                                        let forged_slice: @[u8] = |bytes|::buffer_slice(@forged);
-                                                        let committed_slice: @[u8] = |bytes|::buffer_slice(@committed);
-                                                        let code: i32 = compare_images(committed_slice, forged_slice);
-                                                        |bytes|::buffer_release(move committed);
-                                                        code
-                                                    }
-                                                }
-                                        };
-                                        |bytes|::buffer_release(move forged);
-                                        check_status
-                                    }
+                                    true ->
+                                        match blocks? |host_io|::read_whole_file(committed_path) {
+                                            |host_io|::FileReadOutcome::Missing -> {
+                                                |stderr|::ErrorConsole::write_line("alpha forge: failed to read committed binary");
+                                                1i32
+                                            },
+                                            |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                                |stderr|::ErrorConsole::write_line("alpha forge: failed to read committed binary");
+                                                1i32
+                                            },
+                                            |host_io|::FileReadOutcome::Ok { contents as committed_image } -> {
+                                                let code: i32 = compare_images(
+                                                    |byte_buffer|::buffer_as_bytes(@committed_image),
+                                                    |byte_buffer|::buffer_as_bytes(@forged_image)
+                                                );
+                                                |byte_buffer|::buffer_release(move committed_image);
+                                                code
+                                            }
+                                        }
                                 }
                         };
-                        |bytes|::buffer_release(move loaded_listing);
-                        check_res
+                        |byte_buffer|::buffer_release(move forged_image);
+                        check_status
                     }
                 }
         };
@@ -1347,70 +1273,78 @@ public machine run_cli(
     }
 
     machine compare_images(
-        committed: @[u8],
-        forged: @[u8]
+        committed_bytes: @[u8],
+        forged_bytes: @[u8]
     ) -> i32
         reaches |process_authority|::StandardOutput
     {
-        let outcome: i32 = match |bytes|::slice_equal(committed, forged) {
+        let outcome: i32 = match |byte_buffer|::bytes_equal(committed_bytes, forged_bytes) {
             true -> {
-                let em_dash: [u8; 3] = [226, 128, 148];
+                let em_dash: [u8; 3] = [226u8, 128u8, 148u8];
                 |console|::Console::write("check OK ");
                 |console|::Console::write(@em_dash[..]);
                 |console|::Console::write_line(" listing reproduces the committed binary byte-for-byte");
-                0
+                0i32
             },
             false -> {
-                report_first_diff(committed, forged, 0, |bytes|::min_u64(committed.length, forged.length));
-                report_lengths(committed.length, forged.length);
-                1
+                report_first_diff(committed_bytes, forged_bytes, 0u64, |byte_buffer|::min_u64(committed_bytes.length, forged_bytes.length));
+                report_lengths(committed_bytes.length, forged_bytes.length);
+                1i32
             }
         };
         outcome
     }
 
     machine report_first_diff(
-        committed: @[u8],
-        forged: @[u8],
-        index: u64,
+        committed_bytes: @[u8],
+        forged_bytes: @[u8],
+        byte_offset: u64,
         remaining: u64
     )
-        requires remaining <= committed.length && index <= committed.length - remaining && remaining <= forged.length && index <= forged.length - remaining
-        reaches |process_authority|::StandardOutput
+        requires remaining <= committed_bytes.length
+            && byte_offset <= committed_bytes.length - remaining
+            && remaining <= forged_bytes.length
+            && byte_offset <= forged_bytes.length - remaining
         terminates by remaining
+        reaches |process_authority|::StandardOutput
     {
-        match remaining > 0 {
-            false -> {},
-            true ->
-                match committed[index] != forged[index] {
-                    false -> report_first_diff(committed, forged, index + 1, remaining - 1),
-                    true -> {
-                        |console|::Console::write("first diff at file offset 0x");
-                        print_hex_u64(index);
-                        |console|::Console::write(": committed ");
-                        print_hex_byte(committed[index]);
-                        |console|::Console::write(" forged ");
-                        print_hex_byte(forged[index]);
-                        |console|::Console::write_line("");
-                    }
-                }
+        let differs_here: bool8 = match remaining > 0u64 {
+            false -> false,
+            true -> committed_bytes[byte_offset] != forged_bytes[byte_offset]
         };
+        match remaining > 0u64 && differs_here {
+            false -> {},
+            true -> {
+                |console|::Console::write("first diff at file offset 0x");
+                print_hex_u64(byte_offset);
+                |console|::Console::write(": committed ");
+                print_hex_byte(committed_bytes[byte_offset]);
+                |console|::Console::write(" forged ");
+                print_hex_byte(forged_bytes[byte_offset]);
+                |console|::Console::write_line("");
+            }
+        };
+        transition {
+            remaining == 0u64 -> {},
+            differs_here -> {},
+            _ -> report_first_diff(committed_bytes, forged_bytes, byte_offset + 1u64, remaining - 1u64)
+        }
     }
 
     machine report_lengths(
-        committed_len: u64,
-        forged_len: u64
+        committed_length: u64,
+        forged_length: u64
     )
         reaches |process_authority|::StandardOutput
     {
-        mutable committed_digits: [u8; 24];
-        let committed_digit_len: u64 = |bytes|::format_u64(committed_len, @mutable committed_digits[..]);
-        mutable forged_digits: [u8; 24];
-        let forged_digit_len: u64 = |bytes|::format_u64(forged_len, @mutable forged_digits[..]);
+        mutable committed_digits: [u8; 44];
+        let committed_digit_count: u64 = |byte_buffer|::format_u128_decimal(committed_length as u128, @mutable committed_digits[..]);
+        mutable forged_digits: [u8; 44];
+        let forged_digit_count: u64 = |byte_buffer|::format_u128_decimal(forged_length as u128, @mutable forged_digits[..]);
         |console|::Console::write("lengths committed ");
-        |console|::Console::write(@committed_digits[0..committed_digit_len]);
+        |console|::Console::write(@committed_digits[0..committed_digit_count]);
         |console|::Console::write(" forged ");
-        |console|::Console::write_line(@forged_digits[0..forged_digit_len]);
+        |console|::Console::write_line(@forged_digits[0..forged_digit_count]);
     }
 
     machine print_wrote_line(
@@ -1419,25 +1353,25 @@ public machine run_cli(
     )
         reaches |process_authority|::StandardOutput
     {
-        mutable digits: [u8; 24];
-        let count: u64 = |bytes|::format_u64(byte_count, @mutable digits[..]);
+        mutable formatted_digits: [u8; 44];
+        let digit_count: u64 = |byte_buffer|::format_u128_decimal(byte_count as u128, @mutable formatted_digits[..]);
         |console|::Console::write("wrote ");
         |console|::Console::write(output_path);
         |console|::Console::write(" (");
-        |console|::Console::write(@digits[0..count]);
+        |console|::Console::write(@formatted_digits[0..digit_count]);
         |console|::Console::write_line(" bytes)");
     }
 
     machine print_hex_byte(
-        byte: u8
+        byte_value: u8
     )
         reaches |process_authority|::StandardOutput
     {
-        let pair: [u8; 2] = [
-            |bytes|::lower_hex_digit((byte >> 4) & 15),
-            |bytes|::lower_hex_digit(byte & 15)
+        let hex_pair: [u8; 2] = [
+            LOWERCASE_HEX_DIGITS[((byte_value >> 4u8) & 15u8) as u64],
+            LOWERCASE_HEX_DIGITS[(byte_value & 15u8) as u64]
         ];
-        |console|::Console::write(@pair[..]);
+        |console|::Console::write(@hex_pair[..]);
     }
 
     machine print_hex_u64(
@@ -1445,66 +1379,59 @@ public machine run_cli(
     )
         reaches |process_authority|::StandardOutput
     {
-        match value == 0 {
+        match value == 0u64 {
             true -> {
                 |console|::Console::write("0");
             },
             false -> {
-                mutable rev: [u8; 16];
-                let count: u64 = extract(value, @mutable rev[..], 0);
-                print_rev(@rev[..], count);
+                mutable reversed_digits: [u8; 16];
+                let digit_count: u64 = extract_hex_digits(value, @mutable reversed_digits[..], 0u64);
+                print_reversed_digits(@reversed_digits[..], digit_count);
             }
         };
 
-        machine extract(
-            current: u64,
-            rev: @mutable [u8],
-            written: u64
+        machine extract_hex_digits(
+            current_value: u64,
+            reversed_digits: @mutable [u8],
+            written_count: u64
         ) -> u64
-            requires rev.length >= 16 && written <= 16
-            ensures result >= written && result <= 16
+            requires reversed_digits.length >= 16u64 && written_count <= 16u64
+            ensures result >= written_count && result <= 16u64
+            terminates by current_value
             reaches none
-            terminates by current
         {
-            let outcome: u64 = match current > 0 && written < 16 {
+            match current_value > 0u64 && written_count < 16u64 {
+                false -> {},
                 true -> {
-                    rev[written] = |bytes|::lower_hex_digit((current % 16u64) as u8);
-                    extract(current / 16u64, rev, written + 1)
-                },
-                false -> written
+                    reversed_digits[written_count] = LOWERCASE_HEX_DIGITS[(current_value % 16u64) as u64];
+                }
             };
-            outcome
+            transition {
+                current_value == 0u64 -> written_count,
+                written_count >= 16u64 -> written_count,
+                _ -> extract_hex_digits(current_value / 16u64, reversed_digits, written_count + 1u64)
+            }
         }
 
-        machine print_rev(
-            rev: @[u8],
+        machine print_reversed_digits(
+            reversed_digits: @[u8],
             remaining: u64
         )
-            requires remaining <= rev.length
-            reaches |process_authority|::StandardOutput
+            requires remaining <= reversed_digits.length
             terminates by remaining
+            reaches |process_authority|::StandardOutput
         {
-            match remaining > 0 {
+            match remaining > 0u64 {
+                false -> {},
                 true -> {
-                    let ch: [u8; 1] = [rev[remaining - 1]];
-                    |console|::Console::write(@ch[..]);
-                    print_rev(rev, remaining - 1)
-                },
-                false -> {}
+                    let single_digit: [u8; 1] = [reversed_digits[remaining - 1u64]];
+                    |console|::Console::write(@single_digit[..]);
+                }
             };
+            transition remaining == 0u64 {
+                true -> {},
+                false -> print_reversed_digits(reversed_digits, remaining - 1u64)
+            }
         }
-    }
-
-    machine fail_release(
-        message: @[u8],
-        buffer: |bytes|::DynamicBytes
-    ) -> i32
-        crashes? Trap
-        crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-    {
-        |bytes|::buffer_release(move buffer);
-        |stderr|::ErrorConsole::write_line(message);
-        1
     }
 }

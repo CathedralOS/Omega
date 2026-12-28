@@ -2,7 +2,6 @@ use tests.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
@@ -12,8 +11,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "xtask_release_bundle" };
-    Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder);
-    Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder);
 
     let allowed: [BoundaryServiceReference; 14] = [
         Build::service::<|process_authority|::ProcessArguments>(builder),
@@ -33,6 +30,9 @@ machine build(
     ];
     let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dependency, @allowed[..]);
+
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @allowed[..]);
 
     let samples_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../samples" });
     _ = |dependency|::add(builder, samples_dependency, @allowed[..]);
