@@ -1,9 +1,13 @@
 // A borrowed view has a measured extent. The goal must mention the
 // length instruction's result even when its lower bound is a literal.
+// Emits canonical Oracle-PCC v3 (`PSIOEVD\0` format 3) goals and proofs.
 use publication/canonical_publish.omg as publish;
 use integer_evidence.omg as integer;
 use publication/declaration_tags.omg as tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as synth;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
 
@@ -28,7 +32,7 @@ public machine copy_element(
     let seals: u64 = input.evidence_seal_count;
     let used: u64 = input.evidence_payload_len;
     let outcome: u64 = match {
-        first >= input.path_segs.length || !seal_access(input, machine_id, obligation, index, length, selector, extent, 1, guarded_length) -> 0,
+        first >= input.path_segs.length || !seal_access(input, machine_id, obligation, index, length, selector, extent, 1u64, guarded_length) -> 0u64,
         _ -> {
             input.path_segs[first] = |publish|::PublishedPathSeg {
                 tag: |tags|::SEG_RUNTIME_INDEX,
@@ -36,9 +40,9 @@ public machine copy_element(
                 u64_b: obligation,
                 ..
             };
-            input.path_seg_count = first + 1;
-            let result: u64 = |publish|::push_field_copy(input, producer, element, source, first, 1, access);
-            match result == 0 {
+            input.path_seg_count = first + 1u64;
+            let result: u64 = |publish|::push_field_copy(input, producer, element, source, first, 1u64, access);
+            match result == 0u64 {
                 true -> {
                     input.path_seg_count = first;
                     input.evidence_seal_count = seals;
@@ -62,7 +66,7 @@ public machine prove_element(
     selector: |integer|::OperandFact,
     guarded_length: u64
 ) -> bool8 {
-    prove_access(input, machine_id, index, obligation, length, minimum, selector, 1, guarded_length)
+    prove_access(input, machine_id, index, obligation, length, minimum, selector, 1u64, guarded_length)
 }
 
 // A strict comparison guard covers a single element only. Wider
@@ -81,7 +85,7 @@ public machine prove_access(
     let extent: |integer|::OperandFact = |integer|::OperandFact {
         has_bounds: true,
         lo_mag: minimum,
-        hi_mag: 18446744073709551615,
+        hi_mag: 18446744073709551615u64,
         ..
     };
     seal_access(input, machine_id, obligation, index, length, selector, extent, width, guarded_length)
@@ -97,25 +101,92 @@ public machine push(
     extent: |integer|::OperandFact
 ) -> bool8 {
     transition goal {
-        |place|::MeasuredIndexGoal::LessThan { obligation, index, length } -> seal_access(input, machine_id, obligation, index, length, selector, extent, 1, 0),
+        |place|::MeasuredIndexGoal::LessThan { obligation, index, length } ->
+            seal_access(input, machine_id, obligation, index, length, selector, extent, 1u64, 0u64),
         _ -> false
     }
 }
 
-// Reconstruct the precise question sealed by the publisher. Do not
-// substitute the interval lower bound for the measured value.
+// Reconstruct the precise compact v3 question sealed by the publisher.
 public machine encode_goal(
     payload: @mutable |integer|::Payload,
     index: |scalar|::RuntimeIndex
 ) -> bool8 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+    payload.carrier = index.carrier;
     let outcome: bool8 = match {
-        index.value == 0 || index.measurement == 0 || index.measurement == index.value || index.extent != 0 -> false,
-        !|scalar|::same_type(index.carrier, |scalar|::unsigned_type(64)) -> false,
+        index.value == 0u64 || index.measurement == 0u64 || index.measurement == index.value || index.extent != 0u64 -> false,
+        !|scalar|::same_type(index.carrier, u64_type) -> false,
         _ -> {
-            payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-            payload.carrier = index.carrier;
-            relation(payload, true, index.value, 0, index.measurement, 0);
-            payload.cursor.ok
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            let goal_h: u32 = push_u64_rel(@mutable arena, true, index.value, 0i128, index.measurement, 0i128);
+            |integer|::write_goal_to_payload(@arena, goal_h, payload)
+        }
+    };
+    outcome
+}
+
+machine push_u64_rel(
+    arena: @mutable |terms|::CompactTermArena,
+    strict: bool8,
+    left_id: u64,
+    left_literal: i128,
+    right_id: u64,
+    right_literal: i128
+) -> u32 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let lhs_h: u32 = |integer|::push_scalar_term(arena, u64_type, left_id, left_literal);
+    let rhs_h: u32 = |integer|::push_scalar_term(arena, u64_type, right_id, right_literal);
+    let kind: u8 = match strict {
+        true -> |terms|::PROP_LESS,
+        false -> |terms|::PROP_LESS_OR_EQUAL
+    };
+    |terms|::make_prop_binary(arena, kind, lhs_h, rhs_h)
+}
+
+machine push_math_shifted(
+    arena: @mutable |terms|::CompactTermArena,
+    id: u64,
+    value: i128,
+    width: u64
+) -> u32 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let base_h: u32 = |integer|::push_math_operand(arena, u64_type, id, value, id == 0u64);
+    let outcome: u32 = match width == 0u64 {
+        true -> base_h,
+        false -> {
+            let add_h: u32 = |integer|::push_math_literal(arena, width as i128);
+            |terms|::make_math_binary(arena, |terms|::MATH_ADD, base_h, add_h)
+        }
+    };
+    outcome
+}
+
+machine push_comparison_prop(
+    arena: @mutable |terms|::CompactTermArena,
+    width: u64,
+    access: bool8,
+    left_id: u64,
+    left_literal: i128,
+    right_id: u64,
+    right_literal: i128
+) -> u32 {
+    let outcome: u32 = match width == 1u64 {
+        true -> push_u64_rel(arena, access, left_id, left_literal, right_id, right_literal),
+        false -> {
+            let lhs_h: u32 = push_math_shifted(
+                arena,
+                left_id,
+                left_literal,
+                match access {
+                    true -> width,
+                    false -> 0u64
+                }
+            );
+            let rhs_h: u32 = push_math_shifted(arena, right_id, right_literal, 0u64);
+            |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, lhs_h, rhs_h)
         }
     };
     outcome
@@ -132,27 +203,28 @@ machine seal_access(
     width: u64,
     guarded_length: u64
 ) -> bool8 {
-    let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
-    let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+    let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0i128, 18446744073709551615i128);
+    let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0i128, 18446744073709551615i128);
     let outcome: bool8 = match {
-        machine_id == 0 || obligation == 0 || index == 0 || length == 0 || index == length -> false,
+        machine_id == 0u64 || obligation == 0u64 || index == 0u64 || length == 0u64 || index == length -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
-        width != 1 && width != 4 && width != 8 -> false,
-        guarded_length != 0 && (guarded_length != length || width != 1) -> false,
-        guarded_length == 0 && (!upper.known || !lower.known || lower.constant || upper.endpoint < 0 || upper.endpoint > 18446744073709551615i128 || upper.endpoint + (width as i128) > lower.endpoint) ->
+        width != 1u64 && width != 4u64 && width != 8u64 -> false,
+        guarded_length != 0u64 && (guarded_length != length || width != 1u64) -> false,
+        guarded_length == 0u64 && (!upper.known || !lower.known || lower.constant || upper.endpoint < 0i128 || upper.endpoint > 18446744073709551615i128 || upper.endpoint + (width as i128) > lower.endpoint) ->
             false,
         _ -> {
             mutable payload: |integer|::Payload;
-            payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-            payload.carrier = |scalar|::unsigned_type(64);
+            payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+            payload.carrier = |scalar|::unsigned_type(64u16);
             payload.left = index;
             payload.right = length;
-            match guarded_length != 0 {
-                true -> from_guard(@mutable payload, input.evidence_seal_count + 1),
-                false -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint, width)
+            let identity: u64 = input.evidence_seal_count + 1u64;
+            let ok: bool8 = match guarded_length != 0u64 {
+                true -> encode_from_guard(@mutable payload, index, length, identity),
+                false -> encode_from_bounds(@mutable payload, index, length, identity, upper, lower.endpoint, width)
             };
             let used: u64 = payload.cursor.next_pos;
-            match payload.cursor.ok && used <= payload.bytes.length {
+            match ok && payload.cursor.ok && used <= payload.bytes.length {
                 true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                 false -> false
             }
@@ -161,193 +233,92 @@ machine seal_access(
     outcome
 }
 
-// The taken edge supplies the strict comparison as a single context
-// fact. Keep both live values instead of manufacturing literal bounds.
-machine from_guard(
+machine encode_from_guard(
     payload: @mutable |integer|::Payload,
+    index: u64,
+    length: u64,
     identity: u64
-) {
-    let index: u64 = payload.left;
-    let length: u64 = payload.right;
-    relation(payload, true, index, 0, length, 0);
-    |integer|::count(payload, 1);
-    relation(payload, true, index, 0, length, 0);
-    |integer|::count(payload, 0);
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 1);
-    |integer|::tag(payload, 4); // Assumption
-    |integer|::word(payload, 0);
-    relation(payload, true, index, 0, length, 0);
+) -> bool8 {
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_u64_rel(@mutable arena, true, index, 0i128, length, 0i128);
+    let root_h: u32 = |oracle|::proof_make_assumption(@mutable proofs, goal_h, 0u64);
+    let assumptions: [u32; 1] = [goal_h];
+    let empty_axioms: [u32; 0] = [];
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..], @empty_axioms[..], root_h, identity, payload)
 }
 
-machine relation(
+machine encode_from_bounds(
     payload: @mutable |integer|::Payload,
-    strict: bool8,
-    left: u64,
-    left_literal: i128,
-    right: u64,
-    right_literal: i128
-) {
-    |integer|::count(payload, 1);
-    |integer|::tag(
-        payload,
-        match strict {
-            true -> 5,
-            false -> 6
-        }
-    );
-    |integer|::term(payload, left, left_literal);
-    |integer|::term(payload, right, right_literal);
-}
-
-// IntegerMathLessOrEqual uses unbounded addition. Neither the
-// measured value nor the selector is replaced by an interval endpoint.
-machine math_term(
-    payload: @mutable |integer|::Payload,
-    id: u64,
-    value: i128,
-    width: u64
-) {
-    |integer|::count(
-        payload,
-        match width == 0 {
-            true -> 1,
-            false -> 3
-        }
-    );
-    |integer|::operand(payload, id, value, id == 0);
-    match width != 0 {
-        true -> {
-            |integer|::literal(payload, width as i128);
-            |integer|::tag(payload, 3); // Add
-            |integer|::count(payload, 0);
-            |integer|::count(payload, 1);
-        },
-        false -> {}
-    };
-}
-
-// The access goal is strict for a single element. For words, use
-// a non-strict comparison of the exclusive end. Context bounds
-// compare their own endpoints, without adding the access width.
-machine comparison(
-    payload: @mutable |integer|::Payload,
-    width: u64,
-    access: bool8,
-    left: u64,
-    left_literal: i128,
-    right: u64,
-    right_literal: i128
-) {
-    match width == 1 {
-        true -> relation(payload, access, left, left_literal, right, right_literal),
-        false -> {
-            |integer|::count(payload, 1);
-            |integer|::tag(payload, 16);
-            math_term(
-                payload,
-                left,
-                left_literal,
-                match access {
-                    true -> width,
-                    false -> 0
-                }
-            );
-            math_term(payload, right, right_literal, 0);
-        }
-    };
-}
-
-// Use a semantic definition only for a literal selector. A measured
-// length always takes its bound from the checked context.
-machine encode(
-    payload: @mutable |integer|::Payload,
+    index: u64,
+    length: u64,
     identity: u64,
     upper: |integer|::Witness,
     minimum: i128,
     width: u64
-) {
-    let index: u64 = payload.left;
-    let length: u64 = payload.right;
-    let transitive: u8 = match width == 1 {
-        true -> 21,
-        false -> 20
+) -> bool8 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let transitive_rule: u8 = match width == 1u64 {
+        true -> |synth|::RULE_INTEGER_STRICT_TRANSITIVITY,
+        false -> |synth|::RULE_INTEGER_LE_TRANSITIVITY
     };
-    let translate: bool8 = !upper.constant && width != 1;
-    let extra: u32 = match translate {
-        true -> 1,
-        false -> 0
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+
+    let goal_h: u32 = push_comparison_prop(@mutable arena, width, true, index, 0i128, length, 0i128);
+    let min_le_len_scalar: u32 = push_u64_rel(@mutable arena, false, 0u64, minimum, length, 0i128);
+    let min_le_len_comp: u32 = push_comparison_prop(@mutable arena, width, false, 0u64, minimum, length, 0i128);
+    let closed_access: u32 = push_comparison_prop(@mutable arena, width, true, 0u64, upper.endpoint, 0u64, minimum);
+    let idx_lt_min: u32 = push_comparison_prop(@mutable arena, width, true, index, 0i128, 0u64, minimum);
+
+    mutable assumptions: [u32; 2];
+    mutable axioms: [u32; 1];
+    let assump_len: u64 = match upper.constant {
+        true -> 1u64,
+        false -> 2u64
     };
-    comparison(payload, width, true, index, 0, length, 0);
-    match upper.constant {
+    let axiom_len: u64 = match upper.constant {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let first_step_node: u32 = match upper.constant {
         true -> {
-            |integer|::count(payload, 1);
-            relation(payload, false, 0, minimum, length, 0);
-            |integer|::count(payload, 1);
-            |integer|::definition(payload, index, upper.endpoint);
+            let def_prop: u32 = |integer|::push_scalar_definition(@mutable arena, u64_type, index, upper.endpoint);
+            assumptions[0u64] = min_le_len_scalar;
+            axioms[0u64] = def_prop;
+            let prim_node: u32 = |oracle|::proof_make_primitive(@mutable proofs, closed_access, |synth|::PRIM_CLOSED_INTEGER_RELATION);
+            let ax_node: u32 = |oracle|::proof_make_semantic_axiom(@mutable proofs, def_prop, 0u64);
+            |oracle|::proof_make_binary(@mutable proofs, idx_lt_min, |synth|::RULE_VALUE_EQUALITY_TRANSPORT, ax_node, prim_node, 0u64)
         },
         false -> {
-            |integer|::count(payload, 2);
-            relation(payload, false, index, 0, 0, upper.endpoint);
-            relation(payload, false, 0, minimum, length, 0);
-            |integer|::count(payload, 0);
+            let idx_le_upper_scalar: u32 = push_u64_rel(@mutable arena, false, index, 0i128, 0u64, upper.endpoint);
+            assumptions[0u64] = idx_le_upper_scalar;
+            assumptions[1u64] = min_le_len_scalar;
+            let idx_le_upper_comp: u32 = push_comparison_prop(@mutable arena, width, false, index, 0i128, 0u64, upper.endpoint);
+            let assump_idx_node: u32 = |oracle|::proof_make_assumption(@mutable proofs, idx_le_upper_comp, 0u64);
+            let lhs_node: u32 = match width != 1u64 {
+                true -> {
+                    let addend_h: u32 = |integer|::push_math_literal(@mutable arena, width as i128);
+                    let shifted_l: u32 = push_math_shifted(@mutable arena, index, 0i128, width);
+                    let shifted_r: u32 = push_math_shifted(@mutable arena, 0u64, upper.endpoint, width);
+                    let shifted_prop: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_MATH_LESS_OR_EQUAL, shifted_l, shifted_r);
+                    |oracle|::proof_make_translation(@mutable proofs, shifted_prop, assump_idx_node, addend_h)
+                },
+                false -> assump_idx_node
+            };
+            let prim_node: u32 = |oracle|::proof_make_primitive(@mutable proofs, closed_access, |synth|::PRIM_CLOSED_INTEGER_RELATION);
+            |oracle|::proof_make_binary(@mutable proofs, idx_lt_min, transitive_rule, lhs_node, prim_node, 0u64)
         }
     };
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 5 +% extra);
-
-    // Translate index <= upper by the same width on both sides,
-    // then compose with the closed upper + width <= minimum.
-    // A literal index instead uses equality transport directly.
-    match !upper.constant {
-        true -> {
-            |integer|::tag(payload, 4);
-            |integer|::word(payload, 0);
-            comparison(payload, width, false, index, 0, 0, upper.endpoint);
-        },
-        false -> {}
+    let len_assump_idx: u64 = match upper.constant {
+        true -> 0u64,
+        false -> 1u64
     };
-    match translate {
-        true -> {
-            |integer|::tag(payload, 15); // IntegerMathOrderTranslation
-            math_term(payload, 0, width as i128, 0);
-            |integer|::count(payload, 1);
-            |integer|::tag(payload, 16);
-            math_term(payload, index, 0, width);
-            math_term(payload, 0, upper.endpoint, width);
-            |integer|::count(payload, 0);
-        },
-        false -> {}
-    };
-    |integer|::tag(payload, 2);
-    |integer|::tag(payload, 2);
-    comparison(payload, width, true, 0, upper.endpoint, 0, minimum);
-    match upper.constant {
-        true -> {
-            |integer|::tag(payload, 3);
-            |integer|::word(payload, 0);
-            |integer|::definition(payload, index, upper.endpoint);
-            |integer|::tag(payload, 0);
-            |integer|::count(payload, 1);
-        },
-        false -> |integer|::tag(payload, transitive)
-    };
-    comparison(payload, width, true, index, 0, 0, minimum);
-    |integer|::count(payload, extra);
-    |integer|::count(payload, 1 +% extra);
-
-    // The second transitivity step restores the live extent.
-    |integer|::tag(payload, 4);
-    |integer|::word(
-        payload,
-        match upper.constant {
-            true -> 0,
-            false -> 1
-        }
-    );
-    comparison(payload, width, false, 0, minimum, length, 0);
-    |integer|::tag(payload, transitive);
-    comparison(payload, width, true, index, 0, length, 0);
-    |integer|::count(payload, 2 +% extra);
-    |integer|::count(payload, 3 +% extra);
+    let len_assump_node: u32 = |oracle|::proof_make_assumption(@mutable proofs, min_le_len_comp, len_assump_idx);
+    let root_node: u32 = |oracle|::proof_make_binary(@mutable proofs, goal_h, transitive_rule, first_step_node, len_assump_node, 0u64);
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..assump_len], @axioms[..axiom_len], root_node, identity, payload)
 }

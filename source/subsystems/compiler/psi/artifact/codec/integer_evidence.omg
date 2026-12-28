@@ -1,10 +1,14 @@
-// Fixed-integer evidence. Encode the selected proof against the
-// whole reconstructed goal, including alternatives the proof did not use.
-use {psi_artifact_wire}/verification/proof_system.omg;
+// Fixed-integer Oracle-PCC v3 evidence (`PSIOEVD\0` format 3).
+// Encodes compact direct propositions (`CompactTermArena`) and constant-RAM
+// oracle proof bitstreams (`OracleProofArena`) matching `source-rust/` bit-for-bit.
 use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domains;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/oracle_bitstream/bitstream.omg as bits;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as synth;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_semantics_structural_projections}/primitive_place.omg as projections;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -83,6 +87,12 @@ public data Payload {
     right: u64;
 }
 
+// =========================================================================
+// Legacy DAG-table primitives retained strictly for Format 330 `PSITERM\0`
+// contract writers below (`encode_scalar_contract_prop`) and `0xFF` fallback
+// encoding of >64-bit scalar literals / `ExactIntegerShiftLeft` witnesses.
+// =========================================================================
+
 machine tag(
     writer: @mutable Payload,
     item_count: u8
@@ -105,14 +115,6 @@ machine count(
         },
         false -> {}
     };
-}
-
-machine begin_proof(
-    writer: @mutable Payload,
-    identity: u64
-) {
-    word(writer, identity);
-    short(writer, |proof_system|::CURRENT);
 }
 
 machine word(
@@ -200,219 +202,387 @@ machine scalar_leaf(
     };
 }
 
-machine relation(
-    writer: @mutable Payload,
+// =========================================================================
+// Shared Oracle-PCC v3 Compact Term & Proof Arena Builders
+// (used by integer_evidence, measured_index_evidence, and subslice_evidence)
+// =========================================================================
+
+machine scalar_type_to_compact(
+    scalar_type: |scalar|::ScalarType
+) -> |terms|::CompactIntType {
+    transition {
+        scalar_type.is_address -> |terms|::int_type_address(scalar_type.width),
+        scalar_type.signed -> |terms|::int_type_fixed(|terms|::SIGN_SIGNED, scalar_type.width),
+        _ -> |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, scalar_type.width)
+    }
+}
+
+machine push_fallback_scalar(
+    arena: @mutable |terms|::CompactTermArena,
+    raw_bytes: @[u8]
+) -> u32 {
+    let empty_type: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let start: u32 = |terms|::arena_push_fallback_bytes(arena, raw_bytes);
+    transition start == |terms|::INVALID_HANDLE || raw_bytes.length == 0u64 || raw_bytes.length > |terms|::COMPACT_FALLBACK_CAP {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            |terms|::arena_push_scalar(
+                arena,
+                |terms|::CompactScalarNode {
+                    kind: |terms|::SCALAR_TABLE_FALLBACK,
+                    has_int_type: false,
+                    int_type: empty_type,
+                    target_type: empty_type,
+                    bool_width: 0u16,
+                    left: start,
+                    right: raw_bytes.length as u32,
+                    value_u64: 0u64,
+                    value_i64: 0i64
+                }
+            )
+    }
+}
+
+// Encodes a `ScalarTerm` value or integer literal in compact form, escaping
+// >64-bit integer literals via canonical `0xFF` DAG-table fallback.
+machine push_scalar_term(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    id: u64,
+    value: i128
+) -> u32 {
+    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    let outcome: u32 = match {
+        id != 0u64 -> |terms|::make_scalar_value_int(arena, int_type, id),
+        !scalar_type.signed && value >= 0i128 && value <= 18446744073709551615i128 -> |terms|::make_scalar_int_unsigned(arena, int_type, value as u64),
+        scalar_type.signed && value >= -9223372036854775808i128 && value <= 9223372036854775807i128 ->
+            |terms|::make_scalar_int_signed(arena, int_type, value as i64),
+        _ -> {
+            mutable scratch: Payload;
+            scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+            scratch.carrier = scalar_type;
+            term(@mutable scratch, 0u64, value);
+            let used: u64 = scratch.cursor.next_pos;
+            match scratch.cursor.ok && used > 0u64 && used <= scratch.bytes.length {
+                true -> push_fallback_scalar(arena, @scratch.bytes[..used]),
+                false -> |terms|::INVALID_HANDLE
+            }
+        }
+    };
+    outcome
+}
+
+machine push_math_literal(
+    arena: @mutable |terms|::CompactTermArena,
+    value: i128
+) -> u32 {
+    let negative: bool8 = value < 0i128;
+    let magnitude: i128 = match negative {
+        true -> 0i128 -% value,
+        false -> value
+    };
+    let mag_low: u64 = (magnitude & 18446744073709551615i128) as u64;
+    let mag_high: u64 = ((magnitude >> 64i128) & 18446744073709551615i128) as u64;
+    |terms|::make_math_literal(arena, negative, mag_low, mag_high)
+}
+
+machine push_math_unsigned_max(
+    arena: @mutable |terms|::CompactTermArena,
+    width: u16
+) -> u32 {
+    let bit_count: u64 = width as u64;
+    let mag_low: u64 = bit_mask(bit_count);
+    let mag_high: u64 = bit_mask(bit_count -| 64u64);
+    |terms|::make_math_literal(arena, false, mag_low, mag_high)
+
+    machine bit_mask(
+        count_bits: u64
+    ) -> u64 {
+        transition count_bits >= 64u64 {
+            true -> 18446744073709551615u64,
+            false -> (1u64 << count_bits) -% 1u64
+        }
+    }
+}
+
+machine push_math_operand(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    id: u64,
+    value: i128,
+    closed: bool8
+) -> u32 {
+    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    transition closed {
+        true -> push_math_literal(arena, value),
+        false -> |terms|::make_math_value(arena, int_type, id)
+    }
+}
+
+machine compact_math_kind(
+    op_tag: u8
+) -> u8 {
+    transition op_tag {
+        3u8 -> |terms|::MATH_ADD,
+        4u8 -> |terms|::MATH_SUB,
+        5u8 -> |terms|::MATH_MUL,
+        6u8 -> |terms|::MATH_SHL,
+        _ -> 255u8
+    }
+}
+
+machine compact_scalar_arith_kind(
+    op_tag: u8
+) -> u8 {
+    transition op_tag {
+        3u8 -> |terms|::SCALAR_EXACT_ADD,
+        4u8 -> |terms|::SCALAR_EXACT_SUB,
+        5u8 -> |terms|::SCALAR_EXACT_MUL,
+        _ -> 255u8
+    }
+}
+
+machine push_scalar_relation(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
     bound: |goal|::ScalarBound,
     closed: bool8,
     endpoint: i128
-) {
+) -> u32 {
     let id: u64 = match {
-        closed -> 0,
-        bound.left -> writer.left,
-        _ -> writer.right
+        closed -> 0u64,
+        bound.left -> left_id,
+        _ -> right_id
     };
-    tag(
-        writer,
-        match bound.strict {
-            true -> 5, // LessThan
-            false -> 6 // LessOrEqual
-        }
-    );
-    match bound.upper {
-        true -> {
-            term(writer, id, endpoint);
-            term(writer, 0, bound.limit);
-        },
-        false -> {
-            term(writer, 0, bound.limit);
-            term(writer, id, endpoint);
-        }
+    let prop_kind: u8 = match bound.strict {
+        true -> |terms|::PROP_LESS,
+        false -> |terms|::PROP_LESS_OR_EQUAL
     };
+    let lhs_h: u32 = match bound.upper {
+        true -> push_scalar_term(arena, scalar_type, id, endpoint),
+        false -> push_scalar_term(arena, scalar_type, 0u64, bound.limit)
+    };
+    let rhs_h: u32 = match bound.upper {
+        true -> push_scalar_term(arena, scalar_type, 0u64, bound.limit),
+        false -> push_scalar_term(arena, scalar_type, id, endpoint)
+    };
+    |terms|::make_prop_binary(arena, prop_kind, lhs_h, rhs_h)
 }
 
-machine clause(
-    writer: @mutable Payload,
-    part: |goal|::ScalarClause,
-    base: u32
-) {
-    relation(writer, part.first, false, 0);
-    match part.pair {
-        true -> {
-            relation(writer, part.second, false, 0);
-            tag(writer, 7);
-            count(writer, 2);
-            count(writer, base);
-            count(writer, base +% 1);
-        },
-        false -> {}
-    };
-}
-
-machine question(
-    writer: @mutable Payload,
-    goal_question: |goal|::DivisionGoal
-) {
-    match goal_question.alternatives {
-        1 -> {
-            count(
-                writer,
-                match goal_question.first.pair {
-                    true -> 3,
-                    false -> 1
-                }
-            );
-            clause(writer, goal_question.first, 0);
-        },
-        _ -> {
-            count(
-                writer,
-                match goal_question.alternatives == 3 {
-                    true -> 6,
-                    false -> 3
-                }
-            );
-            clause(writer, goal_question.first, 0);
-            clause(writer, goal_question.positive, 1);
-            match goal_question.alternatives == 3 {
-                true -> clause(writer, goal_question.exceptional, 2),
-                false -> {}
-            };
-            tag(writer, 10);
-            count(writer, goal_question.alternatives);
-            count(writer, 0);
-            count(writer, 1);
-            match goal_question.alternatives == 3 {
-                true -> count(writer, 4),
-                false -> {}
-            };
-        }
-    };
-}
-
-machine definition(
-    writer: @mutable Payload,
+machine push_scalar_definition(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
     id: u64,
     value: i128
-) {
-    count(writer, 1);
-    tag(writer, 4);
-    term(writer, id, 0);
-    term(writer, 0, value);
+) -> u32 {
+    let lhs_h: u32 = push_scalar_term(arena, scalar_type, id, 0i128);
+    let rhs_h: u32 = push_scalar_term(arena, scalar_type, 0u64, value);
+    |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, lhs_h, rhs_h)
 }
 
-machine hypothesis(
-    writer: @mutable Payload,
+machine push_hypothesis_prop(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
     bound: |goal|::ScalarBound,
     fact: Witness
-) {
-    match fact.constant {
+) -> u32 {
+    let outcome: u32 = match fact.constant {
         true -> {
             let id: u64 = match bound.left {
-                true -> writer.left,
-                false -> writer.right
+                true -> left_id,
+                false -> right_id
             };
-            definition(writer, id, fact.endpoint);
+            push_scalar_definition(arena, scalar_type, id, fact.endpoint)
         },
         false -> {
-            count(writer, 1);
             mutable premise: |goal|::ScalarBound = bound;
             premise.limit = fact.endpoint;
             premise.strict = false;
-            relation(writer, premise, false, 0);
+            push_scalar_relation(arena, scalar_type, left_id, right_id, premise, false, 0i128)
         }
     };
+    outcome
 }
 
-machine premises(
-    writer: @mutable Payload,
-    part: |goal|::ScalarClause,
-    arithmetic_spec: Witness,
-    bounds_spec: Witness,
-    constants: bool8
-) {
-    let first: bool8 = arithmetic_spec.constant == constants;
-    let second: bool8 = part.pair && bounds_spec.constant == constants;
-    count(
-        writer,
-        match {
-            first && second -> 2,
-            first || second -> 1,
-            _ -> 0
-        }
-    );
-    match first {
-        true -> hypothesis(writer, part.first, arithmetic_spec),
-        false -> {}
-    };
-    match second {
-        true -> hypothesis(writer, part.second, bounds_spec),
-        false -> {}
-    };
-}
-
-// A constant provides a definition axiom. A bound provides an ordered
-// premise. Use equality transport or transitivity to reach the exact limit.
-machine begin_bound_proof(
-    writer: @mutable Payload,
+// Proves a scalar bound (`bound`) from either a definition axiom (`fact.constant`)
+// via `ValueEqualityTransport([axiom], ClosedIntegerRelation)` or an assumption
+// via `IntegerLessOrEqualTransitivity` / `IntegerStrictOrderTransitivity`.
+machine prove_bound_node(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @mutable |oracle|::OracleProofArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
     bound: |goal|::ScalarBound,
     fact: Witness,
     index: u64
-) {
-    let upper_first: bool8 = bound.upper && !fact.constant;
-    match upper_first {
+) -> u32 {
+    let goal_prop: u32 = push_scalar_relation(arena, scalar_type, left_id, right_id, bound, false, 0i128);
+    let closed_prop: u32 = push_scalar_relation(arena, scalar_type, left_id, right_id, bound, true, fact.endpoint);
+    let hyp_prop: u32 = push_hypothesis_prop(arena, scalar_type, left_id, right_id, bound, fact);
+    let prim_node: u32 = |oracle|::proof_make_primitive(proofs, closed_prop, |synth|::PRIM_CLOSED_INTEGER_RELATION);
+    let outcome: u32 = match fact.constant {
         true -> {
-            tag(writer, 4);
-            word(writer, index);
-            hypothesis(writer, bound, fact);
+            let ax_node: u32 = |oracle|::proof_make_semantic_axiom(proofs, hyp_prop, index);
+            |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_VALUE_EQUALITY_TRANSPORT, ax_node, prim_node, 0u64)
         },
-        false -> {}
+        false -> {
+            let assump_node: u32 = |oracle|::proof_make_assumption(proofs, hyp_prop, index);
+            let trans_rule: u8 = match bound.strict {
+                true -> |synth|::RULE_INTEGER_STRICT_TRANSITIVITY,
+                false -> |synth|::RULE_INTEGER_LE_TRANSITIVITY
+            };
+            match bound.upper {
+                true -> |oracle|::proof_make_binary(proofs, goal_prop, trans_rule, assump_node, prim_node, 0u64),
+                false -> |oracle|::proof_make_binary(proofs, goal_prop, trans_rule, prim_node, assump_node, 0u64)
+            }
+        }
     };
-    tag(writer, 2);
-    tag(writer, 2); // Primitive ClosedIntegerRelation
-    count(writer, 1);
-    relation(writer, bound, true, fact.endpoint);
-    match !upper_first {
-        true -> {
-            tag(
-                writer,
-                match fact.constant {
-                    true -> 3,
-                    false -> 4
-                }
-            );
-            word(writer, index);
-            hypothesis(writer, bound, fact);
-        },
-        false -> {}
-    };
-    match fact.constant {
-        true -> {
-            tag(writer, 0);
-            count(writer, 1);
-        },
-        false ->
-            tag(
-                writer,
-                match bound.strict {
-                    true -> 21,
-                    false -> 20
-                }
-            )
-    };
-    count(writer, 1);
+    outcome
 }
 
-machine prove(
-    writer: @mutable Payload,
-    bound: |goal|::ScalarBound,
-    fact: Witness,
-    index: u64,
-    base: u32
-) {
-    begin_bound_proof(writer, bound, fact, index);
-    relation(writer, bound, false, 0);
-    count(writer, base);
-    count(writer, base +% 1);
+machine push_affine_bound_node(
+    proofs: @mutable |oracle|::OracleProofArena,
+    conclusion: u32,
+    root_scalar: u32,
+    target_scalar: u32,
+    premise_node: u32
+) -> u32 {
+    let children: [u32; 1] = [premise_node];
+    let child_start: u32 = |oracle|::proof_push_children(proofs, @children[..]);
+    transition conclusion == |terms|::INVALID_HANDLE || root_scalar == |terms|::INVALID_HANDLE || target_scalar == |terms|::INVALID_HANDLE || premise_node == |terms|::INVALID_HANDLE
+            || child_start == |terms|::INVALID_HANDLE {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            |oracle|::proof_push_node(
+                proofs,
+                |oracle|::OracleProofNode {
+                    conclusion: conclusion,
+                    rule_tag: |synth|::RULE_INTEGER_AFFINE_BOUND,
+                    primitive_tag: 0u8,
+                    has_computed: false,
+                    param_u64: 0u64,
+                    addend_math: |terms|::INVALID_HANDLE,
+                    child_start: child_start,
+                    child_count: 1u32,
+                    witness: |oracle|::AffineOrCastWitness {
+                        root_scalar: root_scalar,
+                        target_scalar: target_scalar,
+                        def_start: 0u32,
+                        def_len: 0u32,
+                        lit_start: 0u32,
+                        lit_len: 0u32
+                    }
+                }
+            )
+    }
+}
+
+machine write_goal_to_payload(
+    arena: @|terms|::CompactTermArena,
+    goal_handle: u32,
+    writer: @mutable Payload
+) -> bool8 {
+    let outcome: bool8 = match goal_handle == |terms|::INVALID_HANDLE {
+        true -> {
+            writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+            false
+        },
+        false -> {
+            let res: |bits|::UlebWriteResult = |terms|::write_compact_proposition(arena, goal_handle, @mutable writer.bytes[..], 0u64);
+            writer.cursor = |bytes|::WriteResult { ok: res.ok, next_pos: res.next };
+            res.ok
+        }
+    };
+    outcome
+}
+
+machine write_seal_to_payload(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @|oracle|::OracleProofArena,
+    goal_handle: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    identity: u64,
+    writer: @mutable Payload
+) -> bool8 {
+    let outcome: bool8 = match goal_handle == |terms|::INVALID_HANDLE || root_node == |terms|::INVALID_HANDLE || identity == 0u64 {
+        true -> {
+            writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+            false
+        },
+        false -> {
+            let res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+                arena,
+                proofs,
+                goal_handle,
+                assumptions,
+                axioms,
+                root_node,
+                identity,
+                |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+                @mutable writer.bytes[..],
+                0u64
+            );
+            writer.cursor = |bytes|::WriteResult { ok: res.ok, next_pos: res.total_len };
+            res.ok
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Division, Arithmetic, Range/Shift/Index, and Exact-Cast Goal & Proof Codecs
+// =========================================================================
+
+machine push_clause_prop(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    part: |goal|::ScalarClause
+) -> u32 {
+    let first_h: u32 = push_scalar_relation(arena, scalar_type, left_id, right_id, part.first, false, 0i128);
+    let outcome: u32 = match part.pair {
+        false -> first_h,
+        true -> {
+            let second_h: u32 = push_scalar_relation(arena, scalar_type, left_id, right_id, part.second, false, 0i128);
+            let items: [u32; 2] = [first_h, second_h];
+            |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, @items[..])
+        }
+    };
+    outcome
+}
+
+machine push_division_question(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    goal_question: |goal|::DivisionGoal
+) -> u32 {
+    let first_h: u32 = push_clause_prop(arena, scalar_type, left_id, right_id, goal_question.first);
+    let outcome: u32 = match goal_question.alternatives {
+        1u32 -> first_h,
+        2u32 -> {
+            let pos_h: u32 = push_clause_prop(arena, scalar_type, left_id, right_id, goal_question.positive);
+            let items: [u32; 2] = [first_h, pos_h];
+            |terms|::make_prop_list(arena, |terms|::PROP_DISJUNCTION, @items[..])
+        },
+        3u32 -> {
+            let pos_h: u32 = push_clause_prop(arena, scalar_type, left_id, right_id, goal_question.positive);
+            let exc_h: u32 = push_clause_prop(arena, scalar_type, left_id, right_id, goal_question.exceptional);
+            let items: [u32; 3] = [first_h, pos_h, exc_h];
+            |terms|::make_prop_list(arena, |terms|::PROP_DISJUNCTION, @items[..])
+        },
+        _ -> |terms|::INVALID_HANDLE
+    };
+    outcome
 }
 
 machine fixed_type(
@@ -428,14 +598,16 @@ machine fixed_type(
     }
 }
 
+const MATH_OP_NONE: u8 = 0u8;
+
 machine math_operation(
     operation: u8
 ) -> u8 {
     transition operation {
-        |wire|::OP_EXACT_INTEGER_ADD -> 3,
-        |wire|::OP_EXACT_INTEGER_SUBTRACT -> 4,
-        |wire|::OP_EXACT_INTEGER_MULTIPLY -> 5,
-        _ -> 0
+        |wire|::OP_EXACT_INTEGER_ADD -> 3u8,
+        |wire|::OP_EXACT_INTEGER_SUBTRACT -> 4u8,
+        |wire|::OP_EXACT_INTEGER_MULTIPLY -> 5u8,
+        _ -> MATH_OP_NONE
     }
 }
 
@@ -445,8 +617,8 @@ machine arithmetic_shape(
     same: bool8
 ) -> u8 {
     transition operation_kind {
-        3 -> |goal|::exact_add_goal_shape(scalar_type, true, true, false, false),
-        4 -> |goal|::exact_sub_goal_shape(scalar_type, true, false, same),
+        3u8 -> |goal|::exact_add_goal_shape(scalar_type, true, true, false, false),
+        4u8 -> |goal|::exact_sub_goal_shape(scalar_type, true, false, same),
         _ -> |goal|::exact_mul_goal_shape(scalar_type, false, false, false)
     }
 }
@@ -479,8 +651,74 @@ machine integer_type(
     }
 }
 
-// Address offsets have one address and one u64 operand. A distance
-// subtracts two addresses, so its result needs both u64 bounds.
+data Arithmetic [copy] {
+    shape: u8;
+    op: u8;
+    left: i128;
+    right: i128;
+    bounds: |goal|::FixedBounds;
+    definitions: u32;
+    unsigned_limit_width: u16;
+    right_type: |scalar|::ScalarType;
+}
+
+machine push_math_comparison(
+    arena: @mutable |terms|::CompactTermArena,
+    left_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    arithmetic_spec: Arithmetic,
+    upper: bool8,
+    closed: bool8
+) -> u32 {
+    let expr_h: u32 = match right_id == 0u64 {
+        true -> push_math_operand(arena, left_type, left_id, arithmetic_spec.left, closed),
+        false -> {
+            let l_h: u32 = push_math_operand(arena, left_type, left_id, arithmetic_spec.left, closed);
+            let r_h: u32 = push_math_operand(arena, arithmetic_spec.right_type, right_id, arithmetic_spec.right, closed);
+            let kind: u8 = compact_math_kind(arithmetic_spec.op);
+            match kind == 255u8 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> |terms|::make_math_binary(arena, kind, l_h, r_h)
+            }
+        }
+    };
+    let outcome: u32 = match upper {
+        false -> {
+            let min_h: u32 = push_math_literal(arena, arithmetic_spec.bounds.minimum);
+            |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, min_h, expr_h)
+        },
+        true -> {
+            let max_h: u32 = match arithmetic_spec.unsigned_limit_width == 0u16 {
+                true -> push_math_literal(arena, arithmetic_spec.bounds.maximum),
+                false -> push_math_unsigned_max(arena, arithmetic_spec.unsigned_limit_width)
+            };
+            |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, expr_h, max_h)
+        }
+    };
+    outcome
+}
+
+machine push_arithmetic_goal(
+    arena: @mutable |terms|::CompactTermArena,
+    left_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    arithmetic_spec: Arithmetic
+) -> u32 {
+    let outcome: u32 = match arithmetic_spec.shape {
+        |goal|::PROP_TRUTH -> |terms|::make_prop_nullary(arena, |terms|::PROP_TRUTH),
+        |goal|::PROP_BOTH_BOUNDS -> {
+            let lo_h: u32 = push_math_comparison(arena, left_type, left_id, right_id, arithmetic_spec, false, false);
+            let hi_h: u32 = push_math_comparison(arena, left_type, left_id, right_id, arithmetic_spec, true, false);
+            let items: [u32; 2] = [lo_h, hi_h];
+            |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, @items[..])
+        },
+        _ -> push_math_comparison(arena, left_type, left_id, right_id, arithmetic_spec, arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY, false)
+    };
+    outcome
+}
+
 machine address_goal(
     writer: @mutable Payload,
     site: |evidence|::IntegerSite,
@@ -495,25 +733,29 @@ machine address_goal(
         |wire|::OP_INTEGER_EXACT_CAST -> |goal|::exact_cast_goal_shape(model_type(left), meta),
         _ -> |goal|::PROP_ERR
     };
-    // An address never needs a negative lower bound. Casting to a
-    // signed integer needs at most its nonnegative magnitude bits.
     let magnitude_bits: u16 = match result.signed {
-        true -> result.width -| 1,
+        true -> result.width -| 1u16,
         false -> result.width
     };
     writer.carrier = left;
-    arithmetic_goal(
-        writer,
-        Arithmetic {
-            shape: shape,
-            op: math_operation(site.operation),
-            right_type: right,
-            unsigned_limit_width: magnitude_bits,
-            bounds: |goal|::FixedBounds { minimum: 0, .. },
-            ..
+    let outcome: bool8 = match shape == |goal|::PROP_ERR {
+        true -> false,
+        false -> {
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            let spec: Arithmetic = Arithmetic {
+                shape: shape,
+                op: math_operation(site.operation),
+                right_type: right,
+                unsigned_limit_width: magnitude_bits,
+                bounds: |goal|::FixedBounds { minimum: 0i128, .. },
+                ..
+            };
+            let goal_h: u32 = push_arithmetic_goal(@mutable arena, left, site.left, site.right, spec);
+            write_goal_to_payload(@arena, goal_h, writer)
         }
-    );
-    shape != |goal|::PROP_ERR && writer.cursor.ok
+    };
+    outcome
 
     machine model_type(
         ty: |scalar|::ScalarType
@@ -529,31 +771,6 @@ machine address_goal(
     }
 }
 
-// Wire addresses span up to 128 bits. Their unsigned maximum occupies
-// two little-endian words, including when the high word is zero.
-machine unsigned_maximum(
-    writer: @mutable Payload,
-    width: u16
-) {
-    let bits: u64 = width as u64;
-    tag(writer, 1);
-    tag(writer, 0);
-    word(writer, mask(bits));
-    word(writer, mask(bits -| 64));
-
-    machine mask(
-        bits: u64
-    ) -> u64 {
-        transition bits >= 64 {
-            true -> 18446744073709551615u64,
-            false -> (1u64 << bits) -% 1
-        }
-    }
-}
-
-// Goal comparison consumes wire literals, independently of the range
-// arithmetic available to the proof producer. Mathematical literals carry
-// a sign and two magnitude words. An unsigned maximum can use all 128 bits.
 machine received_arithmetic(
     writer: @mutable Payload,
     result: |scalar|::ScalarType,
@@ -562,28 +779,28 @@ machine received_arithmetic(
     shape: u8
 ) -> bool8 {
     let outcome: bool8 = match {
-        shape == |goal|::PROP_ERR || result.width == 0 || result.width > 128 -> false,
+        shape == |goal|::PROP_ERR || result.width == 0u16 || result.width > 128u16 -> false,
         _ -> {
             let magnitude: u16 = match result.signed {
-                true -> result.width -| 1,
+                true -> result.width -| 1u16,
                 false -> result.width
             };
             let lower: i128 = match result.signed {
                 true -> signed_minimum(result.width),
-                false -> 0
+                false -> 0i128
             };
-            arithmetic_goal(
-                writer,
-                Arithmetic {
-                    shape: shape,
-                    op: operation,
-                    right_type: right,
-                    unsigned_limit_width: magnitude,
-                    bounds: |goal|::FixedBounds { minimum: lower, .. },
-                    ..
-                }
-            );
-            writer.cursor.ok
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            let spec: Arithmetic = Arithmetic {
+                shape: shape,
+                op: operation,
+                right_type: right,
+                unsigned_limit_width: magnitude,
+                bounds: |goal|::FixedBounds { minimum: lower, .. },
+                ..
+            };
+            let goal_h: u32 = push_arithmetic_goal(@mutable arena, writer.carrier, writer.left, writer.right, spec);
+            write_goal_to_payload(@arena, goal_h, writer)
         }
     };
     outcome
@@ -601,8 +818,6 @@ machine signed_minimum(
     }
 }
 
-// Exact signed division excludes MIN / -1. Reconstruct the original
-// three alternatives in wire order, including the full MIN + 1 literal.
 machine received_division(
     result: |scalar|::ScalarType,
     operation: u8
@@ -610,32 +825,35 @@ machine received_division(
     let meta: |goal|::IntegerTypeMeta = fixed_type(result);
     let invalid: |goal|::DivisionGoal = |goal|::DivisionGoal { .. };
     let outcome: |goal|::DivisionGoal = match {
-        result.width <= 64 -> division(meta, operation),
-        result.width > 128 || operation < |wire|::OP_EXACT_INTEGER_DIVIDE || operation > |wire|::OP_SATURATING_INTEGER_REMAINDER -> invalid,
+        result.width <= 64u16 -> division(meta, operation),
+        result.width > 128u16 || operation < |wire|::OP_EXACT_INTEGER_DIVIDE || operation > |wire|::OP_SATURATING_INTEGER_REMAINDER -> invalid,
         _ -> {
             let shape: u8 = match operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER {
                 true -> |goal|::exact_division_defined_goal_shape(meta),
                 false -> |goal|::nonzero_divisor_goal_shape(meta)
             };
-            let positive: |goal|::ScalarClause = |goal|::ScalarClause { first: |goal|::ScalarBound { limit: 1,.. }, .. };
-            let negative: |goal|::ScalarBound = |goal|::ScalarBound { upper: true, limit: -1, .. };
+            let positive: |goal|::ScalarClause = |goal|::ScalarClause { first: |goal|::ScalarBound { limit: 1i128,.. }, .. };
+            let negative: |goal|::ScalarBound = |goal|::ScalarBound { upper: true, limit: -1i128, .. };
             match shape {
-                |goal|::PROP_LOWER_ONLY -> |goal|::DivisionGoal { alternatives: 1, first: positive, .. },
+                |goal|::PROP_LOWER_ONLY -> |goal|::DivisionGoal { alternatives: 1u32, first: positive, .. },
                 |goal|::PROP_SIGNED_NONZERO_DISJ ->
                     |goal|::DivisionGoal {
-                        alternatives: 2,
+                        alternatives: 2u32,
                         first: |goal|::ScalarClause { first: negative, .. },
                         positive: positive,
                         ..
                     },
                 |goal|::PROP_SIGNED_DIV_THREE_WAY ->
                     |goal|::DivisionGoal {
-                        alternatives: 3,
-                        first: |goal|::ScalarClause { first: |goal|::ScalarBound { upper: true, limit: -2,.. }, .. },
+                        alternatives: 3u32,
+                        first: |goal|::ScalarClause {
+                            first: |goal|::ScalarBound { upper: true, limit: -2i128, .. },
+                            ..
+                        },
                         positive: positive,
                         exceptional: |goal|::ScalarClause {
                             first: negative,
-                            second: |goal|::ScalarBound { left: true, limit: signed_minimum(result.width) +% 1, .. },
+                            second: |goal|::ScalarBound { left: true, limit: signed_minimum(result.width) +% 1i128, .. },
                             pair: true
                         },
                         ..
@@ -647,8 +865,6 @@ machine received_division(
     outcome
 }
 
-// A reader checks the canonical question independently of the producer's
-// chosen witnesses. In particular a proof may use different hypotheses.
 public machine encode_goal(
     writer: @mutable Payload,
     site: |evidence|::IntegerSite
@@ -657,7 +873,7 @@ public machine encode_goal(
     let source: |scalar|::ScalarType = integer_type(site.last.sign, site.last.width);
     let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let operation_kind: u8 = math_operation(site.operation);
-    writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
     writer.carrier = scalar_type;
     writer.left = site.left;
     writer.right = site.right;
@@ -668,7 +884,7 @@ public machine encode_goal(
         site.operation == |wire|::OP_INTEGER_EXACT_CAST -> {
             let shape: u8 = |goal|::exact_cast_goal_shape(fixed_type(source), meta);
             writer.carrier = source;
-            source.width > 0 && source.width <= 128 && received_arithmetic(writer, scalar_type, source, 0, shape)
+            source.width > 0u16 && source.width <= 128u16 && received_arithmetic(writer, scalar_type, source, 0u8, shape)
         },
         site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT || site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
             let goal_question: RangeGoal = shift_range(site.operation, scalar_type, source);
@@ -676,20 +892,24 @@ public machine encode_goal(
                 false -> false,
                 true -> {
                     writer.carrier = source;
-                    range_question(writer, goal_question);
-                    writer.cursor.ok
+                    mutable arena: |terms|::CompactTermArena;
+                    |terms|::arena_reset(@mutable arena);
+                    let goal_h: u32 = push_range_question(@mutable arena, source, site.left, site.right, goal_question);
+                    write_goal_to_payload(@arena, goal_h, writer)
                 }
             }
         },
-        operation_kind != 0 ->
+        operation_kind != 0u8 ->
             received_arithmetic(writer, scalar_type, scalar_type, operation_kind, arithmetic_shape(meta, operation_kind, site.left == site.right)),
         _ -> {
             let goal_question: |goal|::DivisionGoal = received_division(scalar_type, site.operation);
-            match goal_question.alternatives > 0 {
+            match goal_question.alternatives > 0u32 {
                 false -> false,
                 true -> {
-                    question(writer, goal_question);
-                    writer.cursor.ok
+                    mutable arena: |terms|::CompactTermArena;
+                    |terms|::arena_reset(@mutable arena);
+                    let goal_h: u32 = push_division_question(@mutable arena, scalar_type, site.left, site.right, goal_question);
+                    write_goal_to_payload(@arena, goal_h, writer)
                 }
             }
         }
@@ -709,29 +929,29 @@ public machine encode(
 ) -> bool8 {
     let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let math: u8 = math_operation(operation);
-    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
     writer.carrier = scalar_type;
     writer.left = left;
     writer.right = right;
     let outcome: bool8 = match {
-        identity == 0 || left == 0 || right == 0 || scalar_type.tag != |places|::SCALAR_INTEGER -> false,
-        math != 0 -> arithmetic(writer, identity, math, meta, left_side, right_side),
+        identity == 0u64 || left == 0u64 || right == 0u64 || scalar_type.tag != |places|::SCALAR_INTEGER -> false,
+        math != 0u8 -> arithmetic(writer, identity, math, meta, left_side, right_side),
         _ -> {
             let goal_question: |goal|::DivisionGoal = division(meta, operation);
-            match attempt(writer, identity, left_side, right_side, goal_question, 0) {
+            match attempt(writer, identity, scalar_type, left, right, left_side, right_side, goal_question, 0u64) {
                 true -> true,
-                false -> emit_nonzero_assumption(writer, identity, right_side, goal_question)
+                false -> emit_nonzero_assumption(writer, identity, scalar_type, left, right, right_side, goal_question)
             }
         }
     };
     outcome
 
-    // When Stage 06 proved `right != 0` via an entry guard or branch on a
-    // signed wrapping/saturating division or remainder, discharge the two-way
-    // nonzero disjunction directly from that checked hypothesis.
     machine emit_nonzero_assumption(
         writer: @mutable Payload,
         identity: u64,
+        scalar_type: |scalar|::ScalarType,
+        left_id: u64,
+        right_id: u64,
         divisor: OperandFact,
         goal_question: |goal|::DivisionGoal
     ) -> bool8 {
@@ -740,17 +960,15 @@ public machine encode(
         let outcome: bool8 = match goal_question.alternatives == 2u32 && divisor.nonzero && !divisor.is_const && !known_zero {
             false -> false,
             true -> {
-                writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-                question(writer, goal_question);
-                count(writer, 1u32);
-                question(writer, goal_question);
-                count(writer, 0u32);
-                begin_proof(writer, identity);
-                count(writer, 1u32);
-                tag(writer, 4u8); // ProofRule::Assumption
-                word(writer, 0u64);
-                question(writer, goal_question);
-                writer.cursor.ok
+                mutable arena: |terms|::CompactTermArena;
+                |terms|::arena_reset(@mutable arena);
+                mutable proofs: |oracle|::OracleProofArena;
+                |oracle|::proof_arena_reset(@mutable proofs);
+                let goal_h: u32 = push_division_question(@mutable arena, scalar_type, left_id, right_id, goal_question);
+                let root_h: u32 = |oracle|::proof_make_assumption(@mutable proofs, goal_h, 0u64);
+                let assumptions: [u32; 1] = [goal_h];
+                let empty_axioms: [u32; 0] = [];
+                write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..], @empty_axioms[..], root_h, identity, writer)
             }
         };
         outcome
@@ -759,277 +977,176 @@ public machine encode(
     machine attempt(
         writer: @mutable Payload,
         identity: u64,
+        scalar_type: |scalar|::ScalarType,
+        left_id: u64,
+        right_id: u64,
         dividend: OperandFact,
         divisor: OperandFact,
         goal_question: |goal|::DivisionGoal,
         index: u64
     ) -> bool8
-        requires index <= 3
-        terminates by 3 - index
+        requires index <= 3u64
+        terminates by 3u64 - index
     {
         let part: |goal|::ScalarClause = match index {
-            0 -> goal_question.first,
-            1 -> goal_question.positive,
+            0u64 -> goal_question.first,
+            1u64 -> goal_question.positive,
             _ -> goal_question.exceptional
         };
         let arithmetic_spec: Witness = witness(divisor, part.first, goal_question.minimum, goal_question.maximum);
         let bounds_spec: Witness = witness(dividend, part.second, goal_question.minimum, goal_question.maximum);
         let outcome: bool8 = match {
-            index >= 3 || index >= goal_question.alternatives as u64 -> false,
-            !arithmetic_spec.known || (part.pair && !bounds_spec.known) -> attempt(writer, identity, dividend, divisor, goal_question, index + 1),
+            index >= 3u64 || index >= (goal_question.alternatives as u64) -> false,
+            !arithmetic_spec.known || (part.pair && !bounds_spec.known) ->
+                attempt(writer, identity, scalar_type, left_id, right_id, dividend, divisor, goal_question, index + 1u64),
             _ -> {
-                writer.cursor.ok = true;
-                question(writer, goal_question);
-                premises(writer, part, arithmetic_spec, bounds_spec, false);
-                premises(writer, part, arithmetic_spec, bounds_spec, true);
-                begin_proof(writer, identity);
-                let root: u32 = match part.pair {
-                    true -> 6,
-                    false -> 2
+                mutable arena: |terms|::CompactTermArena;
+                |terms|::arena_reset(@mutable arena);
+                mutable proofs: |oracle|::OracleProofArena;
+                |oracle|::proof_arena_reset(@mutable proofs);
+                let goal_h: u32 = push_division_question(@mutable arena, scalar_type, left_id, right_id, goal_question);
+                mutable assumptions: [u32; 2];
+                mutable axioms: [u32; 2];
+                let hyp0: u32 = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, part.first, arithmetic_spec);
+                let a0_len: u64 = match arithmetic_spec.constant {
+                    true -> 0u64,
+                    false -> 1u64
                 };
-                count(
-                    writer,
-                    match goal_question.alternatives > 1 {
-                        true -> root +% 2,
-                        false -> root +% 1
+                let x0_len: u64 = match arithmetic_spec.constant {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match arithmetic_spec.constant {
+                    true -> {
+                        axioms[0u64] = hyp0;
+                    },
+                    false -> {
+                        assumptions[0u64] = hyp0;
                     }
-                );
-                prove(writer, part.first, arithmetic_spec, 0, 0);
+                };
+                let a_len: u64 = match part.pair && !bounds_spec.constant {
+                    true -> a0_len + 1u64,
+                    false -> a0_len
+                };
+                let x_len: u64 = match part.pair && bounds_spec.constant {
+                    true -> x0_len + 1u64,
+                    false -> x0_len
+                };
                 match part.pair {
                     true -> {
-                        prove(
-                            writer,
-                            part.second,
-                            bounds_spec,
-                            match arithmetic_spec.constant == bounds_spec.constant {
-                                true -> 1,
-                                false -> 0
+                        let hyp1: u32 = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, part.second, bounds_spec);
+                        match bounds_spec.constant {
+                            true -> {
+                                axioms[x0_len] = hyp1;
                             },
-                            3
-                        );
-                        tag(writer, 5);
-                        count(writer, 2);
-                        count(writer, 3);
-                        clause(writer, part, 0);
-                        count(writer, 2);
-                        count(writer, 5);
+                            false -> {
+                                assumptions[a0_len] = hyp1;
+                            }
+                        };
                     },
                     false -> {}
                 };
-                match goal_question.alternatives > 1 {
+                let p0: u32 = prove_bound_node(@mutable arena, @mutable proofs, scalar_type, left_id, right_id, part.first, arithmetic_spec, 0u64);
+                let clause_proof: u32 = match part.pair {
+                    false -> p0,
                     true -> {
-                        tag(writer, 7);
-                        word(writer, index);
-                        question(writer, goal_question);
-                        count(writer, root);
-                    },
-                    false -> {}
+                        let second_idx: u64 = match arithmetic_spec.constant == bounds_spec.constant {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let p1: u32 = prove_bound_node(@mutable arena, @mutable proofs, scalar_type, left_id, right_id, part.second, bounds_spec, second_idx);
+                        let clause_prop: u32 = push_clause_prop(@mutable arena, scalar_type, left_id, right_id, part);
+                        let children: [u32; 2] = [p0, p1];
+                        |oracle|::proof_make_nary(@mutable proofs, clause_prop, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64)
+                    }
                 };
-                writer.cursor.ok
+                let root_h: u32 = match goal_question.alternatives > 1u32 {
+                    true -> |oracle|::proof_make_unary(@mutable proofs, goal_h, |synth|::RULE_DISJUNCTION_INTRO, clause_proof, index),
+                    false -> clause_proof
+                };
+                write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..a_len], @axioms[..x_len], root_h, identity, writer)
             }
         };
         outcome
     }
 }
 
-// These operations refer to SSA values. Even a known constant is a value
-// in the goal. Substitute its literal only in the closed proof leaf.
-data Arithmetic [copy] {
-    shape: u8;
-    op: u8;
-    left: i128;
-    right: i128;
-    bounds: |goal|::FixedBounds;
-    definitions: u32;
-    unsigned_limit_width: u16;
-    right_type: |scalar|::ScalarType;
-}
-
-machine literal(
-    writer: @mutable Payload,
-    value: i128
-) {
-    tag(writer, 1);
-    let negative: bool8 = value < 0;
-    let magnitude: i128 = match negative {
-        true -> 0i128 -% value,
-        false -> value
-    };
-    tag(
-        writer,
-        match negative {
-            true -> 1,
-            false -> 0
-        }
-    );
-    word(writer, (magnitude & 18446744073709551615i128) as u64);
-    word(writer, ((magnitude >> 64i128) & 18446744073709551615i128) as u64);
-}
-
-machine operand(
-    writer: @mutable Payload,
-    id: u64,
-    value: i128,
-    closed: bool8
-) {
-    match closed {
-        true -> literal(writer, value),
-        false -> {
-            tag(writer, 2); // IntegerMathTerm::Value
-            carrier(writer);
-            word(writer, id);
-        }
-    };
-}
-
-machine comparison(
-    writer: @mutable Payload,
+machine collect_definitions(
+    arena: @mutable |terms|::CompactTermArena,
+    left_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
     arithmetic_spec: Arithmetic,
-    upper: bool8,
-    closed: bool8
-) {
-    tag(writer, 16); // IntegerMathLessOrEqual
-    match upper {
-        false -> {
-            count(writer, 1);
-            literal(writer, arithmetic_spec.bounds.minimum);
-        },
-        true -> {}
+    out_axioms: @mutable [u32; 2]
+) -> u64
+    ensures result <= 2u64
+{
+    let first_left: bool8 = right_id == 0u64 || left_id <= right_id;
+    let first_id: u64 = match first_left {
+        true -> left_id,
+        false -> right_id
     };
-    // Casts bound the source value itself. Binary operations append
-    // the other operand and expression node to the same math stream.
-    let left: u64 = writer.left;
-    let right: u64 = writer.right;
-    match right == 0 {
-        true -> {
-            count(writer, 1);
-            operand(writer, left, arithmetic_spec.left, closed);
-        },
-        false -> {
-            count(writer, 3);
-            operand(writer, left, arithmetic_spec.left, closed);
-            let previous: |scalar|::ScalarType = writer.carrier;
-            writer.carrier = arithmetic_spec.right_type;
-            operand(writer, right, arithmetic_spec.right, closed);
-            writer.carrier = previous;
-            tag(writer, arithmetic_spec.op);
-            count(writer, 0);
-            count(writer, 1);
-        }
+    let first_type: |scalar|::ScalarType = match first_left {
+        true -> left_type,
+        false -> arithmetic_spec.right_type
     };
-    match upper {
+    let first_val: i128 = match first_left {
+        true -> arithmetic_spec.left,
+        false -> arithmetic_spec.right
+    };
+    out_axioms[0u64] = push_scalar_definition(arena, first_type, first_id, first_val);
+    let outcome: u64 = match arithmetic_spec.definitions == 2u32 {
+        false -> 1u64,
         true -> {
-            count(writer, 1);
-            match arithmetic_spec.unsigned_limit_width == 0 {
-                true -> literal(writer, arithmetic_spec.bounds.maximum),
-                false -> unsigned_maximum(writer, arithmetic_spec.unsigned_limit_width)
+            let second_id: u64 = match !first_left {
+                true -> left_id,
+                false -> right_id
             };
-        },
-        false -> {}
-    };
-}
-
-machine arithmetic_goal(
-    writer: @mutable Payload,
-    arithmetic_spec: Arithmetic
-) {
-    match arithmetic_spec.shape {
-        |goal|::PROP_TRUTH -> {
-            count(writer, 1);
-            tag(writer, 1);
-        },
-        |goal|::PROP_BOTH_BOUNDS -> {
-            count(writer, 3);
-            comparison(writer, arithmetic_spec, false, false);
-            comparison(writer, arithmetic_spec, true, false);
-            tag(writer, 7);
-            count(writer, 2);
-            count(writer, 0);
-            count(writer, 1);
-        },
-        _ -> {
-            count(writer, 1);
-            comparison(writer, arithmetic_spec, arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY, false);
-        }
-    };
-}
-
-machine definitions(
-    writer: @mutable Payload,
-    arithmetic_spec: Arithmetic,
-    indexed: bool8
-) {
-    let left: u64 = writer.left;
-    let right: u64 = writer.right;
-    let first_left: bool8 = right == 0 || left <= right;
-    let scalar_type: |scalar|::ScalarType = writer.carrier;
-    emit(writer, indexed, 0, first_left, scalar_type, arithmetic_spec);
-    match arithmetic_spec.definitions == 2 {
-        true -> emit(writer, indexed, 1, !first_left, scalar_type, arithmetic_spec),
-        false -> {}
-    };
-    writer.carrier = scalar_type;
-
-    machine emit(
-        writer: @mutable Payload,
-        indexed: bool8,
-        index: u64,
-        left: bool8,
-        scalar_type: |scalar|::ScalarType,
-        arithmetic_spec: Arithmetic
-    ) {
-        match indexed {
-            true -> {
-                tag(writer, 3);
-                word(writer, index);
-            },
-            false -> {}
-        };
-        let id: u64 = match left {
-            true -> writer.left,
-            false -> writer.right
-        };
-        writer.carrier = match left {
-            true -> scalar_type,
-            false -> arithmetic_spec.right_type
-        };
-        definition(
-            writer,
-            id,
-            match left {
+            let second_type: |scalar|::ScalarType = match !first_left {
+                true -> left_type,
+                false -> arithmetic_spec.right_type
+            };
+            let second_val: i128 = match !first_left {
                 true -> arithmetic_spec.left,
                 false -> arithmetic_spec.right
-            }
-        );
-    }
-}
-
-machine prove_bound(
-    writer: @mutable Payload,
-    arithmetic_spec: Arithmetic,
-    upper: bool8,
-    base: u32
-) {
-    tag(writer, 2);
-    tag(writer, 2);
-    count(writer, 1);
-    comparison(writer, arithmetic_spec, upper, true);
-    definitions(writer, arithmetic_spec, true);
-    tag(writer, 0); // Equality transport
-    count(writer, arithmetic_spec.definitions);
-    count(writer, 1);
-    comparison(writer, arithmetic_spec, upper, false);
-    count(writer, base);
-    count(writer, base +% 1);
-    match arithmetic_spec.definitions == 2 {
-        true -> count(writer, base +% 2),
-        false -> {}
+            };
+            out_axioms[1u64] = push_scalar_definition(arena, second_type, second_id, second_val);
+            2u64
+        }
     };
+    outcome
 }
 
-// Rust's direct IntegerAffineBound rule consumes the two operand
-// endpoints for a sum or difference and all four for a product. Its
-// conclusion bounds the expression, before conversion to the carrier.
+machine prove_const_math_bound(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @mutable |oracle|::OracleProofArena,
+    left_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    arithmetic_spec: Arithmetic,
+    axioms: @[u32],
+    upper: bool8
+) -> u32 {
+    let closed_prop: u32 = push_math_comparison(arena, left_type, left_id, right_id, arithmetic_spec, upper, true);
+    let goal_prop: u32 = push_math_comparison(arena, left_type, left_id, right_id, arithmetic_spec, upper, false);
+    let prim_node: u32 = |oracle|::proof_make_primitive(proofs, closed_prop, |synth|::PRIM_CLOSED_INTEGER_RELATION);
+    let outcome: u32 = match {
+        arithmetic_spec.definitions == 1u32 && axioms.length >= 1u64 -> {
+            let ax0: u32 = |oracle|::proof_make_semantic_axiom(proofs, axioms[0u64], 0u64);
+            let children: [u32; 2] = [ax0, prim_node];
+            |oracle|::proof_make_nary(proofs, goal_prop, |synth|::RULE_VALUE_EQUALITY_TRANSPORT, @children[..], 0u64)
+        },
+        arithmetic_spec.definitions == 2u32 && axioms.length >= 2u64 -> {
+            let ax0: u32 = |oracle|::proof_make_semantic_axiom(proofs, axioms[0u64], 0u64);
+            let ax1: u32 = |oracle|::proof_make_semantic_axiom(proofs, axioms[1u64], 1u64);
+            let children: [u32; 3] = [ax0, ax1, prim_node];
+            |oracle|::proof_make_nary(proofs, goal_prop, |synth|::RULE_VALUE_EQUALITY_TRANSPORT, @children[..], 0u64)
+        },
+        _ -> |terms|::INVALID_HANDLE
+    };
+    outcome
+}
+
 data ArithmeticBounds [copy] {
     lo_left: i128;
     hi_left: i128;
@@ -1054,17 +1171,15 @@ machine arithmetic_bounds(
         ..
     };
     match operation_kind {
-        3 -> {
+        3u8 -> {
             result_bounds.minimum = left_min +% right_min;
             result_bounds.maximum = left_max +% right_max;
         },
-        4 -> {
+        4u8 -> {
             result_bounds.minimum = left_min -% right_max;
             result_bounds.maximum = left_max -% right_min;
         },
         _ -> {
-            // For unsigned operands any product with bit 127 set is
-            // negative here, and fails the unsigned minimum check.
             let product_min_min: i128 = left_min *% right_min;
             let product_min_max: i128 = left_min *% right_max;
             let product_max_min: i128 = left_max *% right_min;
@@ -1096,240 +1211,203 @@ machine arithmetic_bounds(
     }
 }
 
-// The ordered premise list is shared by the context, its proof leaves
-// and the conjunction consumed by the affine step.
-machine operand_bound(
-    writer: @mutable Payload,
+machine push_operand_bound_prop(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
     bounds_spec: ArithmeticBounds,
     operation_kind: u8,
     upper: bool8,
     item_index: u32
-) {
-    let left: bool8 = item_index == 0 || (operation_kind == 5 && item_index == 1);
-    let high: bool8 = upper != ((operation_kind == 4 && !left) || (operation_kind == 5 && (item_index == 1 || item_index == 3)));
+) -> u32 {
+    let left: bool8 = item_index == 0u32 || (operation_kind == 5u8 && item_index == 1u32);
+    let high: bool8 = upper != ((operation_kind == 4u8 && !left) || (operation_kind == 5u8 && (item_index == 1u32 || item_index == 3u32)));
     let value: i128 = match {
         left && high -> bounds_spec.hi_left,
         left -> bounds_spec.lo_left,
         high -> bounds_spec.hi_right,
         _ -> bounds_spec.lo_right
     };
-    relation(writer, |goal|::ScalarBound { left: left, upper: high, limit: value,.. }, false, 0);
+    push_scalar_relation(arena, scalar_type, left_id, right_id, |goal|::ScalarBound { left: left, upper: high, limit: value,.. }, false, 0i128)
 }
 
-data BoundUse [copy] {
-    case Context;
-    case Proof(start: u32);
-    case Conjunction;
-}
-
-machine operand_bounds(
-    writer: @mutable Payload,
-    bounds_spec: ArithmeticBounds,
-    operation_kind: u8,
-    upper: bool8,
-    premise_count: u32,
-    use_as: BoundUse,
-    item_index: u32
-)
-    requires item_index <= premise_count
-    terminates by premise_count - item_index
-{
-    match item_index < premise_count {
-        false -> {},
-        true -> {
-            match use_as {
-                BoundUse::Proof { start } -> {
-                    tag(writer, 4); // Assumption
-                    let slot: u32 = match operation_kind == 5 && upper {
-                        true -> item_index ^ 1u32,
-                        false -> start +% item_index
-                    };
-                    word(writer, slot as u64);
-                    count(writer, 1);
-                },
-                BoundUse::Context -> count(writer, 1),
-                BoundUse::Conjunction -> {}
-            };
-            operand_bound(writer, bounds_spec, operation_kind, upper, item_index);
-            operand_bounds(writer, bounds_spec, operation_kind, upper, premise_count, use_as, item_index + 1)
-        }
-    };
-}
-
-// CorrelatedAdd checks left <= MAX - right. Its root is the exact
-// subtraction term in the premise, with no extra executable instruction.
-machine sum_limit(
-    writer: @mutable Payload,
+machine push_sum_limit_scalar(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    right_id: u64,
     maximum: i128
-) {
-    let right: u64 = writer.right;
-    count(writer, 3);
-    scalar_leaf(writer, 0, maximum);
-    value_term(writer, right);
-    tag(writer, 26); // ExactIntegerSubtract
-    carrier(writer);
-    count(writer, 0);
-    count(writer, 1);
+) -> u32 {
+    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    let max_h: u32 = push_scalar_term(arena, scalar_type, 0u64, maximum);
+    let right_h: u32 = push_scalar_term(arena, scalar_type, right_id, 0i128);
+    |terms|::make_scalar_binary_typed(arena, |terms|::SCALAR_EXACT_SUB, int_type, max_h, right_h)
 }
 
-machine direct_witness(
-    writer: @mutable Payload,
-    root: u64,
-    target: Arithmetic,
-    upper: bool8,
-    premise: u32
-) {
-    // A zero root selects the sum limit. Other roots are Psi values.
-    let left: u64 = writer.left;
-    let right: u64 = writer.right;
-    tag(writer, 23);
-    match root == 0 {
-        true -> sum_limit(writer, target.bounds.maximum),
-        false -> term(writer, root, 0)
-    };
-    count(writer, 3);
-    value_term(writer, left);
-    value_term(writer, right);
-    // Math terms 3..5 correspond to scalar term tags 25..27.
-    tag(writer, target.op +% 22u8);
-    carrier(writer);
-    count(writer, 0);
-    count(writer, 1);
-    count(writer, 0); // no definition chain
-    count(writer, 0); // no literal chain
-    count(writer, 1);
-    comparison(writer, target, upper, false);
-    count(writer, premise);
+machine push_target_arith_scalar(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    op_tag: u8
+) -> u32 {
+    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    let l_h: u32 = push_scalar_term(arena, scalar_type, left_id, 0i128);
+    let r_h: u32 = push_scalar_term(arena, scalar_type, right_id, 0i128);
+    let kind: u8 = compact_scalar_arith_kind(op_tag);
+    transition kind == 255u8 {
+        true -> |terms|::INVALID_HANDLE,
+        false -> |terms|::make_scalar_binary_typed(arena, kind, int_type, l_h, r_h)
+    }
 }
 
-// CorrelatedUnsignedSubtract uses right <= left. CorrelatedAdd
-// uses left <= MAX - right. Both preserve the goal's operand order.
 machine correlated_arithmetic(
     writer: @mutable Payload,
     identity: u64,
     arithmetic_spec: Arithmetic
 ) -> bool8 {
-    let sum: bool8 = arithmetic_spec.op == 3;
-    let root: u64 = match sum {
-        true -> 0,
-        false -> writer.right
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    let left_id: u64 = writer.left;
+    let right_id: u64 = writer.right;
+    let is_sum: bool8 = arithmetic_spec.op == 3u8;
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_arithmetic_goal(@mutable arena, scalar_type, left_id, right_id, arithmetic_spec);
+    let premise_prop: u32 = match is_sum {
+        true -> {
+            let l_h: u32 = push_scalar_term(@mutable arena, scalar_type, left_id, 0i128);
+            let lim_h: u32 = push_sum_limit_scalar(@mutable arena, scalar_type, right_id, arithmetic_spec.bounds.maximum);
+            |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, l_h, lim_h)
+        },
+        false -> {
+            let r_h: u32 = push_scalar_term(@mutable arena, scalar_type, right_id, 0i128);
+            let l_h: u32 = push_scalar_term(@mutable arena, scalar_type, left_id, 0i128);
+            |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, r_h, l_h)
+        }
     };
-    writer.cursor.ok = true;
-    arithmetic_goal(writer, arithmetic_spec);
-    count(writer, 1);
-    premise(writer, arithmetic_spec);
-    count(writer, 0);
-    begin_proof(writer, identity);
-    count(writer, 2);
-    tag(writer, 4); // Assumption
-    word(writer, 0);
-    premise(writer, arithmetic_spec);
-    direct_witness(writer, root, arithmetic_spec, sum, 0);
-    writer.cursor.ok
-
-    machine premise(
-        output_writer: @mutable Payload,
-        target: Arithmetic
-    ) {
-        let left: u64 = output_writer.left;
-        let right: u64 = output_writer.right;
-        count(output_writer, 1);
-        tag(output_writer, 6); // LessOrEqual
-        match target.op == 3 {
-            true -> {
-                term(output_writer, left, 0);
-                sum_limit(output_writer, target.bounds.maximum);
-            },
-            false -> {
-                term(output_writer, right, 0);
-                term(output_writer, left, 0);
-            }
-        };
-    }
+    let root_scalar: u32 = match is_sum {
+        true -> push_sum_limit_scalar(@mutable arena, scalar_type, right_id, arithmetic_spec.bounds.maximum),
+        false -> push_scalar_term(@mutable arena, scalar_type, right_id, 0i128)
+    };
+    let target_scalar: u32 = push_target_arith_scalar(@mutable arena, scalar_type, left_id, right_id, arithmetic_spec.op);
+    let assump_node: u32 = |oracle|::proof_make_assumption(@mutable proofs, premise_prop, 0u64);
+    let root_node: u32 = push_affine_bound_node(@mutable proofs, goal_h, root_scalar, target_scalar, assump_node);
+    let assumptions: [u32; 1] = [premise_prop];
+    let empty_axioms: [u32; 0] = [];
+    write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..], @empty_axioms[..], root_node, identity, writer)
 }
 
-machine affine_bound(
-    writer: @mutable Payload,
+machine push_closed_math_limit(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @mutable |oracle|::OracleProofArena,
+    left_limit: i128,
+    right_limit: i128
+) -> u32 {
+    let l_h: u32 = push_math_literal(arena, left_limit);
+    let r_h: u32 = push_math_literal(arena, right_limit);
+    let prop_h: u32 = |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, l_h, r_h);
+    |oracle|::proof_make_primitive(proofs, prop_h, |synth|::PRIM_CLOSED_INTEGER_RELATION)
+}
+
+machine prove_affine_bound_node(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @mutable |oracle|::OracleProofArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
     arithmetic_spec: Arithmetic,
     bounds_spec: ArithmeticBounds,
     upper: bool8,
-    premise_count: u32,
-    base: u32
-) {
-    // Canonical postorder follows transitivity from left to right.
-    // Lower: minimum <= endpoint <= expression. Upper: expression <= endpoint <= maximum.
-    let first: u32 = match upper {
-        true -> base,
-        false -> {
-            closed_limit(writer, arithmetic_spec.bounds.minimum, bounds_spec.minimum);
-            base +% 1
-        }
-    };
-    let start: u32 = match base != 0 && arithmetic_spec.op != 5 {
-        true -> premise_count,
-        false -> 0
-    };
-    operand_bounds(writer, bounds_spec, arithmetic_spec.op, upper, premise_count, BoundUse::Proof { start: start }, 0);
-    tag(writer, 5); // Conjunction introduction
-    count(writer, premise_count);
-    count(writer, premise_count +% 1);
-    operand_bounds(writer, bounds_spec, arithmetic_spec.op, upper, premise_count, BoundUse::Conjunction, 0);
-    tag(writer, 7);
-    count(writer, premise_count);
-    indices(writer, 0, premise_count, 0);
-    indices(writer, first, premise_count, 0);
+    premise_count: u64,
+    context_start: u64
+) -> u32
+    requires premise_count == 2u64 || premise_count == 4u64
+{
+    mutable conj_props: [u32; 4];
+    mutable conj_proofs: [u32; 4];
+    fill_premises(
+        arena,
+        proofs,
+        scalar_type,
+        left_id,
+        right_id,
+        bounds_spec,
+        arithmetic_spec.op,
+        upper,
+        context_start,
+        premise_count,
+        @mutable conj_props,
+        @mutable conj_proofs,
+        0u64
+    );
+    let conj_prop: u32 = |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, @conj_props[..premise_count]);
+    let conj_node: u32 = |oracle|::proof_make_nary(proofs, conj_prop, |synth|::RULE_CONJUNCTION_INTRO, @conj_proofs[..premise_count], 0u64);
 
-    let root: u64 = writer.left;
     mutable mapped: Arithmetic = arithmetic_spec;
     mapped.bounds.minimum = bounds_spec.minimum;
     mapped.bounds.maximum = bounds_spec.maximum;
-    direct_witness(writer, root, mapped, upper, first +% premise_count);
-
-    match upper {
-        true -> closed_limit(writer, bounds_spec.maximum, arithmetic_spec.bounds.maximum),
-        false -> {}
-    };
-    tag(writer, 20); // <= transitivity
-    count(writer, 1);
-    comparison(writer, arithmetic_spec, upper, false);
-    count(
-        writer,
-        match upper {
-            true -> base +% premise_count +% 1,
-            false -> base
+    let mapped_prop: u32 = push_math_comparison(arena, scalar_type, left_id, right_id, mapped, upper, false);
+    let root_scalar: u32 = push_scalar_term(arena, scalar_type, left_id, 0i128);
+    let target_scalar: u32 = push_target_arith_scalar(arena, scalar_type, left_id, right_id, arithmetic_spec.op);
+    let affine_node: u32 = push_affine_bound_node(proofs, mapped_prop, root_scalar, target_scalar, conj_node);
+    let goal_prop: u32 = push_math_comparison(arena, scalar_type, left_id, right_id, arithmetic_spec, upper, false);
+    let outcome: u32 = match upper {
+        false -> {
+            let closed_node: u32 = push_closed_math_limit(arena, proofs, arithmetic_spec.bounds.minimum, bounds_spec.minimum);
+            |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_INTEGER_LE_TRANSITIVITY, closed_node, affine_node, 0u64)
+        },
+        true -> {
+            let closed_node: u32 = push_closed_math_limit(arena, proofs, bounds_spec.maximum, arithmetic_spec.bounds.maximum);
+            |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_INTEGER_LE_TRANSITIVITY, affine_node, closed_node, 0u64)
         }
-    );
-    count(writer, base +% premise_count +% 2);
+    };
+    outcome
 
-    machine closed_limit(
-        output_writer: @mutable Payload,
-        left_limit: i128,
-        right_limit: i128
-    ) {
-        tag(output_writer, 2);
-        tag(output_writer, 2);
-        count(output_writer, 1);
-        tag(output_writer, 16);
-        count(output_writer, 1);
-        literal(output_writer, left_limit);
-        count(output_writer, 1);
-        literal(output_writer, right_limit);
-    }
-
-    machine indices(
-        output_writer: @mutable Payload,
-        first: u32,
-        size: u32,
-        offset_index: u32
+    machine fill_premises(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @mutable |oracle|::OracleProofArena,
+        scalar_type: |scalar|::ScalarType,
+        left_id: u64,
+        right_id: u64,
+        bounds_spec: ArithmeticBounds,
+        operation_kind: u8,
+        upper: bool8,
+        context_start: u64,
+        limit: u64,
+        out_props: @mutable [u32; 4],
+        out_proofs: @mutable [u32; 4],
+        index: u64
     )
-        requires offset_index <= size
-        terminates by size - offset_index
+        requires limit <= 4u64 && index <= limit
+        terminates by limit - index
     {
-        match offset_index < size {
+        match index < limit {
             false -> {},
             true -> {
-                count(output_writer, first +% offset_index);
-                indices(output_writer, first, size, offset_index + 1)
+                let p_h: u32 = push_operand_bound_prop(arena, scalar_type, left_id, right_id, bounds_spec, operation_kind, upper, index as u32);
+                let slot: u64 = match operation_kind == 5u8 && upper {
+                    true -> index ^ 1u64,
+                    false -> context_start +% index
+                };
+                out_props[index] = p_h;
+                out_proofs[index] = |oracle|::proof_make_assumption(proofs, p_h, slot);
+                fill_premises(
+                    arena,
+                    proofs,
+                    scalar_type,
+                    left_id,
+                    right_id,
+                    bounds_spec,
+                    operation_kind,
+                    upper,
+                    context_start,
+                    limit,
+                    out_props,
+                    out_proofs,
+                    index + 1u64
+                )
             }
         };
     }
@@ -1341,51 +1419,137 @@ machine bounded_arithmetic(
     arithmetic_spec: Arithmetic,
     bounds_spec: ArithmeticBounds
 ) -> bool8 {
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    let left_id: u64 = writer.left;
+    let right_id: u64 = writer.right;
     let both: bool8 = arithmetic_spec.shape == |goal|::PROP_BOTH_BOUNDS;
     let upper: bool8 = arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY;
-    let premise_count: u32 = match arithmetic_spec.op == 5 {
-        true -> 4,
-        false -> 2
+    let premise_count: u64 = match arithmetic_spec.op == 5u8 {
+        true -> 4u64,
+        false -> 2u64
     };
-    let stride: u32 = premise_count +% 4;
-    let second: bool8 = both && arithmetic_spec.op != 5;
-    writer.cursor.ok = true;
-    arithmetic_goal(writer, arithmetic_spec);
-    count(
-        writer,
-        match second {
-            true -> premise_count +% premise_count,
-            false -> premise_count
-        }
+    let has_second_block: bool8 = both && arithmetic_spec.op != 5u8;
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_arithmetic_goal(@mutable arena, scalar_type, left_id, right_id, arithmetic_spec);
+    mutable assumptions: [u32; 8];
+    let assump_len: u64 = fill_context_block(
+        @mutable arena,
+        scalar_type,
+        left_id,
+        right_id,
+        bounds_spec,
+        arithmetic_spec.op,
+        upper && arithmetic_spec.op != 5u8,
+        premise_count,
+        @mutable assumptions,
+        0u64,
+        0u64
     );
-    // Product bounds share one context ordered low, high per operand.
-    operand_bounds(writer, bounds_spec, arithmetic_spec.op, upper && arithmetic_spec.op != 5, premise_count, BoundUse::Context, 0);
-    match second {
-        true -> operand_bounds(writer, bounds_spec, arithmetic_spec.op, true, premise_count, BoundUse::Context, 0),
-        false -> {}
+    let total_assumptions: u64 = match has_second_block && assump_len <= 4u64 {
+        true ->
+            fill_context_block(
+                @mutable arena,
+                scalar_type,
+                left_id,
+                right_id,
+                bounds_spec,
+                arithmetic_spec.op,
+                true,
+                premise_count,
+                @mutable assumptions,
+                assump_len,
+                0u64
+            ),
+        false -> assump_len
     };
-    count(writer, 0);
-    begin_proof(writer, identity);
-    count(
-        writer,
-        match both {
-            true -> stride +% stride +% 1,
-            false -> stride
-        }
+    let first_node: u32 = prove_affine_bound_node(
+        @mutable arena,
+        @mutable proofs,
+        scalar_type,
+        left_id,
+        right_id,
+        arithmetic_spec,
+        bounds_spec,
+        upper,
+        premise_count,
+        0u64
     );
-    affine_bound(writer, arithmetic_spec, bounds_spec, upper, premise_count, 0);
-    match both {
+    let root_node: u32 = match both {
+        false -> first_node,
         true -> {
-            affine_bound(writer, arithmetic_spec, bounds_spec, true, premise_count, stride);
-            tag(writer, 5);
-            count(writer, 2);
-            arithmetic_goal(writer, arithmetic_spec);
-            count(writer, stride -% 1);
-            count(writer, stride +% stride -% 1);
-        },
-        false -> {}
+            let second_start: u64 = match arithmetic_spec.op != 5u8 {
+                true -> premise_count,
+                false -> 0u64
+            };
+            let second_node: u32 = prove_affine_bound_node(
+                @mutable arena,
+                @mutable proofs,
+                scalar_type,
+                left_id,
+                right_id,
+                arithmetic_spec,
+                bounds_spec,
+                true,
+                premise_count,
+                second_start
+            );
+            let children: [u32; 2] = [first_node, second_node];
+            |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64)
+        }
     };
-    writer.cursor.ok
+    let empty_axioms: [u32; 0] = [];
+    write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..total_assumptions], @empty_axioms[..], root_node, identity, writer)
+
+    machine fill_context_block(
+        arena: @mutable |terms|::CompactTermArena,
+        scalar_type: |scalar|::ScalarType,
+        left_id: u64,
+        right_id: u64,
+        bounds_spec: ArithmeticBounds,
+        operation_kind: u8,
+        upper_flag: bool8,
+        count_items: u64,
+        out_assumptions: @mutable [u32; 8],
+        base: u64,
+        index: u64
+    ) -> u64
+        requires count_items <= 4u64 && base <= 4u64 && index <= count_items
+        ensures result <= 8u64
+        terminates by count_items - index
+    {
+        let outcome: u64 = match index == count_items {
+            true -> base + count_items,
+            false -> {
+                out_assumptions[base + index] = push_operand_bound_prop(
+                    arena,
+                    scalar_type,
+                    left_id,
+                    right_id,
+                    bounds_spec,
+                    operation_kind,
+                    upper_flag,
+                    index as u32
+                );
+                fill_context_block(
+                    arena,
+                    scalar_type,
+                    left_id,
+                    right_id,
+                    bounds_spec,
+                    operation_kind,
+                    upper_flag,
+                    count_items,
+                    out_assumptions,
+                    base,
+                    index + 1u64
+                )
+            }
+        };
+        outcome
+    }
 }
 
 machine arithmetic(
@@ -1420,76 +1584,79 @@ machine arithmetic(
     let outcome: bool8 = match {
         !bounds.valid || shape == |goal|::PROP_ERR -> false,
         shape == |goal|::PROP_TRUTH -> {
-            writer.cursor.ok = true;
-            arithmetic_goal(writer, Arithmetic { shape: shape,.. });
-            count(writer, 0);
-            count(writer, 0);
-            begin_proof(writer, identity);
-            count(writer, 1);
-            tag(writer, 2);
-            tag(writer, 0);
-            count(writer, 1);
-            tag(writer, 1);
-            writer.cursor.ok
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            mutable proofs: |oracle|::OracleProofArena;
+            |oracle|::proof_arena_reset(@mutable proofs);
+            let truth_h: u32 = |terms|::make_prop_nullary(@mutable arena, |terms|::PROP_TRUTH);
+            let root_h: u32 = |oracle|::proof_make_primitive(@mutable proofs, truth_h, |synth|::PRIM_TRUTH);
+            let empty_props: [u32; 0] = [];
+            write_seal_to_payload(@mutable arena, @proofs, truth_h, @empty_props[..], @empty_props[..], root_h, identity, writer)
         },
         !left_min_witness.known || !right_min_witness.known || (same && (left_min_witness.endpoint != right_min_witness.endpoint || left_max_witness.endpoint != right_max_witness.endpoint)) ->
             false,
-        operation_kind == 4 && shape == |goal|::PROP_LOWER_ONLY && result.minimum < 0 && right.at_most_value == writer.left && right_min_witness.endpoint <= left_max_witness.endpoint ->
+        operation_kind == 4u8 && shape == |goal|::PROP_LOWER_ONLY && result.minimum < 0i128 && right.at_most_value == writer.left && right_min_witness.endpoint <= left_max_witness.endpoint ->
             correlated_arithmetic(writer, identity, open_goal),
-        operation_kind == 3 && shape == |goal|::PROP_UPPER_ONLY && !writer.carrier.signed && result.maximum > bounds.maximum && result.minimum <= bounds.maximum && right.fits_with == writer.left && writer.left != 0 ->
+        operation_kind == 3u8 && shape == |goal|::PROP_UPPER_ONLY && !writer.carrier.signed && result.maximum > bounds.maximum && result.minimum <= bounds.maximum && right.fits_with == writer.left && writer.left != 0u64 ->
             correlated_arithmetic(writer, identity, open_goal),
         result.minimum < bounds.minimum || result.maximum > bounds.maximum -> false,
         !left_min_witness.constant || !right_min_witness.constant -> bounded_arithmetic(writer, identity, open_goal, result),
         _ -> {
-            writer.cursor.ok = true;
             let arithmetic_spec: Arithmetic = Arithmetic {
                 shape: shape,
                 op: operation_kind,
                 left: left_min_witness.endpoint,
                 right: right_min_witness.endpoint,
                 bounds: bounds,
-                unsigned_limit_width: 0,
+                unsigned_limit_width: 0u16,
                 right_type: writer.carrier,
                 definitions: match same {
-                    true -> 1,
-                    false -> 2
+                    true -> 1u32,
+                    false -> 2u32
                 }
             };
-            arithmetic_goal(writer, arithmetic_spec);
-            count(writer, 0);
-            count(writer, arithmetic_spec.definitions);
-            definitions(writer, arithmetic_spec, false);
-            begin_proof(writer, identity);
-            let stride: u32 = arithmetic_spec.definitions +% 2;
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            mutable proofs: |oracle|::OracleProofArena;
+            |oracle|::proof_arena_reset(@mutable proofs);
+            let goal_h: u32 = push_arithmetic_goal(@mutable arena, writer.carrier, writer.left, writer.right, arithmetic_spec);
+            mutable axioms: [u32; 2];
+            let axiom_len: u64 = collect_definitions(@mutable arena, writer.carrier, writer.left, writer.right, arithmetic_spec, @mutable axioms);
             let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
-            count(
-                writer,
-                match both {
-                    true -> stride +% stride +% 1,
-                    false -> stride
-                }
+            let first_node: u32 = prove_const_math_bound(
+                @mutable arena,
+                @mutable proofs,
+                writer.carrier,
+                writer.left,
+                writer.right,
+                arithmetic_spec,
+                @axioms[..axiom_len],
+                shape == |goal|::PROP_UPPER_ONLY
             );
-            prove_bound(writer, arithmetic_spec, shape == |goal|::PROP_UPPER_ONLY, 0);
-            match both {
+            let root_node: u32 = match both {
+                false -> first_node,
                 true -> {
-                    prove_bound(writer, arithmetic_spec, true, stride);
-                    tag(writer, 5);
-                    count(writer, 2);
-                    arithmetic_goal(writer, arithmetic_spec);
-                    count(writer, stride -% 1);
-                    count(writer, stride +% stride -% 1);
-                },
-                false -> {}
+                    let second_node: u32 = prove_const_math_bound(
+                        @mutable arena,
+                        @mutable proofs,
+                        writer.carrier,
+                        writer.left,
+                        writer.right,
+                        arithmetic_spec,
+                        @axioms[..axiom_len],
+                        true
+                    );
+                    let children: [u32; 2] = [first_node, second_node];
+                    |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64)
+                }
             };
-            writer.cursor.ok
+            let empty_assumptions: [u32; 0] = [];
+            write_seal_to_payload(@mutable arena, @proofs, goal_h, @empty_assumptions[..], @axioms[..axiom_len], root_node, identity, writer)
         }
     };
     outcome
 }
 
-// Rust checks an index against the extent and a shift count against
-// width - 1. Both are typed scalar comparisons. A left shift appends
-// bounds on the mathematical result to that same flat conjunction.
 data RangeGoal [copy] {
     formed: bool8;
     scalar_count: u32;
@@ -1507,28 +1674,26 @@ machine scalar_range(
 ) -> RangeGoal {
     let lower: |goal|::ScalarBound = |goal|::ScalarBound { .. };
     let upper: |goal|::ScalarBound = |goal|::ScalarBound { upper: true, strict: strict, limit: limit, .. };
-    // The canonical index conjunction starts with the lower bound.
-    // For shifts Rust constructs canonical_pair(upper, lower).
     let outcome: RangeGoal = match shape {
         |goal|::PROP_BOTH_BOUNDS ->
             match strict {
                 true -> RangeGoal {
                         formed: true,
-                        scalar_count: 2,
+                        scalar_count: 2u32,
                         first: lower,
                         second: upper,
                         ..
                     },
                 false -> RangeGoal {
                         formed: true,
-                        scalar_count: 2,
+                        scalar_count: 2u32,
                         first: upper,
                         second: lower,
                         ..
                     }
             },
-        |goal|::PROP_LOWER_ONLY -> RangeGoal { formed: true, scalar_count: 1, first: lower, .. },
-        |goal|::PROP_UPPER_ONLY -> RangeGoal { formed: true, scalar_count: 1, first: upper, .. },
+        |goal|::PROP_LOWER_ONLY -> RangeGoal { formed: true, scalar_count: 1u32, first: lower, .. },
+        |goal|::PROP_UPPER_ONLY -> RangeGoal { formed: true, scalar_count: 1u32, first: upper, .. },
         |goal|::PROP_TRUTH -> RangeGoal { formed: true, .. },
         _ -> RangeGoal { .. }
     };
@@ -1549,39 +1714,85 @@ machine index_range(
         _ -> |goal|::PROP_TRUTH
     };
     transition {
-        shape == |goal|::PROP_ERR || scalar_type.tag != |places|::SCALAR_INTEGER || extent == 0 -> RangeGoal { .. },
+        shape == |goal|::PROP_ERR || scalar_type.tag != |places|::SCALAR_INTEGER || extent == 0u64 -> RangeGoal { .. },
         _ -> scalar_range(shape, extent as i128, true)
     }
 }
 
-// A restricted byte store owes both inclusive endpoints. Rust orders
-// the value-first comparison before the literal-first comparison.
+machine push_range_question(
+    arena: @mutable |terms|::CompactTermArena,
+    count_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    range_spec: RangeGoal
+) -> u32 {
+    mutable items: [u32; 4];
+    mutable item_len: u64 = 0u64;
+    match range_spec.scalar_count > 0u32 {
+        true -> {
+            items[item_len] = push_scalar_relation(arena, count_type, left_id, right_id, range_spec.first, false, 0i128);
+            item_len = item_len + 1u64;
+        },
+        false -> {}
+    };
+    match range_spec.scalar_count == 2u32 && item_len < 4u64 {
+        true -> {
+            items[item_len] = push_scalar_relation(arena, count_type, left_id, right_id, range_spec.second, false, 0i128);
+            item_len = item_len + 1u64;
+        },
+        false -> {}
+    };
+    match range_spec.math_count == 2u32 && item_len < 4u64 {
+        true -> {
+            items[item_len] = push_math_comparison(arena, range_spec.value_type, left_id, right_id, range_spec.shifted, false, false);
+            item_len = item_len + 1u64;
+        },
+        false -> {}
+    };
+    match range_spec.math_count > 0u32 && item_len < 4u64 {
+        true -> {
+            items[item_len] = push_math_comparison(arena, range_spec.value_type, left_id, right_id, range_spec.shifted, true, false);
+            item_len = item_len + 1u64;
+        },
+        false -> {}
+    };
+    let final_len: u64 = item_len;
+    let outcome: u32 = match {
+        final_len == 0u64 || final_len > 4u64 -> |terms|::make_prop_nullary(arena, |terms|::PROP_TRUTH),
+        final_len == 1u64 -> items[0u64],
+        _ -> |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, @items[..final_len])
+    };
+    outcome
+}
+
 public machine encode_receiving_goal(
     writer: @mutable Payload,
     value: u64,
     predicates: u8
 ) -> bool8 {
-    let ascii: bool8 = (predicates & |domains|::BYTE_PREDICATE_ASCII_ONLY) != 0;
-    let nonzero: bool8 = (predicates & |domains|::BYTE_PREDICATE_NO_NUL) != 0;
+    let ascii: bool8 = (predicates & |domains|::BYTE_PREDICATE_ASCII_ONLY) != 0u8;
+    let nonzero: bool8 = (predicates & |domains|::BYTE_PREDICATE_NO_NUL) != 0u8;
     let selected: u8 = |domains|::BYTE_PREDICATE_ASCII_ONLY | |domains|::BYTE_PREDICATE_NO_NUL;
     writer.cursor = |bytes|::WriteResult { .. };
     let outcome: bool8 = match {
-        value == 0 || predicates == 0 || (predicates & selected) != predicates -> false,
+        value == 0u64 || predicates == 0u8 || (predicates & selected) != predicates -> false,
         _ -> {
             let upper: i128 = match ascii {
-                true -> 127,
-                false -> 255
+                true -> 127i128,
+                false -> 255i128
             };
             mutable bounds: RangeGoal = scalar_range(|goal|::PROP_BOTH_BOUNDS, upper, false);
             bounds.second.limit = match nonzero {
-                true -> 1,
-                false -> 0
+                true -> 1i128,
+                false -> 0i128
             };
-            writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-            writer.carrier = |scalar|::unsigned_type(8);
+            let u8_type: |scalar|::ScalarType = |scalar|::unsigned_type(8u16);
+            writer.carrier = u8_type;
             writer.right = value;
-            range_question(writer, bounds);
-            writer.cursor.ok
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            let goal_h: u32 = push_range_question(@mutable arena, u8_type, 0u64, value, bounds);
+            write_goal_to_payload(@arena, goal_h, writer)
         }
     };
     outcome
@@ -1592,14 +1803,16 @@ public machine encode_index_goal(
     index: |scalar|::RuntimeIndex
 ) -> bool8 {
     let question_spec: RangeGoal = index_range(index.carrier, index.value, index.extent);
-    writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
     writer.carrier = index.carrier;
     writer.right = index.value;
     let outcome: bool8 = match question_spec.formed {
         false -> false,
         true -> {
-            range_question(writer, question_spec);
-            writer.cursor.ok
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            let goal_h: u32 = push_range_question(@mutable arena, index.carrier, 0u64, index.value, question_spec);
+            write_goal_to_payload(@arena, goal_h, writer)
         }
     };
     outcome
@@ -1619,8 +1832,6 @@ public machine encode_index(
     encode_range(writer, identity, index_range(scalar_type, index, extent), fact)
 }
 
-// The decoder has only declarations. The producer additionally has
-// witnesses. Both ask exactly the same question of the two carriers.
 machine shift_range(
     operation: u8,
     scalar_type: |scalar|::ScalarType,
@@ -1629,18 +1840,18 @@ machine shift_range(
     let value: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let amount: |goal|::IntegerTypeMeta = fixed_type(count_type);
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(value);
-    let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0);
-    mutable question_spec: RangeGoal = scalar_range(shape, (scalar_type.width as i128) -% 1, false);
+    let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0u64);
+    mutable question_spec: RangeGoal = scalar_range(shape, (scalar_type.width as i128) -% 1i128, false);
     let outcome: RangeGoal = match {
         !bounds.valid || !|goal|::fixed_bounds(amount).valid || !question_spec.formed -> RangeGoal { .. },
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> question_spec,
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT -> {
             question_spec.value_type = scalar_type;
             question_spec.math_count = match scalar_type.signed {
-                true -> 2,
-                false -> 1
+                true -> 2u32,
+                false -> 1u32
             };
-            question_spec.shifted = Arithmetic { op: 6, bounds: bounds, right_type: count_type, .. };
+            question_spec.shifted = Arithmetic { op: 6u8, bounds: bounds, right_type: count_type, .. };
             question_spec
         },
         _ -> RangeGoal { .. }
@@ -1665,10 +1876,10 @@ public machine encode_shift(
     writer.right = right;
     mutable question_spec: RangeGoal = shift_range(operation, scalar_type, count_type);
     let outcome: bool8 = match {
-        !question_spec.formed || left == 0 || right == 0 -> false,
+        !question_spec.formed || left == 0u64 || right == 0u64 -> false,
         scalar_type.tag != |places|::SCALAR_INTEGER || count_type.tag != |places|::SCALAR_INTEGER -> false,
         left == right && !|scalar|::same_type(scalar_type, count_type) -> false,
-        question_spec.math_count == 0 -> encode_range(writer, identity, question_spec, right_side),
+        question_spec.math_count == 0u32 -> encode_range(writer, identity, question_spec, right_side),
         _ -> {
             let bounds: |goal|::FixedBounds = question_spec.shifted.bounds;
             let amount: |goal|::IntegerTypeMeta = fixed_type(count_type);
@@ -1680,20 +1891,19 @@ public machine encode_shift(
             match {
                 !count_bounds.valid || !left_lower.known || !left_upper.known || !right_lower.known || !right_upper.known -> false,
                 left == right && (left_lower.endpoint != right_lower.endpoint || left_upper.endpoint != right_upper.endpoint) -> false,
-                right_lower.endpoint < 0 || right_upper.endpoint < right_lower.endpoint || right_upper.endpoint >= (scalar_type.width as i128) || right_upper.endpoint >= 64i128 ->
+                right_lower.endpoint < 0i128 || right_upper.endpoint < right_lower.endpoint || right_upper.endpoint >= (scalar_type.width as i128) || right_upper.endpoint >= 64i128 ->
                     false,
                 left_lower.constant && right_lower.constant -> {
                     let shift: u64 = right_side.lo_mag;
-                    match shift >= 64 {
+                    match shift >= 64u64 {
                         true -> false,
                         false -> {
-                            // At most a 64-bit operand times 2^63, within i128.
                             let result: i128 = left_lower.endpoint *% ((1u64 << shift) as i128);
                             question_spec.shifted.left = left_lower.endpoint;
                             question_spec.shifted.right = right_lower.endpoint;
                             question_spec.shifted.definitions = match left == right {
-                                true -> 1,
-                                false -> 2
+                                true -> 1u32,
+                                false -> 2u32
                             };
                             match result >= bounds.minimum && result <= bounds.maximum {
                                 true -> encode_range(writer, identity, question_spec, right_side),
@@ -1706,11 +1916,11 @@ public machine encode_shift(
                 _ -> {
                     let shift_min: u64 = (right_lower.endpoint & 63i128) as u64;
                     let shift_max: u64 = (right_upper.endpoint & 63i128) as u64;
-                    let lower_shift: u64 = match left_lower.endpoint < 0 {
+                    let lower_shift: u64 = match left_lower.endpoint < 0i128 {
                         true -> shift_max,
                         false -> shift_min
                     };
-                    let upper_shift: u64 = match left_upper.endpoint < 0 {
+                    let upper_shift: u64 = match left_upper.endpoint < 0i128 {
                         true -> shift_min,
                         false -> shift_max
                     };
@@ -1738,6 +1948,37 @@ public machine encode_shift(
     outcome
 }
 
+// Encodes `ScalarTerm::ExactIntegerShiftLeft` via canonical `0xFF` DAG-table
+// fallback (not in compact scalar tags 0..=17).
+machine push_shift_left_target_scalar(
+    arena: @mutable |terms|::CompactTermArena,
+    value_type: |scalar|::ScalarType,
+    count_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64
+) -> u32 {
+    mutable scratch: Payload;
+    scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    scratch.carrier = value_type;
+    count(@mutable scratch, 3u32);
+    value_term(@mutable scratch, left_id);
+    scratch.carrier = count_type;
+    value_term(@mutable scratch, right_id);
+    scratch.carrier = value_type;
+    tag(@mutable scratch, 24u8); // ScalarTerm::ExactIntegerShiftLeft
+    carrier(@mutable scratch);
+    scratch.carrier = count_type;
+    carrier(@mutable scratch);
+    scratch.carrier = value_type;
+    count(@mutable scratch, 0u32);
+    count(@mutable scratch, 1u32);
+    let used: u64 = scratch.cursor.next_pos;
+    transition scratch.cursor.ok && used > 0u64 && used <= scratch.bytes.length {
+        true -> push_fallback_scalar(arena, @scratch.bytes[..used]),
+        false -> |terms|::INVALID_HANDLE
+    }
+}
+
 machine encode_bounded_shift_left(
     writer: @mutable Payload,
     identity: u64,
@@ -1751,272 +1992,231 @@ machine encode_bounded_shift_left(
 ) -> bool8 {
     let count_type: |scalar|::ScalarType = writer.carrier;
     let value_type: |scalar|::ScalarType = question_spec.value_type;
-    let conjunct_count: u32 = question_spec.scalar_count +% question_spec.math_count;
-    let base: u32 = question_spec.scalar_count *% 3;
-    let stride: u32 = 7;
-    let rows: u32 = base +% stride *% question_spec.math_count;
-    let outcome: bool8 = match {
-        !question_spec.formed || identity == 0 || question_spec.math_count == 0 -> false,
-        _ -> {
-            writer.cursor.ok = true;
-            range_question(writer, question_spec);
-            // Context premises:
-            //   0: right <= y_high (count_type)
-            //   1: y_low <= right  (count_type)
-            //   2: left <= x_high  (value_type)
-            //   3: x_low <= left   (value_type, only when q.math_count == 2)
-            count(writer, 2 +% question_spec.math_count);
-            count(writer, 1);
-            relation(writer, |goal|::ScalarBound { left: false, upper: true, limit: right_upper,.. }, false, 0);
-            count(writer, 1);
-            relation(writer, |goal|::ScalarBound { left: false, upper: false, limit: right_lower,.. }, false, 0);
-            writer.carrier = value_type;
-            count(writer, 1);
-            relation(writer, |goal|::ScalarBound { left: true, upper: true, limit: left_upper,.. }, false, 0);
-            match question_spec.math_count == 2 {
+    let left_id: u64 = writer.left;
+    let right_id: u64 = writer.right;
+    let outcome: bool8 = match !question_spec.formed || identity == 0u64 || question_spec.math_count == 0u32 {
+        true -> false,
+        false -> {
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            mutable proofs: |oracle|::OracleProofArena;
+            |oracle|::proof_arena_reset(@mutable proofs);
+            let goal_h: u32 = push_range_question(@mutable arena, count_type, left_id, right_id, question_spec);
+            mutable assumptions: [u32; 4];
+            assumptions[0u64] = push_scalar_relation(
+                @mutable arena,
+                count_type,
+                left_id,
+                right_id,
+                |goal|::ScalarBound { left: false, upper: true, limit: right_upper, .. },
+                false,
+                0i128
+            );
+            assumptions[1u64] = push_scalar_relation(
+                @mutable arena,
+                count_type,
+                left_id,
+                right_id,
+                |goal|::ScalarBound { left: false, upper: false, limit: right_lower, .. },
+                false,
+                0i128
+            );
+            assumptions[2u64] = push_scalar_relation(
+                @mutable arena,
+                value_type,
+                left_id,
+                right_id,
+                |goal|::ScalarBound { left: true, upper: true, limit: left_upper, .. },
+                false,
+                0i128
+            );
+            let assump_len: u64 = match question_spec.math_count == 2u32 {
+                true -> 4u64,
+                false -> 3u64
+            };
+            match question_spec.math_count == 2u32 {
                 true -> {
-                    count(writer, 1);
-                    relation(writer, |goal|::ScalarBound { left: true, upper: false, limit: left_lower,.. }, false, 0);
+                    assumptions[3u64] = push_scalar_relation(
+                        @mutable arena,
+                        value_type,
+                        left_id,
+                        right_id,
+                        |goal|::ScalarBound { left: true, upper: false, limit: left_lower, .. },
+                        false,
+                        0i128
+                    );
                 },
                 false -> {}
             };
-            writer.carrier = count_type;
-            count(writer, 0);
-            begin_proof(writer, identity);
-            count(
-                writer,
-                match conjunct_count == 1 {
-                    true -> rows,
-                    false -> rows +% 1
-                }
-            );
+
             let upper_count_witness: Witness = Witness { known: true, constant: false, endpoint: right_upper };
             let lower_count_witness: Witness = Witness { known: true, constant: false, endpoint: right_lower };
-            match question_spec.scalar_count > 0 {
-                true ->
-                    match question_spec.first.upper {
-                        true -> prove(writer, question_spec.first, upper_count_witness, 0, 0),
-                        false -> prove(writer, question_spec.first, lower_count_witness, 1, 0)
-                    },
-                false -> {}
+            mutable conjunct_nodes: [u32; 4];
+            let has_s1: bool8 = question_spec.scalar_count > 0u32;
+            let has_s2: bool8 = question_spec.scalar_count == 2u32;
+            let has_m_lo: bool8 = question_spec.math_count == 2u32;
+            let idx_s1: u64 = 0u64;
+            let idx_s2: u64 = match has_s1 {
+                true -> 1u64,
+                false -> 0u64
             };
-            match question_spec.scalar_count == 2 {
-                true -> prove(writer, question_spec.second, lower_count_witness, 1, 3),
-                false -> {}
-            };
-            match question_spec.math_count == 2 {
+            let idx_m_lo: u64 = idx_s2 + (
+                match has_s2 {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            );
+            let idx_m_hi: u64 = idx_m_lo + (
+                match has_m_lo {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            );
+            let conjunct_len: u64 = idx_m_hi + 1u64;
+            match has_s1 {
                 true -> {
-                    shift_bound_proof(writer, question_spec, count_type, left_lower, right_lower, right_upper, min_result, max_result, false, base);
-                    shift_bound_proof(writer, question_spec, count_type, left_upper, right_lower, right_upper, min_result, max_result, true, base +% stride);
-                },
-                false -> shift_bound_proof(writer, question_spec, count_type, left_upper, right_lower, right_upper, min_result, max_result, true, base)
-            };
-            writer.carrier = count_type;
-            match conjunct_count > 1 {
-                true -> {
-                    tag(writer, 5);
-                    count(writer, conjunct_count);
-                    range_question(writer, question_spec);
-                    match question_spec.scalar_count > 0 {
-                        true -> count(writer, 2),
-                        false -> {}
-                    };
-                    match question_spec.scalar_count == 2 {
-                        true -> count(writer, 5),
-                        false -> {}
-                    };
-                    count(writer, base +% stride -% 1);
-                    match question_spec.math_count == 2 {
-                        true -> count(writer, rows -% 1),
-                        false -> {}
+                    conjunct_nodes[idx_s1] = match question_spec.first.upper {
+                        true -> prove_bound_node(@mutable arena, @mutable proofs, count_type, left_id, right_id, question_spec.first, upper_count_witness, 0u64),
+                        false ->
+                            prove_bound_node(@mutable arena, @mutable proofs, count_type, left_id, right_id, question_spec.first, lower_count_witness, 1u64)
                     };
                 },
                 false -> {}
             };
-            writer.cursor.ok
+            match has_s2 {
+                true -> {
+                    conjunct_nodes[idx_s2] = prove_bound_node(
+                        @mutable arena,
+                        @mutable proofs,
+                        count_type,
+                        left_id,
+                        right_id,
+                        question_spec.second,
+                        lower_count_witness,
+                        1u64
+                    );
+                },
+                false -> {}
+            };
+            match has_m_lo {
+                true -> {
+                    conjunct_nodes[idx_m_lo] = prove_shift_math_bound(
+                        @mutable arena,
+                        @mutable proofs,
+                        value_type,
+                        count_type,
+                        left_id,
+                        right_id,
+                        question_spec,
+                        left_lower,
+                        right_lower,
+                        right_upper,
+                        min_result,
+                        max_result,
+                        false
+                    );
+                },
+                false -> {}
+            };
+            conjunct_nodes[idx_m_hi] = prove_shift_math_bound(
+                @mutable arena,
+                @mutable proofs,
+                value_type,
+                count_type,
+                left_id,
+                right_id,
+                question_spec,
+                left_upper,
+                right_lower,
+                right_upper,
+                min_result,
+                max_result,
+                true
+            );
+            let root_node: u32 = match conjunct_len == 1u64 {
+                true -> conjunct_nodes[0u64],
+                false -> |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @conjunct_nodes[..conjunct_len], 0u64)
+            };
+            let empty_axioms: [u32; 0] = [];
+            write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..assump_len], @empty_axioms[..], root_node, identity, writer)
         }
     };
     outcome
 
-    machine shift_bound_proof(
-        output_writer: @mutable Payload,
-        goal_range: RangeGoal,
+    machine prove_shift_math_bound(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @mutable |oracle|::OracleProofArena,
+        value_type: |scalar|::ScalarType,
         count_type: |scalar|::ScalarType,
+        left_id: u64,
+        right_id: u64,
+        goal_range: RangeGoal,
         value_limit: i128,
         count_low: i128,
         count_high: i128,
         min_result: i128,
         max_result: i128,
-        upper: bool8,
-        start: u32
-    ) {
-        let value_type: |scalar|::ScalarType = goal_range.value_type;
-        let first: u32 = match upper {
-            true -> start,
-            false -> {
-                closed_limit(output_writer, goal_range.shifted.bounds.minimum, min_result);
-                start +% 1
-            }
-        };
+        upper: bool8
+    ) -> u32 {
         let value_slot: u64 = match upper {
-            true -> 2,
-            false -> 3
+            true -> 2u64,
+            false -> 3u64
         };
-        output_writer.carrier = value_type;
-        tag(output_writer, 4); // Assumption: left <= x_high or x_low <= left
-        word(output_writer, value_slot);
-        count(output_writer, 1);
-        relation(output_writer, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
-        output_writer.carrier = count_type;
-        tag(output_writer, 4); // Assumption: right <= y_high
-        word(output_writer, 0);
-        count(output_writer, 1);
-        relation(output_writer, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
-        tag(output_writer, 4); // Assumption: y_low <= right
-        word(output_writer, 1);
-        count(output_writer, 1);
-        relation(output_writer, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
+        let p_val: u32 = push_scalar_relation(
+            arena,
+            value_type,
+            left_id,
+            right_id,
+            |goal|::ScalarBound { left: true, upper: upper, limit: value_limit, .. },
+            false,
+            0i128
+        );
+        let p_hi: u32 = push_scalar_relation(
+            arena,
+            count_type,
+            left_id,
+            right_id,
+            |goal|::ScalarBound { left: false, upper: true, limit: count_high, .. },
+            false,
+            0i128
+        );
+        let p_lo: u32 = push_scalar_relation(
+            arena,
+            count_type,
+            left_id,
+            right_id,
+            |goal|::ScalarBound { left: false, upper: false, limit: count_low, .. },
+            false,
+            0i128
+        );
+        let n_val: u32 = |oracle|::proof_make_assumption(proofs, p_val, value_slot);
+        let n_hi: u32 = |oracle|::proof_make_assumption(proofs, p_hi, 0u64);
+        let n_lo: u32 = |oracle|::proof_make_assumption(proofs, p_lo, 1u64);
+        let conj_items: [u32; 3] = [p_val, p_hi, p_lo];
+        let conj_prop: u32 = |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, @conj_items[..]);
+        let conj_proofs: [u32; 3] = [n_val, n_hi, n_lo];
+        let conj_node: u32 = |oracle|::proof_make_nary(proofs, conj_prop, |synth|::RULE_CONJUNCTION_INTRO, @conj_proofs[..], 0u64);
 
-        tag(output_writer, 5); // ConjunctionIntroduction(3)
-        count(output_writer, 3);
-        count(output_writer, 4);
-        output_writer.carrier = value_type;
-        relation(output_writer, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
-        output_writer.carrier = count_type;
-        relation(output_writer, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
-        relation(output_writer, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
-        tag(output_writer, 7); // Proposition::Conjunction
-        count(output_writer, 3);
-        count(output_writer, 0);
-        count(output_writer, 1);
-        count(output_writer, 2);
-        count(output_writer, first);
-        count(output_writer, first +% 1);
-        count(output_writer, first +% 2);
-
-        output_writer.carrier = value_type;
         mutable mapped: Arithmetic = goal_range.shifted;
         mapped.bounds.minimum = min_result;
         mapped.bounds.maximum = max_result;
-        direct_shift_witness(output_writer, count_type, mapped, upper, first +% 3);
-
-        match upper {
-            true -> closed_limit(output_writer, max_result, goal_range.shifted.bounds.maximum),
-            false -> {}
-        };
-        tag(output_writer, 20); // IntegerMathLessOrEqualTransitivity
-        count(output_writer, 1);
-        comparison(output_writer, goal_range.shifted, upper, false);
-        count(
-            output_writer,
-            match upper {
-                true -> start +% 4,
-                false -> start
+        let mapped_prop: u32 = push_math_comparison(arena, value_type, left_id, right_id, mapped, upper, false);
+        let root_scalar: u32 = push_scalar_term(arena, value_type, left_id, 0i128);
+        let target_scalar: u32 = push_shift_left_target_scalar(arena, value_type, count_type, left_id, right_id);
+        let affine_node: u32 = push_affine_bound_node(proofs, mapped_prop, root_scalar, target_scalar, conj_node);
+        let goal_prop: u32 = push_math_comparison(arena, value_type, left_id, right_id, goal_range.shifted, upper, false);
+        let outcome: u32 = match upper {
+            false -> {
+                let closed_node: u32 = push_closed_math_limit(arena, proofs, goal_range.shifted.bounds.minimum, min_result);
+                |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_INTEGER_LE_TRANSITIVITY, closed_node, affine_node, 0u64)
+            },
+            true -> {
+                let closed_node: u32 = push_closed_math_limit(arena, proofs, max_result, goal_range.shifted.bounds.maximum);
+                |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_INTEGER_LE_TRANSITIVITY, affine_node, closed_node, 0u64)
             }
-        );
-        count(output_writer, start +% 5);
+        };
+        outcome
     }
-
-    machine direct_shift_witness(
-        output_writer: @mutable Payload,
-        count_type: |scalar|::ScalarType,
-        target: Arithmetic,
-        upper: bool8,
-        premise: u32
-    ) {
-        let value_type: |scalar|::ScalarType = output_writer.carrier;
-        let left: u64 = output_writer.left;
-        let right: u64 = output_writer.right;
-        tag(output_writer, 23); // ProofRule::IntegerAffineBound
-        term(output_writer, left, 0);
-        count(output_writer, 3);
-        value_term(output_writer, left);
-        output_writer.carrier = count_type;
-        value_term(output_writer, right);
-        output_writer.carrier = value_type;
-        tag(output_writer, 24); // ScalarTerm::ExactIntegerShiftLeft
-        carrier(output_writer);
-        output_writer.carrier = count_type;
-        carrier(output_writer);
-        output_writer.carrier = value_type;
-        count(output_writer, 0);
-        count(output_writer, 1);
-        count(output_writer, 0); // no definition chain
-        count(output_writer, 0); // no literal chain
-        count(output_writer, 1);
-        comparison(output_writer, target, upper, false);
-        count(output_writer, premise);
-    }
-
-    machine closed_limit(
-        output_writer: @mutable Payload,
-        left_limit: i128,
-        right_limit: i128
-    ) {
-        tag(output_writer, 2);
-        tag(output_writer, 2);
-        count(output_writer, 1);
-        tag(output_writer, 16);
-        count(output_writer, 1);
-        literal(output_writer, left_limit);
-        count(output_writer, 1);
-        literal(output_writer, right_limit);
-    }
-}
-
-machine range_question(
-    writer: @mutable Payload,
-    range_spec: RangeGoal
-) {
-    let item_count: u32 = range_spec.scalar_count +% range_spec.math_count;
-    count(
-        writer,
-        match {
-            item_count == 0 -> 1,
-            item_count == 1 -> 1,
-            _ -> item_count +% 1
-        }
-    );
-    match item_count == 0 {
-        true -> tag(writer, 1),
-        false -> {}
-    };
-    match range_spec.scalar_count > 0 {
-        true -> relation(writer, range_spec.first, false, 0),
-        false -> {}
-    };
-    match range_spec.scalar_count == 2 {
-        true -> relation(writer, range_spec.second, false, 0),
-        false -> {}
-    };
-    let scalar_type: |scalar|::ScalarType = writer.carrier;
-    writer.carrier = range_spec.value_type;
-    match range_spec.math_count == 2 {
-        true -> comparison(writer, range_spec.shifted, false, false),
-        false -> {}
-    };
-    match range_spec.math_count > 0 {
-        true -> comparison(writer, range_spec.shifted, true, false),
-        false -> {}
-    };
-    writer.carrier = scalar_type;
-    match item_count > 1 {
-        true -> {
-            tag(writer, 7);
-            count(writer, item_count);
-            count(writer, 0);
-            count(writer, 1);
-            match item_count >= 3 {
-                true -> count(writer, 2),
-                false -> {}
-            };
-            match item_count == 4 {
-                true -> count(writer, 3),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
 }
 
 machine encode_range(
@@ -2026,127 +2226,158 @@ machine encode_range(
     fact: OperandFact
 ) -> bool8 {
     let scalar_type: |scalar|::ScalarType = writer.carrier;
+    let left_id: u64 = writer.left;
+    let right_id: u64 = writer.right;
     let target_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(scalar_type));
     let first_witness: Witness = witness(fact, range_spec.first, target_bounds.minimum, target_bounds.maximum);
     let second_witness: Witness = witness(fact, range_spec.second, target_bounds.minimum, target_bounds.maximum);
     let item_count: u32 = range_spec.scalar_count +% range_spec.math_count;
     let outcome: bool8 = match {
-        !range_spec.formed || !target_bounds.valid || identity == 0 || (range_spec.scalar_count > 0 && !first_witness.known) || (range_spec.scalar_count == 2 && !second_witness.known) ->
+        !range_spec.formed || !target_bounds.valid || identity == 0u64 || (range_spec.scalar_count > 0u32 && !first_witness.known) || (range_spec.scalar_count == 2u32 && !second_witness.known) ->
             false,
         _ -> {
-            writer.cursor.ok = true;
-            range_question(writer, range_spec);
-            match {
-                range_spec.math_count > 0 -> {
-                    count(writer, 0);
-                    count(writer, range_spec.shifted.definitions);
-                    writer.carrier = range_spec.value_type;
-                    definitions(writer, range_spec.shifted, false);
-                    writer.carrier = scalar_type;
-                },
-                range_spec.scalar_count == 0 -> {
-                    count(writer, 0);
-                    count(writer, 0);
-                },
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            mutable proofs: |oracle|::OracleProofArena;
+            |oracle|::proof_arena_reset(@mutable proofs);
+            let goal_h: u32 = push_range_question(@mutable arena, scalar_type, left_id, right_id, range_spec);
+            mutable assumptions: [u32; 2];
+            mutable axioms: [u32; 2];
+            let a_len: u64 = match {
+                range_spec.math_count > 0u32 || range_spec.scalar_count == 0u32 || first_witness.constant -> 0u64,
+                range_spec.scalar_count == 2u32 -> 2u64,
+                _ -> 1u64
+            };
+            let x_len: u64 = match {
+                range_spec.math_count > 0u32 ->
+                    collect_definitions(@mutable arena, range_spec.value_type, left_id, right_id, range_spec.shifted, @mutable axioms),
+                range_spec.scalar_count == 0u32 -> 0u64,
                 first_witness.constant -> {
-                    count(writer, 0);
-                    count(writer, 1);
-                    hypothesis(writer, range_spec.first, first_witness);
+                    axioms[0u64] = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, range_spec.first, first_witness);
+                    1u64
                 },
                 _ -> {
-                    count(writer, range_spec.scalar_count);
-                    hypothesis(writer, range_spec.first, first_witness);
-                    match range_spec.scalar_count == 2 {
-                        true -> hypothesis(writer, range_spec.second, second_witness),
-                        false -> {}
-                    };
-                    count(writer, 0);
-                }
-            };
-            begin_proof(writer, identity);
-            let base: u32 = range_spec.scalar_count *% 3;
-            let stride: u32 = 2 +% range_spec.shifted.definitions;
-            let rows: u32 = base +% stride *% range_spec.math_count;
-            count(
-                writer,
-                match item_count == 1 {
-                    true -> rows,
-                    false -> rows +% 1
-                }
-            );
-            match item_count == 0 {
-                true -> {
-                    tag(writer, 2);
-                    tag(writer, 0);
-                    range_question(writer, range_spec);
-                },
-                false -> {}
-            };
-            let axiom: u64 = match range_spec.math_count != 0 && writer.left < writer.right {
-                true -> 1,
-                false -> 0
-            };
-            match range_spec.scalar_count > 0 {
-                true -> prove(writer, range_spec.first, first_witness, axiom, 0),
-                false -> {}
-            };
-            match range_spec.scalar_count == 2 {
-                true ->
-                    prove(
-                        writer,
-                        range_spec.second,
-                        second_witness,
-                        match first_witness.constant {
-                            true -> axiom,
-                            false -> 1
+                    assumptions[0u64] = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, range_spec.first, first_witness);
+                    match range_spec.scalar_count == 2u32 {
+                        true -> {
+                            assumptions[1u64] = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, range_spec.second, second_witness);
                         },
-                        3
-                    ),
-                false -> {}
-            };
-            writer.carrier = range_spec.value_type;
-            match range_spec.math_count > 0 {
-                true -> prove_bound(writer, range_spec.shifted, range_spec.math_count == 1, base),
-                false -> {}
-            };
-            match range_spec.math_count == 2 {
-                true -> prove_bound(writer, range_spec.shifted, true, base +% stride),
-                false -> {}
-            };
-            writer.carrier = scalar_type;
-            match item_count > 1 {
-                true -> {
-                    tag(writer, 5);
-                    count(writer, item_count);
-                    range_question(writer, range_spec);
-                    match range_spec.scalar_count > 0 {
-                        true -> count(writer, 2),
                         false -> {}
                     };
-                    match range_spec.scalar_count == 2 {
-                        true -> count(writer, 5),
-                        false -> {}
-                    };
-                    match range_spec.math_count > 0 {
-                        true -> count(writer, base +% stride -% 1),
-                        false -> {}
-                    };
-                    match range_spec.math_count == 2 {
-                        true -> count(writer, rows -% 1),
-                        false -> {}
-                    };
-                },
-                false -> {}
+                    0u64
+                }
             };
-            writer.cursor.ok
+            let root_node: u32 = match item_count == 0u32 {
+                true -> |oracle|::proof_make_primitive(@mutable proofs, goal_h, |synth|::PRIM_TRUTH),
+                false -> {
+                    mutable conjunct_nodes: [u32; 4];
+                    let has_s1: bool8 = range_spec.scalar_count > 0u32;
+                    let has_s2: bool8 = range_spec.scalar_count == 2u32;
+                    let has_m1: bool8 = range_spec.math_count > 0u32;
+                    let has_m2: bool8 = range_spec.math_count == 2u32;
+                    let idx_s1: u64 = 0u64;
+                    let idx_s2: u64 = match has_s1 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let idx_m1: u64 = idx_s2 + (
+                        match has_s2 {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    let idx_m2: u64 = idx_m1 + (
+                        match has_m1 {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    let c_len: u64 = idx_m2 + (
+                        match has_m2 {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    let axiom_index: u64 = match range_spec.math_count != 0u32 && left_id < right_id {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    match has_s1 {
+                        true -> {
+                            conjunct_nodes[idx_s1] = prove_bound_node(
+                                @mutable arena,
+                                @mutable proofs,
+                                scalar_type,
+                                left_id,
+                                right_id,
+                                range_spec.first,
+                                first_witness,
+                                axiom_index
+                            );
+                        },
+                        false -> {}
+                    };
+                    match has_s2 {
+                        true -> {
+                            let second_idx: u64 = match first_witness.constant {
+                                true -> axiom_index,
+                                false -> 1u64
+                            };
+                            conjunct_nodes[idx_s2] = prove_bound_node(
+                                @mutable arena,
+                                @mutable proofs,
+                                scalar_type,
+                                left_id,
+                                right_id,
+                                range_spec.second,
+                                second_witness,
+                                second_idx
+                            );
+                        },
+                        false -> {}
+                    };
+                    match has_m1 {
+                        true -> {
+                            conjunct_nodes[idx_m1] = prove_const_math_bound(
+                                @mutable arena,
+                                @mutable proofs,
+                                range_spec.value_type,
+                                left_id,
+                                right_id,
+                                range_spec.shifted,
+                                @axioms[..x_len],
+                                range_spec.math_count == 1u32
+                            );
+                        },
+                        false -> {}
+                    };
+                    match has_m2 {
+                        true -> {
+                            conjunct_nodes[idx_m2] = prove_const_math_bound(
+                                @mutable arena,
+                                @mutable proofs,
+                                range_spec.value_type,
+                                left_id,
+                                right_id,
+                                range_spec.shifted,
+                                @axioms[..x_len],
+                                true
+                            );
+                        },
+                        false -> {}
+                    };
+                    match c_len == 1u64 {
+                        true -> conjunct_nodes[0u64],
+                        false -> |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @conjunct_nodes[..c_len], 0u64)
+                    }
+                }
+            };
+            write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..a_len], @axioms[..x_len], root_node, identity, writer)
         }
     };
     outcome
 }
 
-// IntegerExactCast bounds the source SSA value in mathematical integers.
-// A literal defines the value once. For an interval, each source-typed
-// premise is lifted by transitivity to its corresponding target limit.
 public machine encode_cast(
     writer: @mutable Payload,
     identity: u64,
@@ -2155,10 +2386,10 @@ public machine encode_cast(
     operand: u64,
     fact: OperandFact
 ) -> bool8 {
-    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
     writer.carrier = source;
     writer.left = operand;
-    writer.right = 0;
+    writer.right = 0u64;
     mutable input: |goal|::IntegerTypeMeta = fixed_type(source);
     match source.is_address {
         true -> {
@@ -2175,19 +2406,16 @@ public machine encode_cast(
     };
     let shape: u8 = |goal|::exact_cast_goal_shape(input, output);
     let outcome: bool8 = match {
-        identity == 0 || operand == 0 || source.tag != |places|::SCALAR_INTEGER || target.tag != |places|::SCALAR_INTEGER -> false,
+        identity == 0u64 || operand == 0u64 || source.tag != |places|::SCALAR_INTEGER || target.tag != |places|::SCALAR_INTEGER -> false,
         shape == |goal|::PROP_TRUTH && (source.is_address != target.is_address) -> {
-            writer.cursor.ok = true;
-            arithmetic_goal(writer, Arithmetic { shape: shape,.. });
-            count(writer, 0);
-            count(writer, 0);
-            begin_proof(writer, identity);
-            count(writer, 1);
-            tag(writer, 2);
-            tag(writer, 0);
-            count(writer, 1);
-            tag(writer, 1);
-            writer.cursor.ok
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            mutable proofs: |oracle|::OracleProofArena;
+            |oracle|::proof_arena_reset(@mutable proofs);
+            let truth_h: u32 = |terms|::make_prop_nullary(@mutable arena, |terms|::PROP_TRUTH);
+            let root_h: u32 = |oracle|::proof_make_primitive(@mutable proofs, truth_h, |synth|::PRIM_TRUTH);
+            let empty_props: [u32; 0] = [];
+            write_seal_to_payload(@mutable arena, @proofs, truth_h, @empty_props[..], @empty_props[..], root_h, identity, writer)
         },
         _ -> {
             let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
@@ -2208,73 +2436,102 @@ public machine encode_cast(
             let target_bounds: Witness = witness(fact, second, domain.minimum, domain.maximum);
             match {
                 !domain.valid || !bounds.valid || !source_bounds.known || (both && !target_bounds.known) -> false,
-                // Total conversions belong to IntegerWiden or reuse their operand.
                 !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
                 _ -> {
-                    writer.cursor.ok = true;
                     let question_spec: Arithmetic = Arithmetic {
                         shape: shape,
                         left: source_bounds.endpoint,
                         bounds: bounds,
-                        definitions: 1,
+                        definitions: 1u32,
                         ..
                     };
-                    arithmetic_goal(writer, question_spec);
-                    match source_bounds.constant {
-                        true -> {
-                            count(writer, 0);
-                            count(writer, 1);
-                            definitions(writer, question_spec, false);
-                        },
+                    mutable arena: |terms|::CompactTermArena;
+                    |terms|::arena_reset(@mutable arena);
+                    mutable proofs: |oracle|::OracleProofArena;
+                    |oracle|::proof_arena_reset(@mutable proofs);
+                    let goal_h: u32 = push_arithmetic_goal(@mutable arena, source, operand, 0u64, question_spec);
+                    mutable assumptions: [u32; 2];
+                    mutable axioms: [u32; 2];
+                    let a_len: u64 = match {
+                        source_bounds.constant -> 0u64,
+                        both -> 2u64,
+                        _ -> 1u64
+                    };
+                    let x_len: u64 = match source_bounds.constant {
+                        true -> collect_definitions(@mutable arena, source, operand, 0u64, question_spec, @mutable axioms),
                         false -> {
-                            premises(writer, |goal|::ScalarClause { first: first, second: second, pair: both }, source_bounds, target_bounds, false);
-                            count(writer, 0);
+                            assumptions[0u64] = push_hypothesis_prop(@mutable arena, source, operand, 0u64, first, source_bounds);
+                            match both {
+                                true -> {
+                                    assumptions[1u64] = push_hypothesis_prop(@mutable arena, source, operand, 0u64, second, target_bounds);
+                                },
+                                false -> {}
+                            };
+                            0u64
                         }
                     };
-                    begin_proof(writer, identity);
-                    count(
-                        writer,
-                        match both {
-                            true -> 7,
-                            false -> 3
-                        }
+                    let first_node: u32 = prove_cast_bound_node(
+                        @mutable arena,
+                        @mutable proofs,
+                        source,
+                        operand,
+                        question_spec,
+                        first,
+                        source_bounds,
+                        @axioms[..x_len],
+                        0u64
                     );
-                    prove_cast_bound(writer, question_spec, first, source_bounds, 0, 0);
-                    match both {
+                    let root_node: u32 = match both {
+                        false -> first_node,
                         true -> {
-                            prove_cast_bound(writer, question_spec, second, target_bounds, 1, 3);
-                            tag(writer, 5);
-                            count(writer, 2);
-                            arithmetic_goal(writer, question_spec);
-                            count(writer, 2);
-                            count(writer, 5);
-                        },
-                        false -> {}
+                            let second_node: u32 = prove_cast_bound_node(
+                                @mutable arena,
+                                @mutable proofs,
+                                source,
+                                operand,
+                                question_spec,
+                                second,
+                                target_bounds,
+                                @axioms[..x_len],
+                                1u64
+                            );
+                            let children: [u32; 2] = [first_node, second_node];
+                            |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64)
+                        }
                     };
-                    writer.cursor.ok
+                    write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..a_len], @axioms[..x_len], root_node, identity, writer)
                 }
             }
         }
     };
     outcome
 
-    machine prove_cast_bound(
-        writer: @mutable Payload,
+    machine prove_cast_bound_node(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @mutable |oracle|::OracleProofArena,
+        source_type: |scalar|::ScalarType,
+        operand: u64,
         question_spec: Arithmetic,
         bound: |goal|::ScalarBound,
         fact: Witness,
-        index: u64,
-        base: u32
-    ) {
-        match fact.constant {
-            true -> prove_bound(writer, question_spec, bound.upper, base),
+        axioms: @[u32],
+        index: u64
+    ) -> u32 {
+        let outcome: u32 = match fact.constant {
+            true -> prove_const_math_bound(arena, proofs, source_type, operand, 0u64, question_spec, axioms, bound.upper),
             false -> {
-                begin_bound_proof(writer, bound, fact, index);
-                comparison(writer, question_spec, bound.upper, false);
-                count(writer, base);
-                count(writer, base +% 1);
+                let goal_prop: u32 = push_math_comparison(arena, source_type, operand, 0u64, question_spec, bound.upper, false);
+                let hyp_prop: u32 = push_hypothesis_prop(arena, source_type, operand, 0u64, bound, fact);
+                let closed_prop: u32 = push_scalar_relation(arena, source_type, operand, 0u64, bound, true, fact.endpoint);
+                let assump_node: u32 = |oracle|::proof_make_assumption(proofs, hyp_prop, index);
+                let prim_node: u32 = |oracle|::proof_make_primitive(proofs, closed_prop, |synth|::PRIM_CLOSED_INTEGER_RELATION);
+                match bound.upper {
+                    true -> |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_INTEGER_LE_TRANSITIVITY, assump_node, prim_node, 0u64),
+                    false -> |oracle|::proof_make_binary(proofs, goal_prop, |synth|::RULE_INTEGER_LE_TRANSITIVITY, prim_node, assump_node, 0u64)
+                }
             }
         };
+        outcome
     }
 }
 

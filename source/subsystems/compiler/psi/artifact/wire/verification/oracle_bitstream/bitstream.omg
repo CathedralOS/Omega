@@ -1,0 +1,795 @@
+// Oracle-Based PCC LSB-first choice bitstream codec, canonical ULEB128/ZigZag
+// helpers, and hybrid proposition-pool / prefix-shared hypothesis reference
+// codecs matching `source-rust/.../callable-encoding/src/oracle_bitstream.rs`
+// and `source-rust/.../wire/src/verification/obligation_evidence/codec.rs`.
+
+use {psi_packed_tables}/varint.omg;
+
+public const ORACLE_RULE_COUNT: u64 = 36u64;
+public const ORACLE_JUDGMENT_COUNT: u64 = 6u64;
+public const MAX_ORACLE_PROOF_NODES: u64 = 1048576u64;
+public const MAX_COMPACT_TERM_DEPTH: u64 = 32u64;
+public const COMPACT_FALLBACK_TAG: u8 = 255u8;
+public const RECENT_POOL_WINDOW: u64 = 64u64;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+const MAX_BIT_BYTES: u64 = 2305843009213693951u64;
+
+// Exact bit width needed to encode an N-way choice (0 when N <= 1).
+public machine choice_bit_width(
+    choice_count: u64
+) -> u64
+    ensures result <= 64u64
+{
+    transition choice_count <= 1u64 {
+        true -> 0u64,
+        false -> count_bits(choice_count - 1u64, 0u64, 64u64)
+    }
+
+    machine count_bits(
+        value: u64,
+        bits: u64,
+        remaining: u64
+    ) -> u64
+        requires bits <= 64u64 && remaining <= 64u64 && bits + remaining <= 64u64
+        ensures result <= 64u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 || value == 0u64 -> bits,
+            _ -> count_bits(value >> 1u64, bits + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+public data OracleBitWriter [copy] {
+    pos: u64;
+    bit_offset: u8;
+    ok: bool8;
+}
+
+public machine bit_writer_new(
+) -> OracleBitWriter {
+    OracleBitWriter { pos: 0u64, bit_offset: 0u8, ok: true }
+}
+
+public machine bit_writer_write_choice(
+    writer: @mutable OracleBitWriter,
+    output: @mutable [u8],
+    value: u64,
+    choice_count: u64
+) -> bool8 {
+    let outcome: bool8 = match !writer.ok || choice_count == 0u64 || value >= choice_count {
+        true -> {
+            writer.ok = false;
+            false
+        },
+        false -> {
+            let width: u64 = choice_bit_width(choice_count);
+            match width == 0u64 {
+                true -> true,
+                false -> write_bits(writer, output, value, width)
+            }
+        }
+    };
+    outcome
+
+    machine write_bits(
+        writer: @mutable OracleBitWriter,
+        output: @mutable [u8],
+        value: u64,
+        remaining_bits: u64
+    ) -> bool8
+        requires remaining_bits <= 64u64
+        terminates by remaining_bits
+    {
+        let outcome: bool8 = match remaining_bits == 0u64 {
+            true -> true,
+            false -> {
+                let need_new_byte: bool8 = writer.bit_offset == 0u8;
+                let byte_ready: bool8 = match need_new_byte {
+                    true ->
+                        match writer.pos < output.length {
+                            false -> {
+                                writer.ok = false;
+                                false
+                            },
+                            true -> {
+                                output[writer.pos] = 0u8;
+                                writer.pos = writer.pos + 1u64;
+                                true
+                            }
+                        },
+                    false -> writer.pos > 0u64 && writer.pos <= output.length
+                };
+                match !byte_ready || writer.pos == 0u64 || writer.pos > output.length || writer.bit_offset >= 8u8 {
+                    true -> {
+                        writer.ok = false;
+                        false
+                    },
+                    false -> {
+                        let offset_u64: u64 = writer.bit_offset as u64;
+                        let room: u64 = 8u64 - offset_u64;
+                        let take: u64 = match room < remaining_bits {
+                            true -> room,
+                            false -> remaining_bits
+                        };
+                        let mask: u64 = low_bit_mask(take);
+                        let masked_u8: u8 = ((value & mask) & 255u64) as u8;
+                        let chunk: u8 = masked_u8 <<% writer.bit_offset;
+                        let target_index: u64 = writer.pos - 1u64;
+                        output[target_index] = output[target_index] | chunk;
+                        let next_offset: u64 = (offset_u64 + take) & 7u64;
+                        writer.bit_offset = next_offset as u8;
+                        write_bits(writer, output, value >> take, remaining_bits - take)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine low_bit_mask(
+    take: u64
+) -> u64 {
+    transition take {
+        1u64 -> 1u64,
+        2u64 -> 3u64,
+        3u64 -> 7u64,
+        4u64 -> 15u64,
+        5u64 -> 31u64,
+        6u64 -> 63u64,
+        7u64 -> 127u64,
+        _ -> 255u64
+    }
+}
+
+public data OracleBitReader [copy] {
+    ok: bool8;
+    bit_position: u64;
+    total_bits: u64;
+}
+
+public data BitChoiceResult [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+public machine bit_reader_open(
+    bytes: @[u8]
+) -> OracleBitReader {
+    transition bytes.length > MAX_BIT_BYTES {
+        true -> OracleBitReader { ok: false, bit_position: 0u64, total_bits: 0u64 },
+        false -> OracleBitReader {
+                ok: true,
+                bit_position: 0u64,
+                total_bits: bytes.length * 8u64
+            }
+    }
+}
+
+machine bit_reader_read_bits(
+    reader: @mutable OracleBitReader,
+    bytes: @[u8],
+    width: u64
+) -> BitChoiceResult
+    requires width <= 64u64
+{
+    let outcome: BitChoiceResult = match !reader.ok || bytes.length > MAX_BIT_BYTES || reader.total_bits != bytes.length * 8u64 || reader.bit_position > reader.total_bits
+            || width > reader.total_bits - reader.bit_position {
+        true -> BitChoiceResult { ok: false, value: 0u64 },
+        false -> read_loop(reader, bytes, width, 0u64, 0u64)
+    };
+    outcome
+
+    machine read_loop(
+        reader: @mutable OracleBitReader,
+        bytes: @[u8],
+        remaining: u64,
+        produced: u64,
+        accumulated: u64
+    ) -> BitChoiceResult
+        requires produced <= 64u64 && remaining <= 64u64
+        terminates by remaining
+    {
+        let outcome: BitChoiceResult = match remaining == 0u64 {
+            true -> BitChoiceResult { ok: true, value: accumulated },
+            false -> {
+                let current_pos: u64 = reader.bit_position;
+                let byte_index: u64 = current_pos >> 3u64;
+                let intra_byte: u64 = current_pos & 7u64;
+                let available: u64 = 8u64 - intra_byte;
+                let take: u64 = match available < remaining {
+                    true -> available,
+                    false -> remaining
+                };
+                match byte_index >= bytes.length || intra_byte >= 8u64 || take == 0u64 || take > 8u64 || take > remaining || current_pos > MAX_U64 - take
+                        || produced > 64u64 - take {
+                    true -> BitChoiceResult { ok: false, value: 0u64 },
+                    false -> {
+                        let mask: u64 = low_bit_mask(take);
+                        let shifted: u64 = ((bytes[byte_index] as u64) >> intra_byte) & mask;
+                        let shifted_part: u64 = match produced < 64u64 {
+                            true -> shifted <<% produced,
+                            false -> 0u64
+                        };
+                        let next_value: u64 = accumulated | shifted_part;
+                        let next_pos: u64 = current_pos + take;
+                        reader.bit_position = next_pos;
+                        read_loop(reader, bytes, remaining - take, produced + take, next_value)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine bit_reader_read_choice(
+    reader: @mutable OracleBitReader,
+    bytes: @[u8],
+    choice_count: u64
+) -> BitChoiceResult {
+    let outcome: BitChoiceResult = match !reader.ok || choice_count == 0u64 {
+        true -> BitChoiceResult { ok: false, value: 0u64 },
+        false -> {
+            let width: u64 = choice_bit_width(choice_count);
+            match width == 0u64 {
+                true -> BitChoiceResult { ok: true, value: 0u64 },
+                false -> {
+                    let raw: BitChoiceResult = bit_reader_read_bits(reader, bytes, width);
+                    match !raw.ok || raw.value >= choice_count {
+                        true -> BitChoiceResult { ok: false, value: 0u64 },
+                        false -> raw
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine bit_reader_finish_exact(
+    reader: @mutable OracleBitReader,
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match !reader.ok {
+        true -> false,
+        false -> {
+            let remaining_in_byte: u64 = (8u64 - (reader.bit_position & 7u64)) & 7u64;
+            let pad_ok: bool8 = match remaining_in_byte == 0u64 {
+                true -> true,
+                false -> {
+                    let pad: BitChoiceResult = bit_reader_read_bits(reader, bytes, remaining_in_byte);
+                    pad.ok && pad.value == 0u64
+                }
+            };
+            pad_ok && reader.bit_position == reader.total_bits
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Canonical ULEB128 and ZigZag i64 helpers
+// =========================================================================
+
+public data UlebWriteResult [copy] {
+    ok: bool8;
+    next: u64;
+}
+
+public machine write_uleb128(
+    output: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let next: u64 = |varint|::put(output, offset, value);
+    transition next == 0u64 || next > output.length {
+        true -> UlebWriteResult { ok: false, next: offset },
+        false -> UlebWriteResult { ok: true, next: next }
+    }
+}
+
+public machine uleb128_encoded_len(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 10u64
+{
+    count_groups(value, 1u64, 9u64)
+
+    machine count_groups(
+        remaining_value: u64,
+        groups: u64,
+        steps: u64
+    ) -> u64
+        requires groups >= 1u64 && groups <= 10u64 && steps <= 10u64 && groups + steps <= 10u64
+        ensures result >= 1u64 && result <= 10u64
+        terminates by steps
+    {
+        transition {
+            steps == 0u64 || remaining_value < 128u64 -> groups,
+            _ -> count_groups(remaining_value >> 7u64, groups + 1u64, steps - 1u64)
+        }
+    }
+}
+
+public machine read_uleb128(
+    bytes: @[u8],
+    offset: u64
+) -> |varint|::Number {
+    |varint|::get(bytes, offset)
+}
+
+public machine read_bounded_count(
+    bytes: @[u8],
+    offset: u64,
+    min_bytes_per_item: u64
+) -> |varint|::Number
+    ensures !result.ok || result.next <= bytes.length
+{
+    let parsed: |varint|::Number = |varint|::get(bytes, offset);
+    let outcome: |varint|::Number = match !parsed.ok || parsed.next > bytes.length {
+        true -> |varint|::Number { ok: false, value: 0u64, next: offset },
+        false -> {
+            let remaining: u64 = bytes.length - parsed.next;
+            match min_bytes_per_item > 0u64 && parsed.value > remaining / min_bytes_per_item {
+                true -> |varint|::Number { ok: false, value: 0u64, next: offset },
+                false -> parsed
+            }
+        }
+    };
+    outcome
+}
+
+public data OptionalU64Result [copy] {
+    ok: bool8;
+    present: bool8;
+    value: u64;
+    next: u64;
+}
+
+public machine write_optional_u64(
+    output: @mutable [u8],
+    offset: u64,
+    present: bool8,
+    value: u64
+) -> UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let outcome: UlebWriteResult = match present {
+        false -> write_uleb128(output, offset, 0u64),
+        true ->
+            match value == MAX_U64 {
+                true -> UlebWriteResult { ok: false, next: offset },
+                false -> write_uleb128(output, offset, value + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine read_optional_u64(
+    bytes: @[u8],
+    offset: u64
+) -> OptionalU64Result {
+    let parsed: |varint|::Number = |varint|::get(bytes, offset);
+    let outcome: OptionalU64Result = match !parsed.ok {
+        true -> OptionalU64Result { ok: false, present: false, value: 0u64, next: offset },
+        false ->
+            match parsed.value == 0u64 {
+                true -> OptionalU64Result { ok: true, present: false, value: 0u64, next: parsed.next },
+                false -> OptionalU64Result {
+                        ok: true,
+                        present: true,
+                        value: parsed.value - 1u64,
+                        next: parsed.next
+                    }
+            }
+    };
+    outcome
+}
+
+public machine zigzag_encode_i64(
+    value: i64
+) -> u64 {
+    transition {
+        value >= 0i64 -> (value as u64) << 1u64,
+        value == -9223372036854775808i64 -> MAX_U64,
+        _ -> (((0i64 - value) as u64) << 1u64) - 1u64
+    }
+}
+
+public machine zigzag_decode_i64(
+    encoded: u64
+) -> i64 {
+    let half: u64 = encoded >> 1u64;
+    transition {
+        (encoded & 1u64) == 0u64 -> half as i64,
+        encoded == MAX_U64 || half >= 9223372036854775807u64 -> -9223372036854775808i64,
+        _ -> 0i64 - ((half + 1u64) as i64)
+    }
+}
+
+// =========================================================================
+// Hybrid Proposition Pool Index & Prefix-Shared Hypothesis List Ref Codecs
+// =========================================================================
+
+public data HybridPoolReadResult [copy] {
+    ok: bool8;
+    pool_index: u64;
+    next: u64;
+}
+
+public machine write_hybrid_pool_index(
+    output: @mutable [u8],
+    offset: u64,
+    pool_index: u64,
+    next_expected_new_id: @mutable u64
+) -> UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let expected: u64 = $next_expected_new_id;
+    let outcome: UlebWriteResult = match pool_index > expected {
+        true -> UlebWriteResult { ok: false, next: offset },
+        false -> {
+            let distance: u64 = expected - pool_index;
+            match {
+                distance == 0u64 -> {
+                    match expected == MAX_U64 {
+                        true -> UlebWriteResult { ok: false, next: offset },
+                        false -> {
+                            $next_expected_new_id = expected + 1u64;
+                            write_uleb128(output, offset, 0u64)
+                        }
+                    }
+                },
+                distance <= RECENT_POOL_WINDOW -> write_uleb128(output, offset, distance),
+                _ ->
+                    match pool_index > MAX_U64 - (RECENT_POOL_WINDOW + 1u64) {
+                        true -> UlebWriteResult { ok: false, next: offset },
+                        false -> write_uleb128(output, offset, pool_index + (RECENT_POOL_WINDOW + 1u64))
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine read_hybrid_pool_index(
+    bytes: @[u8],
+    offset: u64,
+    pool_len: u64,
+    next_expected_new_id: @mutable u64
+) -> HybridPoolReadResult {
+    let parsed: |varint|::Number = read_uleb128(bytes, offset);
+    let expected: u64 = $next_expected_new_id;
+    let outcome: HybridPoolReadResult = match !parsed.ok {
+        true -> HybridPoolReadResult { ok: false, pool_index: 0u64, next: offset },
+        false -> {
+            let code: u64 = parsed.value;
+            match {
+                code == 0u64 ->
+                    match expected >= pool_len || expected == MAX_U64 {
+                        true -> HybridPoolReadResult { ok: false, pool_index: 0u64, next: offset },
+                        false -> {
+                            $next_expected_new_id = expected + 1u64;
+                            HybridPoolReadResult { ok: true, pool_index: expected, next: parsed.next }
+                        }
+                    },
+                code <= RECENT_POOL_WINDOW ->
+                    match code > expected {
+                        true -> HybridPoolReadResult { ok: false, pool_index: 0u64, next: offset },
+                        false -> {
+                            let index: u64 = expected - code;
+                            match index >= pool_len {
+                                true -> HybridPoolReadResult { ok: false, pool_index: 0u64, next: offset },
+                                false -> HybridPoolReadResult { ok: true, pool_index: index, next: parsed.next }
+                            }
+                        }
+                    },
+                _ -> {
+                    let index: u64 = code - (RECENT_POOL_WINDOW + 1u64);
+                    match index >= expected || expected - index <= RECENT_POOL_WINDOW || index >= pool_len {
+                        true -> HybridPoolReadResult { ok: false, pool_index: 0u64, next: offset },
+                        false -> HybridPoolReadResult { ok: true, pool_index: index, next: parsed.next }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data HypothesisRefsReadResult [copy] {
+    ok: bool8;
+    count: u64;
+    next: u64;
+}
+
+public machine write_hypothesis_pool_refs(
+    output: @mutable [u8],
+    offset: u64,
+    indices: @[u32],
+    next_expected_new_id: @mutable u64,
+    previous: @mutable [u32],
+    previous_len: @mutable u64
+) -> UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let prev_count: u64 = $previous_len;
+    let outcome: UlebWriteResult = match {
+        prev_count > previous.length || indices.length > previous.length -> UlebWriteResult { ok: false, next: offset },
+        indices.length == 0u64 -> {
+            $previous_len = 0u64;
+            write_uleb128(output, offset, 0u64)
+        },
+        _ -> {
+            let shared: u64 = count_shared_prefix(@previous[..prev_count], indices, 0u64);
+            match shared == prev_count && shared == indices.length {
+                true -> write_uleb128(output, offset, 1u64),
+                false -> {
+                    let written: UlebWriteResult = match shared > 0u64 {
+                        true -> {
+                            let tag_res: UlebWriteResult = write_uleb128(output, offset, 2u64);
+                            let pref_res: UlebWriteResult = match tag_res.ok {
+                                true -> write_uleb128(output, tag_res.next, shared - 1u64),
+                                false -> tag_res
+                            };
+                            let tail_len: u64 = indices.length - shared;
+                            let len_res: UlebWriteResult = match pref_res.ok {
+                                true -> write_uleb128(output, pref_res.next, tail_len),
+                                false -> pref_res
+                            };
+                            match len_res.ok {
+                                true -> write_indices(output, len_res.next, @indices[shared..], next_expected_new_id, 0u64),
+                                false -> len_res
+                            }
+                        },
+                        false ->
+                            match indices.length > MAX_U64 - 2u64 {
+                                true -> UlebWriteResult { ok: false, next: offset },
+                                false -> {
+                                    let head_res: UlebWriteResult = write_uleb128(output, offset, indices.length + 2u64);
+                                    match head_res.ok {
+                                        true -> write_indices(output, head_res.next, indices, next_expected_new_id, 0u64),
+                                        false -> head_res
+                                    }
+                                }
+                            }
+                    };
+                    match written.ok && written.next <= output.length {
+                        true -> {
+                            copy_u32_slice(previous, indices, 0u64);
+                            $previous_len = indices.length;
+                            written
+                        },
+                        false -> UlebWriteResult { ok: false, next: offset }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine count_shared_prefix(
+        left: @[u32],
+        right: @[u32],
+        index: u64
+    ) -> u64
+        requires index <= left.length && index <= right.length
+        ensures result <= left.length && result <= right.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length || index == right.length -> index,
+            left[index] != right[index] -> index,
+            _ -> count_shared_prefix(left, right, index + 1u64)
+        }
+    }
+
+    machine write_indices(
+        output: @mutable [u8],
+        cursor: u64,
+        slice: @[u32],
+        next_expected: @mutable u64,
+        index: u64
+    ) -> UlebWriteResult
+        requires index <= slice.length && cursor <= output.length
+        ensures !result.ok || result.next <= output.length
+        terminates by slice.length - index
+    {
+        let outcome: UlebWriteResult = match index == slice.length {
+            true -> UlebWriteResult { ok: true, next: cursor },
+            false -> {
+                let step: UlebWriteResult = write_hybrid_pool_index(output, cursor, slice[index] as u64, next_expected);
+                match step.ok {
+                    true -> write_indices(output, step.next, slice, next_expected, index + 1u64),
+                    false -> step
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_u32_slice(
+        destination: @mutable [u32],
+        source: @[u32],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_u32_slice(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine read_hypothesis_pool_refs(
+    bytes: @[u8],
+    offset: u64,
+    pool_len: u64,
+    next_expected_new_id: @mutable u64,
+    previous: @mutable [u32],
+    previous_len: @mutable u64,
+    out_indices: @mutable [u32]
+) -> HypothesisRefsReadResult {
+    let prev_count: u64 = $previous_len;
+    let code_res: |varint|::Number = read_uleb128(bytes, offset);
+    let outcome: HypothesisRefsReadResult = match !code_res.ok || prev_count > previous.length {
+        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+        false -> {
+            let code: u64 = code_res.value;
+            match {
+                code == 0u64 -> {
+                    $previous_len = 0u64;
+                    HypothesisRefsReadResult { ok: true, count: 0u64, next: code_res.next }
+                },
+                code == 1u64 ->
+                    match prev_count == 0u64 || prev_count > out_indices.length {
+                        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                        false -> {
+                            copy_u32(out_indices, @previous[..prev_count], 0u64);
+                            HypothesisRefsReadResult { ok: true, count: prev_count, next: code_res.next }
+                        }
+                    },
+                code == 2u64 -> {
+                    let shared_raw: |varint|::Number = read_uleb128(bytes, code_res.next);
+                    match !shared_raw.ok || shared_raw.value == MAX_U64 {
+                        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                        false -> {
+                            let shared_prefix: u64 = shared_raw.value + 1u64;
+                            let tail_raw: |varint|::Number = read_bounded_count(bytes, shared_raw.next, 1u64);
+                            match !tail_raw.ok || shared_prefix > prev_count || (shared_prefix == prev_count && tail_raw.value == 0u64) || tail_raw.value > MAX_U64 - shared_prefix {
+                                true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                                false -> {
+                                    let total_len: u64 = shared_prefix + tail_raw.value;
+                                    match total_len > out_indices.length || total_len > previous.length {
+                                        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                                        false -> {
+                                            copy_u32(out_indices, @previous[..shared_prefix], 0u64);
+                                            let tail_res: HypothesisRefsReadResult = read_indices(
+                                                bytes,
+                                                tail_raw.next,
+                                                pool_len,
+                                                next_expected_new_id,
+                                                out_indices,
+                                                shared_prefix,
+                                                total_len
+                                            );
+                                            match !tail_res.ok {
+                                                true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                                                false -> {
+                                                    // Canonicality: shared prefix must be maximal.
+                                                    let non_maximal: bool8 = shared_prefix < prev_count && shared_prefix < out_indices.length
+                                                        && shared_prefix < previous.length && tail_raw.value > 0u64 && out_indices[shared_prefix] == previous[shared_prefix];
+                                                    match non_maximal {
+                                                        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                                                        false -> {
+                                                            copy_u32(previous, @out_indices[..total_len], 0u64);
+                                                            $previous_len = total_len;
+                                                            HypothesisRefsReadResult { ok: true, count: total_len, next: tail_res.next }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let item_count: u64 = code - 2u64;
+                    let remaining: u64 = match code_res.next <= bytes.length {
+                        true -> bytes.length - code_res.next,
+                        false -> 0u64
+                    };
+                    match item_count > remaining || item_count > out_indices.length || item_count > previous.length {
+                        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                        false -> {
+                            let items_res: HypothesisRefsReadResult = read_indices(
+                                bytes,
+                                code_res.next,
+                                pool_len,
+                                next_expected_new_id,
+                                out_indices,
+                                0u64,
+                                item_count
+                            );
+                            match !items_res.ok {
+                                true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                                false -> {
+                                    // Canonicality: disjoint code (>= 3) cannot share element 0 with previous.
+                                    let non_canonical: bool8 = prev_count > 0u64 && item_count > 0u64 && out_indices[0u64] == previous[0u64];
+                                    match non_canonical {
+                                        true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: offset },
+                                        false -> {
+                                            copy_u32(previous, @out_indices[..item_count], 0u64);
+                                            $previous_len = item_count;
+                                            HypothesisRefsReadResult { ok: true, count: item_count, next: items_res.next }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_u32(
+        destination: @mutable [u32],
+        source: @[u32],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_u32(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine read_indices(
+        bytes: @[u8],
+        cursor: u64,
+        pool_len: u64,
+        next_expected: @mutable u64,
+        out_indices: @mutable [u32],
+        index: u64,
+        limit: u64
+    ) -> HypothesisRefsReadResult
+        requires index <= limit && limit <= out_indices.length
+        terminates by limit - index
+    {
+        let outcome: HypothesisRefsReadResult = match index == limit {
+            true -> HypothesisRefsReadResult { ok: true, count: limit, next: cursor },
+            false -> {
+                let item: HybridPoolReadResult = read_hybrid_pool_index(bytes, cursor, pool_len, next_expected);
+                match !item.ok || item.pool_index > 4294967295u64 {
+                    true -> HypothesisRefsReadResult { ok: false, count: 0u64, next: cursor },
+                    false -> {
+                        out_indices[index] = item.pool_index as u32;
+                        read_indices(bytes, item.next, pool_len, next_expected, out_indices, index + 1u64, limit)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

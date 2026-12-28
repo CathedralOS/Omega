@@ -1,0 +1,1406 @@
+// Necula-Rahul POPL '01 context-sensitive choice menus, `OracleRuleHeader`,
+// top-down and bottom-up deterministic conclusion synthesis, and dynamic
+// non-synthesized conclusion modes matching `oracle_bitstream.rs`.
+
+use verification/oracle_bitstream/compact_terms.omg as terms;
+use verification/oracle_bitstream/term_rewrites.omg as rewrites;
+
+// SubstitutionOrderMode values (0..=2).
+public const SUBST_EQUALITY_FIRST: u8 = 0u8;
+public const SUBST_RELATION_FIRST_FORWARD: u8 = 1u8;
+public const SUBST_RELATION_FIRST_REVERSE: u8 = 2u8;
+
+// ChildSlot values.
+public const CHILD_SLOT_FREE: u8 = 0u8;
+public const CHILD_SLOT_SYNTHESIZED: u8 = 1u8;
+
+// NonSynthesizedConclusionMode values.
+public const MODE_FORCED_TRUTH: u8 = 0u8;
+public const MODE_PREMISE: u8 = 1u8;
+public const MODE_LIFTED_PREMISE: u8 = 2u8;
+public const MODE_LOWERED_PREMISE: u8 = 3u8;
+public const MODE_BOTTOM_UP: u8 = 4u8;
+public const MODE_EXPLICIT: u8 = 5u8;
+
+// PrimitiveJudgment tags (0..=5).
+public const PRIM_TRUTH: u8 = 0u8;
+public const PRIM_REFLEXIVE_EQUALITY: u8 = 1u8;
+public const PRIM_CLOSED_INTEGER_RELATION: u8 = 2u8;
+public const PRIM_INTEGER_CARRIER_BOUND: u8 = 3u8;
+public const PRIM_CLOSED_IEEE_FLOAT_RELATION: u8 = 4u8;
+public const PRIM_CLOSED_FLOAT_INTEGER_RELATION: u8 = 5u8;
+
+// ProofRule tags (0..=35).
+public const RULE_VALUE_EQUALITY_TRANSPORT: u8 = 0u8;
+public const RULE_PREDICATE_DENOTATION: u8 = 1u8;
+public const RULE_PRIMITIVE: u8 = 2u8;
+public const RULE_SEMANTIC_AXIOM: u8 = 3u8;
+public const RULE_ASSUMPTION: u8 = 4u8;
+public const RULE_CONJUNCTION_INTRO: u8 = 5u8;
+public const RULE_CONJUNCTION_ELIM: u8 = 6u8;
+public const RULE_DISJUNCTION_INTRO: u8 = 7u8;
+public const RULE_DISJUNCTION_ELIM: u8 = 8u8;
+public const RULE_IMPLICATION_INTRO: u8 = 9u8;
+public const RULE_IMPLICATION_ELIM: u8 = 10u8;
+public const RULE_EQUALITY_TRANSITIVITY: u8 = 11u8;
+public const RULE_EQUALITY_SYMMETRY: u8 = 12u8;
+public const RULE_INTEGER_ORDER_WEAKENING: u8 = 13u8;
+public const RULE_INTEGER_ORDER_DISCRETENESS: u8 = 14u8;
+public const RULE_INTEGER_MATH_ORDER_TRANSLATION: u8 = 15u8;
+public const RULE_INTEGER_ORDER_ANTISYMMETRY: u8 = 16u8;
+public const RULE_INTEGER_SUBTRACT_ORDER: u8 = 17u8;
+public const RULE_INTEGER_ADD_ORDER: u8 = 18u8;
+public const RULE_INTEGER_SUBTRACT_ANTITONE: u8 = 19u8;
+public const RULE_INTEGER_LE_TRANSITIVITY: u8 = 20u8;
+public const RULE_INTEGER_STRICT_TRANSITIVITY: u8 = 21u8;
+public const RULE_INTEGER_ORDER_SUBSTITUTION: u8 = 22u8;
+public const RULE_INTEGER_AFFINE_BOUND: u8 = 23u8;
+public const RULE_INTEGER_EXACT_ADD_DEF_BOUND: u8 = 24u8;
+public const RULE_INTEGER_EXACT_SUB_DEF_BOUND: u8 = 25u8;
+public const RULE_INTEGER_CAST_BOUND: u8 = 26u8;
+public const RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS: u8 = 27u8;
+public const RULE_INTEGER_POWER_OF_TWO_ORDER: u8 = 28u8;
+public const RULE_IEEE_FLOAT_ORDER_CHAIN: u8 = 29u8;
+public const RULE_FLOAT_MEANING_NORMALIZATION: u8 = 30u8;
+public const RULE_FLOAT_INTEGER_CONVERSION: u8 = 31u8;
+public const RULE_INTEGER_FLOAT_EXACT: u8 = 32u8;
+public const RULE_STRUCTURAL_CASE_EXHAUSTION: u8 = 33u8;
+public const RULE_INTEGER_MULTIPLY_ORDER: u8 = 34u8;
+public const RULE_INTEGER_MATH_REMAINDER_ZERO: u8 = 35u8;
+
+public data OracleRuleHeader [copy] {
+    tag: u8;
+    order_mode: u8;
+    flag: bool8;
+    addend_math: u32;
+    count_or_index: u64;
+}
+
+public data ChildCountResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+public data ChildDecodeContext [copy] {
+    slot: u8;
+    synthesized: u32;
+    child_hint: |rewrites|::KnownOrderEndpoint;
+}
+
+public machine subst_is_relation_first(
+    order_mode: u8
+) -> bool8 {
+    order_mode == SUBST_RELATION_FIRST_FORWARD || order_mode == SUBST_RELATION_FIRST_REVERSE
+}
+
+public machine supports_bottom_up(
+    rule_tag: u8
+) -> bool8 {
+    rule_tag == 0u8 || rule_tag == 1u8 || rule_tag == 5u8 || rule_tag == 6u8 || rule_tag == 10u8 || rule_tag == 11u8 || rule_tag == 12u8 || rule_tag == 13u8
+        || rule_tag == 14u8 || rule_tag == 15u8 || rule_tag == 16u8 || rule_tag == 20u8 || rule_tag == 21u8 || rule_tag == 22u8
+}
+
+public machine header_child_count(
+    header: OracleRuleHeader
+) -> ChildCountResult {
+    let tag: u8 = header.tag;
+    let outcome: ChildCountResult = match {
+        tag == 2u8 || tag == 3u8 || tag == 4u8 || tag == 27u8 || tag == 32u8 || tag == 33u8 -> ChildCountResult { ok: true, count: 0u64 },
+        tag == 1u8 || tag == 6u8 || tag == 7u8 || tag == 9u8 || tag == 12u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 23u8 || tag == 26u8 || tag == 28u8 ->
+            ChildCountResult { ok: true, count: 1u64 },
+        tag == 10u8 || tag == 11u8 || tag == 16u8 || tag == 17u8 || tag == 18u8 || tag == 20u8 || tag == 21u8 || tag == 22u8 || tag == 24u8 || tag == 25u8 || tag == 34u8 ->
+            ChildCountResult { ok: true, count: 2u64 },
+        tag == 19u8 -> ChildCountResult { ok: true, count: 3u64 },
+        tag == 31u8 ->
+            ChildCountResult {
+                ok: true,
+                count: match header.flag {
+                    true -> 2u64,
+                    false -> 1u64
+                }
+            },
+        tag == 0u8 || tag == 8u8 ->
+            match header.count_or_index == 18446744073709551615u64 {
+                true -> ChildCountResult { ok: false, count: 0u64 },
+                false -> ChildCountResult { ok: true, count: header.count_or_index + 1u64 }
+            },
+        tag == 5u8 || tag == 29u8 || tag == 30u8 || tag == 35u8 -> ChildCountResult { ok: true, count: header.count_or_index },
+        _ -> ChildCountResult { ok: false, count: 0u64 }
+    };
+    outcome
+}
+
+public machine header_param_count(
+    header: OracleRuleHeader
+) -> u64 {
+    let tag: u8 = header.tag;
+    transition {
+        tag == 0u8 || tag == 5u8 || tag == 8u8 || tag == 29u8 || tag == 30u8 || tag == 35u8 -> header.count_or_index,
+        _ -> 0u64
+    }
+}
+
+public machine child_slot(
+    parent_tag: u8,
+    parent_param_count: u64,
+    position: u64
+) -> u8 {
+    transition {
+        parent_tag == 0u8 && position == parent_param_count -> CHILD_SLOT_SYNTHESIZED,
+        parent_tag == 5u8 || parent_tag == 7u8 || parent_tag == 9u8 || parent_tag == 10u8 -> CHILD_SLOT_SYNTHESIZED,
+        parent_tag == 8u8 && position >= 1u64 -> CHILD_SLOT_SYNTHESIZED,
+        (parent_tag == 11u8 || parent_tag == 20u8 || parent_tag == 21u8 || parent_tag == 22u8) && position == 1u64 -> CHILD_SLOT_SYNTHESIZED,
+        parent_tag == 12u8 || parent_tag == 13u8 || parent_tag == 14u8 || parent_tag == 15u8 || parent_tag == 16u8 || parent_tag == 28u8 ->
+            CHILD_SLOT_SYNTHESIZED,
+        _ -> CHILD_SLOT_FREE
+    }
+}
+
+public machine child_opens_scope(
+    parent_tag: u8,
+    position: u64
+) -> bool8 {
+    (parent_tag == 9u8 && position == 0u64) || (parent_tag == 8u8 && position >= 1u64)
+}
+
+// =========================================================================
+// Context-Sensitive Applicable Rule & Primitive Judgment Menus
+// =========================================================================
+
+machine candidate_rules_fill(
+    arena: @|terms|::CompactTermArena,
+    conclusion: u32,
+    out_base: @mutable [u8; 36]
+) -> u64
+    ensures result <= 36u64
+{
+    let outcome: u64 = match conclusion == |terms|::INVALID_HANDLE {
+        true -> fill_all(out_base, 0u64),
+        false -> {
+            let idx: u64 = conclusion as u64;
+            match idx >= |terms|::arena_prop_len(arena) {
+                true -> fill_all(out_base, 0u64),
+                false -> {
+                    let node: |terms|::CompactPropNode = arena.props[idx];
+                    match {
+                        node.kind == |terms|::PROP_TRUTH -> set_8(out_base, 0u8, 1u8, 2u8, 3u8, 4u8, 6u8, 8u8, 10u8),
+                        node.kind == |terms|::PROP_FALSEHOOD -> set_8(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 8u8, 10u8, 27u8),
+                        node.kind == |terms|::PROP_CONJUNCTION -> set_8(out_base, 0u8, 1u8, 3u8, 4u8, 5u8, 6u8, 8u8, 10u8),
+                        node.kind == |terms|::PROP_DISJUNCTION -> set_10(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 7u8, 8u8, 10u8, 27u8, 33u8),
+                        node.kind == |terms|::PROP_IMPLICATION -> set_8(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 8u8, 9u8, 10u8),
+                        node.kind == |terms|::PROP_EQUAL -> fill_equal(out_base, false),
+                        node.kind == |terms|::PROP_MATH_EQUAL -> fill_equal(out_base, true),
+                        node.kind == |terms|::PROP_LESS -> fill_order(out_base, true, false),
+                        node.kind == |terms|::PROP_LESS_OR_EQUAL -> fill_order(out_base, false, false),
+                        node.kind == |terms|::PROP_MATH_LESS -> fill_order(out_base, true, true),
+                        node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL -> fill_order(out_base, false, true),
+                        node.kind == |terms|::PROP_FALLBACK ->
+                            match {
+                                node.fallback_root_tag == |terms|::TABLE_PROP_IEEE_FIELD || node.fallback_root_tag == |terms|::TABLE_PROP_SCALAR_IEEE_FLOAT ->
+                                    set_10(out_base, 0u8, 1u8, 2u8, 3u8, 4u8, 6u8, 8u8, 10u8, 29u8, 30u8),
+                                node.fallback_root_tag == |terms|::TABLE_PROP_FLOAT_INT_CONVERSION ->
+                                    set_9(out_base, 0u8, 1u8, 2u8, 3u8, 4u8, 6u8, 8u8, 10u8, 31u8),
+                                node.fallback_root_tag == |terms|::TABLE_PROP_IEEE_FLOAT_INT_EXACT || node.fallback_root_tag == |terms|::TABLE_PROP_INT_IEEE_FLOAT_EXACT ->
+                                    set_8(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 8u8, 10u8, 32u8),
+                                node.fallback_root_tag == |terms|::TABLE_PROP_CASE_MEMBERSHIP -> set_8(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 8u8, 10u8, 33u8),
+                                _ -> set_7(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 8u8, 10u8)
+                            },
+                        _ -> set_7(out_base, 0u8, 1u8, 3u8, 4u8, 6u8, 8u8, 10u8)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_all(
+        out_base: @mutable [u8; 36],
+        index: u64
+    ) -> u64
+        requires index <= 36u64
+        ensures result <= 36u64
+        terminates by 36u64 - index
+    {
+        let outcome: u64 = match index == 36u64 {
+            true -> 36u64,
+            false -> {
+                out_base[index] = index as u8;
+                fill_all(out_base, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine set_7(
+        out_base: @mutable [u8; 36],
+        v0: u8,
+        v1: u8,
+        v2: u8,
+        v3: u8,
+        v4: u8,
+        v5: u8,
+        v6: u8
+    ) -> u64
+        ensures result <= 36u64
+    {
+        out_base[0u64] = v0;
+        out_base[1u64] = v1;
+        out_base[2u64] = v2;
+        out_base[3u64] = v3;
+        out_base[4u64] = v4;
+        out_base[5u64] = v5;
+        out_base[6u64] = v6;
+        7u64
+    }
+
+    machine set_8(
+        out_base: @mutable [u8; 36],
+        v0: u8,
+        v1: u8,
+        v2: u8,
+        v3: u8,
+        v4: u8,
+        v5: u8,
+        v6: u8,
+        v7: u8
+    ) -> u64
+        ensures result <= 36u64
+    {
+        out_base[0u64] = v0;
+        out_base[1u64] = v1;
+        out_base[2u64] = v2;
+        out_base[3u64] = v3;
+        out_base[4u64] = v4;
+        out_base[5u64] = v5;
+        out_base[6u64] = v6;
+        out_base[7u64] = v7;
+        8u64
+    }
+
+    machine set_9(
+        out_base: @mutable [u8; 36],
+        v0: u8,
+        v1: u8,
+        v2: u8,
+        v3: u8,
+        v4: u8,
+        v5: u8,
+        v6: u8,
+        v7: u8,
+        v8: u8
+    ) -> u64
+        ensures result <= 36u64
+    {
+        out_base[0u64] = v0;
+        out_base[1u64] = v1;
+        out_base[2u64] = v2;
+        out_base[3u64] = v3;
+        out_base[4u64] = v4;
+        out_base[5u64] = v5;
+        out_base[6u64] = v6;
+        out_base[7u64] = v7;
+        out_base[8u64] = v8;
+        9u64
+    }
+
+    machine set_10(
+        out_base: @mutable [u8; 36],
+        v0: u8,
+        v1: u8,
+        v2: u8,
+        v3: u8,
+        v4: u8,
+        v5: u8,
+        v6: u8,
+        v7: u8,
+        v8: u8,
+        v9: u8
+    ) -> u64
+        ensures result <= 36u64
+    {
+        out_base[0u64] = v0;
+        out_base[1u64] = v1;
+        out_base[2u64] = v2;
+        out_base[3u64] = v3;
+        out_base[4u64] = v4;
+        out_base[5u64] = v5;
+        out_base[6u64] = v6;
+        out_base[7u64] = v7;
+        out_base[8u64] = v8;
+        out_base[9u64] = v9;
+        10u64
+    }
+
+    machine fill_equal(
+        out_base: @mutable [u8; 36],
+        is_math: bool8
+    ) -> u64
+        ensures result <= 36u64
+    {
+        out_base[0u64] = 0u8;
+        out_base[1u64] = 1u8;
+        out_base[2u64] = 2u8;
+        out_base[3u64] = 3u8;
+        out_base[4u64] = 4u8;
+        out_base[5u64] = 6u8;
+        out_base[6u64] = 8u8;
+        out_base[7u64] = 10u8;
+        out_base[8u64] = 11u8;
+        out_base[9u64] = 12u8;
+        out_base[10u64] = 16u8;
+        out_base[11u64] = 23u8;
+        out_base[12u64] = 24u8;
+        out_base[13u64] = 25u8;
+        out_base[14u64] = 26u8;
+        out_base[15u64] = 27u8;
+        let outcome: u64 = match is_math {
+            true -> {
+                out_base[16u64] = 35u8;
+                17u64
+            },
+            false -> 16u64
+        };
+        outcome
+    }
+
+    machine fill_order(
+        out_base: @mutable [u8; 36],
+        strict: bool8,
+        is_math: bool8
+    ) -> u64
+        ensures result <= 36u64
+    {
+        out_base[0u64] = 0u8;
+        out_base[1u64] = 1u8;
+        out_base[2u64] = 2u8;
+        out_base[3u64] = 3u8;
+        out_base[4u64] = 4u8;
+        out_base[5u64] = 6u8;
+        out_base[6u64] = 8u8;
+        out_base[7u64] = 10u8;
+        let outcome: u64 = match {
+            strict && !is_math -> {
+                out_base[8u64] = 14u8;
+                out_base[9u64] = 17u8;
+                out_base[10u64] = 18u8;
+                out_base[11u64] = 19u8;
+                out_base[12u64] = 21u8;
+                out_base[13u64] = 22u8;
+                out_base[14u64] = 23u8;
+                out_base[15u64] = 24u8;
+                out_base[16u64] = 25u8;
+                out_base[17u64] = 26u8;
+                out_base[18u64] = 27u8;
+                out_base[19u64] = 34u8;
+                20u64
+            },
+            !strict && !is_math -> {
+                out_base[8u64] = 13u8;
+                out_base[9u64] = 14u8;
+                out_base[10u64] = 17u8;
+                out_base[11u64] = 18u8;
+                out_base[12u64] = 19u8;
+                out_base[13u64] = 20u8;
+                out_base[14u64] = 22u8;
+                out_base[15u64] = 23u8;
+                out_base[16u64] = 24u8;
+                out_base[17u64] = 25u8;
+                out_base[18u64] = 26u8;
+                out_base[19u64] = 27u8;
+                out_base[20u64] = 34u8;
+                21u64
+            },
+            strict && is_math -> {
+                out_base[8u64] = 14u8;
+                out_base[9u64] = 15u8;
+                out_base[10u64] = 17u8;
+                out_base[11u64] = 18u8;
+                out_base[12u64] = 19u8;
+                out_base[13u64] = 21u8;
+                out_base[14u64] = 22u8;
+                out_base[15u64] = 23u8;
+                out_base[16u64] = 24u8;
+                out_base[17u64] = 25u8;
+                out_base[18u64] = 26u8;
+                out_base[19u64] = 27u8;
+                out_base[20u64] = 34u8;
+                21u64
+            },
+            _ -> {
+                out_base[8u64] = 13u8;
+                out_base[9u64] = 14u8;
+                out_base[10u64] = 15u8;
+                out_base[11u64] = 17u8;
+                out_base[12u64] = 18u8;
+                out_base[13u64] = 19u8;
+                out_base[14u64] = 20u8;
+                out_base[15u64] = 22u8;
+                out_base[16u64] = 23u8;
+                out_base[17u64] = 24u8;
+                out_base[18u64] = 25u8;
+                out_base[19u64] = 26u8;
+                out_base[20u64] = 27u8;
+                out_base[21u64] = 28u8;
+                out_base[22u64] = 34u8;
+                23u64
+            }
+        };
+        outcome
+    }
+}
+
+public machine applicable_rules(
+    arena: @|terms|::CompactTermArena,
+    known_conclusion: u32,
+    available_assumptions: u64,
+    available_axioms: u64,
+    out_menu: @mutable [u8; 36]
+) -> u64
+    ensures result <= 36u64
+{
+    mutable base: [u8; 36];
+    let base_len: u64 = candidate_rules_fill(arena, known_conclusion, @mutable base);
+    filter_rules(@base, base_len, 0u64, available_assumptions, available_axioms, out_menu, 0u64)
+
+    machine filter_rules(
+        base: @[u8; 36],
+        base_len: u64,
+        index: u64,
+        available_assumptions: u64,
+        available_axioms: u64,
+        out_menu: @mutable [u8; 36],
+        written: u64
+    ) -> u64
+        requires index <= base_len && base_len <= 36u64 && written <= index
+        ensures result <= 36u64
+        terminates by base_len - index
+    {
+        let outcome: u64 = match index == base_len {
+            true -> written,
+            false -> {
+                let tag: u8 = base[index];
+                let skip_assumption: bool8 = tag == RULE_ASSUMPTION && available_assumptions == 0u64;
+                let skip_axiom: bool8 = (tag == RULE_SEMANTIC_AXIOM || tag == RULE_INTEGER_EXACT_ADD_DEF_BOUND || tag == RULE_INTEGER_EXACT_SUB_DEF_BOUND)
+                    && available_axioms == 0u64;
+                match skip_assumption || skip_axiom {
+                    true -> filter_rules(base, base_len, index + 1u64, available_assumptions, available_axioms, out_menu, written),
+                    false -> {
+                        out_menu[written] = tag;
+                        filter_rules(base, base_len, index + 1u64, available_assumptions, available_axioms, out_menu, written + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine menu_find_u8(
+    menu: @[u8],
+    target: u8
+) -> u64 {
+    scan(menu, target, 0u64)
+
+    machine scan(
+        menu: @[u8],
+        target: u8,
+        index: u64
+    ) -> u64
+        requires index <= menu.length
+        terminates by menu.length - index
+    {
+        transition {
+            index == menu.length -> menu.length,
+            menu[index] == target -> index,
+            _ -> scan(menu, target, index + 1u64)
+        }
+    }
+}
+
+public machine applicable_primitive_judgments(
+    arena: @|terms|::CompactTermArena,
+    known_conclusion: u32,
+    out_menu: @mutable [u8; 6]
+) -> u64
+    ensures result <= 6u64
+{
+    let outcome: u64 = match known_conclusion == |terms|::INVALID_HANDLE {
+        true -> {
+            out_menu[0u64] = 0u8;
+            out_menu[1u64] = 1u8;
+            out_menu[2u64] = 2u8;
+            out_menu[3u64] = 3u8;
+            out_menu[4u64] = 4u8;
+            out_menu[5u64] = 5u8;
+            6u64
+        },
+        false -> {
+            let idx: u64 = known_conclusion as u64;
+            match idx >= |terms|::arena_prop_len(arena) {
+                true -> 0u64,
+                false -> {
+                    let node: |terms|::CompactPropNode = arena.props[idx];
+                    match {
+                        node.kind == |terms|::PROP_TRUTH -> {
+                            out_menu[0u64] = 0u8;
+                            1u64
+                        },
+                        node.kind == |terms|::PROP_EQUAL ->
+                            match |terms|::scalar_equal(arena, node.left, node.right) {
+                                true -> {
+                                    out_menu[0u64] = 1u8;
+                                    out_menu[1u64] = 2u8;
+                                    2u64
+                                },
+                                false -> {
+                                    out_menu[0u64] = 2u8;
+                                    1u64
+                                }
+                            },
+                        node.kind == |terms|::PROP_MATH_EQUAL ->
+                            match |terms|::math_equal(arena, node.left, node.right) {
+                                true -> {
+                                    out_menu[0u64] = 1u8;
+                                    out_menu[1u64] = 2u8;
+                                    2u64
+                                },
+                                false -> {
+                                    out_menu[0u64] = 2u8;
+                                    1u64
+                                }
+                            },
+                        node.kind == |terms|::PROP_LESS || node.kind == |terms|::PROP_LESS_OR_EQUAL || node.kind == |terms|::PROP_MATH_LESS || node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL -> {
+                            out_menu[0u64] = 2u8;
+                            out_menu[1u64] = 3u8;
+                            2u64
+                        },
+                        node.kind == |terms|::PROP_FALLBACK ->
+                            match {
+                                node.fallback_root_tag == |terms|::TABLE_PROP_IEEE_FIELD || node.fallback_root_tag == |terms|::TABLE_PROP_SCALAR_IEEE_FLOAT -> {
+                                    out_menu[0u64] = 4u8;
+                                    1u64
+                                },
+                                node.fallback_root_tag == |terms|::TABLE_PROP_FLOAT_INT_CONVERSION -> {
+                                    out_menu[0u64] = 5u8;
+                                    1u64
+                                },
+                                _ -> 0u64
+                            },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Scoped Assumptions, Child Decode Context, and Top-Down / Bottom-Up Synthesis
+// =========================================================================
+
+public machine scope_assumption_for_child(
+    arena: @|terms|::CompactTermArena,
+    parent_tag: u8,
+    parent_prop: u32,
+    first_child: u32,
+    position: u64
+) -> u32 {
+    let prop_count: u64 = |terms|::arena_prop_len(arena);
+    let outcome: u32 = match {
+        parent_tag == RULE_IMPLICATION_INTRO && position == 0u64 -> {
+            let parent_idx: u64 = parent_prop as u64;
+            match parent_idx >= prop_count {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let node: |terms|::CompactPropNode = arena.props[parent_idx];
+                    match node.kind == |terms|::PROP_IMPLICATION {
+                        true -> node.left,
+                        false -> |terms|::INVALID_HANDLE
+                    }
+                }
+            }
+        },
+        parent_tag == RULE_DISJUNCTION_ELIM && position >= 1u64 -> {
+            let first_idx: u64 = first_child as u64;
+            match first_idx >= prop_count {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let node: |terms|::CompactPropNode = arena.props[first_idx];
+                    let branch_index: u64 = position - 1u64;
+                    let list_start: u64 = node.left as u64;
+                    let list_len: u64 = node.right as u64;
+                    let list_cap: u64 = |terms|::arena_prop_list_len(arena);
+                    match node.kind == |terms|::PROP_DISJUNCTION && branch_index < list_len && list_len <= list_cap && list_len <= |terms|::COMPACT_PROP_LIST_CAP
+                            && list_start <= |terms|::COMPACT_PROP_LIST_CAP && list_start <= list_cap - list_len && list_start <= |terms|::COMPACT_PROP_LIST_CAP - list_len {
+                        true -> {
+                            let elem_idx: u64 = list_start + branch_index;
+                            match elem_idx < |terms|::COMPACT_PROP_LIST_CAP {
+                                true -> arena.prop_lists[elem_idx],
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        },
+                        false -> |terms|::INVALID_HANDLE
+                    }
+                }
+            }
+        },
+        _ -> |terms|::INVALID_HANDLE
+    };
+    outcome
+}
+
+public machine child_decode_context(
+    arena: @mutable |terms|::CompactTermArena,
+    parent_header: OracleRuleHeader,
+    parent_conclusion: u32,
+    parent_endpoint_hint: |rewrites|::KnownOrderEndpoint,
+    prior_children: @[u32],
+    position: u64
+) -> ChildDecodeContext {
+    let outcome: ChildDecodeContext = match parent_conclusion != |terms|::INVALID_HANDLE {
+        true -> {
+            let slot: u8 = child_slot(parent_header.tag, header_param_count(parent_header), position);
+            let synthesized: u32 = match {
+                slot == CHILD_SLOT_FREE -> |terms|::INVALID_HANDLE,
+                _ -> synthesize_child_conclusion(arena, parent_header, parent_conclusion, prior_children, position)
+            };
+            let child_hint: |rewrites|::KnownOrderEndpoint = match parent_header.tag == RULE_INTEGER_ORDER_SUBSTITUTION && position == 0u64 && subst_is_relation_first(parent_header.order_mode) {
+                true -> |rewrites|::extract_unchanged_endpoint(@$arena, parent_conclusion, parent_header.count_or_index),
+                false -> |rewrites|::order_hint_none()
+            };
+            ChildDecodeContext { slot: slot, synthesized: synthesized, child_hint: child_hint }
+        },
+        false ->
+            match {
+                parent_header.tag == RULE_IMPLICATION_ELIM && position == 1u64 -> {
+                    let synthesized: u32 = match prior_children.length >= 1u64 {
+                        true -> |rewrites|::synthesize_bottom_up_implication(arena, prior_children[0u64]),
+                        false -> |terms|::INVALID_HANDLE
+                    };
+                    ChildDecodeContext {
+                        slot: CHILD_SLOT_SYNTHESIZED,
+                        synthesized: synthesized,
+                        child_hint: |rewrites|::order_hint_none()
+                    }
+                },
+                parent_header.tag == RULE_INTEGER_ORDER_SUBSTITUTION && position == 1u64 && subst_is_relation_first(parent_header.order_mode) -> {
+                    let synthesized: u32 = match prior_children.length >= 1u64 {
+                        true ->
+                            |rewrites|::synthesize_substituted_equality_from_hint(
+                                arena,
+                                parent_endpoint_hint,
+                                prior_children[0u64],
+                                parent_header.count_or_index,
+                                parent_header.order_mode == SUBST_RELATION_FIRST_REVERSE
+                            ),
+                        false -> |terms|::INVALID_HANDLE
+                    };
+                    ChildDecodeContext {
+                        slot: CHILD_SLOT_SYNTHESIZED,
+                        synthesized: synthesized,
+                        child_hint: |rewrites|::order_hint_none()
+                    }
+                },
+                _ -> ChildDecodeContext {
+                        slot: CHILD_SLOT_FREE,
+                        synthesized: |terms|::INVALID_HANDLE,
+                        child_hint: |rewrites|::order_hint_none()
+                    }
+            }
+    };
+    outcome
+}
+
+machine is_math_literal_one(
+    arena: @|terms|::CompactTermArena,
+    math_handle: u32
+) -> bool8 {
+    let idx: u64 = math_handle as u64;
+    let outcome: bool8 = match idx >= |terms|::arena_math_len(@$arena) {
+        true -> false,
+        false -> {
+            let node: |terms|::CompactMathNode = arena.maths[idx];
+            (node.kind == |terms|::MATH_LIT_POS || node.kind == |terms|::MATH_LIT_NEG || node.kind == |terms|::MATH_LIT_WIDE) && !node.negative
+                && node.mag_high == 0u64 && node.mag_low == 1u64
+        }
+    };
+    outcome
+}
+
+public machine synthesize_child_conclusion(
+    arena: @mutable |terms|::CompactTermArena,
+    parent_header: OracleRuleHeader,
+    parent: u32,
+    prior_children: @[u32],
+    position: u64
+) -> u32 {
+    let parent_idx: u64 = parent as u64;
+    let outcome: u32 = match parent_idx >= |terms|::arena_prop_len(@$arena) {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            let parent_node: |terms|::CompactPropNode = arena.props[parent_idx];
+            match {
+                parent_header.tag == RULE_VALUE_EQUALITY_TRANSPORT ->
+                    match position == parent_header.count_or_index {
+                        true -> |rewrites|::synthesize_value_transport_premise(arena, parent, prior_children),
+                        false -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_CONJUNCTION_INTRO -> {
+                    let list_start: u64 = parent_node.left as u64;
+                    let list_len: u64 = parent_node.right as u64;
+                    let list_cap: u64 = |terms|::arena_prop_list_len(@$arena);
+                    match parent_node.kind == |terms|::PROP_CONJUNCTION && list_len == parent_header.count_or_index && position < list_len && list_len <= list_cap
+                            && list_len <= |terms|::COMPACT_PROP_LIST_CAP && list_start <= |terms|::COMPACT_PROP_LIST_CAP && list_start <= list_cap - list_len
+                            && list_start <= |terms|::COMPACT_PROP_LIST_CAP - list_len {
+                        true -> {
+                            let elem_idx: u64 = list_start + position;
+                            match elem_idx < |terms|::COMPACT_PROP_LIST_CAP {
+                                true -> arena.prop_lists[elem_idx],
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        },
+                        false -> |terms|::INVALID_HANDLE
+                    }
+                },
+                parent_header.tag == RULE_DISJUNCTION_INTRO -> {
+                    let list_start: u64 = parent_node.left as u64;
+                    let list_len: u64 = parent_node.right as u64;
+                    let list_cap: u64 = |terms|::arena_prop_list_len(@$arena);
+                    let target_index: u64 = parent_header.count_or_index;
+                    match parent_node.kind == |terms|::PROP_DISJUNCTION && target_index < list_len && list_len <= list_cap && list_len <= |terms|::COMPACT_PROP_LIST_CAP
+                            && list_start <= |terms|::COMPACT_PROP_LIST_CAP && list_start <= list_cap - list_len && list_start <= |terms|::COMPACT_PROP_LIST_CAP - list_len {
+                        true -> {
+                            let elem_idx: u64 = list_start + target_index;
+                            match elem_idx < |terms|::COMPACT_PROP_LIST_CAP {
+                                true -> arena.prop_lists[elem_idx],
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        },
+                        false -> |terms|::INVALID_HANDLE
+                    }
+                },
+                parent_header.tag == RULE_DISJUNCTION_ELIM ->
+                    match position >= 1u64 {
+                        true -> parent,
+                        false -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_IMPLICATION_INTRO ->
+                    match parent_node.kind == |terms|::PROP_IMPLICATION {
+                        true -> parent_node.right,
+                        false -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_IMPLICATION_ELIM ->
+                    match {
+                        position == 0u64 -> {
+                            let lifted: u32 = |rewrites|::lift_fixed_integer_relation_local(arena, parent);
+                            match lifted != |terms|::INVALID_HANDLE {
+                                true -> lifted,
+                                false -> |rewrites|::lower_integer_math_relation_local(arena, parent)
+                            }
+                        },
+                        position == 1u64 && prior_children.length >= 1u64 ->
+                            |terms|::make_prop_binary(arena, |terms|::PROP_IMPLICATION, prior_children[0u64], parent),
+                        _ -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_EQUALITY_TRANSITIVITY ->
+                    match position != 1u64 || prior_children.length < 1u64 {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let first_idx: u64 = prior_children[0u64] as u64;
+                            match first_idx >= |terms|::arena_prop_len(@$arena) {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> {
+                                    let first_node: |terms|::CompactPropNode = arena.props[first_idx];
+                                    match (first_node.kind == |terms|::PROP_EQUAL && parent_node.kind == |terms|::PROP_EQUAL) || (first_node.kind == |terms|::PROP_MATH_EQUAL
+                                            && parent_node.kind == |terms|::PROP_MATH_EQUAL) {
+                                        false -> |terms|::INVALID_HANDLE,
+                                        true ->
+                                            match parent_header.flag {
+                                                true -> |terms|::make_prop_binary(arena, parent_node.kind, parent_node.left, first_node.left),
+                                                false -> |terms|::make_prop_binary(arena, parent_node.kind, first_node.right, parent_node.right)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                parent_header.tag == RULE_EQUALITY_SYMMETRY ->
+                    match parent_node.kind == |terms|::PROP_EQUAL || parent_node.kind == |terms|::PROP_MATH_EQUAL {
+                        true -> |terms|::make_prop_binary(arena, parent_node.kind, parent_node.right, parent_node.left),
+                        false -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_INTEGER_ORDER_WEAKENING ->
+                    match {
+                        parent_node.kind == |terms|::PROP_LESS_OR_EQUAL ->
+                            match |terms|::scalar_equal(@$arena, parent_node.left, parent_node.right) {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, parent_node.left, parent_node.right),
+                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, parent_node.left, parent_node.right)
+                            },
+                        parent_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL ->
+                            match |terms|::math_equal(@$arena, parent_node.left, parent_node.right) {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, parent_node.left, parent_node.right),
+                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, parent_node.left, parent_node.right)
+                            },
+                        _ -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_INTEGER_ORDER_DISCRETENESS ->
+                    match {
+                        parent_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL -> {
+                            let left_idx: u64 = parent_node.left as u64;
+                            match left_idx >= |terms|::arena_math_len(@$arena) {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> {
+                                    let left_math: |terms|::CompactMathNode = arena.maths[left_idx];
+                                    match left_math.kind == |terms|::MATH_ADD && is_math_literal_one(@$arena, left_math.right) {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, left_math.left, parent_node.right),
+                                        false -> |terms|::INVALID_HANDLE
+                                    }
+                                }
+                            }
+                        },
+                        parent_node.kind == |terms|::PROP_LESS_OR_EQUAL -> {
+                            let prev_left: u32 = |rewrites|::shift_integer_literal(arena, parent_node.left, -1i64);
+                            match prev_left != |terms|::INVALID_HANDLE {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, prev_left, parent_node.right),
+                                false -> {
+                                    let next_right: u32 = |rewrites|::shift_integer_literal(arena, parent_node.right, 1i64);
+                                    match next_right != |terms|::INVALID_HANDLE {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, parent_node.left, next_right),
+                                        false -> |terms|::INVALID_HANDLE
+                                    }
+                                }
+                            }
+                        },
+                        parent_node.kind == |terms|::PROP_LESS -> {
+                            let prev_right: u32 = |rewrites|::shift_integer_literal(arena, parent_node.right, -1i64);
+                            match prev_right != |terms|::INVALID_HANDLE {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, parent_node.left, prev_right),
+                                false -> {
+                                    let next_left: u32 = |rewrites|::shift_integer_literal(arena, parent_node.left, 1i64);
+                                    match next_left != |terms|::INVALID_HANDLE {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, next_left, parent_node.right),
+                                        false -> |terms|::INVALID_HANDLE
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_INTEGER_MATH_ORDER_TRANSLATION -> {
+                    let is_math_ord: bool8 = parent_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL || parent_node.kind == |terms|::PROP_MATH_LESS;
+                    let math_count: u64 = |terms|::arena_math_len(@$arena);
+                    let left_idx: u64 = parent_node.left as u64;
+                    let right_idx: u64 = parent_node.right as u64;
+                    match !is_math_ord || left_idx >= math_count || right_idx >= math_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let left_math: |terms|::CompactMathNode = arena.maths[left_idx];
+                            let right_math: |terms|::CompactMathNode = arena.maths[right_idx];
+                            match left_math.kind == |terms|::MATH_ADD && right_math.kind == |terms|::MATH_ADD {
+                                false -> |terms|::INVALID_HANDLE,
+                                true ->
+                                    match {
+                                        |terms|::math_equal(@$arena, left_math.right, parent_header.addend_math) && |terms|::math_equal(@$arena, right_math.right, parent_header.addend_math) ->
+                                            |terms|::make_prop_binary(arena, parent_node.kind, left_math.left, right_math.left),
+                                        |terms|::math_equal(@$arena, left_math.left, parent_header.addend_math) && |terms|::math_equal(@$arena, right_math.left, parent_header.addend_math) ->
+                                            |terms|::make_prop_binary(arena, parent_node.kind, left_math.right, right_math.right),
+                                        _ -> |terms|::INVALID_HANDLE
+                                    }
+                            }
+                        }
+                    }
+                },
+                parent_header.tag == RULE_INTEGER_ORDER_ANTISYMMETRY ->
+                    match {
+                        parent_node.kind == |terms|::PROP_EQUAL ->
+                            match position == 0u64 {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, parent_node.left, parent_node.right),
+                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, parent_node.right, parent_node.left)
+                            },
+                        parent_node.kind == |terms|::PROP_MATH_EQUAL ->
+                            match position == 0u64 {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, parent_node.left, parent_node.right),
+                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, parent_node.right, parent_node.left)
+                            },
+                        _ -> |terms|::INVALID_HANDLE
+                    },
+                parent_header.tag == RULE_INTEGER_LE_TRANSITIVITY ->
+                    match position != 1u64 || prior_children.length < 1u64 {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let first_idx: u64 = prior_children[0u64] as u64;
+                            match first_idx >= |terms|::arena_prop_len(@$arena) {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> {
+                                    let first_node: |terms|::CompactPropNode = arena.props[first_idx];
+                                    match (first_node.kind == |terms|::PROP_LESS_OR_EQUAL && parent_node.kind == |terms|::PROP_LESS_OR_EQUAL)
+                                            || (first_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && parent_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL) {
+                                        false -> |terms|::INVALID_HANDLE,
+                                        true ->
+                                            match parent_header.flag {
+                                                true -> |terms|::make_prop_binary(arena, parent_node.kind, parent_node.left, first_node.left),
+                                                false -> |terms|::make_prop_binary(arena, parent_node.kind, first_node.right, parent_node.right)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                parent_header.tag == RULE_INTEGER_STRICT_TRANSITIVITY ->
+                    match position != 1u64 || prior_children.length < 1u64 {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let first_idx: u64 = prior_children[0u64] as u64;
+                            match first_idx >= |terms|::arena_prop_len(@$arena) {
+                                true -> |terms|::INVALID_HANDLE,
+                                false -> {
+                                    let first_node: |terms|::CompactPropNode = arena.props[first_idx];
+                                    match {
+                                        parent_node.kind == |terms|::PROP_LESS && first_node.kind == |terms|::PROP_LESS_OR_EQUAL ->
+                                            match parent_header.flag {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, parent_node.left, first_node.left),
+                                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, first_node.right, parent_node.right)
+                                            },
+                                        parent_node.kind == |terms|::PROP_LESS && first_node.kind == |terms|::PROP_LESS ->
+                                            match parent_header.flag {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, parent_node.left, first_node.left),
+                                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, first_node.right, parent_node.right)
+                                            },
+                                        parent_node.kind == |terms|::PROP_MATH_LESS && first_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL ->
+                                            match parent_header.flag {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, parent_node.left, first_node.left),
+                                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, first_node.right, parent_node.right)
+                                            },
+                                        parent_node.kind == |terms|::PROP_MATH_LESS && first_node.kind == |terms|::PROP_MATH_LESS ->
+                                            match parent_header.flag {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, parent_node.left, first_node.left),
+                                                false -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, first_node.right, parent_node.right)
+                                            },
+                                        _ -> |terms|::INVALID_HANDLE
+                                    }
+                                }
+                            }
+                        }
+                    },
+                parent_header.tag == RULE_INTEGER_ORDER_SUBSTITUTION ->
+                    match position != 1u64 || prior_children.length < 1u64 {
+                        true -> |terms|::INVALID_HANDLE,
+                        false ->
+                            match {
+                                parent_header.order_mode == SUBST_EQUALITY_FIRST ->
+                                    |rewrites|::synthesize_substituted_relation(arena, parent, prior_children[0u64], parent_header.count_or_index),
+                                parent_header.order_mode == SUBST_RELATION_FIRST_FORWARD ->
+                                    |rewrites|::synthesize_substituted_equality(arena, parent, prior_children[0u64], parent_header.count_or_index, false),
+                                parent_header.order_mode == SUBST_RELATION_FIRST_REVERSE ->
+                                    |rewrites|::synthesize_substituted_equality(arena, parent, prior_children[0u64], parent_header.count_or_index, true),
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                    },
+                parent_header.tag == RULE_INTEGER_POWER_OF_TWO_ORDER -> {
+                    let math_count: u64 = |terms|::arena_math_len(@$arena);
+                    let left_idx: u64 = parent_node.left as u64;
+                    let right_idx: u64 = parent_node.right as u64;
+                    match parent_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && left_idx < math_count && right_idx < math_count {
+                        false -> |terms|::INVALID_HANDLE,
+                        true -> {
+                            let left_math: |terms|::CompactMathNode = arena.maths[left_idx];
+                            let right_math: |terms|::CompactMathNode = arena.maths[right_idx];
+                            match left_math.kind == |terms|::MATH_SHL && right_math.kind == |terms|::MATH_SHL {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, left_math.right, right_math.right),
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                },
+                _ -> |terms|::INVALID_HANDLE
+            }
+        }
+    };
+    outcome
+}
+
+public machine synthesize_bottom_up_conclusion(
+    arena: @mutable |terms|::CompactTermArena,
+    header: OracleRuleHeader,
+    child_conclusions: @[u32]
+) -> u32 {
+    let prop_count: u64 = |terms|::arena_prop_len(@$arena);
+    let outcome: u32 = match {
+        header.tag == RULE_VALUE_EQUALITY_TRANSPORT -> {
+            let eq_count: u64 = header.count_or_index;
+            match eq_count < 18446744073709551615u64 && child_conclusions.length == eq_count + 1u64 {
+                true -> |rewrites|::synthesize_value_transport_premise(arena, child_conclusions[eq_count], @child_conclusions[..eq_count]),
+                false -> |terms|::INVALID_HANDLE
+            }
+        },
+        header.tag == RULE_PREDICATE_DENOTATION ->
+            match child_conclusions.length >= 1u64 {
+                true -> |rewrites|::synthesize_predicate_denotation(arena, child_conclusions[0u64]),
+                false -> |terms|::INVALID_HANDLE
+            },
+        header.tag == RULE_CONJUNCTION_INTRO ->
+            match header.count_or_index > 0u64 && child_conclusions.length == header.count_or_index {
+                true -> |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, child_conclusions),
+                false -> |terms|::INVALID_HANDLE
+            },
+        header.tag == RULE_CONJUNCTION_ELIM ->
+            match child_conclusions.length < 1u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let conj_idx: u64 = child_conclusions[0u64] as u64;
+                    match conj_idx >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let node: |terms|::CompactPropNode = arena.props[conj_idx];
+                            let list_start: u64 = node.left as u64;
+                            let list_len: u64 = node.right as u64;
+                            let list_cap: u64 = |terms|::arena_prop_list_len(@$arena);
+                            match node.kind == |terms|::PROP_CONJUNCTION && header.count_or_index < list_len && list_len <= list_cap && list_len <= |terms|::COMPACT_PROP_LIST_CAP
+                                    && list_start <= |terms|::COMPACT_PROP_LIST_CAP && list_start <= list_cap - list_len && list_start <= |terms|::COMPACT_PROP_LIST_CAP - list_len {
+                                true -> {
+                                    let elem_idx: u64 = list_start + header.count_or_index;
+                                    match elem_idx < |terms|::COMPACT_PROP_LIST_CAP {
+                                        true -> arena.prop_lists[elem_idx],
+                                        false -> |terms|::INVALID_HANDLE
+                                    }
+                                },
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_IMPLICATION_ELIM ->
+            match child_conclusions.length < 2u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let imp_idx: u64 = child_conclusions[1u64] as u64;
+                    match imp_idx >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let node: |terms|::CompactPropNode = arena.props[imp_idx];
+                            match node.kind == |terms|::PROP_IMPLICATION {
+                                true -> node.right,
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_EQUALITY_TRANSITIVITY ->
+            match child_conclusions.length < 2u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let left_handle: u32 = match header.flag {
+                        true -> child_conclusions[1u64],
+                        false -> child_conclusions[0u64]
+                    };
+                    let right_handle: u32 = match header.flag {
+                        true -> child_conclusions[0u64],
+                        false -> child_conclusions[1u64]
+                    };
+                    let left_index: u64 = left_handle as u64;
+                    let right_index: u64 = right_handle as u64;
+                    match left_index >= prop_count || right_index >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let left_node: |terms|::CompactPropNode = arena.props[left_index];
+                            let right_node: |terms|::CompactPropNode = arena.props[right_index];
+                            match {
+                                left_node.kind == |terms|::PROP_EQUAL && right_node.kind == |terms|::PROP_EQUAL && |terms|::scalar_equal(@$arena, left_node.right, right_node.left) ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, left_node.left, right_node.right),
+                                left_node.kind == |terms|::PROP_MATH_EQUAL && right_node.kind == |terms|::PROP_MATH_EQUAL && |terms|::math_equal(@$arena, left_node.right, right_node.left) ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, left_node.left, right_node.right),
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_EQUALITY_SYMMETRY ->
+            match child_conclusions.length < 1u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let child_idx: u64 = child_conclusions[0u64] as u64;
+                    match child_idx >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let node: |terms|::CompactPropNode = arena.props[child_idx];
+                            match node.kind == |terms|::PROP_EQUAL || node.kind == |terms|::PROP_MATH_EQUAL {
+                                true -> |terms|::make_prop_binary(arena, node.kind, node.right, node.left),
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_ORDER_WEAKENING ->
+            match child_conclusions.length < 1u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let child_idx: u64 = child_conclusions[0u64] as u64;
+                    match child_idx >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let node: |terms|::CompactPropNode = arena.props[child_idx];
+                            match {
+                                node.kind == |terms|::PROP_LESS || node.kind == |terms|::PROP_EQUAL ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, node.left, node.right),
+                                node.kind == |terms|::PROP_MATH_LESS ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, node.left, node.right),
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_ORDER_DISCRETENESS ->
+            match child_conclusions.length < 1u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let child_idx: u64 = child_conclusions[0u64] as u64;
+                    match child_idx >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let node: |terms|::CompactPropNode = arena.props[child_idx];
+                            match {
+                                node.kind == |terms|::PROP_MATH_LESS -> {
+                                    let one_math: u32 = |terms|::make_math_literal(arena, false, 1u64, 0u64);
+                                    let left_plus_one: u32 = |terms|::make_math_binary(arena, |terms|::MATH_ADD, node.left, one_math);
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, left_plus_one, node.right)
+                                },
+                                node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL -> {
+                                    let left_idx: u64 = node.left as u64;
+                                    match left_idx >= |terms|::arena_math_len(@$arena) {
+                                        true -> |terms|::INVALID_HANDLE,
+                                        false -> {
+                                            let left_math: |terms|::CompactMathNode = arena.maths[left_idx];
+                                            match left_math.kind == |terms|::MATH_ADD && is_math_literal_one(@$arena, left_math.right) {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, left_math.left, node.right),
+                                                false -> |terms|::INVALID_HANDLE
+                                            }
+                                        }
+                                    }
+                                },
+                                node.kind == |terms|::PROP_LESS -> {
+                                    let next_left: u32 = |rewrites|::shift_integer_literal(arena, node.left, 1i64);
+                                    match next_left != |terms|::INVALID_HANDLE {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, next_left, node.right),
+                                        false -> {
+                                            let prev_right: u32 = |rewrites|::shift_integer_literal(arena, node.right, -1i64);
+                                            match prev_right != |terms|::INVALID_HANDLE {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, node.left, prev_right),
+                                                false -> |terms|::INVALID_HANDLE
+                                            }
+                                        }
+                                    }
+                                },
+                                node.kind == |terms|::PROP_LESS_OR_EQUAL -> {
+                                    let next_right: u32 = |rewrites|::shift_integer_literal(arena, node.right, 1i64);
+                                    match next_right != |terms|::INVALID_HANDLE {
+                                        true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, node.left, next_right),
+                                        false -> {
+                                            let prev_left: u32 = |rewrites|::shift_integer_literal(arena, node.left, -1i64);
+                                            match prev_left != |terms|::INVALID_HANDLE {
+                                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, prev_left, node.right),
+                                                false -> |terms|::INVALID_HANDLE
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_MATH_ORDER_TRANSLATION ->
+            match child_conclusions.length < 1u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let child_idx: u64 = child_conclusions[0u64] as u64;
+                    match child_idx >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let node: |terms|::CompactPropNode = arena.props[child_idx];
+                            match node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL || node.kind == |terms|::PROP_MATH_LESS {
+                                false -> |terms|::INVALID_HANDLE,
+                                true -> {
+                                    let translated_left: u32 = |terms|::make_math_binary(arena, |terms|::MATH_ADD, node.left, header.addend_math);
+                                    let translated_right: u32 = |terms|::make_math_binary(arena, |terms|::MATH_ADD, node.right, header.addend_math);
+                                    |terms|::make_prop_binary(arena, node.kind, translated_left, translated_right)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_ORDER_ANTISYMMETRY ->
+            match child_conclusions.length < 2u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let left_index: u64 = child_conclusions[0u64] as u64;
+                    let right_index: u64 = child_conclusions[1u64] as u64;
+                    match left_index >= prop_count || right_index >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let left_node: |terms|::CompactPropNode = arena.props[left_index];
+                            let right_node: |terms|::CompactPropNode = arena.props[right_index];
+                            match {
+                                left_node.kind == |terms|::PROP_LESS_OR_EQUAL && right_node.kind == |terms|::PROP_LESS_OR_EQUAL && |terms|::scalar_equal(@$arena, left_node.left, right_node.right) && |terms|::scalar_equal(@$arena, left_node.right, right_node.left) ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, left_node.left, left_node.right),
+                                left_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && right_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && |terms|::math_equal(@$arena, left_node.left, right_node.right) && |terms|::math_equal(@$arena, left_node.right, right_node.left) ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, left_node.left, left_node.right),
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_LE_TRANSITIVITY ->
+            match child_conclusions.length < 2u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let left_handle: u32 = match header.flag {
+                        true -> child_conclusions[1u64],
+                        false -> child_conclusions[0u64]
+                    };
+                    let right_handle: u32 = match header.flag {
+                        true -> child_conclusions[0u64],
+                        false -> child_conclusions[1u64]
+                    };
+                    let left_index: u64 = left_handle as u64;
+                    let right_index: u64 = right_handle as u64;
+                    match left_index >= prop_count || right_index >= prop_count {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let left_node: |terms|::CompactPropNode = arena.props[left_index];
+                            let right_node: |terms|::CompactPropNode = arena.props[right_index];
+                            match {
+                                left_node.kind == |terms|::PROP_LESS_OR_EQUAL && right_node.kind == |terms|::PROP_LESS_OR_EQUAL && |terms|::scalar_equal(@$arena, left_node.right, right_node.left) ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_LESS_OR_EQUAL, left_node.left, right_node.right),
+                                left_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && right_node.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && |terms|::math_equal(@$arena, left_node.right, right_node.left) ->
+                                    |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, left_node.left, right_node.right),
+                                _ -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_STRICT_TRANSITIVITY ->
+            match child_conclusions.length < 2u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let left_handle: u32 = match header.flag {
+                        true -> child_conclusions[1u64],
+                        false -> child_conclusions[0u64]
+                    };
+                    let right_handle: u32 = match header.flag {
+                        true -> child_conclusions[0u64],
+                        false -> child_conclusions[1u64]
+                    };
+                    let left_scalar: |rewrites|::OrderParts = |rewrites|::scalar_order_parts(@$arena, left_handle);
+                    let right_scalar: |rewrites|::OrderParts = |rewrites|::scalar_order_parts(@$arena, right_handle);
+                    match left_scalar.ok && right_scalar.ok {
+                        true ->
+                            match (left_scalar.strict || right_scalar.strict) && |terms|::scalar_equal(@$arena, left_scalar.right, right_scalar.left) {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_LESS, left_scalar.left, right_scalar.right),
+                                false -> |terms|::INVALID_HANDLE
+                            },
+                        false -> {
+                            let left_math: |rewrites|::OrderParts = |rewrites|::math_order_parts(@$arena, left_handle);
+                            let right_math: |rewrites|::OrderParts = |rewrites|::math_order_parts(@$arena, right_handle);
+                            match left_math.ok && right_math.ok && (left_math.strict || right_math.strict) && |terms|::math_equal(
+                                    @$arena,
+                                    left_math.right,
+                                    right_math.left
+                                ) {
+                                true -> |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS, left_math.left, right_math.right),
+                                false -> |terms|::INVALID_HANDLE
+                            }
+                        }
+                    }
+                }
+            },
+        header.tag == RULE_INTEGER_ORDER_SUBSTITUTION ->
+            match child_conclusions.length < 2u64 {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    let equality_child: u32 = match subst_is_relation_first(header.order_mode) {
+                        true -> child_conclusions[1u64],
+                        false -> child_conclusions[0u64]
+                    };
+                    let relation_child: u32 = match subst_is_relation_first(header.order_mode) {
+                        true -> child_conclusions[0u64],
+                        false -> child_conclusions[1u64]
+                    };
+                    |rewrites|::synthesize_substituted_relation(arena, relation_child, equality_child, header.count_or_index)
+                }
+            },
+        _ -> |terms|::INVALID_HANDLE
+    };
+    outcome
+}
+
+public machine non_synthesized_conclusion_modes(
+    arena: @mutable |terms|::CompactTermArena,
+    rule_tag: u8,
+    has_primitive_tag: bool8,
+    primitive_tag: u8,
+    cited_premise: u32,
+    child_count: u64,
+    out_modes: @mutable [u8; 4]
+) -> u64
+    ensures result >= 1u64 && result <= 4u64
+{
+    let outcome: u64 = match {
+        rule_tag == RULE_PRIMITIVE && has_primitive_tag && primitive_tag == PRIM_TRUTH -> {
+            out_modes[0u64] = MODE_FORCED_TRUTH;
+            out_modes[1u64] = MODE_EXPLICIT;
+            2u64
+        },
+        (rule_tag == RULE_SEMANTIC_AXIOM || rule_tag == RULE_ASSUMPTION) && cited_premise != |terms|::INVALID_HANDLE -> {
+            out_modes[0u64] = MODE_PREMISE;
+            let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+            let lifted: u32 = |rewrites|::lift_fixed_integer_relation_local(arena, cited_premise);
+            |terms|::arena_rewind(arena, mark);
+            let has_lifted: bool8 = lifted != |terms|::INVALID_HANDLE;
+            let lowered: u32 = |rewrites|::lower_integer_math_relation_local(arena, cited_premise);
+            |terms|::arena_rewind(arena, mark);
+            let has_lowered: bool8 = lowered != |terms|::INVALID_HANDLE;
+            match {
+                has_lifted && has_lowered -> {
+                    out_modes[1u64] = MODE_LIFTED_PREMISE;
+                    out_modes[2u64] = MODE_LOWERED_PREMISE;
+                    out_modes[3u64] = MODE_EXPLICIT;
+                    4u64
+                },
+                has_lifted -> {
+                    out_modes[1u64] = MODE_LIFTED_PREMISE;
+                    out_modes[2u64] = MODE_EXPLICIT;
+                    3u64
+                },
+                has_lowered -> {
+                    out_modes[1u64] = MODE_LOWERED_PREMISE;
+                    out_modes[2u64] = MODE_EXPLICIT;
+                    3u64
+                },
+                _ -> {
+                    out_modes[1u64] = MODE_EXPLICIT;
+                    2u64
+                }
+            }
+        },
+        supports_bottom_up(rule_tag) && child_count > 0u64 -> {
+            out_modes[0u64] = MODE_BOTTOM_UP;
+            out_modes[1u64] = MODE_EXPLICIT;
+            2u64
+        },
+        _ -> {
+            out_modes[0u64] = MODE_EXPLICIT;
+            1u64
+        }
+    };
+    outcome
+}

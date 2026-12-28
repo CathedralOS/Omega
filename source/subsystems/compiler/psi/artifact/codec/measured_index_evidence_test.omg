@@ -8,10 +8,10 @@ use measured_index_evidence.omg as measured;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
-use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
-use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/declarations/places.omg;
-use {psi_declaration_encoding}/wire.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {psi_semantics_structural_projections}/static_path.omg as path;
 
@@ -34,60 +34,61 @@ machine goal(
     |place|::measured_index_goal(@operations[..], @segments[..], 1, |path|::PathSpan { start: 0, len: 2 }, field, count)
 }
 
-machine read_value(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    id: u64
+public machine check_u64_scalar_value(
+    arena: @|terms|::CompactTermArena,
+    handle: u32,
+    expected_id: u64
 )
-    crashes? Trap {
-    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 1);
-    |fixtures|::require_ok(|wire|::read_id(reader, bytes).value == id);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == |places|::SCALAR_INTEGER);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == |places|::INT_WIRE_UNSIGNED);
-    |fixtures|::require_ok(|wire|::read_u16(reader, bytes).value == 64);
+    crashes? Trap
+{
+    |fixtures|::require_ok((handle as u64) < |terms|::COMPACT_SCALAR_CAP);
+    let node: |terms|::CompactScalarNode = arena.scalars[handle];
+    |fixtures|::require_ok(node.kind == |terms|::SCALAR_VALUE_INT && node.int_type.carrier == |terms|::CARRIER_FIXED && node.int_type.sign == |terms|::SIGN_UNSIGNED
+        && node.int_type.bits == 64u16 && node.value_u64 == expected_id);
 }
 
-machine read_math_value(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    id: u64
+machine check_u64_math_value(
+    arena: @|terms|::CompactTermArena,
+    handle: u32,
+    expected_id: u64
 )
-    crashes? Trap {
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 2);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == |places|::INT_WIRE_UNSIGNED);
-    |fixtures|::require_ok(|wire|::read_u16(reader, bytes).value == 64);
-    |fixtures|::require_ok(|wire|::read_id(reader, bytes).value == id);
+    crashes? Trap
+{
+    |fixtures|::require_ok((handle as u64) < |terms|::COMPACT_MATH_CAP);
+    let node: |terms|::CompactMathNode = arena.maths[handle];
+    |fixtures|::require_ok(node.kind == |terms|::MATH_VALUE && node.source_type.carrier == |terms|::CARRIER_FIXED && node.source_type.sign == |terms|::SIGN_UNSIGNED
+        && node.source_type.bits == 64u16 && node.mag_low == expected_id);
 }
 
-machine read_goal(
-    reader: @mutable |wire|::WireReader,
+machine check_goal_bytes(
     bytes: @[u8],
     access: u64
-)
-    crashes? Trap {
-    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
-    match access == 1 {
+) -> u64
+    crashes? Trap
+{
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable scratch: |tables|::PropositionScratch;
+    let res: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, bytes, 0u64, @mutable scratch);
+    |fixtures|::require_ok(res.ok && (res.handle as u64) < |terms|::COMPACT_PROP_CAP);
+    let prop: |terms|::CompactPropNode = arena.props[res.handle];
+    match access == 1u64 {
         true -> {
-            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 5);
-            read_value(reader, bytes, 4294967301);
-            read_value(reader, bytes, 4294967302);
+            |fixtures|::require_ok(prop.kind == |terms|::PROP_LESS);
+            check_u64_scalar_value(@arena, prop.left, 4294967301u64);
+            check_u64_scalar_value(@arena, prop.right, 4294967302u64);
         },
         false -> {
-            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 16);
-            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 3);
-            read_math_value(reader, bytes, 4294967301);
-            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 1);
-            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 0);
-            |fixtures|::require_ok(|wire|::read_u64(reader, bytes).value == access);
-            |fixtures|::require_ok(|wire|::read_u64(reader, bytes).value == 0);
-            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 3);
-            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 0);
-            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
-            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
-            read_math_value(reader, bytes, 4294967302);
+            |fixtures|::require_ok(prop.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (prop.left as u64) < |terms|::COMPACT_MATH_CAP);
+            let sum: |terms|::CompactMathNode = arena.maths[prop.left];
+            |fixtures|::require_ok(sum.kind == |terms|::MATH_ADD && (sum.right as u64) < |terms|::COMPACT_MATH_CAP);
+            check_u64_math_value(@arena, sum.left, 4294967301u64);
+            let addend: |terms|::CompactMathNode = arena.maths[sum.right];
+            |fixtures|::require_ok(addend.kind == |terms|::MATH_LIT_POS && !addend.negative && addend.mag_low == access && addend.mag_high == 0u64);
+            check_u64_math_value(@arena, prop.right, 4294967302u64);
         }
     };
+    res.next
 }
 
 machine round_trip(
@@ -96,45 +97,37 @@ machine round_trip(
     expected_axioms: u64,
     access: u64
 )
-    crashes? Trap {
-    |fixtures|::require_ok(input.evidence_seal_count == 1);
-    let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
-    |fixtures|::require_ok(seal.machine_id == 9 && seal.obligation_id == 17 && seal.payload_offset == 0);
+    crashes? Trap
+{
+    |fixtures|::require_ok(input.evidence_seal_count == 1u64);
+    let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0u64];
+    |fixtures|::require_ok(seal.machine_id == 9u64 && seal.obligation_id == 17u64 && seal.payload_offset == 0u64);
     let size: u64 = input.evidence_payload_len;
     |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
     let bytes: @[u8] = @input.evidence_payload_bytes[..size];
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    read_goal(@mutable reader, bytes, access);
-    let width: u64 = reader.offset;
-    reader.offset = 0;
-    |fixtures|::require_ok(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |codec|::CODEC_OK && reader.offset == width);
-    let assumptions: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
-    let axioms: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
-    |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == expected_assumptions);
-    |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == expected_axioms);
-    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
-    // A bounded word selector has an extra order translation node.
-    let left: u32 = match access > 1 && expected_axioms == 0 {
-        true -> 3,
-        false -> 2
-    };
-    let rule: u8 = match access == 1 {
-        true -> 21,
-        false -> 20
-    };
-    |fixtures|::require_ok(size >= 9 && width <= size - 9);
-    reader.offset = size - 9 - width;
-    |fixtures|::require_ok(|wire|::read_u8(@mutable reader, bytes).value == rule);
-    read_goal(@mutable reader, bytes, access);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == left);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == left +% 1 && reader.offset == size);
+    let goal_width: u64 = check_goal_bytes(bytes, access);
+    |fixtures|::require_ok(|oevd|::check_publication_payload(bytes));
+    mutable arena: |terms|::CompactTermArena;
+    mutable prop_scratch: |tables|::PropositionScratch;
+    mutable a_spans: [|oracle|::ByteSpan; 16];
+    mutable x_spans: [|oracle|::ByteSpan; 16];
+    let parts: |oracle|::RawSealPartsResult = |prop_pool|::parse_raw_seal_parts_with_arena(
+        @mutable arena,
+        @mutable prop_scratch,
+        bytes,
+        @mutable a_spans[..],
+        @mutable x_spans[..]
+    );
+    |fixtures|::require_ok(parts.ok && parts.goal_end == goal_width && parts.assumption_count == expected_assumptions && parts.axiom_count == expected_axioms
+        && parts.proof_system_marker == |oracle|::PROOF_SYSTEM_MARKER_CANONICAL);
 }
 
 public machine test_native_measured_goal_keeps_both_value_ids(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies MeasuredIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     mutable payload: |integer|::Payload;
     mutable index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
@@ -145,9 +138,10 @@ public machine test_native_measured_goal_keeps_both_value_ids(
         ..
     };
     |fixtures|::require_ok(|measured|::encode_goal(@mutable payload, index));
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    read_goal(@mutable reader, @payload.bytes[..], 1);
-    |fixtures|::require_ok(reader.offset == payload.cursor.next_pos);
+    let used: u64 = payload.cursor.next_pos;
+    |fixtures|::require_ok(used > 0u64 && used <= payload.bytes.length);
+    let width: u64 = check_goal_bytes(@payload.bytes[..used], 1u64);
+    |fixtures|::require_ok(width == used);
 
     index.extent = 4;
     |fixtures|::require_ok(!|measured|::encode_goal(@mutable payload, index));
@@ -165,7 +159,8 @@ public machine test_live_length_not_literal_extent(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies MeasuredIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let length: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 18446744073709551615, .. };
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
     let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
@@ -181,7 +176,8 @@ public machine test_refuse_missing_measurement_or_unproved_separation(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies MeasuredIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let length: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 9, .. };
     let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
     mutable index: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
@@ -210,7 +206,8 @@ public machine test_codec_root_entrypoints_wiring(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies MeasuredIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. envelope: resource refusal predicate and encoded length.
     |fixtures|::require_ok(|entry|::envelope_is_resource_refusal(|env|::ENV_INPUT_TOO_LARGE));
     |fixtures|::require_ok(!|entry|::envelope_is_resource_refusal(|env|::ENV_OK));
@@ -243,7 +240,8 @@ public machine test_measured_words_bound_the_whole_operation(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies MeasuredIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
     let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
     let high: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 18446744073709551612, .. };

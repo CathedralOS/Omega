@@ -1,0 +1,3591 @@
+// Oracle-Based PCC v3 proof encoder, constant-RAM iterative validator, raw seal
+// payload parser, and streaming zero-copy BLAKE3 seal fingerprint hasher.
+// 1:1 Omega port of `source-rust/.../callable-encoding/src/oracle_bitstream.rs`
+// and `source-rust/.../wire/src/verification/obligation_evidence/codec.rs`.
+
+use verification/oracle_bitstream/bitstream.omg as bits;
+use verification/oracle_bitstream/compact_terms.omg as terms;
+use verification/oracle_bitstream/term_rewrites.omg as rewrites;
+use verification/oracle_bitstream/synthesis.omg as synth;
+use {psi_packed_tables}/varint.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+
+public const PROOF_SYSTEM_MARKER_CANONICAL: u16 = 12u16;
+public const ORACLE_SEAL_DOMAIN: [u8; 36] = "psi-obligation-evidence-fingerprint\0";
+
+public const PROOF_NODE_CAP: u64 = 1024u64;
+public const PROOF_CHILD_CAP: u64 = 2048u64;
+public const WITNESS_INDEX_CAP: u64 = 512u64;
+public const WITNESS_OPT_CAP: u64 = 512u64;
+const STACK_DEPTH_CAP: u64 = 256u64;
+const CHILD_POOL_CAP: u64 = 4096u64;
+const LOCAL_SCOPE_CAP: u64 = 256u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+const FINISH_NONE: u8 = 0u8;
+const FINISH_REJECT_CANONICAL_BOTTOM_UP: u8 = 1u8;
+const FINISH_BOTTOM_UP: u8 = 2u8;
+
+// =========================================================================
+// Flat Proof AST Arena (for Encoding Oracle-PCC v3 Certificates)
+// =========================================================================
+
+// Witness payload for `IntegerAffineBound` (tag 23) or `IntegerCastBound` (tag 26).
+public data AffineOrCastWitness [copy] {
+    root_scalar: u32;
+    target_scalar: u32;
+    def_start: u32;
+    def_len: u32;
+    lit_start: u32;
+    lit_len: u32;
+}
+
+public data OracleProofNode [copy] {
+    conclusion: u32;
+    rule_tag: u8;
+    primitive_tag: u8;
+    has_computed: bool8;
+    param_u64: u64;
+    addend_math: u32;
+    child_start: u32;
+    child_count: u32;
+    witness: AffineOrCastWitness;
+}
+
+public data OracleProofArena {
+    nodes: [OracleProofNode; PROOF_NODE_CAP];
+    node_count: u32;
+    children: [u32; PROOF_CHILD_CAP];
+    child_count: u32;
+    witness_indices: [u64; WITNESS_INDEX_CAP];
+    witness_index_count: u32;
+    witness_opt_present: [bool8; WITNESS_OPT_CAP];
+    witness_opt_values: [u64; WITNESS_OPT_CAP];
+    witness_opt_count: u32;
+}
+
+public machine proof_arena_reset(
+    proofs: @mutable OracleProofArena
+) {
+    proofs.node_count = 0u32;
+    proofs.child_count = 0u32;
+    proofs.witness_index_count = 0u32;
+    proofs.witness_opt_count = 0u32;
+}
+
+public machine proofs_node_len(
+    proofs: @OracleProofArena
+) -> u64
+    ensures result <= PROOF_NODE_CAP
+{
+    let count: u64 = proofs.node_count as u64;
+    transition count <= PROOF_NODE_CAP {
+        true -> count,
+        false -> PROOF_NODE_CAP
+    }
+}
+
+public machine proofs_child_len(
+    proofs: @OracleProofArena
+) -> u64
+    ensures result <= PROOF_CHILD_CAP
+{
+    let count: u64 = proofs.child_count as u64;
+    transition count <= PROOF_CHILD_CAP {
+        true -> count,
+        false -> PROOF_CHILD_CAP
+    }
+}
+
+public machine proofs_witness_index_len(
+    proofs: @OracleProofArena
+) -> u64
+    ensures result <= WITNESS_INDEX_CAP
+{
+    let count: u64 = proofs.witness_index_count as u64;
+    transition count <= WITNESS_INDEX_CAP {
+        true -> count,
+        false -> WITNESS_INDEX_CAP
+    }
+}
+
+public machine proofs_witness_opt_len(
+    proofs: @OracleProofArena
+) -> u64
+    ensures result <= WITNESS_OPT_CAP
+{
+    let count: u64 = proofs.witness_opt_count as u64;
+    transition count <= WITNESS_OPT_CAP {
+        true -> count,
+        false -> WITNESS_OPT_CAP
+    }
+}
+
+machine empty_witness(
+) -> AffineOrCastWitness {
+    AffineOrCastWitness {
+        root_scalar: |terms|::INVALID_HANDLE,
+        target_scalar: |terms|::INVALID_HANDLE,
+        def_start: 0u32,
+        def_len: 0u32,
+        lit_start: 0u32,
+        lit_len: 0u32
+    }
+}
+
+public machine proof_push_children(
+    proofs: @mutable OracleProofArena,
+    items: @[u32]
+) -> u32 {
+    let start: u64 = proofs_child_len(@$proofs);
+    let outcome: u32 = match items.length > PROOF_CHILD_CAP || start > PROOF_CHILD_CAP - items.length {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            copy_u32(@mutable proofs.children[start..start + items.length], items, 0u64);
+            proofs.child_count = (start + items.length) as u32;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_u32(
+        destination: @mutable [u32],
+        source: @[u32],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_u32(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine proof_push_witness_indices(
+    proofs: @mutable OracleProofArena,
+    items: @[u64]
+) -> u32 {
+    let start: u64 = proofs_witness_index_len(@$proofs);
+    let outcome: u32 = match items.length > WITNESS_INDEX_CAP || start > WITNESS_INDEX_CAP - items.length {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            copy_u64(@mutable proofs.witness_indices[start..start + items.length], items, 0u64);
+            proofs.witness_index_count = (start + items.length) as u32;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_u64(
+        destination: @mutable [u64],
+        source: @[u64],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_u64(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine proof_push_witness_optionals(
+    proofs: @mutable OracleProofArena,
+    present_flags: @[bool8],
+    values: @[u64]
+) -> u32 {
+    let start: u64 = proofs_witness_opt_len(@$proofs);
+    let outcome: u32 = match present_flags.length != values.length || present_flags.length > WITNESS_OPT_CAP || start > WITNESS_OPT_CAP - present_flags.length {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            copy_opt(
+                @mutable proofs.witness_opt_present[start..start + present_flags.length],
+                @mutable proofs.witness_opt_values[start..start + values.length],
+                present_flags,
+                values,
+                0u64
+            );
+            proofs.witness_opt_count = (start + present_flags.length) as u32;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_opt(
+        dest_present: @mutable [bool8],
+        dest_values: @mutable [u64],
+        src_present: @[bool8],
+        src_values: @[u64],
+        index: u64
+    )
+        requires index <= src_present.length
+            && src_present.length == src_values.length
+            && src_present.length <= dest_present.length
+            && src_values.length <= dest_values.length
+        terminates by src_present.length - index
+    {
+        match index < src_present.length {
+            true -> {
+                dest_present[index] = src_present[index];
+                dest_values[index] = src_values[index];
+                copy_opt(dest_present, dest_values, src_present, src_values, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine proof_push_node(
+    proofs: @mutable OracleProofArena,
+    node: OracleProofNode
+) -> u32 {
+    let index: u64 = proofs_node_len(@$proofs);
+    let outcome: u32 = match index >= PROOF_NODE_CAP || node.conclusion == |terms|::INVALID_HANDLE {
+        true -> |terms|::INVALID_HANDLE,
+        false -> {
+            proofs.nodes[index] = node;
+            proofs.node_count = (index + 1u64) as u32;
+            index as u32
+        }
+    };
+    outcome
+}
+
+public machine proof_make_primitive(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    judgment_tag: u8
+) -> u32 {
+    proof_push_node(
+        proofs,
+        OracleProofNode {
+            conclusion: conclusion,
+            rule_tag: |synth|::RULE_PRIMITIVE,
+            primitive_tag: judgment_tag,
+            has_computed: false,
+            param_u64: 0u64,
+            addend_math: |terms|::INVALID_HANDLE,
+            child_start: 0u32,
+            child_count: 0u32,
+            witness: empty_witness()
+        }
+    )
+}
+
+public machine proof_make_assumption(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    assumption_index: u64
+) -> u32 {
+    proof_push_node(
+        proofs,
+        OracleProofNode {
+            conclusion: conclusion,
+            rule_tag: |synth|::RULE_ASSUMPTION,
+            primitive_tag: 0u8,
+            has_computed: false,
+            param_u64: assumption_index,
+            addend_math: |terms|::INVALID_HANDLE,
+            child_start: 0u32,
+            child_count: 0u32,
+            witness: empty_witness()
+        }
+    )
+}
+
+public machine proof_make_semantic_axiom(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    axiom_index: u64
+) -> u32 {
+    proof_push_node(
+        proofs,
+        OracleProofNode {
+            conclusion: conclusion,
+            rule_tag: |synth|::RULE_SEMANTIC_AXIOM,
+            primitive_tag: 0u8,
+            has_computed: false,
+            param_u64: axiom_index,
+            addend_math: |terms|::INVALID_HANDLE,
+            child_start: 0u32,
+            child_count: 0u32,
+            witness: empty_witness()
+        }
+    )
+}
+
+public machine proof_make_unary(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    rule_tag: u8,
+    child: u32,
+    param_u64: u64
+) -> u32 {
+    let items: [u32; 1] = [child];
+    let start: u32 = proof_push_children(proofs, @items[..]);
+    let blank: AffineOrCastWitness = empty_witness();
+    transition child == |terms|::INVALID_HANDLE || start == |terms|::INVALID_HANDLE {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            proof_push_node(
+                proofs,
+                OracleProofNode {
+                    conclusion: conclusion,
+                    rule_tag: rule_tag,
+                    primitive_tag: 0u8,
+                    has_computed: false,
+                    param_u64: param_u64,
+                    addend_math: |terms|::INVALID_HANDLE,
+                    child_start: start,
+                    child_count: 1u32,
+                    witness: blank
+                }
+            )
+    }
+}
+
+public machine proof_make_binary(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    rule_tag: u8,
+    first_child: u32,
+    second_child: u32,
+    param_u64: u64
+) -> u32 {
+    let items: [u32; 2] = [first_child, second_child];
+    let start: u32 = proof_push_children(proofs, @items[..]);
+    let blank: AffineOrCastWitness = empty_witness();
+    transition first_child == |terms|::INVALID_HANDLE || second_child == |terms|::INVALID_HANDLE || start == |terms|::INVALID_HANDLE {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            proof_push_node(
+                proofs,
+                OracleProofNode {
+                    conclusion: conclusion,
+                    rule_tag: rule_tag,
+                    primitive_tag: 0u8,
+                    has_computed: false,
+                    param_u64: param_u64,
+                    addend_math: |terms|::INVALID_HANDLE,
+                    child_start: start,
+                    child_count: 2u32,
+                    witness: blank
+                }
+            )
+    }
+}
+
+public machine proof_make_nary(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    rule_tag: u8,
+    child_handles: @[u32],
+    param_u64: u64
+) -> u32 {
+    let start: u32 = proof_push_children(proofs, child_handles);
+    let blank: AffineOrCastWitness = empty_witness();
+    transition start == |terms|::INVALID_HANDLE || child_handles.length > PROOF_CHILD_CAP {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            proof_push_node(
+                proofs,
+                OracleProofNode {
+                    conclusion: conclusion,
+                    rule_tag: rule_tag,
+                    primitive_tag: 0u8,
+                    has_computed: false,
+                    param_u64: param_u64,
+                    addend_math: |terms|::INVALID_HANDLE,
+                    child_start: start,
+                    child_count: child_handles.length as u32,
+                    witness: blank
+                }
+            )
+    }
+}
+
+public machine proof_make_translation(
+    proofs: @mutable OracleProofArena,
+    conclusion: u32,
+    relation_child: u32,
+    addend_math: u32
+) -> u32 {
+    let items: [u32; 1] = [relation_child];
+    let start: u32 = proof_push_children(proofs, @items[..]);
+    let blank: AffineOrCastWitness = empty_witness();
+    transition relation_child == |terms|::INVALID_HANDLE || addend_math == |terms|::INVALID_HANDLE || start == |terms|::INVALID_HANDLE {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            proof_push_node(
+                proofs,
+                OracleProofNode {
+                    conclusion: conclusion,
+                    rule_tag: |synth|::RULE_INTEGER_MATH_ORDER_TRANSLATION,
+                    primitive_tag: 0u8,
+                    has_computed: false,
+                    param_u64: 0u64,
+                    addend_math: addend_math,
+                    child_start: start,
+                    child_count: 1u32,
+                    witness: blank
+                }
+            )
+    }
+}
+
+// =========================================================================
+// Encoder Helpers & Canonical Oracle Stream Encoder
+// =========================================================================
+
+public data OracleEncodeResult [copy] {
+    ok: bool8;
+    bit_len: u64;
+    literal_len: u64;
+}
+
+public data SealPayloadWriteResult [copy] {
+    ok: bool8;
+    total_len: u64;
+    goal_end: u32;
+}
+
+machine is_zero_literal_free_node(
+    node: OracleProofNode
+) -> bool8 {
+    transition {
+        node.rule_tag == |synth|::RULE_ASSUMPTION || node.rule_tag == |synth|::RULE_SEMANTIC_AXIOM || (node.rule_tag == |synth|::RULE_PRIMITIVE && node.primitive_tag == |synth|::PRIM_TRUTH) ->
+            true,
+        node.rule_tag == |synth|::RULE_CONJUNCTION_INTRO -> node.child_count > 0u32,
+        _ -> |synth|::supports_bottom_up(node.rule_tag)
+    }
+}
+
+data ExtraAxiomsResult [copy] {
+    ok: bool8;
+    extra: u64;
+}
+
+machine compute_required_extra_axioms(
+    proofs: @OracleProofArena,
+    root_node: u32,
+    base_axiom_count: u64
+) -> ExtraAxiomsResult {
+    mutable stack: [u32; 1024];
+    stack[0u64] = root_node;
+    walk(proofs, @mutable stack, 1u64, 0u64, false, 0u64, base_axiom_count, |bits|::MAX_ORACLE_PROOF_NODES + 1u64)
+
+    machine walk(
+        proofs: @OracleProofArena,
+        stack: @mutable [u32; 1024],
+        depth: u64,
+        visited: u64,
+        has_max: bool8,
+        max_cited: u64,
+        base_axiom_count: u64,
+        budget: u64
+    ) -> ExtraAxiomsResult
+        requires depth <= 1024u64
+        terminates by budget
+    {
+        let outcome: ExtraAxiomsResult = match {
+            depth == 0u64 -> {
+                let extra: u64 = match !has_max || max_cited == MAX_U64 || max_cited + 1u64 <= base_axiom_count {
+                    true -> 0u64,
+                    false -> (max_cited + 1u64) - base_axiom_count
+                };
+                ExtraAxiomsResult { ok: true, extra: extra }
+            },
+            budget == 0u64 || visited >= |bits|::MAX_ORACLE_PROOF_NODES -> ExtraAxiomsResult { ok: false, extra: 0u64 },
+            _ -> {
+                let next_depth: u64 = depth - 1u64;
+                let node_handle: u32 = stack[next_depth];
+                let node_idx: u64 = node_handle as u64;
+                match node_idx >= proofs_node_len(proofs) || node_idx >= PROOF_NODE_CAP {
+                    true -> ExtraAxiomsResult { ok: false, extra: 0u64 },
+                    false -> {
+                        let node: OracleProofNode = proofs.nodes[node_idx];
+                        let cites_axiom: bool8 = node.rule_tag == |synth|::RULE_SEMANTIC_AXIOM || node.rule_tag == |synth|::RULE_INTEGER_EXACT_ADD_DEF_BOUND
+                            || node.rule_tag == |synth|::RULE_INTEGER_EXACT_SUB_DEF_BOUND;
+                        let next_has_max: bool8 = has_max || cites_axiom;
+                        let next_max: u64 = match cites_axiom {
+                            false -> max_cited,
+                            true ->
+                                match !has_max || node.param_u64 > max_cited {
+                                    true -> node.param_u64,
+                                    false -> max_cited
+                                }
+                        };
+                        let c_start: u64 = node.child_start as u64;
+                        let c_count: u64 = node.child_count as u64;
+                        let c_cap: u64 = proofs_child_len(proofs);
+                        match c_count > c_cap || c_count > PROOF_CHILD_CAP || c_start > c_cap - c_count || c_start > PROOF_CHILD_CAP || c_start > PROOF_CHILD_CAP - c_count
+                                || c_count > 1024u64 || next_depth > 1024u64 - c_count {
+                            true -> ExtraAxiomsResult { ok: false, extra: 0u64 },
+                            false -> {
+                                push_children(proofs, stack, next_depth, c_start, c_count, 0u64);
+                                walk(proofs, stack, next_depth + c_count, visited + 1u64, next_has_max, next_max, base_axiom_count, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_children(
+        proofs: @OracleProofArena,
+        stack: @mutable [u32; 1024],
+        base_depth: u64,
+        child_start: u64,
+        child_count: u64,
+        index: u64
+    )
+        requires index <= child_count
+            && child_count <= PROOF_CHILD_CAP
+            && child_start <= PROOF_CHILD_CAP
+            && child_start <= PROOF_CHILD_CAP - child_count
+            && child_count <= 1024u64
+            && base_depth <= 1024u64
+            && base_depth <= 1024u64 - child_count
+        terminates by child_count - index
+    {
+        match index < child_count {
+            true -> {
+                stack[base_depth + index] = proofs.children[child_start + index];
+                push_children(proofs, stack, base_depth, child_start, child_count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine collect_node_children_decode_order(
+    proofs: @OracleProofArena,
+    node: OracleProofNode,
+    header: |synth|::OracleRuleHeader,
+    out_children: @mutable [u32],
+    out_start: u64
+) -> bool8 {
+    let count: u64 = node.child_count as u64;
+    let src_start: u64 = node.child_start as u64;
+    let src_cap: u64 = proofs_child_len(proofs);
+    let outcome: bool8 = match count > src_cap || count > PROOF_CHILD_CAP || src_start > src_cap - count || src_start > PROOF_CHILD_CAP || src_start > PROOF_CHILD_CAP - count
+            || count > out_children.length || out_start > out_children.length || out_start > CHILD_POOL_CAP || out_start > out_children.length - count {
+        true -> false,
+        false ->
+            match {
+                (node.rule_tag == |synth|::RULE_EQUALITY_TRANSITIVITY || node.rule_tag == |synth|::RULE_INTEGER_LE_TRANSITIVITY || node.rule_tag == |synth|::RULE_INTEGER_STRICT_TRANSITIVITY) && count == 2u64 ->
+                    match src_start + 1u64 >= PROOF_CHILD_CAP || out_start + 1u64 >= out_children.length {
+                        true -> false,
+                        false -> {
+                            match header.flag {
+                                true -> {
+                                    out_children[out_start] = proofs.children[src_start + 1u64];
+                                    out_children[out_start + 1u64] = proofs.children[src_start];
+                                },
+                                false -> {
+                                    out_children[out_start] = proofs.children[src_start];
+                                    out_children[out_start + 1u64] = proofs.children[src_start + 1u64];
+                                }
+                            };
+                            true
+                        }
+                    },
+                node.rule_tag == |synth|::RULE_INTEGER_ORDER_SUBSTITUTION && count == 2u64 ->
+                    match src_start + 1u64 >= PROOF_CHILD_CAP || out_start + 1u64 >= out_children.length {
+                        true -> false,
+                        false -> {
+                            match |synth|::subst_is_relation_first(header.order_mode) {
+                                true -> {
+                                    out_children[out_start] = proofs.children[src_start];
+                                    out_children[out_start + 1u64] = proofs.children[src_start + 1u64];
+                                },
+                                false -> {
+                                    out_children[out_start] = proofs.children[src_start + 1u64];
+                                    out_children[out_start + 1u64] = proofs.children[src_start];
+                                }
+                            };
+                            true
+                        }
+                    },
+                _ -> {
+                    copy_direct(proofs, out_children, out_start, src_start, count, 0u64);
+                    true
+                }
+            }
+    };
+    outcome
+
+    machine copy_direct(
+        proofs: @OracleProofArena,
+        out_children: @mutable [u32],
+        out_start: u64,
+        src_start: u64,
+        count: u64,
+        index: u64
+    )
+        requires index <= count
+            && count <= PROOF_CHILD_CAP
+            && src_start <= PROOF_CHILD_CAP
+            && src_start <= PROOF_CHILD_CAP - count
+            && count <= out_children.length
+            && out_start <= out_children.length
+            && out_start <= CHILD_POOL_CAP
+            && out_start <= out_children.length - count
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                out_children[out_start + index] = proofs.children[src_start + index];
+                copy_direct(proofs, out_children, out_start, src_start, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine choose_transitivity_right_first(
+    arena: @mutable |terms|::CompactTermArena,
+    known_parent: u32,
+    left_node: OracleProofNode,
+    right_node: OracleProofNode,
+    rule_tag: u8
+) -> bool8 {
+    let default_header: |synth|::OracleRuleHeader = |synth|::OracleRuleHeader {
+        tag: rule_tag,
+        order_mode: 0u8,
+        flag: false,
+        addend_math: |terms|::INVALID_HANDLE,
+        count_or_index: 0u64
+    };
+    let flipped_header: |synth|::OracleRuleHeader = |synth|::OracleRuleHeader {
+        tag: rule_tag,
+        order_mode: 0u8,
+        flag: true,
+        addend_math: |terms|::INVALID_HANDLE,
+        count_or_index: 0u64
+    };
+    let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+    let right_arr: [u32; 1] = [right_node.conclusion];
+    let synth_left: u32 = |synth|::synthesize_child_conclusion(arena, flipped_header, known_parent, @right_arr[..], 1u64);
+    let can_synth_left: bool8 = synth_left != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, synth_left, left_node.conclusion);
+    |terms|::arena_rewind(arena, mark);
+    let outcome: bool8 = match !can_synth_left {
+        true -> false,
+        false -> {
+            let left_arr: [u32; 1] = [left_node.conclusion];
+            let synth_right: u32 = |synth|::synthesize_child_conclusion(arena, default_header, known_parent, @left_arr[..], 1u64);
+            let can_synth_right: bool8 = synth_right != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, synth_right, right_node.conclusion);
+            |terms|::arena_rewind(arena, mark);
+            !is_zero_literal_free_node(left_node) && (is_zero_literal_free_node(right_node) || !can_synth_right)
+        }
+    };
+    outcome
+}
+
+machine choose_substitution_order_mode(
+    arena: @mutable |terms|::CompactTermArena,
+    known_parent: u32,
+    relation_node: OracleProofNode,
+    equality_node: OracleProofNode,
+    endpoint: u64
+) -> u8 {
+    let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+    let eq_fwd: u32 = |rewrites|::synthesize_substituted_equality(arena, known_parent, relation_node.conclusion, endpoint, false);
+    let can_fwd: bool8 = eq_fwd != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, eq_fwd, equality_node.conclusion);
+    |terms|::arena_rewind(arena, mark);
+    let eq_rev: u32 = |rewrites|::synthesize_substituted_equality(arena, known_parent, relation_node.conclusion, endpoint, true);
+    let can_rev: bool8 = eq_rev != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, eq_rev, equality_node.conclusion);
+    |terms|::arena_rewind(arena, mark);
+    let outcome: u8 = match !(can_fwd || can_rev) {
+        true -> |synth|::SUBST_EQUALITY_FIRST,
+        false -> {
+            let rel_synth: u32 = |rewrites|::synthesize_substituted_relation(arena, known_parent, equality_node.conclusion, endpoint);
+            let can_rel: bool8 = rel_synth != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, rel_synth, relation_node.conclusion);
+            |terms|::arena_rewind(arena, mark);
+            match !is_zero_literal_free_node(equality_node) && (is_zero_literal_free_node(relation_node) || !can_rel) {
+                true ->
+                    match can_fwd {
+                        true -> |synth|::SUBST_RELATION_FIRST_FORWARD,
+                        false -> |synth|::SUBST_RELATION_FIRST_REVERSE
+                    },
+                false -> |synth|::SUBST_EQUALITY_FIRST
+            }
+        }
+    };
+    outcome
+}
+
+machine choose_substitution_order_mode_from_hint(
+    arena: @mutable |terms|::CompactTermArena,
+    hint: |rewrites|::KnownOrderEndpoint,
+    relation_node: OracleProofNode,
+    equality_node: OracleProofNode,
+    endpoint: u64
+) -> u8 {
+    let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+    let eq_fwd: u32 = |rewrites|::synthesize_substituted_equality_from_hint(arena, hint, relation_node.conclusion, endpoint, false);
+    let can_fwd: bool8 = eq_fwd != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, eq_fwd, equality_node.conclusion);
+    |terms|::arena_rewind(arena, mark);
+    let eq_rev: u32 = |rewrites|::synthesize_substituted_equality_from_hint(arena, hint, relation_node.conclusion, endpoint, true);
+    let can_rev: bool8 = eq_rev != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, eq_rev, equality_node.conclusion);
+    |terms|::arena_rewind(arena, mark);
+    let zero_lit_eq: bool8 = is_zero_literal_free_node(equality_node);
+    transition {
+        !(can_fwd || can_rev) || zero_lit_eq -> |synth|::SUBST_EQUALITY_FIRST,
+        can_fwd -> |synth|::SUBST_RELATION_FIRST_FORWARD,
+        _ -> |synth|::SUBST_RELATION_FIRST_REVERSE
+    }
+}
+
+machine get_premise_prop(
+    assumptions: @[u32],
+    axioms: @[u32],
+    locals: @[u32],
+    rule_tag: u8,
+    index: u64
+) -> u32 {
+    let outcome: u32 = match {
+        rule_tag == |synth|::RULE_SEMANTIC_AXIOM ->
+            match index < axioms.length {
+                true -> axioms[index],
+                false -> |terms|::INVALID_HANDLE
+            },
+        rule_tag == |synth|::RULE_ASSUMPTION ->
+            match index < assumptions.length {
+                true -> assumptions[index],
+                false -> {
+                    let local_index: u64 = index - assumptions.length;
+                    match local_index < locals.length {
+                        true -> locals[local_index],
+                        false -> |terms|::INVALID_HANDLE
+                    }
+                }
+            },
+        _ -> |terms|::INVALID_HANDLE
+    };
+    outcome
+}
+
+data EmitNodeResult [copy] {
+    ok: bool8;
+    header: |synth|::OracleRuleHeader;
+    conclusion_known: bool8;
+}
+
+data EncodeFrame [copy] {
+    node_handle: u32;
+    header: |synth|::OracleRuleHeader;
+    conclusion_known: bool8;
+    endpoint_hint: |rewrites|::KnownOrderEndpoint;
+    child_pool_start: u32;
+    child_count: u32;
+    next_child: u32;
+    pushed_scope: bool8;
+}
+
+public machine encode_oracle_proof_streams(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @OracleProofArena,
+    goal: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    bit_output: @mutable [u8],
+    literal_output: @mutable [u8]
+) -> OracleEncodeResult
+    ensures !result.ok || (result.bit_len <= bit_output.length && result.literal_len <= literal_output.length)
+{
+    let extra_res: ExtraAxiomsResult = compute_required_extra_axioms(proofs, root_node, axioms.length);
+    let outcome: OracleEncodeResult = match !extra_res.ok || extra_res.extra > MAX_U64 - axioms.length {
+        true -> OracleEncodeResult { ok: false, bit_len: 0u64, literal_len: 0u64 },
+        false -> {
+            mutable bit_writer: |bits|::OracleBitWriter = |bits|::bit_writer_new();
+            mutable literal_pos: u64 = 0u64;
+            let header_ok: bool8 = match extra_res.extra == 0u64 {
+                true -> |bits|::bit_writer_write_choice(@mutable bit_writer, bit_output, 0u64, 2u64),
+                false -> {
+                    let bit_ok: bool8 = |bits|::bit_writer_write_choice(@mutable bit_writer, bit_output, 1u64, 2u64);
+                    let lit_res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, literal_pos, extra_res.extra - 1u64);
+                    literal_pos = lit_res.next;
+                    bit_ok && lit_res.ok
+                }
+            };
+            match !header_ok {
+                true -> OracleEncodeResult { ok: false, bit_len: 0u64, literal_len: 0u64 },
+                false -> {
+                    let available_axioms: u64 = axioms.length + extra_res.extra;
+                    mutable locals: [u32; LOCAL_SCOPE_CAP];
+                    mutable local_len: u64 = 0u64;
+                    mutable emitted_nodes: u64 = 0u64;
+                    mutable child_pool: [u32; CHILD_POOL_CAP];
+                    mutable child_pool_len: u64 = 0u64;
+                    mutable stack: [EncodeFrame; STACK_DEPTH_CAP];
+
+                    let root_res: EmitNodeResult = emit_node(
+                        arena,
+                        proofs,
+                        root_node,
+                        |synth|::CHILD_SLOT_SYNTHESIZED,
+                        goal,
+                        |rewrites|::order_hint_none(),
+                        assumptions,
+                        axioms,
+                        @locals[..local_len],
+                        available_axioms,
+                        @mutable emitted_nodes,
+                        @mutable bit_writer,
+                        bit_output,
+                        @mutable literal_pos,
+                        literal_output
+                    );
+                    match !root_res.ok || (root_node as u64) >= proofs_node_len(proofs) {
+                        true -> OracleEncodeResult { ok: false, bit_len: 0u64, literal_len: 0u64 },
+                        false -> {
+                            let root_data: OracleProofNode = proofs.nodes[root_node as u64];
+                            let root_child_count: u64 = root_data.child_count as u64;
+                            let root_ok: bool8 = match root_child_count == 0u64 {
+                                true -> true,
+                                false -> {
+                                    let copied: bool8 = collect_node_children_decode_order(proofs, root_data, root_res.header, @mutable child_pool[..], 0u64);
+                                    match !copied {
+                                        true -> false,
+                                        false -> {
+                                            child_pool_len = root_child_count;
+                                            stack[0u64] = EncodeFrame {
+                                                node_handle: root_node,
+                                                header: root_res.header,
+                                                conclusion_known: root_res.conclusion_known,
+                                                endpoint_hint: |rewrites|::order_hint_none(),
+                                                child_pool_start: 0u32,
+                                                child_count: root_child_count as u32,
+                                                next_child: 0u32,
+                                                pushed_scope: false
+                                            };
+                                            encode_loop(
+                                                arena,
+                                                proofs,
+                                                assumptions,
+                                                axioms,
+                                                available_axioms,
+                                                @mutable locals,
+                                                @mutable local_len,
+                                                @mutable emitted_nodes,
+                                                @mutable child_pool,
+                                                @mutable child_pool_len,
+                                                @mutable stack,
+                                                1u64,
+                                                @mutable bit_writer,
+                                                bit_output,
+                                                @mutable literal_pos,
+                                                literal_output,
+                                                (|bits|::MAX_ORACLE_PROOF_NODES * 2u64) + 4u64
+                                            )
+                                        }
+                                    }
+                                }
+                            };
+                            match !root_ok || !bit_writer.ok || bit_writer.pos > bit_output.length || literal_pos > literal_output.length {
+                                true -> OracleEncodeResult { ok: false, bit_len: 0u64, literal_len: 0u64 },
+                                false -> OracleEncodeResult { ok: true, bit_len: bit_writer.pos, literal_len: literal_pos }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_witness_u64_list(
+        proofs: @OracleProofArena,
+        start: u32,
+        length: u32,
+        literal_output: @mutable [u8],
+        literal_pos: @mutable u64
+    ) -> bool8 {
+        let slice_start: u64 = start as u64;
+        let count: u64 = length as u64;
+        let cap: u64 = proofs_witness_index_len(proofs);
+        let outcome: bool8 = match count > cap || count > WITNESS_INDEX_CAP || slice_start > cap - count || slice_start > WITNESS_INDEX_CAP || slice_start > WITNESS_INDEX_CAP - count {
+            true -> false,
+            false -> {
+                let len_res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, count);
+                $literal_pos = len_res.next;
+                match !len_res.ok {
+                    true -> false,
+                    false -> write_items(proofs, slice_start, count, 0u64, literal_output, literal_pos)
+                }
+            }
+        };
+        outcome
+
+        machine write_items(
+            proofs: @OracleProofArena,
+            slice_start: u64,
+            count: u64,
+            index: u64,
+            literal_output: @mutable [u8],
+            literal_pos: @mutable u64
+        ) -> bool8
+            requires index <= count && count <= WITNESS_INDEX_CAP && slice_start <= WITNESS_INDEX_CAP && slice_start <= WITNESS_INDEX_CAP - count
+            terminates by count - index
+        {
+            let outcome: bool8 = match index == count {
+                true -> true,
+                false -> {
+                    let res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, proofs.witness_indices[slice_start + index]);
+                    $literal_pos = res.next;
+                    match !res.ok {
+                        true -> false,
+                        false -> write_items(proofs, slice_start, count, index + 1u64, literal_output, literal_pos)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine write_witness_opt_list(
+        proofs: @OracleProofArena,
+        start: u32,
+        length: u32,
+        literal_output: @mutable [u8],
+        literal_pos: @mutable u64
+    ) -> bool8 {
+        let slice_start: u64 = start as u64;
+        let count: u64 = length as u64;
+        let cap: u64 = proofs_witness_opt_len(proofs);
+        let outcome: bool8 = match count > cap || count > WITNESS_OPT_CAP || slice_start > cap - count || slice_start > WITNESS_OPT_CAP || slice_start > WITNESS_OPT_CAP - count {
+            true -> false,
+            false -> {
+                let len_res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, count);
+                $literal_pos = len_res.next;
+                match !len_res.ok {
+                    true -> false,
+                    false -> write_items(proofs, slice_start, count, 0u64, literal_output, literal_pos)
+                }
+            }
+        };
+        outcome
+
+        machine write_items(
+            proofs: @OracleProofArena,
+            slice_start: u64,
+            count: u64,
+            index: u64,
+            literal_output: @mutable [u8],
+            literal_pos: @mutable u64
+        ) -> bool8
+            requires index <= count && count <= WITNESS_OPT_CAP && slice_start <= WITNESS_OPT_CAP && slice_start <= WITNESS_OPT_CAP - count
+            terminates by count - index
+        {
+            let outcome: bool8 = match index == count {
+                true -> true,
+                false -> {
+                    let res: |bits|::UlebWriteResult = |bits|::write_optional_u64(
+                        literal_output,
+                        $literal_pos,
+                        proofs.witness_opt_present[slice_start + index],
+                        proofs.witness_opt_values[slice_start + index]
+                    );
+                    $literal_pos = res.next;
+                    match !res.ok {
+                        true -> false,
+                        false -> write_items(proofs, slice_start, count, index + 1u64, literal_output, literal_pos)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine emit_node(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @OracleProofArena,
+        node_handle: u32,
+        slot: u8,
+        synthesized: u32,
+        endpoint_hint: |rewrites|::KnownOrderEndpoint,
+        assumptions: @[u32],
+        axioms: @[u32],
+        locals: @[u32],
+        available_axioms: u64,
+        emitted_nodes: @mutable u64,
+        bit_writer: @mutable |bits|::OracleBitWriter,
+        bit_output: @mutable [u8],
+        literal_pos: @mutable u64,
+        literal_output: @mutable [u8]
+    ) -> EmitNodeResult {
+        let fail_header: |synth|::OracleRuleHeader = |synth|::OracleRuleHeader {
+            tag: 255u8,
+            order_mode: 0u8,
+            flag: false,
+            addend_math: |terms|::INVALID_HANDLE,
+            count_or_index: 0u64
+        };
+        let node_idx: u64 = node_handle as u64;
+        let outcome: EmitNodeResult = match $emitted_nodes >= |bits|::MAX_ORACLE_PROOF_NODES || node_idx >= proofs_node_len(proofs) || assumptions.length > MAX_U64 - locals.length {
+            true -> EmitNodeResult { ok: false, header: fail_header, conclusion_known: false },
+            false -> {
+                $emitted_nodes = $emitted_nodes + 1u64;
+                let node: OracleProofNode = proofs.nodes[node_idx];
+                let available_assumptions: u64 = assumptions.length + locals.length;
+                mutable narrowed_menu: [u8; 36];
+                let narrowed_len: u64 = |synth|::applicable_rules(@$arena, synthesized, available_assumptions, available_axioms, @mutable narrowed_menu);
+                let can_use_synthesized: bool8 = match synthesized != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, synthesized, node.conclusion) {
+                    false -> false,
+                    true -> {
+                        let rule_in_menu: bool8 = |synth|::menu_find_u8(@narrowed_menu[..narrowed_len], node.rule_tag) < narrowed_len;
+                        let judgment_in_menu: bool8 = match node.rule_tag == |synth|::RULE_PRIMITIVE {
+                            false -> true,
+                            true -> {
+                                mutable j_menu: [u8; 6];
+                                let j_len: u64 = |synth|::applicable_primitive_judgments(@$arena, synthesized, @mutable j_menu);
+                                |synth|::menu_find_u8(@j_menu[..j_len], node.primitive_tag) < j_len
+                            }
+                        };
+                        rule_in_menu && judgment_in_menu
+                    }
+                };
+                let synth_bit_ok: bool8 = match slot == |synth|::CHILD_SLOT_SYNTHESIZED && synthesized != |terms|::INVALID_HANDLE {
+                    true ->
+                        |bits|::bit_writer_write_choice(
+                            bit_writer,
+                            bit_output,
+                            match can_use_synthesized {
+                                true -> 1u64,
+                                false -> 0u64
+                            },
+                            2u64
+                        ),
+                    false -> true
+                };
+                let uses_synthesized: bool8 = slot == |synth|::CHILD_SLOT_SYNTHESIZED && synthesized != |terms|::INVALID_HANDLE && can_use_synthesized;
+                let known_conclusion: u32 = match uses_synthesized {
+                    true -> synthesized,
+                    false -> |terms|::INVALID_HANDLE
+                };
+                mutable full_menu: [u8; 36];
+                let rule_menu_len: u64 = match uses_synthesized {
+                    true -> narrowed_len,
+                    false -> |synth|::applicable_rules(@$arena, |terms|::INVALID_HANDLE, available_assumptions, available_axioms, @mutable full_menu)
+                };
+                let rule_choice: u64 = match uses_synthesized {
+                    true -> |synth|::menu_find_u8(@narrowed_menu[..narrowed_len], node.rule_tag),
+                    false -> |synth|::menu_find_u8(@full_menu[..rule_menu_len], node.rule_tag)
+                };
+                let rule_bit_ok: bool8 = synth_bit_ok && rule_choice < rule_menu_len && |bits|::bit_writer_write_choice(
+                    bit_writer,
+                    bit_output,
+                    rule_choice,
+                    rule_menu_len
+                );
+                match !rule_bit_ok {
+                    true -> EmitNodeResult { ok: false, header: fail_header, conclusion_known: false },
+                    false ->
+                        emit_node_header_and_mode(
+                            arena,
+                            proofs,
+                            node,
+                            uses_synthesized,
+                            known_conclusion,
+                            endpoint_hint,
+                            assumptions,
+                            axioms,
+                            locals,
+                            available_assumptions,
+                            available_axioms,
+                            bit_writer,
+                            bit_output,
+                            literal_pos,
+                            literal_output
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_node_header_and_mode(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @OracleProofArena,
+        node: OracleProofNode,
+        uses_synthesized: bool8,
+        known_conclusion: u32,
+        endpoint_hint: |rewrites|::KnownOrderEndpoint,
+        assumptions: @[u32],
+        axioms: @[u32],
+        locals: @[u32],
+        available_assumptions: u64,
+        available_axioms: u64,
+        bit_writer: @mutable |bits|::OracleBitWriter,
+        bit_output: @mutable [u8],
+        literal_pos: @mutable u64,
+        literal_output: @mutable [u8]
+    ) -> EmitNodeResult {
+        mutable header: |synth|::OracleRuleHeader = |synth|::OracleRuleHeader {
+            tag: node.rule_tag,
+            order_mode: 0u8,
+            flag: false,
+            addend_math: node.addend_math,
+            count_or_index: node.param_u64
+        };
+        mutable ok: bool8 = true;
+        mutable has_prim: bool8 = false;
+        mutable has_cited: bool8 = false;
+        mutable cited_index: u64 = 0u64;
+
+        let tag: u8 = node.rule_tag;
+        match {
+            tag == 0u8 -> {
+                let eq_count: u64 = match node.child_count >= 1u32 {
+                    true -> (node.child_count as u64) - 1u64,
+                    false -> 0u64
+                };
+                header.count_or_index = eq_count;
+                let res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, eq_count);
+                $literal_pos = res.next;
+                ok = node.child_count >= 1u32 && res.ok;
+            },
+            tag == 2u8 -> {
+                mutable j_menu: [u8; 6];
+                let j_len: u64 = |synth|::applicable_primitive_judgments(@$arena, known_conclusion, @mutable j_menu);
+                let j_choice: u64 = |synth|::menu_find_u8(@j_menu[..j_len], node.primitive_tag);
+                ok = j_choice < j_len && |bits|::bit_writer_write_choice(bit_writer, bit_output, j_choice, j_len);
+                has_prim = true;
+            },
+            tag == 3u8 -> {
+                ok = |bits|::bit_writer_write_choice(bit_writer, bit_output, node.param_u64, available_axioms);
+                has_cited = true;
+                cited_index = node.param_u64;
+            },
+            tag == 4u8 -> {
+                ok = |bits|::bit_writer_write_choice(bit_writer, bit_output, node.param_u64, available_assumptions);
+                has_cited = true;
+                cited_index = node.param_u64;
+            },
+            tag == 5u8 || tag == 29u8 || tag == 30u8 || tag == 35u8 -> {
+                header.count_or_index = node.child_count as u64;
+                let res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, node.child_count as u64);
+                $literal_pos = res.next;
+                ok = res.ok;
+            },
+            tag == 6u8 || tag == 7u8 -> {
+                let res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, node.param_u64);
+                $literal_pos = res.next;
+                ok = res.ok;
+            },
+            tag == 8u8 -> {
+                let branch_count: u64 = match node.child_count >= 1u32 {
+                    true -> (node.child_count as u64) - 1u64,
+                    false -> 0u64
+                };
+                header.count_or_index = branch_count;
+                let res: |bits|::UlebWriteResult = |bits|::write_uleb128(literal_output, $literal_pos, branch_count);
+                $literal_pos = res.next;
+                ok = node.child_count >= 1u32 && res.ok;
+            },
+            tag == 11u8 || tag == 20u8 || tag == 21u8 -> {
+                let c_start: u64 = node.child_start as u64;
+                let c_cap: u64 = proofs_child_len(proofs);
+                let valid_pair: bool8 = node.child_count == 2u32 && c_cap >= 2u64 && c_start <= c_cap - 2u64 && c_start <= PROOF_CHILD_CAP - 2u64;
+                match !valid_pair {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        let left_idx: u64 = proofs.children[c_start] as u64;
+                        let right_idx: u64 = proofs.children[c_start + 1u64] as u64;
+                        match left_idx >= proofs_node_len(proofs) || left_idx >= PROOF_NODE_CAP || right_idx >= proofs_node_len(proofs) || right_idx >= PROOF_NODE_CAP {
+                            true -> {
+                                ok = false;
+                            },
+                            false ->
+                                match known_conclusion != |terms|::INVALID_HANDLE {
+                                    true -> {
+                                        let rf: bool8 = choose_transitivity_right_first(
+                                            arena,
+                                            known_conclusion,
+                                            proofs.nodes[left_idx],
+                                            proofs.nodes[right_idx],
+                                            node.rule_tag
+                                        );
+                                        header.flag = rf;
+                                        ok = |bits|::bit_writer_write_choice(
+                                            bit_writer,
+                                            bit_output,
+                                            match rf {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            },
+                                            2u64
+                                        );
+                                    },
+                                    false -> {
+                                        header.flag = false;
+                                    }
+                                }
+                        }
+                    }
+                };
+            },
+            tag == 15u8 -> {
+                let inferred: u32 = match known_conclusion != |terms|::INVALID_HANDLE {
+                    true -> |rewrites|::infer_translation_addend(@$arena, known_conclusion),
+                    false -> |terms|::INVALID_HANDLE
+                };
+                let matched_inferred: bool8 = match inferred != |terms|::INVALID_HANDLE {
+                    true -> {
+                        let matched: bool8 = |terms|::math_equal(@$arena, inferred, node.addend_math);
+                        ok = |bits|::bit_writer_write_choice(
+                            bit_writer,
+                            bit_output,
+                            match matched {
+                                true -> 1u64,
+                                false -> 0u64
+                            },
+                            2u64
+                        );
+                        matched
+                    },
+                    false -> false
+                };
+                match ok && !matched_inferred {
+                    true -> {
+                        let lit_res: |bits|::UlebWriteResult = |terms|::write_compact_math_term(@$arena, node.addend_math, literal_output, $literal_pos);
+                        $literal_pos = lit_res.next;
+                        ok = lit_res.ok;
+                    },
+                    false -> {}
+                };
+            },
+            tag == 22u8 -> {
+                let c_start: u64 = node.child_start as u64;
+                let c_cap: u64 = proofs_child_len(proofs);
+                let valid_pair: bool8 = node.child_count == 2u32 && c_cap >= 2u64 && c_start <= c_cap - 2u64 && c_start <= PROOF_CHILD_CAP - 2u64;
+                let ep_ok: bool8 = valid_pair && |bits|::bit_writer_write_choice(bit_writer, bit_output, node.param_u64, 2u64);
+                match !ep_ok {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        let rel_idx: u64 = proofs.children[c_start] as u64;
+                        let eq_idx: u64 = proofs.children[c_start + 1u64] as u64;
+                        match rel_idx >= proofs_node_len(proofs) || rel_idx >= PROOF_NODE_CAP || eq_idx >= proofs_node_len(proofs) || eq_idx >= PROOF_NODE_CAP {
+                            true -> {
+                                ok = false;
+                            },
+                            false ->
+                                match known_conclusion != |terms|::INVALID_HANDLE {
+                                    true -> {
+                                        let chosen: u8 = choose_substitution_order_mode(
+                                            arena,
+                                            known_conclusion,
+                                            proofs.nodes[rel_idx],
+                                            proofs.nodes[eq_idx],
+                                            node.param_u64
+                                        );
+                                        header.order_mode = chosen;
+                                        ok = |bits|::bit_writer_write_choice(bit_writer, bit_output, chosen as u64, 3u64);
+                                    },
+                                    false ->
+                                        match endpoint_hint.kind != |rewrites|::ORDER_HINT_NONE && endpoint_hint.endpoint == node.param_u64 {
+                                            true -> {
+                                                let chosen: u8 = choose_substitution_order_mode_from_hint(
+                                                    arena,
+                                                    endpoint_hint,
+                                                    proofs.nodes[rel_idx],
+                                                    proofs.nodes[eq_idx],
+                                                    node.param_u64
+                                                );
+                                                header.order_mode = chosen;
+                                                ok = |bits|::bit_writer_write_choice(bit_writer, bit_output, chosen as u64, 3u64);
+                                            },
+                                            false -> {
+                                                header.order_mode = |synth|::SUBST_EQUALITY_FIRST;
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                };
+            },
+            tag == 23u8 -> {
+                let root_res: |bits|::UlebWriteResult = |terms|::write_compact_scalar_term(@$arena, node.witness.root_scalar, literal_output, $literal_pos);
+                $literal_pos = root_res.next;
+                let target_res: |bits|::UlebWriteResult = match root_res.ok {
+                    true -> |terms|::write_compact_scalar_term(@$arena, node.witness.target_scalar, literal_output, $literal_pos),
+                    false -> root_res
+                };
+                $literal_pos = target_res.next;
+                let def_ok: bool8 = root_res.ok && target_res.ok && write_witness_u64_list(
+                    proofs,
+                    node.witness.def_start,
+                    node.witness.def_len,
+                    literal_output,
+                    literal_pos
+                );
+                let lit_ok: bool8 = def_ok && write_witness_opt_list(proofs, node.witness.lit_start, node.witness.lit_len, literal_output, literal_pos);
+                ok = lit_ok;
+            },
+            tag == 24u8 || tag == 25u8 -> {
+                ok = |bits|::bit_writer_write_choice(bit_writer, bit_output, node.param_u64, available_axioms);
+            },
+            tag == 26u8 -> {
+                let root_res: |bits|::UlebWriteResult = |terms|::write_compact_scalar_term(@$arena, node.witness.root_scalar, literal_output, $literal_pos);
+                $literal_pos = root_res.next;
+                let target_res: |bits|::UlebWriteResult = match root_res.ok {
+                    true -> |terms|::write_compact_scalar_term(@$arena, node.witness.target_scalar, literal_output, $literal_pos),
+                    false -> root_res
+                };
+                $literal_pos = target_res.next;
+                ok = root_res.ok && target_res.ok && write_witness_u64_list(proofs, node.witness.def_start, node.witness.def_len, literal_output, literal_pos);
+            },
+            tag == 31u8 -> {
+                header.flag = node.has_computed;
+                ok = |bits|::bit_writer_write_choice(
+                    bit_writer,
+                    bit_output,
+                    match node.has_computed {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                    2u64
+                );
+            },
+            tag == 1u8 || tag == 9u8 || tag == 10u8 || tag == 12u8 || tag == 13u8 || tag == 14u8 || tag == 16u8 || tag == 17u8 || tag == 18u8 || tag == 19u8 || tag == 28u8 || tag == 32u8 || tag == 33u8 || tag == 34u8 -> {},
+            _ -> {
+                ok = false;
+            }
+        };
+
+        mutable conclusion_known_for_children: bool8 = true;
+        match ok && !uses_synthesized {
+            true -> {
+                let cited: u32 = match has_cited {
+                    true -> get_premise_prop(assumptions, axioms, locals, node.rule_tag, cited_index),
+                    false -> |terms|::INVALID_HANDLE
+                };
+                let child_count_res: |synth|::ChildCountResult = |synth|::header_child_count(header);
+                match !child_count_res.ok {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        mutable modes: [u8; 4];
+                        let mode_count: u64 = |synth|::non_synthesized_conclusion_modes(
+                            arena,
+                            node.rule_tag,
+                            has_prim,
+                            node.primitive_tag,
+                            cited,
+                            child_count_res.count,
+                            @mutable modes
+                        );
+                        let bottom_up_matches: bool8 = match |synth|::menu_find_u8(@modes[..mode_count], |synth|::MODE_BOTTOM_UP) < mode_count {
+                            false -> false,
+                            true -> check_bottom_up_match(arena, proofs, node, header)
+                        };
+                        let chosen_idx: u64 = pick_canonical_mode(arena, @modes[..mode_count], node.conclusion, cited, bottom_up_matches, 0u64);
+                        let mode_bit_ok: bool8 = |bits|::bit_writer_write_choice(bit_writer, bit_output, chosen_idx, mode_count);
+                        let chosen_mode: u8 = modes[chosen_idx];
+                        match !mode_bit_ok {
+                            true -> {
+                                ok = false;
+                            },
+                            false ->
+                                match chosen_mode == |synth|::MODE_BOTTOM_UP {
+                                    true -> {
+                                        conclusion_known_for_children = false;
+                                    },
+                                    false ->
+                                        match chosen_mode == |synth|::MODE_EXPLICIT {
+                                            true -> {
+                                                let prop_res: |bits|::UlebWriteResult = |terms|::write_compact_proposition(
+                                                    @$arena,
+                                                    node.conclusion,
+                                                    literal_output,
+                                                    $literal_pos
+                                                );
+                                                $literal_pos = prop_res.next;
+                                                ok = prop_res.ok;
+                                            },
+                                            false -> {}
+                                        }
+                                }
+                        };
+                    }
+                };
+            },
+            false -> {}
+        };
+        EmitNodeResult {
+            ok: ok,
+            header: header,
+            conclusion_known: conclusion_known_for_children
+        }
+    }
+
+    machine check_bottom_up_match(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @OracleProofArena,
+        node: OracleProofNode,
+        header: |synth|::OracleRuleHeader
+    ) -> bool8 {
+        let count: u64 = node.child_count as u64;
+        let outcome: bool8 = match count > 64u64 {
+            true -> false,
+            false -> {
+                mutable ordered_nodes: [u32; 64];
+                mutable child_props: [u32; 64];
+                let copied: bool8 = collect_node_children_decode_order(proofs, node, header, @mutable ordered_nodes[..], 0u64);
+                let extracted: bool8 = copied && extract_conclusions(proofs, @ordered_nodes[..count], @mutable child_props[..count], 0u64);
+                match !extracted {
+                    true -> false,
+                    false -> {
+                        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                        let synth_prop: u32 = |synth|::synthesize_bottom_up_conclusion(arena, header, @child_props[..count]);
+                        let matched: bool8 = synth_prop != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, synth_prop, node.conclusion);
+                        |terms|::arena_rewind(arena, mark);
+                        matched
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine extract_conclusions(
+            proofs: @OracleProofArena,
+            child_nodes: @[u32],
+            out_props: @mutable [u32],
+            index: u64
+        ) -> bool8
+            requires index <= child_nodes.length && child_nodes.length == out_props.length
+            terminates by child_nodes.length - index
+        {
+            let outcome: bool8 = match index == child_nodes.length {
+                true -> true,
+                false -> {
+                    let node_idx: u64 = child_nodes[index] as u64;
+                    match node_idx >= proofs_node_len(proofs) || node_idx >= PROOF_NODE_CAP {
+                        true -> false,
+                        false -> {
+                            out_props[index] = proofs.nodes[node_idx].conclusion;
+                            extract_conclusions(proofs, child_nodes, out_props, index + 1u64)
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine pick_canonical_mode(
+        arena: @mutable |terms|::CompactTermArena,
+        modes: @[u8],
+        node_conclusion: u32,
+        cited: u32,
+        bottom_up_matches: bool8,
+        index: u64
+    ) -> u64
+        requires index < modes.length
+        ensures result < modes.length
+        terminates by modes.length - index
+    {
+        let mode: u8 = modes[index];
+        let matched: bool8 = match {
+            mode == |synth|::MODE_FORCED_TRUTH -> {
+                let idx: u64 = node_conclusion as u64;
+                idx < |terms|::arena_prop_len(@$arena) && arena.props[idx].kind == |terms|::PROP_TRUTH
+            },
+            mode == |synth|::MODE_PREMISE -> cited != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, cited, node_conclusion),
+            mode == |synth|::MODE_LIFTED_PREMISE ->
+                match cited == |terms|::INVALID_HANDLE {
+                    true -> false,
+                    false -> {
+                        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                        let lifted: u32 = |rewrites|::lift_fixed_integer_relation_local(arena, cited);
+                        let eq: bool8 = lifted != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, lifted, node_conclusion);
+                        |terms|::arena_rewind(arena, mark);
+                        eq
+                    }
+                },
+            mode == |synth|::MODE_LOWERED_PREMISE ->
+                match cited == |terms|::INVALID_HANDLE {
+                    true -> false,
+                    false -> {
+                        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                        let lowered: u32 = |rewrites|::lower_integer_math_relation_local(arena, cited);
+                        let eq: bool8 = lowered != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, lowered, node_conclusion);
+                        |terms|::arena_rewind(arena, mark);
+                        eq
+                    }
+                },
+            mode == |synth|::MODE_BOTTOM_UP -> bottom_up_matches,
+            mode == |synth|::MODE_EXPLICIT -> true,
+            _ -> false
+        };
+        transition {
+            matched -> index,
+            index + 1u64 >= modes.length -> index,
+            _ -> pick_canonical_mode(arena, modes, node_conclusion, cited, bottom_up_matches, index + 1u64)
+        }
+    }
+
+    machine encode_loop(
+        arena: @mutable |terms|::CompactTermArena,
+        proofs: @OracleProofArena,
+        assumptions: @[u32],
+        axioms: @[u32],
+        available_axioms: u64,
+        locals: @mutable [u32; LOCAL_SCOPE_CAP],
+        local_len: @mutable u64,
+        emitted_nodes: @mutable u64,
+        child_pool: @mutable [u32; CHILD_POOL_CAP],
+        child_pool_len: @mutable u64,
+        stack: @mutable [EncodeFrame; STACK_DEPTH_CAP],
+        stack_len: u64,
+        bit_writer: @mutable |bits|::OracleBitWriter,
+        bit_output: @mutable [u8],
+        literal_pos: @mutable u64,
+        literal_output: @mutable [u8],
+        remaining_steps: u64
+    ) -> bool8
+        requires stack_len <= STACK_DEPTH_CAP
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                match stack[top_idx].pushed_scope {
+                    true -> {
+                        match $local_len > 0u64 {
+                            true -> {
+                                $local_len = $local_len - 1u64;
+                            },
+                            false -> {}
+                        };
+                        stack[top_idx].pushed_scope = false;
+                    },
+                    false -> {}
+                };
+                let frame: EncodeFrame = stack[top_idx];
+                match frame.next_child == frame.child_count {
+                    true -> {
+                        $child_pool_len = frame.child_pool_start as u64;
+                        encode_loop(
+                            arena,
+                            proofs,
+                            assumptions,
+                            axioms,
+                            available_axioms,
+                            locals,
+                            local_len,
+                            emitted_nodes,
+                            child_pool,
+                            child_pool_len,
+                            stack,
+                            top_idx,
+                            bit_writer,
+                            bit_output,
+                            literal_pos,
+                            literal_output,
+                            remaining_steps - 1u64
+                        )
+                    },
+                    false -> {
+                        let position: u64 = frame.next_child as u64;
+                        let pool_start: u64 = frame.child_pool_start as u64;
+                        let parent_idx: u64 = frame.node_handle as u64;
+                        match frame.next_child >= frame.child_count || frame.next_child >= 4096u32 || parent_idx >= proofs_node_len(proofs) || parent_idx >= PROOF_NODE_CAP
+                                || position > 64u64 || pool_start >= CHILD_POOL_CAP {
+                            true -> false,
+                            false -> {
+                                let slot_end: u64 = pool_start + position;
+                                match slot_end >= CHILD_POOL_CAP {
+                                    true -> false,
+                                    false -> {
+                                        stack[top_idx].next_child = frame.next_child + 1u32;
+                                        let child_handle: u32 = child_pool[slot_end];
+                                        let parent_node: OracleProofNode = proofs.nodes[parent_idx];
+                                        mutable prior_props: [u32; 64];
+                                        let prior_ok: bool8 = gather_prior_props(
+                                            proofs,
+                                            @child_pool[pool_start..slot_end],
+                                            @mutable prior_props[..position],
+                                            0u64
+                                        );
+                                        match !prior_ok {
+                                            true -> false,
+                                            false -> {
+                                                let parent_conc: u32 = match frame.conclusion_known {
+                                                    true -> parent_node.conclusion,
+                                                    false -> |terms|::INVALID_HANDLE
+                                                };
+                                                let ctx: |synth|::ChildDecodeContext = |synth|::child_decode_context(
+                                                    arena,
+                                                    frame.header,
+                                                    parent_conc,
+                                                    frame.endpoint_hint,
+                                                    @prior_props[..position],
+                                                    position
+                                                );
+                                                let scope_ok: bool8 = match |synth|::child_opens_scope(frame.header.tag, position) {
+                                                    false -> true,
+                                                    true ->
+                                                        match $local_len >= LOCAL_SCOPE_CAP {
+                                                            true -> false,
+                                                            false -> {
+                                                                let first_child_prop: u32 = match position > 0u64 {
+                                                                    true -> prior_props[0u64],
+                                                                    false -> |terms|::INVALID_HANDLE
+                                                                };
+                                                                locals[$local_len] = |synth|::scope_assumption_for_child(
+                                                                    @$arena,
+                                                                    frame.header.tag,
+                                                                    parent_node.conclusion,
+                                                                    first_child_prop,
+                                                                    position
+                                                                );
+                                                                $local_len = $local_len + 1u64;
+                                                                stack[top_idx].pushed_scope = true;
+                                                                true
+                                                            }
+                                                        }
+                                                };
+                                                let cur_local_len: u64 = $local_len;
+                                                match !scope_ok || cur_local_len > LOCAL_SCOPE_CAP {
+                                                    true -> false,
+                                                    false -> {
+                                                        let child_res: EmitNodeResult = emit_node(
+                                                            arena,
+                                                            proofs,
+                                                            child_handle,
+                                                            ctx.slot,
+                                                            ctx.synthesized,
+                                                            ctx.child_hint,
+                                                            assumptions,
+                                                            axioms,
+                                                            @locals[..cur_local_len],
+                                                            available_axioms,
+                                                            emitted_nodes,
+                                                            bit_writer,
+                                                            bit_output,
+                                                            literal_pos,
+                                                            literal_output
+                                                        );
+                                                        let child_idx: u64 = child_handle as u64;
+                                                        match !child_res.ok || child_idx >= proofs_node_len(proofs) || child_idx >= PROOF_NODE_CAP {
+                                                            true -> false,
+                                                            false -> {
+                                                                let child_data: OracleProofNode = proofs.nodes[child_idx];
+                                                                let grand_count: u64 = child_data.child_count as u64;
+                                                                match grand_count == 0u64 {
+                                                                    true ->
+                                                                        encode_loop(
+                                                                            arena,
+                                                                            proofs,
+                                                                            assumptions,
+                                                                            axioms,
+                                                                            available_axioms,
+                                                                            locals,
+                                                                            local_len,
+                                                                            emitted_nodes,
+                                                                            child_pool,
+                                                                            child_pool_len,
+                                                                            stack,
+                                                                            stack_len,
+                                                                            bit_writer,
+                                                                            bit_output,
+                                                                            literal_pos,
+                                                                            literal_output,
+                                                                            remaining_steps - 1u64
+                                                                        ),
+                                                                    false -> {
+                                                                        let grand_start: u64 = $child_pool_len;
+                                                                        match stack_len >= STACK_DEPTH_CAP || grand_count > CHILD_POOL_CAP || grand_start > CHILD_POOL_CAP - grand_count {
+                                                                            true -> false,
+                                                                            false -> {
+                                                                                let copied: bool8 = collect_node_children_decode_order(
+                                                                                    proofs,
+                                                                                    child_data,
+                                                                                    child_res.header,
+                                                                                    @mutable child_pool[..],
+                                                                                    grand_start
+                                                                                );
+                                                                                match !copied {
+                                                                                    true -> false,
+                                                                                    false -> {
+                                                                                        $child_pool_len = grand_start + grand_count;
+                                                                                        stack[stack_len] = EncodeFrame {
+                                                                                            node_handle: child_handle,
+                                                                                            header: child_res.header,
+                                                                                            conclusion_known: child_res.conclusion_known,
+                                                                                            endpoint_hint: ctx.child_hint,
+                                                                                            child_pool_start: grand_start as u32,
+                                                                                            child_count: grand_count as u32,
+                                                                                            next_child: 0u32,
+                                                                                            pushed_scope: false
+                                                                                        };
+                                                                                        encode_loop(
+                                                                                            arena,
+                                                                                            proofs,
+                                                                                            assumptions,
+                                                                                            axioms,
+                                                                                            available_axioms,
+                                                                                            locals,
+                                                                                            local_len,
+                                                                                            emitted_nodes,
+                                                                                            child_pool,
+                                                                                            child_pool_len,
+                                                                                            stack,
+                                                                                            stack_len + 1u64,
+                                                                                            bit_writer,
+                                                                                            bit_output,
+                                                                                            literal_pos,
+                                                                                            literal_output,
+                                                                                            remaining_steps - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine gather_prior_props(
+        proofs: @OracleProofArena,
+        prior_nodes: @[u32],
+        out_props: @mutable [u32],
+        index: u64
+    ) -> bool8
+        requires index <= prior_nodes.length && prior_nodes.length == out_props.length
+        terminates by prior_nodes.length - index
+    {
+        let outcome: bool8 = match index == prior_nodes.length {
+            true -> true,
+            false -> {
+                let node_idx: u64 = prior_nodes[index] as u64;
+                match node_idx >= proofs_node_len(proofs) || node_idx >= PROOF_NODE_CAP {
+                    true -> false,
+                    false -> {
+                        out_props[index] = proofs.nodes[node_idx].conclusion;
+                        gather_prior_props(proofs, prior_nodes, out_props, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Writes one canonical v3 `ObligationEvidenceSeal::payload`:
+//   `compact_goal || uleb128(assumptions.len) || [uleb128(len) || compact_prop]*
+//    || uleb128(axioms.len) || [uleb128(len) || compact_prop]*
+//    || uleb128(identity) || u16_le(marker) || uleb128(bit_len) || bit_bytes
+//    || uleb128(lit_len) || lit_bytes`
+public machine write_oracle_seal_payload(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @OracleProofArena,
+    goal: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    identity: u64,
+    proof_system_marker: u16,
+    output: @mutable [u8],
+    offset: u64
+) -> SealPayloadWriteResult
+    ensures !result.ok || (offset <= output.length && result.total_len <= output.length - offset)
+{
+    let fail: SealPayloadWriteResult = SealPayloadWriteResult { ok: false, total_len: 0u64, goal_end: 0u32 };
+    let goal_res: |bits|::UlebWriteResult = |terms|::write_compact_proposition(@$arena, goal, output, offset);
+    let goal_bytes_len: u64 = match goal_res.ok && goal_res.next >= offset {
+        true -> goal_res.next - offset,
+        false -> 0u64
+    };
+    let outcome: SealPayloadWriteResult = match !goal_res.ok || offset > output.length || identity == 0u64 || proof_system_marker != PROOF_SYSTEM_MARKER_CANONICAL
+            || goal_bytes_len > 4294967295u64 {
+        true -> fail,
+        false -> {
+            let after_assumptions: |bits|::UlebWriteResult = write_hyp_list(@$arena, assumptions, output, goal_res.next);
+            let after_axioms: |bits|::UlebWriteResult = match after_assumptions.ok {
+                true -> write_hyp_list(@$arena, axioms, output, after_assumptions.next),
+                false -> after_assumptions
+            };
+            match !after_assumptions.ok || !after_axioms.ok {
+                true -> fail,
+                false -> {
+                    mutable bit_scratch: [u8; 4096];
+                    mutable lit_scratch: [u8; 8192];
+                    let enc: OracleEncodeResult = encode_oracle_proof_streams(
+                        arena,
+                        proofs,
+                        goal,
+                        assumptions,
+                        axioms,
+                        root_node,
+                        @mutable bit_scratch[..],
+                        @mutable lit_scratch[..]
+                    );
+                    match !enc.ok || enc.bit_len > 4096u64 || enc.literal_len > 8192u64 {
+                        true -> fail,
+                        false -> {
+                            let after_id: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_axioms.next, identity);
+                            match !after_id.ok || output.length < 2u64 || after_id.next > output.length - 2u64 {
+                                true -> fail,
+                                false -> {
+                                    output[after_id.next] = (proof_system_marker & 255u16) as u8;
+                                    output[after_id.next + 1u64] = (proof_system_marker >> 8u16) as u8;
+                                    let after_bit_len: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_id.next + 2u64, enc.bit_len);
+                                    match !after_bit_len.ok || enc.bit_len > output.length - after_bit_len.next {
+                                        true -> fail,
+                                        false -> {
+                                            copy_bytes(@mutable output[after_bit_len.next..after_bit_len.next + enc.bit_len], @bit_scratch[..enc.bit_len], 0u64);
+                                            let after_bits: u64 = after_bit_len.next + enc.bit_len;
+                                            let after_lit_len: |bits|::UlebWriteResult = |bits|::write_uleb128(output, after_bits, enc.literal_len);
+                                            match !after_lit_len.ok || enc.literal_len > output.length - after_lit_len.next {
+                                                true -> fail,
+                                                false -> {
+                                                    copy_bytes(
+                                                        @mutable output[after_lit_len.next..after_lit_len.next + enc.literal_len],
+                                                        @lit_scratch[..enc.literal_len],
+                                                        0u64
+                                                    );
+                                                    let total_end: u64 = after_lit_len.next + enc.literal_len;
+                                                    match total_end < offset || total_end > output.length {
+                                                        true -> fail,
+                                                        false ->
+                                                            SealPayloadWriteResult {
+                                                                ok: true,
+                                                                total_len: total_end - offset,
+                                                                goal_end: goal_bytes_len as u32
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine write_hyp_list(
+        arena: @|terms|::CompactTermArena,
+        props: @[u32],
+        output: @mutable [u8],
+        start: u64
+    ) -> |bits|::UlebWriteResult
+        ensures !result.ok || result.next <= output.length
+    {
+        let len_res: |bits|::UlebWriteResult = |bits|::write_uleb128(output, start, props.length);
+        let outcome: |bits|::UlebWriteResult = match !len_res.ok {
+            true -> len_res,
+            false -> write_items(arena, props, 0u64, output, len_res.next)
+        };
+        outcome
+
+        machine write_items(
+            arena: @|terms|::CompactTermArena,
+            props: @[u32],
+            index: u64,
+            output: @mutable [u8],
+            cursor: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= props.length && cursor <= output.length
+            ensures !result.ok || result.next <= output.length
+            terminates by props.length - index
+        {
+            let item_outcome: |bits|::UlebWriteResult = match index == props.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable prop_buf: [u8; 2048];
+                    let enc: |bits|::UlebWriteResult = |terms|::write_compact_proposition(arena, props[index], @mutable prop_buf[..], 0u64);
+                    match !enc.ok || enc.next > 2048u64 {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let item_len_res: |bits|::UlebWriteResult = |bits|::write_uleb128(output, cursor, enc.next);
+                            match !item_len_res.ok || enc.next > output.length - item_len_res.next {
+                                true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                false -> {
+                                    copy_bytes(@mutable output[item_len_res.next..item_len_res.next + enc.next], @prop_buf[..enc.next], 0u64);
+                                    write_items(arena, props, index + 1u64, output, item_len_res.next + enc.next)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            item_outcome
+        }
+    }
+}
+
+public data OracleEnvelopeSlices [copy] {
+    ok: bool8;
+    identity: u64;
+    proof_system_marker: u16;
+    bit_start: u64;
+    bit_len: u64;
+    literal_start: u64;
+    literal_len: u64;
+    next: u64;
+}
+
+public machine parse_oracle_envelope_slices(
+    bytes: @[u8],
+    offset: u64
+) -> OracleEnvelopeSlices
+    ensures !result.ok
+        || (result.bit_start <= bytes.length && result.bit_len <= bytes.length - result.bit_start && result.literal_start <= bytes.length && result.literal_len <= bytes.length - result.literal_start && result.next <= bytes.length)
+{
+    let fail: OracleEnvelopeSlices = OracleEnvelopeSlices {
+        ok: false,
+        identity: 0u64,
+        proof_system_marker: 0u16,
+        bit_start: 0u64,
+        bit_len: 0u64,
+        literal_start: 0u64,
+        literal_len: 0u64,
+        next: offset
+    };
+    let id_num: |varint|::Number = |bits|::read_uleb128(bytes, offset);
+    let outcome: OracleEnvelopeSlices = match !id_num.ok || id_num.value == 0u64 || bytes.length < 2u64 || id_num.next > bytes.length - 2u64 {
+        true -> fail,
+        false -> {
+            let marker: u16 = (bytes[id_num.next] as u16) | ((bytes[id_num.next + 1u64] as u16) << 8u16);
+            let bit_len_num: |varint|::Number = |bits|::read_bounded_count(bytes, id_num.next + 2u64, 1u64);
+            match marker != PROOF_SYSTEM_MARKER_CANONICAL || !bit_len_num.ok || bit_len_num.value > bytes.length - bit_len_num.next {
+                true -> fail,
+                false -> {
+                    let bit_start: u64 = bit_len_num.next;
+                    let after_bits: u64 = bit_start + bit_len_num.value;
+                    let lit_len_num: |varint|::Number = |bits|::read_bounded_count(bytes, after_bits, 1u64);
+                    match !lit_len_num.ok || lit_len_num.value > bytes.length - lit_len_num.next {
+                        true -> fail,
+                        false ->
+                            OracleEnvelopeSlices {
+                                ok: true,
+                                identity: id_num.value,
+                                proof_system_marker: marker,
+                                bit_start: bit_start,
+                                bit_len: bit_len_num.value,
+                                literal_start: lit_len_num.next,
+                                literal_len: lit_len_num.value,
+                                next: lit_len_num.next + lit_len_num.value
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data OracleValidateResult [copy] {
+    ok: bool8;
+    node_count: u64;
+}
+
+data DecoderState [copy] {
+    bit_reader: |bits|::OracleBitReader;
+    literal_offset: u64;
+    available_axioms: u64;
+    extra_axioms: u64;
+    has_max_cited: bool8;
+    max_cited_axiom: u64;
+    node_count: u64;
+}
+
+data NextNodeResult [copy] {
+    ok: bool8;
+    conclusion: u32;
+    header: |synth|::OracleRuleHeader;
+    finish_kind: u8;
+    rejected_synthesized: u32;
+    retained_hint: |rewrites|::KnownOrderEndpoint;
+}
+
+data ValidateFrame [copy] {
+    header: |synth|::OracleRuleHeader;
+    conclusion: u32;
+    total_children: u64;
+    child_pool_start: u32;
+    child_filled: u32;
+    pushed_scope: bool8;
+    finish_kind: u8;
+    rejected_synthesized: u32;
+    retained_hint: |rewrites|::KnownOrderEndpoint;
+}
+
+public machine validate_oracle_proof_streams(
+    arena: @mutable |terms|::CompactTermArena,
+    goal: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    bit_bytes: @[u8],
+    literal_bytes: @[u8],
+    prop_scratch: @mutable |prop_reader|::PropositionScratch
+) -> OracleValidateResult {
+    let fail: OracleValidateResult = OracleValidateResult { ok: false, node_count: 0u64 };
+    let bit_reader_init: |bits|::OracleBitReader = |bits|::bit_reader_open(bit_bytes);
+    let outcome: OracleValidateResult = match !bit_reader_init.ok {
+        true -> fail,
+        false -> {
+            mutable state: DecoderState = DecoderState {
+                bit_reader: bit_reader_init,
+                literal_offset: 0u64,
+                available_axioms: axioms.length,
+                extra_axioms: 0u64,
+                has_max_cited: false,
+                max_cited_axiom: 0u64,
+                node_count: 0u64
+            };
+            let extra_choice: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 2u64);
+            let extra_ok: bool8 = match !extra_choice.ok {
+                true -> false,
+                false ->
+                    match extra_choice.value == 1u64 {
+                        false -> true,
+                        true -> {
+                            let extra_raw: |varint|::Number = |bits|::read_uleb128(literal_bytes, state.literal_offset);
+                            state.literal_offset = extra_raw.next;
+                            match !extra_raw.ok || extra_raw.value == MAX_U64 || extra_raw.value + 1u64 > |bits|::MAX_ORACLE_PROOF_NODES || extra_raw.value + 1u64 > MAX_U64 - axioms.length {
+                                true -> false,
+                                false -> {
+                                    state.extra_axioms = extra_raw.value + 1u64;
+                                    state.available_axioms = axioms.length + state.extra_axioms;
+                                    true
+                                }
+                            }
+                        }
+                    }
+            };
+            match !extra_ok {
+                true -> fail,
+                false -> {
+                    mutable locals: [u32; LOCAL_SCOPE_CAP];
+                    mutable local_len: u64 = 0u64;
+                    mutable child_pool: [u32; CHILD_POOL_CAP];
+                    mutable child_pool_len: u64 = 0u64;
+                    mutable stack: [ValidateFrame; STACK_DEPTH_CAP];
+
+                    let root_res: NextNodeResult = decode_next_node(
+                        @mutable state,
+                        arena,
+                        |synth|::CHILD_SLOT_SYNTHESIZED,
+                        goal,
+                        |rewrites|::order_hint_none(),
+                        assumptions,
+                        axioms,
+                        @locals[..local_len],
+                        bit_bytes,
+                        literal_bytes,
+                        prop_scratch
+                    );
+                    let root_children_res: |synth|::ChildCountResult = |synth|::header_child_count(root_res.header);
+                    match !root_res.ok || !root_children_res.ok {
+                        true -> fail,
+                        false -> {
+                            let root_total: u64 = root_children_res.count;
+                            let loop_ok: bool8 = match root_total == 0u64 {
+                                true -> root_res.conclusion != |terms|::INVALID_HANDLE,
+                                false ->
+                                    match root_total > CHILD_POOL_CAP {
+                                        true -> false,
+                                        false -> {
+                                            child_pool_len = root_total;
+                                            stack[0u64] = ValidateFrame {
+                                                header: root_res.header,
+                                                conclusion: root_res.conclusion,
+                                                total_children: root_total,
+                                                child_pool_start: 0u32,
+                                                child_filled: 0u32,
+                                                pushed_scope: false,
+                                                finish_kind: root_res.finish_kind,
+                                                rejected_synthesized: root_res.rejected_synthesized,
+                                                retained_hint: root_res.retained_hint
+                                            };
+                                            validate_loop(
+                                                @mutable state,
+                                                arena,
+                                                assumptions,
+                                                axioms,
+                                                bit_bytes,
+                                                literal_bytes,
+                                                prop_scratch,
+                                                @mutable locals,
+                                                @mutable local_len,
+                                                @mutable child_pool,
+                                                @mutable child_pool_len,
+                                                @mutable stack,
+                                                1u64,
+                                                (|bits|::MAX_ORACLE_PROOF_NODES * 2u64) + 4u64
+                                            )
+                                        }
+                                    }
+                            };
+                            let extra_tight_ok: bool8 = match state.extra_axioms == 0u64 {
+                                true -> true,
+                                false -> {
+                                    let required: u64 = match !state.has_max_cited || state.max_cited_axiom == MAX_U64 || state.max_cited_axiom + 1u64 <= axioms.length {
+                                        true -> 0u64,
+                                        false -> (state.max_cited_axiom + 1u64) - axioms.length
+                                    };
+                                    required == state.extra_axioms
+                                }
+                            };
+                            let bits_exact: bool8 = |bits|::bit_reader_finish_exact(@mutable state.bit_reader, bit_bytes);
+                            let lit_exact: bool8 = state.literal_offset == literal_bytes.length;
+                            match loop_ok && extra_tight_ok && bits_exact && lit_exact {
+                                true -> OracleValidateResult { ok: true, node_count: state.node_count },
+                                false -> fail
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine record_axiom(
+        state: @mutable DecoderState,
+        axiom_index: u64
+    ) {
+        match !state.has_max_cited || axiom_index > state.max_cited_axiom {
+            true -> {
+                state.has_max_cited = true;
+                state.max_cited_axiom = axiom_index;
+            },
+            false -> {}
+        };
+    }
+
+    machine skip_u64_list(
+        literal_bytes: @[u8],
+        literal_offset: @mutable u64,
+        count: u64
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match count == 0u64 {
+            true -> true,
+            false -> {
+                let item: |varint|::Number = |bits|::read_uleb128(literal_bytes, $literal_offset);
+                $literal_offset = item.next;
+                match !item.ok {
+                    true -> false,
+                    false -> skip_u64_list(literal_bytes, literal_offset, count - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine skip_opt_u64_list(
+        literal_bytes: @[u8],
+        literal_offset: @mutable u64,
+        count: u64
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match count == 0u64 {
+            true -> true,
+            false -> {
+                let item: |bits|::OptionalU64Result = |bits|::read_optional_u64(literal_bytes, $literal_offset);
+                $literal_offset = item.next;
+                match !item.ok {
+                    true -> false,
+                    false -> skip_opt_u64_list(literal_bytes, literal_offset, count - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine skip_correlated_branch(
+        arena: @mutable |terms|::CompactTermArena,
+        literal_bytes: @[u8],
+        literal_offset: @mutable u64,
+        prop_scratch: @mutable |prop_reader|::PropositionScratch
+    ) -> bool8 {
+        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+        let root_res: |terms|::HandleReadResult = |terms|::read_compact_scalar_term(arena, literal_bytes, $literal_offset, prop_scratch);
+        $literal_offset = root_res.next;
+        let target_res: |terms|::HandleReadResult = match root_res.ok {
+            true -> |terms|::read_compact_scalar_term(arena, literal_bytes, $literal_offset, prop_scratch),
+            false -> root_res
+        };
+        $literal_offset = target_res.next;
+        |terms|::arena_rewind(arena, mark);
+        let step_count_res: |varint|::Number = match root_res.ok && target_res.ok {
+            true -> |bits|::read_bounded_count(literal_bytes, $literal_offset, 2u64),
+            false -> |varint|::Number { ok: false, value: 0u64, next: $literal_offset }
+        };
+        $literal_offset = step_count_res.next;
+        let outcome: bool8 = match !step_count_res.ok {
+            true -> false,
+            false -> skip_steps(literal_bytes, literal_offset, step_count_res.value)
+        };
+        outcome
+
+        machine skip_steps(
+            literal_bytes: @[u8],
+            literal_offset: @mutable u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let step_outcome: bool8 = match remaining == 0u64 {
+                true -> true,
+                false -> {
+                    let def_res: |varint|::Number = |bits|::read_uleb128(literal_bytes, $literal_offset);
+                    $literal_offset = def_res.next;
+                    let lit_res: |bits|::OptionalU64Result = match def_res.ok {
+                        true -> |bits|::read_optional_u64(literal_bytes, $literal_offset),
+                        false -> |bits|::OptionalU64Result {
+                                ok: false,
+                                present: false,
+                                value: 0u64,
+                                next: $literal_offset
+                            }
+                    };
+                    $literal_offset = lit_res.next;
+                    match !def_res.ok || !lit_res.ok {
+                        true -> false,
+                        false -> skip_steps(literal_bytes, literal_offset, remaining - 1u64)
+                    }
+                }
+            };
+            step_outcome
+        }
+    }
+
+    machine find_canonical_immediate_mode(
+        arena: @mutable |terms|::CompactTermArena,
+        modes: @[u8],
+        decoded_conclusion: u32,
+        cited: u32,
+        index: u64
+    ) -> u64
+        requires index < modes.length
+        ensures result < modes.length
+        terminates by modes.length - index
+    {
+        let mode: u8 = modes[index];
+        let matched: bool8 = match {
+            mode == |synth|::MODE_FORCED_TRUTH -> {
+                let idx: u64 = decoded_conclusion as u64;
+                idx < |terms|::arena_prop_len(@$arena) && arena.props[idx].kind == |terms|::PROP_TRUTH
+            },
+            mode == |synth|::MODE_PREMISE -> cited != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, cited, decoded_conclusion),
+            mode == |synth|::MODE_LIFTED_PREMISE ->
+                match cited == |terms|::INVALID_HANDLE {
+                    true -> false,
+                    false -> {
+                        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                        let lifted: u32 = |rewrites|::lift_fixed_integer_relation_local(arena, cited);
+                        let eq: bool8 = lifted != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, lifted, decoded_conclusion);
+                        |terms|::arena_rewind(arena, mark);
+                        eq
+                    }
+                },
+            mode == |synth|::MODE_LOWERED_PREMISE ->
+                match cited == |terms|::INVALID_HANDLE {
+                    true -> false,
+                    false -> {
+                        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                        let lowered: u32 = |rewrites|::lower_integer_math_relation_local(arena, cited);
+                        let eq: bool8 = lowered != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, lowered, decoded_conclusion);
+                        |terms|::arena_rewind(arena, mark);
+                        eq
+                    }
+                },
+            mode == |synth|::MODE_BOTTOM_UP -> false,
+            mode == |synth|::MODE_EXPLICIT -> true,
+            _ -> false
+        };
+        transition {
+            matched -> index,
+            index + 1u64 >= modes.length -> index,
+            _ -> find_canonical_immediate_mode(arena, modes, decoded_conclusion, cited, index + 1u64)
+        }
+    }
+
+    machine decode_next_node(
+        state: @mutable DecoderState,
+        arena: @mutable |terms|::CompactTermArena,
+        slot: u8,
+        synthesized: u32,
+        endpoint_hint: |rewrites|::KnownOrderEndpoint,
+        assumptions: @[u32],
+        axioms: @[u32],
+        locals: @[u32],
+        bit_bytes: @[u8],
+        literal_bytes: @[u8],
+        prop_scratch: @mutable |prop_reader|::PropositionScratch
+    ) -> NextNodeResult {
+        let fail_header: |synth|::OracleRuleHeader = |synth|::OracleRuleHeader {
+            tag: 255u8,
+            order_mode: 0u8,
+            flag: false,
+            addend_math: |terms|::INVALID_HANDLE,
+            count_or_index: 0u64
+        };
+        let fail: NextNodeResult = NextNodeResult {
+            ok: false,
+            conclusion: |terms|::INVALID_HANDLE,
+            header: fail_header,
+            finish_kind: FINISH_NONE,
+            rejected_synthesized: |terms|::INVALID_HANDLE,
+            retained_hint: |rewrites|::order_hint_none()
+        };
+        let outcome: NextNodeResult = match state.node_count >= |bits|::MAX_ORACLE_PROOF_NODES || assumptions.length > MAX_U64 - locals.length {
+            true -> fail,
+            false -> {
+                state.node_count = state.node_count + 1u64;
+                let uses_synth_res: |bits|::BitChoiceResult = match slot == |synth|::CHILD_SLOT_SYNTHESIZED && synthesized != |terms|::INVALID_HANDLE {
+                    true -> |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 2u64),
+                    false -> |bits|::BitChoiceResult { ok: true, value: 0u64 }
+                };
+                match !uses_synth_res.ok {
+                    true -> fail,
+                    false -> {
+                        let uses_synthesized: bool8 = uses_synth_res.value == 1u64;
+                        let known_conclusion: u32 = match uses_synthesized {
+                            true -> synthesized,
+                            false -> |terms|::INVALID_HANDLE
+                        };
+                        let available_assumptions: u64 = assumptions.length + locals.length;
+                        let available_axioms: u64 = state.available_axioms;
+                        mutable rule_menu: [u8; 36];
+                        let rule_menu_len: u64 = |synth|::applicable_rules(
+                            @$arena,
+                            known_conclusion,
+                            available_assumptions,
+                            available_axioms,
+                            @mutable rule_menu
+                        );
+                        let rule_choice: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, rule_menu_len);
+                        match !rule_choice.ok || rule_choice.value >= rule_menu_len {
+                            true -> fail,
+                            false -> {
+                                let rule_tag: u8 = rule_menu[rule_choice.value];
+                                decode_header_and_conclusion(
+                                    state,
+                                    arena,
+                                    rule_tag,
+                                    slot,
+                                    synthesized,
+                                    uses_synthesized,
+                                    known_conclusion,
+                                    endpoint_hint,
+                                    assumptions,
+                                    axioms,
+                                    locals,
+                                    available_assumptions,
+                                    available_axioms,
+                                    bit_bytes,
+                                    literal_bytes,
+                                    prop_scratch
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_header_and_conclusion(
+        state: @mutable DecoderState,
+        arena: @mutable |terms|::CompactTermArena,
+        rule_tag: u8,
+        slot: u8,
+        synthesized: u32,
+        uses_synthesized: bool8,
+        known_conclusion: u32,
+        endpoint_hint: |rewrites|::KnownOrderEndpoint,
+        assumptions: @[u32],
+        axioms: @[u32],
+        locals: @[u32],
+        available_assumptions: u64,
+        available_axioms: u64,
+        bit_bytes: @[u8],
+        literal_bytes: @[u8],
+        prop_scratch: @mutable |prop_reader|::PropositionScratch
+    ) -> NextNodeResult {
+        mutable header: |synth|::OracleRuleHeader = |synth|::OracleRuleHeader {
+            tag: rule_tag,
+            order_mode: 0u8,
+            flag: false,
+            addend_math: |terms|::INVALID_HANDLE,
+            count_or_index: 0u64
+        };
+        mutable ok: bool8 = true;
+        mutable has_prim: bool8 = false;
+        mutable prim_tag: u8 = 0u8;
+        mutable has_cited: bool8 = false;
+        mutable cited_index: u64 = 0u64;
+
+        match {
+            rule_tag == 0u8 || rule_tag == 5u8 || rule_tag == 6u8 || rule_tag == 7u8 || rule_tag == 8u8 || rule_tag == 29u8 || rule_tag == 30u8 || rule_tag == 35u8 -> {
+                let raw: |varint|::Number = |bits|::read_uleb128(literal_bytes, state.literal_offset);
+                state.literal_offset = raw.next;
+                header.count_or_index = raw.value;
+                ok = raw.ok;
+            },
+            rule_tag == 2u8 -> {
+                mutable j_menu: [u8; 6];
+                let j_len: u64 = |synth|::applicable_primitive_judgments(@$arena, known_conclusion, @mutable j_menu);
+                let j_choice: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, j_len);
+                match !j_choice.ok || j_choice.value >= j_len {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        has_prim = true;
+                        prim_tag = j_menu[j_choice.value];
+                        ok = prim_tag <= 5u8;
+                    }
+                };
+            },
+            rule_tag == 3u8 -> {
+                let idx_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, available_axioms);
+                match !idx_res.ok {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        record_axiom(state, idx_res.value);
+                        header.count_or_index = idx_res.value;
+                        has_cited = true;
+                        cited_index = idx_res.value;
+                    }
+                };
+            },
+            rule_tag == 4u8 -> {
+                let idx_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, available_assumptions);
+                match !idx_res.ok {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        header.count_or_index = idx_res.value;
+                        has_cited = true;
+                        cited_index = idx_res.value;
+                    }
+                };
+            },
+            rule_tag == 11u8 || rule_tag == 20u8 || rule_tag == 21u8 ->
+                match known_conclusion != |terms|::INVALID_HANDLE {
+                    true -> {
+                        let rf_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 2u64);
+                        header.flag = rf_res.value == 1u64;
+                        ok = rf_res.ok;
+                    },
+                    false -> {
+                        header.flag = false;
+                    }
+                },
+            rule_tag == 15u8 -> {
+                let inferred: u32 = match known_conclusion != |terms|::INVALID_HANDLE {
+                    true -> |rewrites|::infer_translation_addend(@$arena, known_conclusion),
+                    false -> |terms|::INVALID_HANDLE
+                };
+                match inferred != |terms|::INVALID_HANDLE {
+                    true -> {
+                        let match_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 2u64);
+                        match !match_res.ok {
+                            true -> {
+                                ok = false;
+                            },
+                            false ->
+                                match match_res.value == 1u64 {
+                                    true -> {
+                                        header.addend_math = inferred;
+                                    },
+                                    false -> {
+                                        let lit_addend: |terms|::HandleReadResult = |terms|::read_compact_math_term(
+                                            arena,
+                                            literal_bytes,
+                                            state.literal_offset,
+                                            prop_scratch
+                                        );
+                                        state.literal_offset = lit_addend.next;
+                                        match !lit_addend.ok || |terms|::math_equal(@$arena, lit_addend.handle, inferred) {
+                                            true -> {
+                                                ok = false;
+                                            },
+                                            false -> {
+                                                header.addend_math = lit_addend.handle;
+                                            }
+                                        };
+                                    }
+                                }
+                        };
+                    },
+                    false -> {
+                        let lit_addend: |terms|::HandleReadResult = |terms|::read_compact_math_term(arena, literal_bytes, state.literal_offset, prop_scratch);
+                        state.literal_offset = lit_addend.next;
+                        header.addend_math = lit_addend.handle;
+                        ok = lit_addend.ok;
+                    }
+                };
+            },
+            rule_tag == 22u8 -> {
+                let ep_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 2u64);
+                match !ep_res.ok {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        header.count_or_index = ep_res.value;
+                        let has_target: bool8 = known_conclusion != |terms|::INVALID_HANDLE || (endpoint_hint.kind != |rewrites|::ORDER_HINT_NONE
+                            && endpoint_hint.endpoint == ep_res.value);
+                        match has_target {
+                            true -> {
+                                let mode_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 3u64);
+                                match mode_res.ok && mode_res.value <= 2u64 {
+                                    true -> {
+                                        header.order_mode = mode_res.value as u8;
+                                    },
+                                    false -> {
+                                        ok = false;
+                                    }
+                                };
+                            },
+                            false -> {
+                                header.order_mode = |synth|::SUBST_EQUALITY_FIRST;
+                            }
+                        };
+                    }
+                };
+            },
+            rule_tag == 23u8 -> {
+                let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                let root_res: |terms|::HandleReadResult = |terms|::read_compact_scalar_term(arena, literal_bytes, state.literal_offset, prop_scratch);
+                state.literal_offset = root_res.next;
+                let target_res: |terms|::HandleReadResult = match root_res.ok {
+                    true -> |terms|::read_compact_scalar_term(arena, literal_bytes, state.literal_offset, prop_scratch),
+                    false -> root_res
+                };
+                state.literal_offset = target_res.next;
+                |terms|::arena_rewind(arena, mark);
+                let def_count: |varint|::Number = match root_res.ok && target_res.ok {
+                    true -> |bits|::read_bounded_count(literal_bytes, state.literal_offset, 1u64),
+                    false -> |varint|::Number { ok: false, value: 0u64, next: state.literal_offset }
+                };
+                state.literal_offset = def_count.next;
+                let def_ok: bool8 = def_count.ok && skip_u64_list(literal_bytes, @mutable state.literal_offset, def_count.value);
+                let lit_count: |varint|::Number = match def_ok {
+                    true -> |bits|::read_bounded_count(literal_bytes, state.literal_offset, 1u64),
+                    false -> |varint|::Number { ok: false, value: 0u64, next: state.literal_offset }
+                };
+                state.literal_offset = lit_count.next;
+                ok = def_ok && lit_count.ok && skip_opt_u64_list(literal_bytes, @mutable state.literal_offset, lit_count.value);
+            },
+            rule_tag == 24u8 || rule_tag == 25u8 -> {
+                let ax_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, available_axioms);
+                match !ax_res.ok {
+                    true -> {
+                        ok = false;
+                    },
+                    false -> {
+                        record_axiom(state, ax_res.value);
+                        header.count_or_index = ax_res.value;
+                    }
+                };
+            },
+            rule_tag == 26u8 -> {
+                let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                let root_res: |terms|::HandleReadResult = |terms|::read_compact_scalar_term(arena, literal_bytes, state.literal_offset, prop_scratch);
+                state.literal_offset = root_res.next;
+                let target_res: |terms|::HandleReadResult = match root_res.ok {
+                    true -> |terms|::read_compact_scalar_term(arena, literal_bytes, state.literal_offset, prop_scratch),
+                    false -> root_res
+                };
+                state.literal_offset = target_res.next;
+                |terms|::arena_rewind(arena, mark);
+                let def_count: |varint|::Number = match root_res.ok && target_res.ok {
+                    true -> |bits|::read_bounded_count(literal_bytes, state.literal_offset, 1u64),
+                    false -> |varint|::Number { ok: false, value: 0u64, next: state.literal_offset }
+                };
+                state.literal_offset = def_count.next;
+                ok = def_count.ok && skip_u64_list(literal_bytes, @mutable state.literal_offset, def_count.value);
+            },
+            rule_tag == 27u8 -> {
+                let div_ok: bool8 = skip_correlated_branch(arena, literal_bytes, @mutable state.literal_offset, prop_scratch);
+                let dvr_ok: bool8 = div_ok && skip_correlated_branch(arena, literal_bytes, @mutable state.literal_offset, prop_scratch);
+                let c1: |varint|::Number = match dvr_ok {
+                    true -> |bits|::read_uleb128(literal_bytes, state.literal_offset),
+                    false -> |varint|::Number { ok: false, value: 0u64, next: state.literal_offset }
+                };
+                state.literal_offset = c1.next;
+                let c2: |varint|::Number = match c1.ok {
+                    true -> |bits|::read_uleb128(literal_bytes, state.literal_offset),
+                    false -> c1
+                };
+                state.literal_offset = c2.next;
+                let c3: |varint|::Number = match c2.ok {
+                    true -> |bits|::read_uleb128(literal_bytes, state.literal_offset),
+                    false -> c2
+                };
+                state.literal_offset = c3.next;
+                let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                let w_conc: |terms|::HandleReadResult = match c3.ok {
+                    true -> |terms|::read_compact_proposition(arena, literal_bytes, state.literal_offset, prop_scratch),
+                    false -> |terms|::HandleReadResult {
+                            ok: false,
+                            handle: |terms|::INVALID_HANDLE,
+                            next: state.literal_offset
+                        }
+                };
+                state.literal_offset = w_conc.next;
+                |terms|::arena_rewind(arena, mark);
+                ok = w_conc.ok;
+            },
+            rule_tag == 31u8 -> {
+                let comp_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, 2u64);
+                header.flag = comp_res.value == 1u64;
+                ok = comp_res.ok;
+            },
+            rule_tag == 1u8 || rule_tag == 9u8 || rule_tag == 10u8 || rule_tag == 12u8 || rule_tag == 13u8 || rule_tag == 14u8 || rule_tag == 16u8 || rule_tag == 17u8 || rule_tag == 18u8 || rule_tag == 19u8 || rule_tag == 28u8 || rule_tag == 32u8 || rule_tag == 33u8 || rule_tag == 34u8 -> {},
+            _ -> {
+                ok = false;
+            }
+        };
+
+        let child_res: |synth|::ChildCountResult = |synth|::header_child_count(header);
+        let budget_ok: bool8 = ok && child_res.ok && state.node_count <= |bits|::MAX_ORACLE_PROOF_NODES && child_res.count <= |bits|::MAX_ORACLE_PROOF_NODES - state.node_count;
+        let is_regular_non_leaf: bool8 = child_res.count > 0u64 && rule_tag != |synth|::RULE_DISJUNCTION_ELIM && rule_tag != |synth|::RULE_IMPLICATION_INTRO;
+
+        mutable conclusion: u32 = |terms|::INVALID_HANDLE;
+        mutable finish_kind: u8 = FINISH_NONE;
+        mutable rejected_synthesized: u32 = |terms|::INVALID_HANDLE;
+        mutable retained_hint: |rewrites|::KnownOrderEndpoint = |rewrites|::order_hint_none();
+
+        match !budget_ok {
+            true -> {
+                ok = false;
+            },
+            false ->
+                match uses_synthesized {
+                    true -> {
+                        conclusion = synthesized;
+                        ok = synthesized != |terms|::INVALID_HANDLE;
+                    },
+                    false -> {
+                        let cited: u32 = match has_cited {
+                            true -> get_premise_prop(assumptions, axioms, locals, rule_tag, cited_index),
+                            false -> |terms|::INVALID_HANDLE
+                        };
+                        mutable modes: [u8; 4];
+                        let mode_count: u64 = |synth|::non_synthesized_conclusion_modes(
+                            arena,
+                            rule_tag,
+                            has_prim,
+                            prim_tag,
+                            cited,
+                            child_res.count,
+                            @mutable modes
+                        );
+                        let chosen_res: |bits|::BitChoiceResult = |bits|::bit_reader_read_choice(@mutable state.bit_reader, bit_bytes, mode_count);
+                        match !chosen_res.ok || chosen_res.value >= mode_count {
+                            true -> {
+                                ok = false;
+                            },
+                            false -> {
+                                let chosen_idx: u64 = chosen_res.value;
+                                let chosen_mode: u8 = modes[chosen_idx];
+                                match chosen_mode == |synth|::MODE_BOTTOM_UP {
+                                    true ->
+                                        match !is_regular_non_leaf {
+                                            true -> {
+                                                ok = false;
+                                            },
+                                            false -> {
+                                                finish_kind = FINISH_BOTTOM_UP;
+                                                rejected_synthesized = match slot == |synth|::CHILD_SLOT_SYNTHESIZED {
+                                                    true -> synthesized,
+                                                    false -> |terms|::INVALID_HANDLE
+                                                };
+                                                retained_hint = match rule_tag == |synth|::RULE_INTEGER_ORDER_SUBSTITUTION && |synth|::subst_is_relation_first(header.order_mode)
+                                                        && endpoint_hint.kind != |rewrites|::ORDER_HINT_NONE && endpoint_hint.endpoint == header.count_or_index {
+                                                    true -> endpoint_hint,
+                                                    false -> |rewrites|::order_hint_none()
+                                                };
+                                            }
+                                        },
+                                    false -> {
+                                        let decoded: u32 = match {
+                                            chosen_mode == |synth|::MODE_FORCED_TRUTH -> |terms|::make_prop_nullary(arena, |terms|::PROP_TRUTH),
+                                            chosen_mode == |synth|::MODE_PREMISE -> cited,
+                                            chosen_mode == |synth|::MODE_LIFTED_PREMISE ->
+                                                match cited != |terms|::INVALID_HANDLE {
+                                                    true -> |rewrites|::lift_fixed_integer_relation_local(arena, cited),
+                                                    false -> |terms|::INVALID_HANDLE
+                                                },
+                                            chosen_mode == |synth|::MODE_LOWERED_PREMISE ->
+                                                match cited != |terms|::INVALID_HANDLE {
+                                                    true -> |rewrites|::lower_integer_math_relation_local(arena, cited),
+                                                    false -> |terms|::INVALID_HANDLE
+                                                },
+                                            chosen_mode == |synth|::MODE_EXPLICIT -> {
+                                                let prop_res: |terms|::HandleReadResult = |terms|::read_compact_proposition(
+                                                    arena,
+                                                    literal_bytes,
+                                                    state.literal_offset,
+                                                    prop_scratch
+                                                );
+                                                state.literal_offset = prop_res.next;
+                                                match prop_res.ok {
+                                                    true -> prop_res.handle,
+                                                    false -> |terms|::INVALID_HANDLE
+                                                }
+                                            },
+                                            _ -> |terms|::INVALID_HANDLE
+                                        };
+                                        match decoded == |terms|::INVALID_HANDLE {
+                                            true -> {
+                                                ok = false;
+                                            },
+                                            false -> {
+                                                let canonical_idx: u64 = find_canonical_immediate_mode(arena, @modes[..mode_count], decoded, cited, 0u64);
+                                                let alias_synthesized: bool8 = match slot == |synth|::CHILD_SLOT_SYNTHESIZED && synthesized != |terms|::INVALID_HANDLE
+                                                        && |terms|::prop_equal(@$arena, synthesized, decoded) {
+                                                    false -> false,
+                                                    true -> {
+                                                        mutable narrowed_menu: [u8; 36];
+                                                        let narrowed_len: u64 = |synth|::applicable_rules(
+                                                            @$arena,
+                                                            synthesized,
+                                                            available_assumptions,
+                                                            available_axioms,
+                                                            @mutable narrowed_menu
+                                                        );
+                                                        let rule_in_menu: bool8 = |synth|::menu_find_u8(@narrowed_menu[..narrowed_len], rule_tag) < narrowed_len;
+                                                        match has_prim {
+                                                            false -> rule_in_menu,
+                                                            true -> {
+                                                                mutable j_menu: [u8; 6];
+                                                                let j_len: u64 = |synth|::applicable_primitive_judgments(@$arena, synthesized, @mutable j_menu);
+                                                                rule_in_menu && |synth|::menu_find_u8(@j_menu[..j_len], prim_tag) < j_len
+                                                            }
+                                                        }
+                                                    }
+                                                };
+                                                match chosen_idx != canonical_idx || alias_synthesized {
+                                                    true -> {
+                                                        ok = false;
+                                                    },
+                                                    false -> {
+                                                        conclusion = decoded;
+                                                        match chosen_mode == |synth|::MODE_EXPLICIT && |synth|::menu_find_u8(
+                                                                @modes[..mode_count],
+                                                                |synth|::MODE_BOTTOM_UP
+                                                            ) < mode_count {
+                                                            true -> {
+                                                                finish_kind = FINISH_REJECT_CANONICAL_BOTTOM_UP;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    }
+                                                };
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                }
+        };
+
+        NextNodeResult {
+            ok: ok,
+            conclusion: conclusion,
+            header: header,
+            finish_kind: finish_kind,
+            rejected_synthesized: rejected_synthesized,
+            retained_hint: retained_hint
+        }
+    }
+
+    machine finish_regular_frame(
+        arena: @mutable |terms|::CompactTermArena,
+        frame: ValidateFrame,
+        child_conclusions: @[u32],
+        available_assumptions: u64,
+        available_axioms: u64
+    ) -> u32 {
+        let outcome: u32 = match {
+            frame.finish_kind == FINISH_BOTTOM_UP ->
+                match frame.conclusion != |terms|::INVALID_HANDLE {
+                    true -> |terms|::INVALID_HANDLE,
+                    false -> {
+                        let synthesized: u32 = |synth|::synthesize_bottom_up_conclusion(arena, frame.header, child_conclusions);
+                        match synthesized == |terms|::INVALID_HANDLE {
+                            true -> |terms|::INVALID_HANDLE,
+                            false ->
+                                match frame.rejected_synthesized != |terms|::INVALID_HANDLE && |terms|::prop_equal(
+                                        @$arena,
+                                        frame.rejected_synthesized,
+                                        synthesized
+                                    ) {
+                                    false -> synthesized,
+                                    true -> {
+                                        mutable narrowed_menu: [u8; 36];
+                                        let narrowed_len: u64 = |synth|::applicable_rules(
+                                            @$arena,
+                                            frame.rejected_synthesized,
+                                            available_assumptions,
+                                            available_axioms,
+                                            @mutable narrowed_menu
+                                        );
+                                        match |synth|::menu_find_u8(@narrowed_menu[..narrowed_len], frame.header.tag) < narrowed_len {
+                                            true -> |terms|::INVALID_HANDLE,
+                                            false -> synthesized
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                },
+            frame.finish_kind == FINISH_REJECT_CANONICAL_BOTTOM_UP ->
+                match frame.conclusion == |terms|::INVALID_HANDLE {
+                    true -> |terms|::INVALID_HANDLE,
+                    false -> {
+                        let mark: |terms|::ArenaMark = |terms|::arena_mark(@$arena);
+                        let bottom_up: u32 = |synth|::synthesize_bottom_up_conclusion(arena, frame.header, child_conclusions);
+                        let aliases: bool8 = bottom_up != |terms|::INVALID_HANDLE && |terms|::prop_equal(@$arena, bottom_up, frame.conclusion);
+                        |terms|::arena_rewind(arena, mark);
+                        match aliases {
+                            true -> |terms|::INVALID_HANDLE,
+                            false -> frame.conclusion
+                        }
+                    }
+                },
+            frame.finish_kind == FINISH_NONE -> frame.conclusion,
+            _ -> |terms|::INVALID_HANDLE
+        };
+        outcome
+    }
+
+    machine validate_loop(
+        state: @mutable DecoderState,
+        arena: @mutable |terms|::CompactTermArena,
+        assumptions: @[u32],
+        axioms: @[u32],
+        bit_bytes: @[u8],
+        literal_bytes: @[u8],
+        prop_scratch: @mutable |prop_reader|::PropositionScratch,
+        locals: @mutable [u32; LOCAL_SCOPE_CAP],
+        local_len: @mutable u64,
+        child_pool: @mutable [u32; CHILD_POOL_CAP],
+        child_pool_len: @mutable u64,
+        stack: @mutable [ValidateFrame; STACK_DEPTH_CAP],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires stack_len <= STACK_DEPTH_CAP
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                match stack[top_idx].pushed_scope {
+                    true -> {
+                        match $local_len > 0u64 {
+                            true -> {
+                                $local_len = $local_len - 1u64;
+                            },
+                            false -> {}
+                        };
+                        stack[top_idx].pushed_scope = false;
+                    },
+                    false -> {}
+                };
+                let frame: ValidateFrame = stack[top_idx];
+                match (frame.child_filled as u64) == frame.total_children {
+                    true -> {
+                        let pool_start: u64 = frame.child_pool_start as u64;
+                        let child_count: u64 = frame.total_children;
+                        let cur_locals_finish: u64 = $local_len;
+                        match child_count > CHILD_POOL_CAP || pool_start > CHILD_POOL_CAP - child_count || cur_locals_finish > LOCAL_SCOPE_CAP
+                                || assumptions.length > MAX_U64 - cur_locals_finish {
+                            true -> false,
+                            false -> {
+                                let final_conclusion: u32 = match frame.header.tag == |synth|::RULE_DISJUNCTION_ELIM || frame.header.tag == |synth|::RULE_IMPLICATION_INTRO {
+                                    true -> frame.conclusion,
+                                    false ->
+                                        finish_regular_frame(
+                                            arena,
+                                            frame,
+                                            @child_pool[pool_start..pool_start + child_count],
+                                            assumptions.length + cur_locals_finish,
+                                            state.available_axioms
+                                        )
+                                };
+                                $child_pool_len = pool_start;
+                                match final_conclusion == |terms|::INVALID_HANDLE {
+                                    true -> false,
+                                    false -> {
+                                        let attach_ok: bool8 = match top_idx == 0u64 {
+                                            true -> true,
+                                            false -> {
+                                                let parent_idx: u64 = top_idx - 1u64;
+                                                let parent_filled: u32 = stack[parent_idx].child_filled;
+                                                let slot_pos: u64 = (stack[parent_idx].child_pool_start as u64) + (parent_filled as u64);
+                                                match slot_pos >= CHILD_POOL_CAP || parent_filled >= 4096u32 {
+                                                    true -> false,
+                                                    false -> {
+                                                        child_pool[slot_pos] = final_conclusion;
+                                                        stack[parent_idx].child_filled = parent_filled + 1u32;
+                                                        true
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        match !attach_ok {
+                                            true -> false,
+                                            false ->
+                                                validate_loop(
+                                                    state,
+                                                    arena,
+                                                    assumptions,
+                                                    axioms,
+                                                    bit_bytes,
+                                                    literal_bytes,
+                                                    prop_scratch,
+                                                    locals,
+                                                    local_len,
+                                                    child_pool,
+                                                    child_pool_len,
+                                                    stack,
+                                                    top_idx,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let position: u64 = frame.child_filled as u64;
+                        let pool_start: u64 = frame.child_pool_start as u64;
+                        match position > CHILD_POOL_CAP || pool_start > CHILD_POOL_CAP - position || frame.child_filled >= 4096u32 {
+                            true -> false,
+                            false -> {
+                                let parent_hint: |rewrites|::KnownOrderEndpoint = match frame.finish_kind == FINISH_BOTTOM_UP {
+                                    true -> frame.retained_hint,
+                                    false -> |rewrites|::order_hint_none()
+                                };
+                                let ctx: |synth|::ChildDecodeContext = |synth|::child_decode_context(
+                                    arena,
+                                    frame.header,
+                                    frame.conclusion,
+                                    parent_hint,
+                                    @child_pool[pool_start..pool_start + position],
+                                    position
+                                );
+                                let scope_ok: bool8 = match |synth|::child_opens_scope(frame.header.tag, position) {
+                                    false -> true,
+                                    true ->
+                                        match frame.conclusion == |terms|::INVALID_HANDLE || $local_len >= LOCAL_SCOPE_CAP {
+                                            true -> false,
+                                            false -> {
+                                                let first_child_prop: u32 = match position > 0u64 && pool_start < CHILD_POOL_CAP {
+                                                    true -> child_pool[pool_start],
+                                                    false -> |terms|::INVALID_HANDLE
+                                                };
+                                                locals[$local_len] = |synth|::scope_assumption_for_child(
+                                                    @$arena,
+                                                    frame.header.tag,
+                                                    frame.conclusion,
+                                                    first_child_prop,
+                                                    position
+                                                );
+                                                $local_len = $local_len + 1u64;
+                                                stack[top_idx].pushed_scope = true;
+                                                true
+                                            }
+                                        }
+                                };
+                                let cur_local_len: u64 = $local_len;
+                                match !scope_ok || cur_local_len > LOCAL_SCOPE_CAP {
+                                    true -> false,
+                                    false -> {
+                                        let child_res: NextNodeResult = decode_next_node(
+                                            state,
+                                            arena,
+                                            ctx.slot,
+                                            ctx.synthesized,
+                                            ctx.child_hint,
+                                            assumptions,
+                                            axioms,
+                                            @locals[..cur_local_len],
+                                            bit_bytes,
+                                            literal_bytes,
+                                            prop_scratch
+                                        );
+                                        let child_total_res: |synth|::ChildCountResult = |synth|::header_child_count(child_res.header);
+                                        match !child_res.ok || !child_total_res.ok {
+                                            true -> false,
+                                            false ->
+                                                match child_total_res.count == 0u64 {
+                                                    true ->
+                                                        match child_res.conclusion == |terms|::INVALID_HANDLE || pool_start >= CHILD_POOL_CAP
+                                                                || position >= CHILD_POOL_CAP {
+                                                            true -> false,
+                                                            false -> {
+                                                                let write_slot: u64 = pool_start + position;
+                                                                match write_slot >= CHILD_POOL_CAP {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        child_pool[write_slot] = child_res.conclusion;
+                                                                        stack[top_idx].child_filled = frame.child_filled + 1u32;
+                                                                        validate_loop(
+                                                                            state,
+                                                                            arena,
+                                                                            assumptions,
+                                                                            axioms,
+                                                                            bit_bytes,
+                                                                            literal_bytes,
+                                                                            prop_scratch,
+                                                                            locals,
+                                                                            local_len,
+                                                                            child_pool,
+                                                                            child_pool_len,
+                                                                            stack,
+                                                                            stack_len,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        let next_pool_start: u64 = $child_pool_len;
+                                                        match stack_len >= STACK_DEPTH_CAP || child_total_res.count > CHILD_POOL_CAP || next_pool_start > CHILD_POOL_CAP - child_total_res.count {
+                                                            true -> false,
+                                                            false -> {
+                                                                $child_pool_len = next_pool_start + child_total_res.count;
+                                                                stack[stack_len] = ValidateFrame {
+                                                                    header: child_res.header,
+                                                                    conclusion: child_res.conclusion,
+                                                                    total_children: child_total_res.count,
+                                                                    child_pool_start: next_pool_start as u32,
+                                                                    child_filled: 0u32,
+                                                                    pushed_scope: false,
+                                                                    finish_kind: child_res.finish_kind,
+                                                                    rejected_synthesized: child_res.rejected_synthesized,
+                                                                    retained_hint: child_res.retained_hint
+                                                                };
+                                                                validate_loop(
+                                                                    state,
+                                                                    arena,
+                                                                    assumptions,
+                                                                    axioms,
+                                                                    bit_bytes,
+                                                                    literal_bytes,
+                                                                    prop_scratch,
+                                                                    locals,
+                                                                    local_len,
+                                                                    child_pool,
+                                                                    child_pool_len,
+                                                                    stack,
+                                                                    stack_len + 1u64,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Raw Seal Payload Parsing, Zero-Copy Streaming Fingerprinting, & Validation
+// =========================================================================
+
+public data ByteSpan [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data RawSealPartsResult [copy] {
+    ok: bool8;
+    goal_end: u64;
+    assumption_count: u64;
+    axiom_count: u64;
+    identity: u64;
+    proof_system_marker: u16;
+    bit_start: u64;
+    bit_len: u64;
+    literal_start: u64;
+    literal_len: u64;
+}
+
+data ListParseResult [copy] {
+    ok: bool8;
+    count: u64;
+    next: u64;
+}
+
+// Parses raw slices from a canonical v3 `ObligationEvidenceSeal::payload`
+// without decoding `Proposition` or `ProofNode` ASTs.
+public machine parse_raw_seal_parts(
+    payload: @[u8],
+    goal_end: u64,
+    out_assumptions: @mutable [ByteSpan],
+    out_axioms: @mutable [ByteSpan]
+) -> RawSealPartsResult {
+    let fail: RawSealPartsResult = RawSealPartsResult {
+        ok: false,
+        goal_end: 0u64,
+        assumption_count: 0u64,
+        axiom_count: 0u64,
+        identity: 0u64,
+        proof_system_marker: 0u16,
+        bit_start: 0u64,
+        bit_len: 0u64,
+        literal_start: 0u64,
+        literal_len: 0u64
+    };
+    let outcome: RawSealPartsResult = match goal_end == 0u64 || goal_end > payload.length {
+        true -> fail,
+        false -> {
+            let assump_res: ListParseResult = parse_hyp_spans(payload, goal_end, out_assumptions);
+            let axiom_res: ListParseResult = match assump_res.ok {
+                true -> parse_hyp_spans(payload, assump_res.next, out_axioms),
+                false -> assump_res
+            };
+            let env: OracleEnvelopeSlices = match assump_res.ok && axiom_res.ok {
+                true -> parse_oracle_envelope_slices(payload, axiom_res.next),
+                false ->
+                    OracleEnvelopeSlices {
+                        ok: false,
+                        identity: 0u64,
+                        proof_system_marker: 0u16,
+                        bit_start: 0u64,
+                        bit_len: 0u64,
+                        literal_start: 0u64,
+                        literal_len: 0u64,
+                        next: 0u64
+                    }
+            };
+            match !env.ok || env.next != payload.length || assump_res.count > 256u64 || axiom_res.count > 256u64 || env.bit_start > payload.length
+                    || env.bit_len > payload.length - env.bit_start || env.literal_start > payload.length || env.literal_len > payload.length - env.literal_start {
+                true -> fail,
+                false ->
+                    RawSealPartsResult {
+                        ok: true,
+                        goal_end: goal_end,
+                        assumption_count: assump_res.count,
+                        axiom_count: axiom_res.count,
+                        identity: env.identity,
+                        proof_system_marker: env.proof_system_marker,
+                        bit_start: env.bit_start,
+                        bit_len: env.bit_len,
+                        literal_start: env.literal_start,
+                        literal_len: env.literal_len
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine parse_hyp_spans(
+        payload: @[u8],
+        offset: u64,
+        out_spans: @mutable [ByteSpan]
+    ) -> ListParseResult {
+        let count_num: |varint|::Number = |bits|::read_bounded_count(payload, offset, 2u64);
+        let outcome: ListParseResult = match !count_num.ok || count_num.value > out_spans.length {
+            true -> ListParseResult { ok: false, count: 0u64, next: offset },
+            false -> read_spans(payload, count_num.next, out_spans, 0u64, count_num.value)
+        };
+        outcome
+
+        machine read_spans(
+            payload: @[u8],
+            cursor: u64,
+            out_spans: @mutable [ByteSpan],
+            index: u64,
+            limit: u64
+        ) -> ListParseResult
+            requires index <= limit && limit <= out_spans.length
+            terminates by limit - index
+        {
+            let span_outcome: ListParseResult = match index == limit {
+                true -> ListParseResult { ok: true, count: limit, next: cursor },
+                false -> {
+                    let len_num: |varint|::Number = |bits|::read_bounded_count(payload, cursor, 1u64);
+                    match !len_num.ok || len_num.value > payload.length - len_num.next || len_num.next + len_num.value > 4294967295u64 {
+                        true -> ListParseResult { ok: false, count: 0u64, next: cursor },
+                        false -> {
+                            out_spans[index] = ByteSpan {
+                                start: len_num.next as u32,
+                                end: (len_num.next + len_num.value) as u32
+                            };
+                            read_spans(payload, len_num.next + len_num.value, out_spans, index + 1u64, limit)
+                        }
+                    }
+                }
+            };
+            span_outcome
+        }
+    }
+}
+
+// Computes the exact BLAKE3 seal fingerprint (`psi-obligation-evidence-fingerprint\0`)
+// over `(u64_le(16 + payload.len), u64_le(machine), u64_le(obligation), payload)`.
+public machine compute_raw_seal_fingerprint(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    machine_id: u64,
+    obligation_id: u64,
+    payload: @[u8]
+) -> [u8; 32] {
+    |digest|::dde_init(encoder, @ORACLE_SEAL_DOMAIN[..]);
+    |digest|::dde_u64(encoder, 16u64 +| payload.length);
+    |digest|::dde_u64(encoder, machine_id);
+    |digest|::dde_u64(encoder, obligation_id);
+    |digest|::dde_raw(encoder, payload);
+    |digest|::dde_finish(@$encoder)
+}
+
+// Zero-copy streaming BLAKE3 fingerprint computation directly from pool spans
+// and column slices — produces the exact digest of `assemble_seal_payload_from_pool`
+// without materializing a copy of `payload` in RAM.
+public machine hash_canonical_seal_payload_from_pool(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    unpacked_bytes: @[u8],
+    pool_spans: @[ByteSpan],
+    machine_id: u64,
+    obligation_id: u64,
+    goal_idx: u32,
+    assumption_indices: @[u32],
+    axiom_indices: @[u32],
+    identity: u64,
+    proof_system_marker: u16,
+    bit_bytes: @[u8],
+    literal_bytes: @[u8],
+    out_digest: @mutable [u8; 32]
+) -> bool8 {
+    let g_idx: u64 = goal_idx as u64;
+    let outcome: bool8 = match g_idx >= pool_spans.length {
+        true -> false,
+        false -> {
+            let goal_span: ByteSpan = pool_spans[g_idx];
+            let gs: u64 = goal_span.start as u64;
+            let ge: u64 = goal_span.end as u64;
+            let assump_bytes_len: u64 = sum_hyp_encoded_len(pool_spans, assumption_indices, 0u64, |bits|::uleb128_encoded_len(assumption_indices.length));
+            let axiom_bytes_len: u64 = sum_hyp_encoded_len(pool_spans, axiom_indices, 0u64, |bits|::uleb128_encoded_len(axiom_indices.length));
+            match gs > ge || ge > unpacked_bytes.length || assump_bytes_len > 1073741824u64 || axiom_bytes_len > 1073741824u64 || (ge - gs) > 1073741824u64
+                    || bit_bytes.length > 1073741824u64 || literal_bytes.length > 1073741824u64 {
+                true -> false,
+                false -> {
+                    let payload_len: u64 = (ge - gs) + assump_bytes_len + axiom_bytes_len + |bits|::uleb128_encoded_len(identity) + 2u64 + |bits|::uleb128_encoded_len(bit_bytes.length) + bit_bytes.length + |bits|::uleb128_encoded_len(literal_bytes.length) + literal_bytes.length;
+                    |digest|::dde_init(encoder, @ORACLE_SEAL_DOMAIN[..]);
+                    |digest|::dde_u64(encoder, 16u64 + payload_len);
+                    |digest|::dde_u64(encoder, machine_id);
+                    |digest|::dde_u64(encoder, obligation_id);
+                    |digest|::dde_raw(encoder, @unpacked_bytes[gs..ge]);
+                    let assump_ok: bool8 = hash_hyp_list(encoder, unpacked_bytes, pool_spans, assumption_indices);
+                    let axiom_ok: bool8 = assump_ok && hash_hyp_list(encoder, unpacked_bytes, pool_spans, axiom_indices);
+                    match !axiom_ok {
+                        true -> false,
+                        false -> {
+                            hash_uleb128(encoder, identity);
+                            |digest|::dde_u16(encoder, proof_system_marker);
+                            hash_uleb128(encoder, bit_bytes.length);
+                            |digest|::dde_raw(encoder, bit_bytes);
+                            hash_uleb128(encoder, literal_bytes.length);
+                            |digest|::dde_raw(encoder, literal_bytes);
+                            $out_digest = |digest|::dde_finish(@$encoder);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine sum_hyp_encoded_len(
+        pool_spans: @[ByteSpan],
+        indices: @[u32],
+        index: u64,
+        accumulated: u64
+    ) -> u64
+        requires index <= indices.length
+        terminates by indices.length - index
+    {
+        let outcome: u64 = match index == indices.length {
+            true -> accumulated,
+            false -> {
+                let pool_idx: u64 = indices[index] as u64;
+                match pool_idx >= pool_spans.length {
+                    true -> MAX_U64,
+                    false -> {
+                        let span: ByteSpan = pool_spans[pool_idx];
+                        match span.start > span.end {
+                            true -> MAX_U64,
+                            false -> {
+                                let item_len: u64 = (span.end - span.start) as u64;
+                                let delta: u64 = |bits|::uleb128_encoded_len(item_len) + item_len;
+                                match accumulated >= MAX_U64 || delta >(MAX_U64 - 1u64) - accumulated {
+                                    true -> MAX_U64,
+                                    false -> sum_hyp_encoded_len(pool_spans, indices, index + 1u64, accumulated + delta)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine hash_uleb128(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        value: u64
+    ) {
+        mutable buf: [u8; 10];
+        let res: |bits|::UlebWriteResult = |bits|::write_uleb128(@mutable buf[..], 0u64, value);
+        match res.ok && res.next <= 10u64 {
+            true -> {
+                |digest|::dde_raw(encoder, @buf[..res.next]);
+            },
+            false -> {}
+        };
+    }
+
+    machine hash_hyp_list(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        unpacked_bytes: @[u8],
+        pool_spans: @[ByteSpan],
+        indices: @[u32]
+    ) -> bool8 {
+        hash_uleb128(encoder, indices.length);
+        hash_items(encoder, unpacked_bytes, pool_spans, indices, 0u64)
+
+        machine hash_items(
+            encoder: @mutable |digest|::DomainDigestEncoder,
+            unpacked_bytes: @[u8],
+            pool_spans: @[ByteSpan],
+            indices: @[u32],
+            index: u64
+        ) -> bool8
+            requires index <= indices.length
+            terminates by indices.length - index
+        {
+            let outcome: bool8 = match index == indices.length {
+                true -> true,
+                false -> {
+                    let pool_idx: u64 = indices[index] as u64;
+                    match pool_idx >= pool_spans.length {
+                        true -> false,
+                        false -> {
+                            let span: ByteSpan = pool_spans[pool_idx];
+                            let s_start: u64 = span.start as u64;
+                            let s_end: u64 = span.end as u64;
+                            match s_start > s_end || s_end > unpacked_bytes.length {
+                                true -> false,
+                                false -> {
+                                    hash_uleb128(encoder, s_end - s_start);
+                                    |digest|::dde_raw(encoder, @unpacked_bytes[s_start..s_end]);
+                                    hash_items(encoder, unpacked_bytes, pool_spans, indices, index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+data DecodeHypListResult [copy] {
+    ok: bool8;
+    count: u64;
+    next: u64;
+}
+
+// Validates a standalone canonical v3 `ObligationEvidenceSeal::payload`.
+// Replaces v2 `operation_evidence::check_publication_payload`.
+public machine validate_raw_seal_payload(
+    payload: @[u8]
+) -> bool8 {
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable prop_scratch: |prop_reader|::PropositionScratch;
+    let goal_res: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, payload, 0u64, @mutable prop_scratch);
+    let outcome: bool8 = match !goal_res.ok {
+        true -> false,
+        false -> {
+            mutable assumptions: [u32; 256];
+            mutable axioms: [u32; 256];
+            let assump_res: DecodeHypListResult = decode_hyp_list(@mutable arena, payload, goal_res.next, @mutable assumptions[..], @mutable prop_scratch);
+            let axiom_res: DecodeHypListResult = match assump_res.ok {
+                true -> decode_hyp_list(@mutable arena, payload, assump_res.next, @mutable axioms[..], @mutable prop_scratch),
+                false -> assump_res
+            };
+            let env: OracleEnvelopeSlices = match assump_res.ok && axiom_res.ok {
+                true -> parse_oracle_envelope_slices(payload, axiom_res.next),
+                false ->
+                    OracleEnvelopeSlices {
+                        ok: false,
+                        identity: 0u64,
+                        proof_system_marker: 0u16,
+                        bit_start: 0u64,
+                        bit_len: 0u64,
+                        literal_start: 0u64,
+                        literal_len: 0u64,
+                        next: 0u64
+                    }
+            };
+            match !env.ok || env.next != payload.length || assump_res.count > 256u64 || axiom_res.count > 256u64 || env.bit_start > payload.length
+                    || env.bit_len > payload.length - env.bit_start || env.literal_start > payload.length || env.literal_len > payload.length - env.literal_start {
+                true -> false,
+                false -> {
+                    let val_res: OracleValidateResult = validate_oracle_proof_streams(
+                        @mutable arena,
+                        goal_res.handle,
+                        @assumptions[..assump_res.count],
+                        @axioms[..axiom_res.count],
+                        @payload[env.bit_start..env.bit_start + env.bit_len],
+                        @payload[env.literal_start..env.literal_start + env.literal_len],
+                        @mutable prop_scratch
+                    );
+                    val_res.ok
+                }
+            }
+        }
+    };
+    outcome
+
+    machine decode_hyp_list(
+        arena: @mutable |terms|::CompactTermArena,
+        payload: @[u8],
+        offset: u64,
+        out_props: @mutable [u32],
+        prop_scratch: @mutable |prop_reader|::PropositionScratch
+    ) -> DecodeHypListResult
+        ensures !result.ok || result.count <= out_props.length
+    {
+        let count_num: |varint|::Number = |bits|::read_bounded_count(payload, offset, 2u64);
+        let outcome: DecodeHypListResult = match !count_num.ok || count_num.value > out_props.length {
+            true -> DecodeHypListResult { ok: false, count: 0u64, next: offset },
+            false -> decode_items(arena, payload, count_num.next, out_props, 0u64, count_num.value, prop_scratch)
+        };
+        outcome
+
+        machine decode_items(
+            arena: @mutable |terms|::CompactTermArena,
+            payload: @[u8],
+            cursor: u64,
+            out_props: @mutable [u32],
+            index: u64,
+            limit: u64,
+            prop_scratch: @mutable |prop_reader|::PropositionScratch
+        ) -> DecodeHypListResult
+            requires index <= limit && limit <= out_props.length
+            ensures !result.ok || result.count <= out_props.length
+            terminates by limit - index
+        {
+            let item_outcome: DecodeHypListResult = match index == limit {
+                true -> DecodeHypListResult { ok: true, count: limit, next: cursor },
+                false -> {
+                    let len_num: |varint|::Number = |bits|::read_bounded_count(payload, cursor, 1u64);
+                    match !len_num.ok || len_num.value > payload.length - len_num.next {
+                        true -> DecodeHypListResult { ok: false, count: 0u64, next: cursor },
+                        false -> {
+                            let item_slice: @[u8] = @payload[len_num.next..len_num.next + len_num.value];
+                            let prop_res: |terms|::HandleReadResult = |terms|::read_compact_proposition(arena, item_slice, 0u64, prop_scratch);
+                            match !prop_res.ok || prop_res.next != item_slice.length {
+                                true -> DecodeHypListResult { ok: false, count: 0u64, next: cursor },
+                                false -> {
+                                    out_props[index] = prop_res.handle;
+                                    decode_items(arena, payload, len_num.next + len_num.value, out_props, index + 1u64, limit, prop_scratch)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            item_outcome
+        }
+    }
+}

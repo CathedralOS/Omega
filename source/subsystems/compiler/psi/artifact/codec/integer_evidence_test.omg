@@ -4,7 +4,9 @@ use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 use {psi_artifact_wire}/verification/operation_evidence.omg as sites;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 
 public trait IntegerEvidenceTests {
     machine run()
@@ -23,6 +25,22 @@ machine require_ok(
             crash Trap;
         }
     }
+}
+
+machine decode_compact_goal(
+    payload: @|evidence|::Payload,
+    arena: @mutable |terms|::CompactTermArena
+) -> u32
+    crashes? Trap
+    ensures result < |terms|::COMPACT_PROP_CAP
+{
+    let used: u64 = payload.cursor.next_pos;
+    require_ok(payload.cursor.ok && used > 0u64 && used <= payload.bytes.length);
+    |terms|::arena_reset(arena);
+    mutable scratch: |tables|::PropositionScratch;
+    let res: |terms|::HandleReadResult = |terms|::read_compact_proposition(arena, @payload.bytes[..used], 0u64, @mutable scratch);
+    require_ok(res.ok && res.next == used && (res.handle as u64) < |terms|::COMPACT_PROP_CAP);
+    res.handle
 }
 
 machine contract_bytes_eq(
@@ -88,20 +106,28 @@ public machine test_address_cast_uses_the_selected_model()
         ..
     };
     mutable expected: |evidence|::Payload;
+    mutable arena: |terms|::CompactTermArena;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.cursor.next_pos == 5 && expected.bytes[4] == 1);
+    let h0: u32 = decode_compact_goal(@expected, @mutable arena);
+    require_ok(expected.cursor.next_pos == 1u64 && arena.props[h0].kind == |terms|::PROP_TRUTH);
     site.first = address;
     site.last = address;
     require_ok(!|evidence|::encode_goal(@mutable expected, site));
     site.sign = count.sign;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.cursor.next_pos == 5 && expected.bytes[4] == 1);
+    let h1: u32 = decode_compact_goal(@expected, @mutable arena);
+    require_ok(expected.cursor.next_pos == 1u64 && arena.props[h1].kind == |terms|::PROP_TRUTH);
     site.sign = |places|::INT_WIRE_SIGNED;
     site.width = 32;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    // A 64-bit address must fit below the signed i32 maximum.
-    require_ok(expected.cursor.next_pos == 43 && expected.bytes[4] == 16 && expected.bytes[10] == address.sign);
-    require_ok(expected.bytes[29] == 255 && expected.bytes[30] == 127 && expected.bytes[31] == 0);
+    // A 64-bit address must fit below the signed i32 maximum (2147483647).
+    let h2: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p2: |terms|::CompactPropNode = arena.props[h2];
+    require_ok(p2.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (p2.left as u64) < |terms|::COMPACT_MATH_CAP && (p2.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let lhs2: |terms|::CompactMathNode = arena.maths[p2.left];
+    let rhs2: |terms|::CompactMathNode = arena.maths[p2.right];
+    require_ok(lhs2.kind == |terms|::MATH_VALUE && lhs2.source_type.carrier == |terms|::CARRIER_ADDRESS && lhs2.source_type.bits == 64u16 && lhs2.mag_low == 17u64);
+    require_ok(rhs2.kind == |terms|::MATH_LIT_POS && !rhs2.negative && rhs2.mag_low == 2147483647u64 && rhs2.mag_high == 0u64);
 }
 
 public machine test_address_goals_preserve_operand_types_and_result_bounds()
@@ -120,38 +146,82 @@ public machine test_address_goals_preserve_operand_types_and_result_bounds()
         right: 42
     };
     mutable expected: |evidence|::Payload;
+    mutable arena: |terms|::CompactTermArena;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
     // One upper bound. The two Value nodes retain the original order and
     // types. The maximum is the address maximum even when the count is wider.
-    require_ok(expected.cursor.next_pos == 64 && expected.bytes[0] == 1 && expected.bytes[4] == 16);
-    require_ok(expected.bytes[10] == address.sign && expected.bytes[11] == 32 && expected.bytes[13] == 17);
-    require_ok(expected.bytes[22] == count.sign && expected.bytes[23] == 64 && expected.bytes[25] == 42);
-    require_ok(expected.bytes[51] == 255 && expected.bytes[52] == 0 && expected.bytes[56] == 0);
+    let h0: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p0: |terms|::CompactPropNode = arena.props[h0];
+    require_ok(p0.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (p0.left as u64) < |terms|::COMPACT_MATH_CAP && (p0.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let add0: |terms|::CompactMathNode = arena.maths[p0.left];
+    let lim0: |terms|::CompactMathNode = arena.maths[p0.right];
+    require_ok(add0.kind == |terms|::MATH_ADD && (add0.left as u64) < |terms|::COMPACT_MATH_CAP && (add0.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let op_a0: |terms|::CompactMathNode = arena.maths[add0.left];
+    let op_b0: |terms|::CompactMathNode = arena.maths[add0.right];
+    require_ok(op_a0.kind == |terms|::MATH_VALUE && op_a0.source_type.carrier == |terms|::CARRIER_ADDRESS && op_a0.source_type.bits == 32u16 && op_a0.mag_low == 17u64);
+    require_ok(op_b0.kind == |terms|::MATH_VALUE && op_b0.source_type.carrier == |terms|::CARRIER_FIXED && op_b0.source_type.sign == |terms|::SIGN_UNSIGNED
+        && op_b0.source_type.bits == 64u16 && op_b0.mag_low == 42u64);
+    require_ok(lim0.kind == |terms|::MATH_LIT_POS && lim0.mag_low == 4294967295u64 && lim0.mag_high == 0u64);
+
     site.first = count;
     site.last = address;
     site.width = 128;
     site.last.width = 128;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.bytes[10] == count.sign && expected.bytes[22] == address.sign && expected.bytes[23] == 128);
-    require_ok(expected.bytes[55] == 255 && expected.bytes[56] == 255 && expected.bytes[63] == 255);
+    let h1: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p1: |terms|::CompactPropNode = arena.props[h1];
+    require_ok(p1.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (p1.left as u64) < |terms|::COMPACT_MATH_CAP && (p1.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let add1: |terms|::CompactMathNode = arena.maths[p1.left];
+    let lim1: |terms|::CompactMathNode = arena.maths[p1.right];
+    require_ok(add1.kind == |terms|::MATH_ADD && (add1.left as u64) < |terms|::COMPACT_MATH_CAP && (add1.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let op_a1: |terms|::CompactMathNode = arena.maths[add1.left];
+    let op_b1: |terms|::CompactMathNode = arena.maths[add1.right];
+    require_ok(op_a1.source_type.carrier == |terms|::CARRIER_FIXED && op_a1.source_type.sign == |terms|::SIGN_UNSIGNED);
+    require_ok(op_b1.source_type.carrier == |terms|::CARRIER_ADDRESS && op_b1.source_type.bits == 128u16);
+    require_ok(lim1.kind == |terms|::MATH_LIT_WIDE && !lim1.negative && lim1.mag_low == 18446744073709551615u64 && lim1.mag_high == 18446744073709551615u64);
+
     site.operation = |operations|::OP_EXACT_INTEGER_SUBTRACT;
     require_ok(!|evidence|::encode_goal(@mutable expected, site));
     site.first = address;
     site.last = count;
     site.width = address.width;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    // Address minus count has only a lower bound. Address distance keeps
-    // both bounds and the two address operands, even for a narrower model.
-    require_ok(expected.bytes[0] == 1 && expected.bytes[9] == 1 && expected.bytes[32] == address.sign && expected.bytes[44] == count.sign);
+    // Address minus count has only a lower bound (0 <= a - b).
+    let h2: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p2: |terms|::CompactPropNode = arena.props[h2];
+    require_ok(p2.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (p2.left as u64) < |terms|::COMPACT_MATH_CAP && (p2.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let zero2: |terms|::CompactMathNode = arena.maths[p2.left];
+    let sub2: |terms|::CompactMathNode = arena.maths[p2.right];
+    require_ok(zero2.kind == |terms|::MATH_LIT_POS && zero2.mag_low == 0u64 && sub2.kind == |terms|::MATH_SUB);
+    require_ok((sub2.left as u64) < |terms|::COMPACT_MATH_CAP && (sub2.right as u64) < |terms|::COMPACT_MATH_CAP);
+    require_ok(arena.maths[sub2.left].source_type.carrier == |terms|::CARRIER_ADDRESS);
+    require_ok(arena.maths[sub2.right].source_type.carrier == |terms|::CARRIER_FIXED && arena.maths[sub2.right].source_type.sign == |terms|::SIGN_UNSIGNED);
+
+    // Address distance keeps both bounds and the two address operands.
     site.last = address;
     site.sign = count.sign;
     site.width = count.width;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.bytes[0] == 3 && expected.bytes[32] == address.sign && expected.bytes[44] == address.sign);
-    require_ok(expected.bytes[115] == 255 && expected.bytes[116] == 0 && expected.bytes[124] == 7);
+    let h3: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p3: |terms|::CompactPropNode = arena.props[h3];
+    require_ok(p3.kind == |terms|::PROP_CONJUNCTION && p3.right == 2u32 && (p3.left as u64) + 1u64 < |terms|::COMPACT_PROP_LIST_CAP);
+    let c0_h: u32 = arena.prop_lists[p3.left];
+    let c1_h: u32 = arena.prop_lists[p3.left + 1u32];
+    require_ok((c0_h as u64) < |terms|::COMPACT_PROP_CAP && (c1_h as u64) < |terms|::COMPACT_PROP_CAP);
+    let c0: |terms|::CompactPropNode = arena.props[c0_h];
+    let c1: |terms|::CompactPropNode = arena.props[c1_h];
+    require_ok(c0.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && c1.kind == |terms|::PROP_MATH_LESS_OR_EQUAL);
+    require_ok((c0.right as u64) < |terms|::COMPACT_MATH_CAP && (c1.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let sub3: |terms|::CompactMathNode = arena.maths[c0.right];
+    let max3: |terms|::CompactMathNode = arena.maths[c1.right];
+    require_ok(sub3.kind == |terms|::MATH_SUB && (sub3.left as u64) < |terms|::COMPACT_MATH_CAP && (sub3.right as u64) < |terms|::COMPACT_MATH_CAP);
+    require_ok(arena.maths[sub3.left].source_type.carrier == |terms|::CARRIER_ADDRESS && arena.maths[sub3.right].source_type.carrier == |terms|::CARRIER_ADDRESS);
+    require_ok(max3.kind == |terms|::MATH_LIT_POS && max3.mag_low == 18446744073709551615u64);
+
     site.right = site.left;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.cursor.next_pos == 5 && expected.bytes[4] == 1);
+    let h4: u32 = decode_compact_goal(@expected, @mutable arena);
+    require_ok(expected.cursor.next_pos == 1u64 && arena.props[h4].kind == |terms|::PROP_TRUTH);
 }
 
 public machine test_contract_prop_lists_unbounded_heapsort()
@@ -295,19 +365,44 @@ public machine test_receiving_range_orders_and_binds_both_byte_limits()
     crashes? Trap
 {
     mutable goal: |evidence|::Payload;
+    mutable arena: |terms|::CompactTermArena;
     // Rust emits value <= maximum before minimum <= value, then the
     // conjunction referencing those two comparisons in order.
     require_ok(|evidence|::encode_receiving_goal(@mutable goal, 2, 4));
-    require_ok(goal.cursor.next_pos == 103 && goal.bytes[0] == 3 && goal.bytes[4] == 6 && goal.bytes[47] == 6);
-    require_ok(goal.bytes[10] == 2 && goal.bytes[78] == 2 && goal.bytes[31] == 127 && goal.bytes[57] == 0);
-    require_ok(goal.bytes[90] == 7 && goal.bytes[91] == 2 && goal.bytes[95] == 0 && goal.bytes[99] == 1);
+    check_byte_range(@goal, @mutable arena, 2u64, 127u64, 0u64);
     require_ok(|evidence|::encode_receiving_goal(@mutable goal, 7, 2));
-    require_ok(goal.bytes[10] == 7 && goal.bytes[78] == 7 && goal.bytes[31] == 255 && goal.bytes[57] == 1);
+    check_byte_range(@goal, @mutable arena, 7u64, 255u64, 1u64);
     require_ok(|evidence|::encode_receiving_goal(@mutable goal, 7, 6));
-    require_ok(goal.bytes[31] == 127 && goal.bytes[57] == 1);
+    check_byte_range(@goal, @mutable arena, 7u64, 127u64, 1u64);
     require_ok(!|evidence|::encode_receiving_goal(@mutable goal, 0, 4));
     require_ok(!|evidence|::encode_receiving_goal(@mutable goal, 7, 1));
     require_ok(!|evidence|::encode_receiving_goal(@mutable goal, 7, 128));
+
+    machine check_byte_range(
+        goal: @|evidence|::Payload,
+        arena: @mutable |terms|::CompactTermArena,
+        expected_val: u64,
+        expected_max: u64,
+        expected_min: u64
+    )
+        crashes? Trap
+    {
+        let h: u32 = decode_compact_goal(goal, arena);
+        let p: |terms|::CompactPropNode = arena.props[h];
+        require_ok(p.kind == |terms|::PROP_CONJUNCTION && p.right == 2u32 && (p.left as u64) + 1u64 < |terms|::COMPACT_PROP_LIST_CAP);
+        let c0_h: u32 = arena.prop_lists[p.left];
+        let c1_h: u32 = arena.prop_lists[p.left + 1u32];
+        require_ok((c0_h as u64) < |terms|::COMPACT_PROP_CAP && (c1_h as u64) < |terms|::COMPACT_PROP_CAP);
+        let c0: |terms|::CompactPropNode = arena.props[c0_h];
+        let c1: |terms|::CompactPropNode = arena.props[c1_h];
+        require_ok(c0.kind == |terms|::PROP_LESS_OR_EQUAL && c1.kind == |terms|::PROP_LESS_OR_EQUAL);
+        require_ok((c0.left as u64) < |terms|::COMPACT_SCALAR_CAP && (c0.right as u64) < |terms|::COMPACT_SCALAR_CAP);
+        require_ok((c1.left as u64) < |terms|::COMPACT_SCALAR_CAP && (c1.right as u64) < |terms|::COMPACT_SCALAR_CAP);
+        require_ok(arena.scalars[c0.left].kind == |terms|::SCALAR_VALUE_INT && arena.scalars[c0.left].value_u64 == expected_val);
+        require_ok(arena.scalars[c0.right].kind == |terms|::SCALAR_INT_UNSIGNED && arena.scalars[c0.right].value_u64 == expected_max);
+        require_ok(arena.scalars[c1.left].kind == |terms|::SCALAR_INT_UNSIGNED && arena.scalars[c1.left].value_u64 == expected_min);
+        require_ok(arena.scalars[c1.right].kind == |terms|::SCALAR_VALUE_INT && arena.scalars[c1.right].value_u64 == expected_val);
+    }
 }
 
 public machine test_wide_goals_preserve_both_endpoint_words()
@@ -326,29 +421,65 @@ public machine test_wide_goals_preserve_both_endpoint_words()
         right: 42
     };
     mutable expected: |evidence|::Payload;
+    mutable arena: |terms|::CompactTermArena;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
     // The mathematical lower bound is negative with magnitude 2^127.
     // The upper bound is positive with magnitude 2^127 - 1.
-    require_ok(expected.cursor.next_pos == 137 && expected.bytes[0] == 3 && expected.bytes[124] == 7);
-    require_ok(expected.bytes[10] == 1 && expected.bytes[11] == 0 && expected.bytes[25] == 0 && expected.bytes[26] == 128);
-    require_ok(expected.bytes[107] == 0 && expected.bytes[108] == 255 && expected.bytes[122] == 255 && expected.bytes[123] == 127);
+    let h0: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p0: |terms|::CompactPropNode = arena.props[h0];
+    require_ok(p0.kind == |terms|::PROP_CONJUNCTION && p0.right == 2u32 && (p0.left as u64) + 1u64 < |terms|::COMPACT_PROP_LIST_CAP);
+    let lo_prop_h: u32 = arena.prop_lists[p0.left];
+    let hi_prop_h: u32 = arena.prop_lists[p0.left + 1u32];
+    require_ok((lo_prop_h as u64) < |terms|::COMPACT_PROP_CAP && (hi_prop_h as u64) < |terms|::COMPACT_PROP_CAP);
+    let lo_prop: |terms|::CompactPropNode = arena.props[lo_prop_h];
+    let hi_prop: |terms|::CompactPropNode = arena.props[hi_prop_h];
+    require_ok(lo_prop.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && hi_prop.kind == |terms|::PROP_MATH_LESS_OR_EQUAL);
+    require_ok((lo_prop.left as u64) < |terms|::COMPACT_MATH_CAP && (hi_prop.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let lo_lit: |terms|::CompactMathNode = arena.maths[lo_prop.left];
+    let hi_lit: |terms|::CompactMathNode = arena.maths[hi_prop.right];
+    require_ok(lo_lit.kind == |terms|::MATH_LIT_WIDE && lo_lit.negative && lo_lit.mag_low == 0u64 && lo_lit.mag_high == 9223372036854775808u64);
+    require_ok(hi_lit.kind == |terms|::MATH_LIT_WIDE && !hi_lit.negative && hi_lit.mag_low == 18446744073709551615u64 && hi_lit.mag_high == 9223372036854775807u64);
+
     site.operation = |operations|::OP_EXACT_INTEGER_DIVIDE;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    // Scalar terms use two's complement for the MIN + 1 exception.
-    require_ok(expected.cursor.next_pos == 206 && expected.bytes[0] == 6 && expected.bytes[189] == 10);
-    require_ok(expected.bytes[143] == 1 && expected.bytes[144] == 0 && expected.bytes[157] == 0 && expected.bytes[158] == 128);
+    // Signed 128-bit division disjunction: (divisor <= -2) || (1 <= divisor) || (divisor <= -1 && MIN+1 <= dividend).
+    let h1: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p1: |terms|::CompactPropNode = arena.props[h1];
+    require_ok(p1.kind == |terms|::PROP_DISJUNCTION && p1.right == 3u32 && (p1.left as u64) + 2u64 < |terms|::COMPACT_PROP_LIST_CAP);
+    let arm2_h: u32 = arena.prop_lists[p1.left + 2u32];
+    require_ok((arm2_h as u64) < |terms|::COMPACT_PROP_CAP);
+    let arm2: |terms|::CompactPropNode = arena.props[arm2_h];
+    require_ok(arm2.kind == |terms|::PROP_CONJUNCTION && arm2.right == 2u32 && (arm2.left as u64) + 1u64 < |terms|::COMPACT_PROP_LIST_CAP);
+    let min_guard_h: u32 = arena.prop_lists[arm2.left + 1u32];
+    require_ok((min_guard_h as u64) < |terms|::COMPACT_PROP_CAP);
+    let min_guard: |terms|::CompactPropNode = arena.props[min_guard_h];
+    require_ok(min_guard.kind == |terms|::PROP_LESS_OR_EQUAL && (min_guard.left as u64) < |terms|::COMPACT_SCALAR_CAP);
+    // 128-bit MIN + 1 scalar literal uses canonical DAG-table fallback (SCALAR_TABLE_FALLBACK).
+    require_ok(arena.scalars[min_guard.left].kind == |terms|::SCALAR_TABLE_FALLBACK);
+
     site.operation = |operations|::OP_EXACT_INTEGER_ADD;
     site.sign = unsigned.sign;
     site.first = unsigned;
     require_ok(!|evidence|::encode_goal(@mutable expected, site));
     site.last = unsigned;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.cursor.next_pos == 64 && expected.bytes[48] == 255 && expected.bytes[56] == 255 && expected.bytes[63] == 255);
+    let h2: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p2: |terms|::CompactPropNode = arena.props[h2];
+    require_ok(p2.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (p2.right as u64) < |terms|::COMPACT_MATH_CAP);
+    let max_u128: |terms|::CompactMathNode = arena.maths[p2.right];
+    require_ok(max_u128.kind == |terms|::MATH_LIT_WIDE && !max_u128.negative && max_u128.mag_low == 18446744073709551615u64 && max_u128.mag_high == 18446744073709551615u64);
+
     site.operation = |operations|::OP_INTEGER_EXACT_CAST;
     site.right = 0;
     site.width = 65;
     require_ok(|evidence|::encode_goal(@mutable expected, site));
-    require_ok(expected.cursor.next_pos == 43 && expected.bytes[11] == 128 && expected.bytes[34] == 255 && expected.bytes[35] == 1 && expected.bytes[36] == 0);
+    let h3: u32 = decode_compact_goal(@expected, @mutable arena);
+    let p3: |terms|::CompactPropNode = arena.props[h3];
+    require_ok(p3.kind == |terms|::PROP_MATH_LESS_OR_EQUAL && (p3.left as u64) < |terms|::COMPACT_MATH_CAP && (p3.right as u64) < |terms|::COMPACT_MATH_CAP);
+    require_ok(arena.maths[p3.left].source_type.bits == 128u16);
+    let max_u65: |terms|::CompactMathNode = arena.maths[p3.right];
+    require_ok(max_u65.kind == |terms|::MATH_LIT_WIDE && !max_u65.negative && max_u65.mag_low == 18446744073709551615u64 && max_u65.mag_high == 1u64);
+
     site.width = 0;
     require_ok(!|evidence|::encode_goal(@mutable expected, site));
 }

@@ -9,7 +9,6 @@ use codec_test.omg as fixtures330;
 //    and `UnsupportedShape` in `scalar_inspection::read`) plus fail-closed
 //    evidence, ambiguity, mismatch, and resource-limit refusals.
 
-use {psi_artifact_wire}/verification/proof_system.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -35,6 +34,9 @@ use {omega_source_text}/source_text.omg;
 use publication/closed_module.omg;
 use integer_evidence.omg as integer;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as synth;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use envelope.omg as env;
 use inspection/inspection_records.omg as records;
@@ -666,62 +668,34 @@ machine build_publication_metadata(
     }
 }
 
-machine write_sealed_entry(
-    buffers: @mutable ModuleInspectionTestBufs,
-    start: u64,
-    owner: u64,
-    obligation: u64,
-    corrupt_proof_payload: bool8
-)
-    requires start <= 430u64
-    crashes? Trap
-{
-    require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], start, owner).ok);
-    require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], start + 8u64, obligation).ok);
-    // Truth goal + 0 assumptions + 0 axioms (13 bytes)
-    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], start + 16u64, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
-    // Proof identity = 3 (8 bytes)
-    require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], start + 29u64, 3u64).ok);
-    // The wire reader must reject the retired proof marker even with a fresh digest.
-    let marker: u16 = match corrupt_proof_payload {
-        true -> 11u16,
-        false -> |proof_system|::CURRENT
-    };
-    require_ok(|bytes|::write_u16(@mutable buffers.evidence_buf[..], start + 37u64, marker).ok);
-    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], start + 39u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
-    |digest_encoder|::dde_init(@mutable buffers.enc, "psi-obligation-evidence-fingerprint\0");
-    |digest_encoder|::dde_bytes(@mutable buffers.enc, @buffers.evidence_buf[start..start + 50u64]);
-    let digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
-    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], start + 50u64, @digest[..]).ok);
-}
-
-machine write_integer_seal(
-    buffers: @mutable ModuleInspectionTestBufs,
-    ev: EvidenceSpec
+machine write_truth_raw_seal_payload(
+    identity: u64,
+    out_payload: @mutable [u8]
 ) -> u64
-    ensures result <= 1024
     crashes? Trap
+    ensures result > 0u64 && result <= out_payload.length
 {
-    mutable payload: |integer|::Payload;
-    let scalar_type: |scalar|::ScalarType = |scalar|::unsigned_type(32);
-    let operand_fact: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 23, .. };
-    let operand_fact_2: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
-    require_ok(
-        match ev.integer_op == |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_LEFT || ev.integer_op == |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_RIGHT {
-            true -> |integer|::encode_shift(@mutable payload, 1, ev.integer_op, scalar_type, scalar_type, 1, ev.integer_rhs, operand_fact, operand_fact_2),
-            false -> |integer|::encode(@mutable payload, 1, ev.integer_op, scalar_type, 1, ev.integer_rhs, operand_fact, operand_fact_2)
-        }
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let truth_h: u32 = |terms|::make_prop_nullary(@mutable arena, |terms|::PROP_TRUTH);
+    let root_h: u32 = |oracle|::proof_make_primitive(@mutable proofs, truth_h, |synth|::PRIM_TRUTH);
+    let empty: [u32; 0] = [];
+    let wr: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable arena,
+        @proofs,
+        truth_h,
+        @empty[..],
+        @empty[..],
+        root_h,
+        identity,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        out_payload,
+        0u64
     );
-    let count: u64 = payload.cursor.next_pos;
-    require_ok(count <= 928 && count <= payload.bytes.length);
-    require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], 48, ev.owner0).ok);
-    require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], 56, ev.obligation0).ok);
-    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 64, @payload.bytes[..count]).ok);
-    |digest_encoder|::dde_init(@mutable buffers.enc, "psi-obligation-evidence-fingerprint\0");
-    |digest_encoder|::dde_bytes(@mutable buffers.enc, @buffers.evidence_buf[48..64 + count]);
-    let digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
-    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 64 + count, @digest[..]).ok);
-    96 + count
+    require_ok(wr.ok && wr.total_len > 0u64 && wr.total_len <= out_payload.length);
+    wr.total_len
 }
 
 machine build_evidence_section(
@@ -735,22 +709,108 @@ machine build_evidence_section(
     let outcome: u64 = match !ev.has_evidence {
         true -> 0u64,
         false -> {
-            require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
-            require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 12u64, @fp[..]).ok);
-            require_ok(|bytes|::write_u32(@mutable buffers.evidence_buf[..], 44u64, ev.seal_count).ok);
+            let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fp };
+            mutable scratch_rows: [u8; 4096];
+            mutable page: |prefix|::PageScratch;
             match {
-                ev.seal_count == 0 -> 48u64,
-                ev.integer_rhs != 0 -> write_integer_seal(buffers, ev),
+                ev.seal_count == 0u32 -> {
+                    let empty_seals: [|evidence|::RawSealRecord; 0] = [];
+                    let empty_bytes: [u8; 0] = [];
+                    let written: u64 = |evidence|::encode_psioevd_v3(
+                        module,
+                        @empty_seals[..],
+                        @empty_bytes[..],
+                        true,
+                        @mutable buffers.evidence_buf[..],
+                        @mutable scratch_rows[..],
+                        @mutable page.dictionary[..],
+                        @mutable page.model[..],
+                        @mutable page.stream[..]
+                    );
+                    require_ok(written > 0u64 && written <= 1024u64);
+                    written
+                },
+                ev.integer_rhs != 0u64 -> {
+                    mutable payload: |integer|::Payload;
+                    let scalar_type: |scalar|::ScalarType = |scalar|::unsigned_type(32);
+                    let operand_fact: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 23, .. };
+                    let operand_fact_2: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
+                    require_ok(
+                        match ev.integer_op == |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_LEFT || ev.integer_op == |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_RIGHT {
+                            true ->
+                                |integer|::encode_shift(
+                                    @mutable payload,
+                                    1,
+                                    ev.integer_op,
+                                    scalar_type,
+                                    scalar_type,
+                                    1,
+                                    ev.integer_rhs,
+                                    operand_fact,
+                                    operand_fact_2
+                                ),
+                            false -> |integer|::encode(@mutable payload, 1, ev.integer_op, scalar_type, 1, ev.integer_rhs, operand_fact, operand_fact_2)
+                        }
+                    );
+                    let count: u64 = payload.cursor.next_pos;
+                    require_ok(count > 0u64 && count <= payload.bytes.length);
+                    let seals: [|evidence|::RawSealRecord; 1] = [|evidence|::RawSealRecord { machine_id: ev.owner0, obligation_id: ev.obligation0, payload_offset: 0u64, payload_len: count }];
+                    let written: u64 = |evidence|::encode_psioevd_v3(
+                        module,
+                        @seals[..],
+                        @payload.bytes[..count],
+                        true,
+                        @mutable buffers.evidence_buf[..],
+                        @mutable scratch_rows[..],
+                        @mutable page.dictionary[..],
+                        @mutable page.model[..],
+                        @mutable page.stream[..]
+                    );
+                    require_ok(written > 0u64 && written <= 1024u64);
+                    written
+                },
                 _ -> {
-                    write_sealed_entry(buffers, 48u64, ev.owner0, ev.obligation0, ev.corrupt_proof_payload);
-                    match ev.seal_count == 1u32 {
-                        true -> 130u64,
+                    mutable raw0: [u8; 64];
+                    let len0: u64 = write_truth_raw_seal_payload(3u64, @mutable raw0[..]);
+                    mutable seals: [|evidence|::RawSealRecord; 2];
+                    seals[0u64] = |evidence|::RawSealRecord {
+                        machine_id: ev.owner0,
+                        obligation_id: ev.obligation0,
+                        payload_offset: 0u64,
+                        payload_len: len0
+                    };
+                    seals[1u64] = |evidence|::RawSealRecord {
+                        machine_id: ev.owner1,
+                        obligation_id: ev.obligation1,
+                        payload_offset: 0u64,
+                        payload_len: len0
+                    };
+                    let seal_n: u64 = match ev.seal_count == 1u32 {
+                        true -> 1u64,
                         false -> {
                             require_ok(ev.seal_count == 2u32);
-                            write_sealed_entry(buffers, 130u64, ev.owner1, ev.obligation1, false);
-                            212u64
+                            2u64
                         }
-                    }
+                    };
+                    let written: u64 = |evidence|::encode_psioevd_v3(
+                        module,
+                        @seals[..seal_n],
+                        @raw0[..len0],
+                        true,
+                        @mutable buffers.evidence_buf[..],
+                        @mutable scratch_rows[..],
+                        @mutable page.dictionary[..],
+                        @mutable page.model[..],
+                        @mutable page.stream[..]
+                    );
+                    require_ok(written > 0u64 && written <= 1024u64);
+                    match ev.corrupt_proof_payload {
+                        true -> {
+                            buffers.evidence_buf[written - 1u64] = buffers.evidence_buf[written - 1u64] ^ 1u8;
+                        },
+                        false -> {}
+                    };
+                    written
                 }
             }
         }
@@ -782,8 +842,7 @@ machine wrap_artifact(
     let pub_length: u64 = match has_publication {
         true -> {
             let meta_len: u64 = build_publication_metadata(buffers, include_entry_owner);
-            let rows_end: u64 = build_evidence_section(buffers, fp, ev);
-            let ev_len: u64 = |fixtures330|::pack_seals(@mutable buffers.evidence_buf[..], rows_end);
+            let ev_len: u64 = build_evidence_section(buffers, fp, ev);
             let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(
                 @buffers.pub_meta_buf[0u64..meta_len],
                 ev.has_evidence,
@@ -1241,10 +1300,10 @@ machine flip_evidence_byte(
     offset: u64
 )
     requires ev_start <= artifact.length
-    requires 131u64 <= artifact.length - ev_start
-    requires offset < 131u64
+    requires 80u64 <= artifact.length - ev_start
+    requires offset < 80u64
 {
-    let ev: @mutable [u8] = @mutable artifact[ev_start..ev_start + 131u64];
+    let ev: @mutable [u8] = @mutable artifact[ev_start..ev_start + 80u64];
     ev[offset] = ev[offset] ^ 1u8;
 }
 
@@ -1413,13 +1472,14 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         |closed_module|::default_load_limits()
     );
     let ev_start: u64 = envelope_decode_result.slices.pub_evidence_start;
-    match envelope_decode_result.status == |env|::ENV_OK && envelope_decode_result.slices.has_pub_evidence && envelope_decode_result.slices.pub_evidence_len == 131u64
-            && ev_start <= artifact_byte_length && 131u64 <= artifact_byte_length - ev_start {
+    let ev_len: u64 = envelope_decode_result.slices.pub_evidence_len;
+    match envelope_decode_result.status == |env|::ENV_OK && envelope_decode_result.slices.has_pub_evidence && ev_len >= 81u64 && ev_start <= artifact_byte_length
+            && ev_len <= artifact_byte_length - ev_start {
         true -> {
-            // Corrupted seal BLAKE3 digest -> InvalidEvidence.
-            flip_evidence_byte(@mutable buffers.artifact[..artifact_byte_length], ev_start, 99u64);
+            // Corrupted clear seal BLAKE3 fingerprint (bytes 48..80 in v3) -> InvalidEvidence.
+            flip_evidence_byte(@mutable buffers.artifact[..artifact_byte_length], ev_start, 48u64);
             require_ok(is_record_refusal(inspect_default(buffers, artifact_byte_length), REFUSAL_INVALID_EVIDENCE));
-            flip_evidence_byte(@mutable buffers.artifact[..artifact_byte_length], ev_start, 99u64);
+            flip_evidence_byte(@mutable buffers.artifact[..artifact_byte_length], ev_start, 48u64);
 
             // Corrupted module fingerprint in PSIOEVD\0 -> InvalidEvidence.
             flip_evidence_byte(@mutable buffers.artifact[..artifact_byte_length], ev_start, 12u64);
@@ -2289,14 +2349,14 @@ public machine test_invocation_positions_follow_the_complete_signature(
     // Ordered parameters are (bool, record, callable). The third
     // parameter occupies the second slot of the scalar list.
     mutable data: [u8; 108];
-    data [0] = 2;
-    data [4] = 1;
-    data [12] = 1;
-    data [21] = 2;
-    data [29] = 4;
-    data [30] = 1;
-    data [46] = 3;
-    data [51] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
+    data[0] = 2;
+    data[4] = 1;
+    data[12] = 1;
+    data[21] = 2;
+    data[29] = 4;
+    data[30] = 1;
+    data[46] = 3;
+    data[51] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
     bufs.slices.machines[0].contract.parameters_start = 0;
     bufs.slices.machines[0].contract.scalar_parameter_count = 2;
     bufs.slices.machines[0].contract.structural_parameter_count = 1;
@@ -2304,38 +2364,38 @@ public machine test_invocation_positions_follow_the_complete_signature(
     bufs.slices.machines[0].contract.parameter_order_count = 3;
 
     // Published reach [3] and synchronous entries [7].
-    data [53] = 1;
-    data [57] = 3;
-    data [65] = 1;
-    data [69] = 7;
+    data[53] = 1;
+    data[57] = 3;
+    data[65] = 1;
+    data[69] = 7;
     bufs.slices.machines[0].contract.published_service_ceiling_start = 53;
     bufs.slices.machines[0].contract.published_service_ceiling_count = 1;
     bufs.slices.machines[0].contract.published_synchronous_entry_count = 1;
-    data [77] = 1;
-    data [81] = 3;
-    data [89] = 2;
-    data [93] = |callable_contract|::CALLABLE_INVOCATION_PARAMETER;
-    data [94] = 2;
-    data [98] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
-    data [99] = 7;
+    data[77] = 1;
+    data[81] = 3;
+    data[89] = 2;
+    data[93] = |callable_contract|::CALLABLE_INVOCATION_PARAMETER;
+    data[94] = 2;
+    data[98] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
+    data[99] = 7;
     bufs.slices.machine_envelopes[0].envelope.service_reach_start = 77;
     bufs.slices.machine_envelopes[0].envelope.service_reach_count = 1;
     bufs.slices.machine_envelopes[0].envelope.invocations_start = 93;
     bufs.slices.machine_envelopes[0].envelope.invocation_count = 2;
-    require_ok(valid(@data [..], bufs, @counts));
-    data [94] = 0; // bool
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [94] = 3; // past the end
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [94] = 2;
-    data [99] = 3; // live service, wrong synchronous entry
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [99] = 7;
-    data [81] = 7; // live service, different reach
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [81] = 3;
+    require_ok(valid(@data[..], bufs, @counts));
+    data[94] = 0; // bool
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[94] = 3; // past the end
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[94] = 2;
+    data[99] = 3; // live service, wrong synchronous entry
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[99] = 7;
+    data[81] = 7; // live service, different reach
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[81] = 3;
     counts.service_count = 1;
-    require_ok(!valid(@data [..], bufs, @counts));
+    require_ok(!valid(@data[..], bufs, @counts));
 
     machine valid(
         bytes: @[u8],

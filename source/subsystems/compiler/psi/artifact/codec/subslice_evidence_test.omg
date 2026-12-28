@@ -4,9 +4,10 @@ use codec_test.omg as fixtures;
 use integer_evidence.omg as integer;
 use subslice_evidence.omg as suffix;
 use measured_index_evidence_test.omg as measured;
-use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
-use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/wire.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/declaration_tags.omg as access;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
@@ -20,23 +21,32 @@ public trait SuffixEvidenceTests {
         crashes? Trap;
 }
 
-machine read_goal(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-)
+machine check_slice_goal(
+    bytes: @[u8],
+    expected_start: u64,
+    expected_end: u64,
+    expected_length: u64
+) -> u64
     crashes? Trap
 {
-    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 3);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 6);
-    |measured|::read_value(reader, bytes, 4294967301);
-    |measured|::read_value(reader, bytes, 4294967302);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 6);
-    |measured|::read_value(reader, bytes, 4294967302);
-    |measured|::read_value(reader, bytes, 4294967302);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 7);
-    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 2);
-    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 0);
-    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable scratch: |tables|::PropositionScratch;
+    let res: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, bytes, 0u64, @mutable scratch);
+    |fixtures|::require_ok(res.ok && (res.handle as u64) < |terms|::COMPACT_PROP_CAP);
+    let prop: |terms|::CompactPropNode = arena.props[res.handle];
+    |fixtures|::require_ok(prop.kind == |terms|::PROP_CONJUNCTION && prop.right == 2u32 && (prop.left as u64) + 1u64 < |terms|::COMPACT_PROP_LIST_CAP);
+    let c0_h: u32 = arena.prop_lists[prop.left];
+    let c1_h: u32 = arena.prop_lists[prop.left + 1u32];
+    |fixtures|::require_ok((c0_h as u64) < |terms|::COMPACT_PROP_CAP && (c1_h as u64) < |terms|::COMPACT_PROP_CAP);
+    let c0: |terms|::CompactPropNode = arena.props[c0_h];
+    let c1: |terms|::CompactPropNode = arena.props[c1_h];
+    |fixtures|::require_ok(c0.kind == |terms|::PROP_LESS_OR_EQUAL && c1.kind == |terms|::PROP_LESS_OR_EQUAL);
+    |measured|::check_u64_scalar_value(@arena, c0.left, expected_start);
+    |measured|::check_u64_scalar_value(@arena, c0.right, expected_end);
+    |measured|::check_u64_scalar_value(@arena, c1.left, expected_end);
+    |measured|::check_u64_scalar_value(@arena, c1.right, expected_length);
+    res.next
 }
 
 machine read_proof(
@@ -46,30 +56,26 @@ machine read_proof(
 )
     crashes? Trap
 {
-    |fixtures|::require_ok(input.evidence_seal_count == 1);
-    let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
-    |fixtures|::require_ok(seal.machine_id == 5 && seal.obligation_id == 11 && seal.payload_offset == 0);
+    |fixtures|::require_ok(input.evidence_seal_count == 1u64);
+    let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0u64];
+    |fixtures|::require_ok(seal.machine_id == 5u64 && seal.obligation_id == 11u64 && seal.payload_offset == 0u64);
     let size: u64 = input.evidence_payload_len;
     |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
     let bytes: @[u8] = @input.evidence_payload_bytes[..size];
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    read_goal(@mutable reader, bytes);
-    let width: u64 = reader.offset;
-    reader.offset = 0;
-    |fixtures|::require_ok(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |codec|::CODEC_OK && reader.offset == width);
-    let assumptions: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
-    let axioms: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
-    |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
-    |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
-    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
-    // The final conjunction uses the order proof and weakened equality.
-    |fixtures|::require_ok(size >= 13 && width <= size - 13);
-    reader.offset = size - 13 - width;
-    |fixtures|::require_ok(|wire|::read_u8(@mutable reader, bytes).value == 5);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 2);
-    read_goal(@mutable reader, bytes);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 4);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 6 && reader.offset == size);
+    let width: u64 = check_slice_goal(bytes, 4294967301u64, 4294967302u64, 4294967302u64);
+    |fixtures|::require_ok(|oevd|::check_publication_payload(bytes));
+    mutable arena: |terms|::CompactTermArena;
+    mutable prop_scratch: |tables|::PropositionScratch;
+    mutable a_spans: [|oracle|::ByteSpan; 16];
+    mutable x_spans: [|oracle|::ByteSpan; 16];
+    let parts: |oracle|::RawSealPartsResult = |prop_pool|::parse_raw_seal_parts_with_arena(
+        @mutable arena,
+        @mutable prop_scratch,
+        bytes,
+        @mutable a_spans[..],
+        @mutable x_spans[..]
+    );
+    |fixtures|::require_ok(parts.ok && parts.goal_end == width && parts.assumption_count == hypotheses && parts.axiom_count == definitions && parts.proof_system_marker == |oracle|::PROOF_SYSTEM_MARKER_CANONICAL);
 }
 
 public machine test_suffix_may_be_empty(
@@ -213,19 +219,10 @@ public machine test_subslice_goal_uses_the_end_on_both_comparisons(
     };
     mutable payload: |integer|::Payload;
     |fixtures|::require_ok(|suffix|::encode_goal(@mutable payload, index));
-    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    let bytes: @[u8] = @payload.bytes[..];
-    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 3);
-    |fixtures|::require_ok(|wire|::read_u8(@mutable cursor, bytes).value == 6);
-    |measured|::read_value(@mutable cursor, bytes, index.value);
-    |measured|::read_value(@mutable cursor, bytes, index.end);
-    |fixtures|::require_ok(|wire|::read_u8(@mutable cursor, bytes).value == 6);
-    |measured|::read_value(@mutable cursor, bytes, index.end);
-    |measured|::read_value(@mutable cursor, bytes, index.measurement);
-    |fixtures|::require_ok(|wire|::read_u8(@mutable cursor, bytes).value == 7);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 2);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 0);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 1 && cursor.offset == payload.cursor.next_pos);
+    let used: u64 = payload.cursor.next_pos;
+    |fixtures|::require_ok(used > 0u64 && used <= payload.bytes.length);
+    let width: u64 = check_slice_goal(@payload.bytes[..used], index.value, index.end, index.measurement);
+    |fixtures|::require_ok(width == used);
     index.end = 0;
     |fixtures|::require_ok(!|suffix|::encode_goal(@mutable payload, index));
 }
@@ -243,7 +240,7 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     let extent_4: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 18446744073709551615, .. };
     let extent_2: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 2, hi_mag: 18446744073709551615, .. };
 
-    // Positive 1: constant [1..3] on length >= 4 produces 1 assumption + 2 definitions with valid proof envelope.
+    // Positive 1: constant [1..3] on length >= 4 produces 1 assumption + 2 definitions with valid v3 oracle proof.
     |publish|::reset_publish_input(@mutable buffers.input);
     |fixtures|::require_ok(|suffix|::push_range(@mutable buffers.input, 5, 11, 4294967301, 4294967303, 4294967302, start_const, end_const, extent_4));
     verify_envelope(@buffers.input, 1, 2);
@@ -415,17 +412,23 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     )
         crashes? Trap
     {
-        |fixtures|::require_ok(input.evidence_seal_count == 1);
-        let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
+        |fixtures|::require_ok(input.evidence_seal_count == 1u64);
+        let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0u64];
         let size: u64 = input.evidence_payload_len;
         |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
         let bytes: @[u8] = @input.evidence_payload_bytes[..size];
-        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-        |fixtures|::require_ok(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |codec|::CODEC_OK);
-        let assumptions: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
-        let axioms: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
-        |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
-        |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
-        |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
+        |fixtures|::require_ok(|oevd|::check_publication_payload(bytes));
+        mutable arena: |terms|::CompactTermArena;
+        mutable prop_scratch: |tables|::PropositionScratch;
+        mutable a_spans: [|oracle|::ByteSpan; 16];
+        mutable x_spans: [|oracle|::ByteSpan; 16];
+        let parts: |oracle|::RawSealPartsResult = |prop_pool|::parse_raw_seal_parts_with_arena(
+            @mutable arena,
+            @mutable prop_scratch,
+            bytes,
+            @mutable a_spans[..],
+            @mutable x_spans[..]
+        );
+        |fixtures|::require_ok(parts.ok && parts.assumption_count == hypotheses && parts.axiom_count == definitions && parts.proof_system_marker == |oracle|::PROOF_SYSTEM_MARKER_CANONICAL);
     }
 }
