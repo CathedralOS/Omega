@@ -7,6 +7,8 @@ public const WHOLE_VACANT: u32 = 2u32;
 public const WHOLE_INITIALIZING: u32 = 3u32;
 public const WHOLE_COMPONENTS_AVAILABLE: u32 = 4u32;
 public const WHOLE_COMPONENTS_VACANT: u32 = 5u32;
+// High-bit marker matching Rust's runtime-selector segment tag (`Segment::RuntimeIndex`).
+public const RUNTIME_SELECTOR_TAG_BIT: u64 = 9223372036854775808u64;
 const FIRST_NODE: u32 = 6u32;
 const VALUE: u8 = 0u8;
 const INITIALIZING: u8 = 1u8;
@@ -16,6 +18,7 @@ const INVALID: u8 = 3u8;
 public data RegionPool [copy] {
     node_count: u64;
     child_count: u64;
+    has_runtime_selector: bool8;
 }
 
 public data RegionNode [copy] {
@@ -38,6 +41,43 @@ public machine region_pool_reset(
 ) {
     pool.node_count = 0u64;
     pool.child_count = 0u64;
+    pool.has_runtime_selector = false;
+}
+
+public machine is_runtime_selector_segment(
+    segment: u64
+) -> bool8
+    reaches none
+{
+    (segment & RUNTIME_SELECTOR_TAG_BIT) != 0u64
+}
+
+public machine region_pool_has_runtime_selector(
+    pool: RegionPool
+) -> bool8
+    reaches none
+{
+    pool.has_runtime_selector
+}
+
+public machine region_is_whole(
+    pool: RegionPool,
+    nodes: @[RegionNode],
+    handle: u32
+) -> bool8
+    reaches none
+{
+    region_node(pool, nodes, handle).whole
+}
+
+public machine region_initializing_at_root(
+    pool: RegionPool,
+    nodes: @[RegionNode],
+    handle: u32
+) -> bool8
+    reaches none
+{
+    region_node(pool, nodes, handle).mode == INITIALIZING
 }
 
 public machine region_leaf(
@@ -294,6 +334,12 @@ public machine region_replace(
                             match result_handle != NONE {
                                 true -> {
                                     pool.child_count = output + length;
+                                    match keep && is_runtime_selector_segment(segment) {
+                                        true -> {
+                                            pool.has_runtime_selector = true;
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
@@ -503,6 +549,7 @@ public machine region_intersection(
     // independently of allocated rows and refuse counter exhaustion.
     let visits: u64 = 18446744073709551615u64;
     let outcome: u32 = match {
+        left == right && before.child_count <= children.length && region_node(before, @nodes[..], left).mode != INVALID -> left,
         compare_regions(before, @nodes[..], @children[..], frames, left, right, 0u32, 0u64, visits, true) != SAME -> NONE,
         _ -> {
             let comparison: u8 = compare_regions(before, @nodes[..], @children[..], frames, left, right, 0u32, 0u64, visits, false);

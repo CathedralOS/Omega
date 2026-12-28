@@ -51,43 +51,125 @@ public machine test_claims_bindings_and_transport_state()
     let p_field2: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 };
     let p_whole: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
 
-    mutable live_claims: [|claims_state_and_bindings|::LiveClaimRow; 1];
-    live_claims[0u64] = |claims_state_and_bindings|::LiveClaimRow { live: true, identity: 1u64, place: 5u64, path: p_field1 };
+    mutable live_claims: [|claims_state_and_bindings|::SparseClaimEntry; 4] = zero_value::<[|claims_state_and_bindings|::SparseClaimEntry; 4]>();
+    mutable live_count: u64 = 0u64;
 
     mutable no_win: [|claims_state_and_bindings|::VacancyWindowRow; 1];
     no_win[0u64] = |claims_state_and_bindings|::VacancyWindowRow { place: 99u64, path: p_whole };
 
-    // Putting a non-overlapping sibling claim succeeds; overlapping path fails (code 3).
-    let put_ok: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_put_claim(@live_claims[..], @no_win[..], 2u64, 5u64, p_field2);
-    assert_true(put_ok.ok);
-    let put_ov: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_put_claim(
-        @live_claims[..],
+    // Out-of-order puts maintain sorted `(place, identity)` live-only storage.
+    let put_first: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..],
+        live_count,
+        @no_win[..],
+        1u64,
+        5u64,
+        p_field1
+    );
+    assert_true(put_first.ok && put_first.live_count == 1u64);
+    live_count = put_first.live_count;
+
+    // Duplicate identity fails closed (code 1); vacancy window overlap fails closed (code 2).
+    let put_dup: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..],
+        live_count,
+        @no_win[..],
+        1u64,
+        8u64,
+        p_whole
+    );
+    assert_true(!put_dup.ok && put_dup.code == |claims_state_and_bindings|::CLAIM_ERR_DUPLICATE_IDENTITY);
+    let put_win: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..],
+        live_count,
+        @no_win[..],
+        9u64,
+        99u64,
+        p_field1
+    );
+    assert_true(!put_win.ok && put_win.code == |claims_state_and_bindings|::CLAIM_ERR_INSIDE_VACANCY_WINDOW);
+
+    // Overlapping path at same place fails closed (code 3); non-overlapping sibling succeeds.
+    let put_ov: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..],
+        live_count,
         @no_win[..],
         2u64,
         5u64,
         p_field1_sub
     );
-    assert_true((!put_ov.ok) && put_ov.code == 3u64);
+    assert_true((!put_ov.ok) && put_ov.code == |claims_state_and_bindings|::CLAIM_ERR_OVERLAPS_OWNED_PATH);
+    let put_ok: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..],
+        live_count,
+        @no_win[..],
+        2u64,
+        5u64,
+        p_field2
+    );
+    assert_true(put_ok.ok && put_ok.live_count == 2u64);
+    live_count = put_ok.live_count;
 
-    // Taking a sub-path of an intrinsic claim splits it and is refused (code 4); taking whole place takes 1 claim.
-    let take_split: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_take_claims(
-        @live_claims[..],
+    // Earlier place inserts in front of place 5 in sorted order.
+    let put_earlier: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..],
+        live_count,
+        @no_win[..],
+        3u64,
+        2u64,
+        p_whole
+    );
+    assert_true(put_earlier.ok && put_earlier.live_count == 3u64 && live_claims[0u64].place == 2u64 && live_claims[1u64].place == 5u64);
+    live_count = put_earlier.live_count;
+
+    // Canonical equality matches identical sparse state and rejects differing counts.
+    assert_true(|entry|::claims_and_indices_sparse_claims_eq(@live_claims[..], live_count, @live_claims[..], live_count, @no_win[..], @no_win[..]));
+    assert_true(!|entry|::claims_and_indices_sparse_claims_eq(@live_claims[..], live_count, @live_claims[..], 2u64, @no_win[..], @no_win[..]));
+
+    // Capacity overflow fails closed cleanly.
+    let put_full: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_put(
+        @mutable live_claims[..3u64],
+        3u64,
+        @no_win[..],
+        4u64,
+        7u64,
+        p_whole
+    );
+    assert_true(!put_full.ok && put_full.code == |claims_state_and_bindings|::CLAIM_ERR_CAPACITY_OVERFLOW);
+
+    // Taking a sub-path of an intrinsic claim splits it and is refused (code 4); taking whole place 5 compacts both claims out!
+    let take_split: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_take(
+        @mutable live_claims[..],
+        live_count,
         @no_win[..],
         true,
         true,
         5u64,
         p_field1_sub
     );
-    assert_true((!take_split.ok) && take_split.code == 4u64);
-    let take_ok: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_take_claims(
-        @live_claims[..],
+    assert_true((!take_split.ok) && take_split.code == |claims_state_and_bindings|::CLAIM_ERR_SPLIT_INTRINSIC);
+    let take_ok: |claims_state_and_bindings|::ClaimOpOutcome = |entry|::claims_and_indices_sparse_claims_take(
+        @mutable live_claims[..],
+        live_count,
         @no_win[..],
         true,
         true,
         5u64,
         p_whole
     );
-    assert_true(take_ok.ok && take_ok.taken_count == 1u64);
+    assert_true(take_ok.ok && take_ok.taken_count == 2u64 && take_ok.live_count == 1u64 && live_claims[0u64].place == 2u64);
+
+    // O(1) require_empty_return checks open windows, untransferred live claims, and clean return.
+    assert_true(|entry|::claims_and_indices_sparse_claims_require_empty_return(1u64, 1u64).code == |claims_state_and_bindings|::CLAIM_ERR_OPEN_VACANCY_AT_RETURN);
+    assert_true(|entry|::claims_and_indices_sparse_claims_require_empty_return(1u64, 0u64).code == |claims_state_and_bindings|::CLAIM_ERR_UNTRANSFERRED_AT_RETURN);
+    assert_true(|entry|::claims_and_indices_sparse_claims_require_empty_return(0u64, 0u64).ok);
+
+    // Negative twin: unsorted live slice fails closed with CLAIM_ERR_UNSORTED_STATE.
+    mutable unsorted_live: [|claims_state_and_bindings|::SparseClaimEntry; 2] = [
+        |claims_state_and_bindings|::SparseClaimEntry { identity: 1u64, place: 9u64, path: p_whole },
+        |claims_state_and_bindings|::SparseClaimEntry { identity: 2u64, place: 3u64, path: p_whole }
+    ];
+    assert_true(|entry|::claims_and_indices_sparse_claims_take(@mutable unsorted_live[..], 2u64, @no_win[..], true, true, 3u64, p_whole).code == |claims_state_and_bindings|::CLAIM_ERR_UNSORTED_STATE);
 }
 
 data TestBoundsTable [copy] {

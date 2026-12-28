@@ -116,3 +116,30 @@ public machine classify_unresolved_indirect_write(
         destination_tracked_slot_count
     )
 }
+
+public machine classify_direct_storage_write_location(
+    is_owned_local_or_param: bool8,
+    all_segments_inline_static: bool8,
+    ends_with_unknown_contents: bool8,
+    descriptor_location_type_resolved: bool8
+) -> bool8
+    reaches none
+{
+    |transfer_policy|::classify_direct_storage_write_location(
+        is_owned_local_or_param,
+        all_segments_inline_static,
+        ends_with_unknown_contents,
+        descriptor_location_type_resolved
+    )
+}
+
+public machine invocation_flow_may_mutate_policy(
+    has_unknown_write_frame: bool8,
+    has_direct_call_writes: bool8,
+    has_indirect_writes: bool8,
+    has_unresolved_contents_writes: bool8
+) -> bool8
+    reaches none
+{
+    |transfer_policy|::invocation_flow_may_mutate_policy(has_unknown_write_frame, has_direct_call_writes, has_indirect_writes, has_unresolved_contents_writes)
+}

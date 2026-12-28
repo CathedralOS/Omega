@@ -1086,3 +1086,277 @@ public machine compute_predecessor_edge_mask(
         outcome
     }
 }
+
+// =========================================================================
+// Wave 5 (#29746): O(N + M) Linear Sorted FlatIdMap & FlatIdSet Merges
+// with O(1) Disjoint-Tail Fast Path and Fail-Closed Ordering/Capacity Checks.
+// =========================================================================
+
+public data FlatMergeResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine flat_entries_strictly_sorted(
+    entries: @[FlatEntry],
+    index: u64
+) -> bool8
+    reaches none
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match entries.length <= 1u64 || index >= entries.length - 1u64 {
+        true -> true,
+        false ->
+            match entries[index].key < entries[index + 1u64].key {
+                true -> flat_entries_strictly_sorted(entries, index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine copy_flat_entries(
+    source: @[FlatEntry],
+    destination: @mutable [FlatEntry],
+    source_index: u64,
+    destination_index: u64
+) -> bool8
+    reaches none
+    requires source_index <= source.length && destination_index <= destination.length
+    terminates by source.length - source_index
+{
+    let outcome: bool8 = match source_index == source.length {
+        true -> true,
+        false ->
+            match destination_index < destination.length {
+                false -> false,
+                true -> {
+                    destination[destination_index] = source[source_index];
+                    copy_flat_entries(source, destination, source_index + 1u64, destination_index + 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust #29746 `FlatIdMap::merge`: linear O(N + M) sorted two-pointer merge
+// (right/last wins on equal keys) with an O(1) disjoint-tail fast path when
+// `left[last].key < right[0].key`. Refuses unsorted inputs or undersized `out`.
+public machine flat_map_merge_sorted(
+    left: @[FlatEntry],
+    right: @[FlatEntry],
+    out: @mutable [FlatEntry]
+) -> FlatMergeResult
+    reaches none
+    ensures result.count <= out.length
+{
+    let refused: FlatMergeResult = FlatMergeResult { ok: false, count: 0u64 };
+    let outcome: FlatMergeResult = match !flat_entries_strictly_sorted(left, 0u64) || !flat_entries_strictly_sorted(right, 0u64) {
+        true -> refused,
+        false ->
+            match {
+                left.length == 0u64 ->
+                    match right.length <= out.length && copy_flat_entries(right, out, 0u64, 0u64) {
+                        true -> FlatMergeResult { ok: true, count: right.length },
+                        false -> refused
+                    },
+                right.length == 0u64 ->
+                    match left.length <= out.length && copy_flat_entries(left, out, 0u64, 0u64) {
+                        true -> FlatMergeResult { ok: true, count: left.length },
+                        false -> refused
+                    },
+                left[left.length - 1u64].key < right[0u64].key ->
+                    match left.length <= out.length && right.length <= out.length - left.length && copy_flat_entries(left, out, 0u64, 0u64) && copy_flat_entries(
+                            right,
+                            out,
+                            0u64,
+                            left.length
+                        ) {
+                        true -> FlatMergeResult { ok: true, count: left.length + right.length },
+                        false -> refused
+                    },
+                _ -> merge_loop(left, right, out, 0u64, 0u64, 0u64)
+            }
+    };
+    outcome
+
+    machine merge_loop(
+        left: @[FlatEntry],
+        right: @[FlatEntry],
+        out: @mutable [FlatEntry],
+        left_index: u64,
+        right_index: u64,
+        write_index: u64
+    ) -> FlatMergeResult
+        reaches none
+        requires left_index <= left.length && right_index <= right.length && write_index <= out.length
+        ensures result.count <= out.length
+        terminates by out.length - write_index
+    {
+        let refused: FlatMergeResult = FlatMergeResult { ok: false, count: 0u64 };
+        let outcome: FlatMergeResult = match {
+            left_index == left.length && right_index == right.length -> FlatMergeResult { ok: true, count: write_index },
+            write_index >= out.length -> refused,
+            left_index == left.length -> {
+                out[write_index] = right[right_index];
+                merge_loop(left, right, out, left_index, right_index + 1u64, write_index + 1u64)
+            },
+            right_index == right.length -> {
+                out[write_index] = left[left_index];
+                merge_loop(left, right, out, left_index + 1u64, right_index, write_index + 1u64)
+            },
+            _ -> {
+                let left_entry: FlatEntry = left[left_index];
+                let right_entry: FlatEntry = right[right_index];
+                match {
+                    left_entry.key < right_entry.key -> {
+                        out[write_index] = left_entry;
+                        merge_loop(left, right, out, left_index + 1u64, right_index, write_index + 1u64)
+                    },
+                    right_entry.key < left_entry.key -> {
+                        out[write_index] = right_entry;
+                        merge_loop(left, right, out, left_index, right_index + 1u64, write_index + 1u64)
+                    },
+                    _ -> {
+                        // Equal key: right (last) wins.
+                        out[write_index] = right_entry;
+                        merge_loop(left, right, out, left_index + 1u64, right_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine u64_slice_strictly_sorted(
+    values: @[u64],
+    index: u64
+) -> bool8
+    reaches none
+    requires index <= values.length
+    terminates by values.length - index
+{
+    let outcome: bool8 = match values.length <= 1u64 || index >= values.length - 1u64 {
+        true -> true,
+        false ->
+            match values[index] < values[index + 1u64] {
+                true -> u64_slice_strictly_sorted(values, index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine copy_u64_slice(
+    source: @[u64],
+    destination: @mutable [u64],
+    source_index: u64,
+    destination_index: u64
+) -> bool8
+    reaches none
+    requires source_index <= source.length && destination_index <= destination.length
+    terminates by source.length - source_index
+{
+    let outcome: bool8 = match source_index == source.length {
+        true -> true,
+        false ->
+            match destination_index < destination.length {
+                false -> false,
+                true -> {
+                    destination[destination_index] = source[source_index];
+                    copy_u64_slice(source, destination, source_index + 1u64, destination_index + 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust #29746 `FlatIdSet::merge`: linear O(N + M) sorted two-pointer union
+// with an O(1) disjoint-tail fast path. Refuses unsorted inputs or undersized `out`.
+public machine flat_set_merge_sorted(
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64]
+) -> FlatMergeResult
+    reaches none
+    ensures result.count <= out.length
+{
+    let refused: FlatMergeResult = FlatMergeResult { ok: false, count: 0u64 };
+    let outcome: FlatMergeResult = match !u64_slice_strictly_sorted(left, 0u64) || !u64_slice_strictly_sorted(right, 0u64) {
+        true -> refused,
+        false ->
+            match {
+                left.length == 0u64 ->
+                    match right.length <= out.length && copy_u64_slice(right, out, 0u64, 0u64) {
+                        true -> FlatMergeResult { ok: true, count: right.length },
+                        false -> refused
+                    },
+                right.length == 0u64 ->
+                    match left.length <= out.length && copy_u64_slice(left, out, 0u64, 0u64) {
+                        true -> FlatMergeResult { ok: true, count: left.length },
+                        false -> refused
+                    },
+                left[left.length - 1u64] < right[0u64] ->
+                    match left.length <= out.length && right.length <= out.length - left.length && copy_u64_slice(left, out, 0u64, 0u64) && copy_u64_slice(
+                            right,
+                            out,
+                            0u64,
+                            left.length
+                        ) {
+                        true -> FlatMergeResult { ok: true, count: left.length + right.length },
+                        false -> refused
+                    },
+                _ -> merge_set_loop(left, right, out, 0u64, 0u64, 0u64)
+            }
+    };
+    outcome
+
+    machine merge_set_loop(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        left_index: u64,
+        right_index: u64,
+        write_index: u64
+    ) -> FlatMergeResult
+        reaches none
+        requires left_index <= left.length && right_index <= right.length && write_index <= out.length
+        ensures result.count <= out.length
+        terminates by out.length - write_index
+    {
+        let refused: FlatMergeResult = FlatMergeResult { ok: false, count: 0u64 };
+        let outcome: FlatMergeResult = match {
+            left_index == left.length && right_index == right.length -> FlatMergeResult { ok: true, count: write_index },
+            write_index >= out.length -> refused,
+            left_index == left.length -> {
+                out[write_index] = right[right_index];
+                merge_set_loop(left, right, out, left_index, right_index + 1u64, write_index + 1u64)
+            },
+            right_index == right.length -> {
+                out[write_index] = left[left_index];
+                merge_set_loop(left, right, out, left_index + 1u64, right_index, write_index + 1u64)
+            },
+            _ -> {
+                let left_value: u64 = left[left_index];
+                let right_value: u64 = right[right_index];
+                match {
+                    left_value < right_value -> {
+                        out[write_index] = left_value;
+                        merge_set_loop(left, right, out, left_index + 1u64, right_index, write_index + 1u64)
+                    },
+                    right_value < left_value -> {
+                        out[write_index] = right_value;
+                        merge_set_loop(left, right, out, left_index, right_index + 1u64, write_index + 1u64)
+                    },
+                    _ -> {
+                        out[write_index] = left_value;
+                        merge_set_loop(left, right, out, left_index + 1u64, right_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

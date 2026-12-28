@@ -152,8 +152,18 @@ public machine test_permissions_and_disposition()
     require_true(|permissions|::validate_type_permissions(@bad_types[..], 4u64, @children[..]) == |permissions|::PERM_ERR_ERASES_OBLIGATION);
 
     mutable rows: [u32; 3];
-    require_true(|permissions|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64, @mutable rows[..]) == |permissions|::DISP_TRUE);
+    mutable disp_frames: [|permissions|::DispositionFrame; 4];
+    require_true(|permissions|::clear_disposition_cache(@mutable rows[..], 3u64));
+    // Sparse DFS for type 3 visits only reachable types {3, 1}, leaving unreachable type 2 unset.
+    require_true(|permissions|::prepare_disposition_cached(@ok_types[..], 3u64, @children[..], 3u64, @mutable rows[..], @mutable disp_frames[..]) == |permissions|::DISP_TRUE);
+    require_true(rows[0u64] == |permissions|::DISP_NOMINAL && rows[1u64] == |permissions|::DISP_UNSET && rows[2u64] == |permissions|::DISP_NOMINAL);
+    require_true(|permissions|::contains_nominal_cleanup(@rows[..], 3u64, 1u64) && |permissions|::contains_nominal_cleanup(@rows[..], 3u64, 3u64));
+    require_true(!|permissions|::contains_nominal_cleanup(@rows[..], 3u64, 2u64));
+    // Subsequent query for type 2 settles slot 1 without disturbing cached slots 0 and 2.
+    require_true(|permissions|::prepare_disposition_cached(@ok_types[..], 3u64, @children[..], 2u64, @mutable rows[..], @mutable disp_frames[..]) == |permissions|::DISP_FALSE);
     require_true(rows[0u64] == |permissions|::DISP_NOMINAL && rows[1u64] == |permissions|::DISP_FALSE && rows[2u64] == |permissions|::DISP_NOMINAL);
+    // Repeat query for type 3 hits the O(1) cache even with empty frames scratch.
+    require_true(|permissions|::prepare_disposition_cached(@ok_types[..], 3u64, @children[..], 3u64, @mutable rows[..], @mutable disp_frames[..0u64]) == |permissions|::DISP_TRUE);
     let homes: [|cleanup|::CleanupHome; 4] = [
         |cleanup|::CleanupHome { place: 4, structural_type: 1, named: true, .. },
         |cleanup|::CleanupHome { place: 2, structural_type: 3, named: true, .. },
@@ -866,12 +876,95 @@ public machine test_liveness_and_permissions_unbounded_above_64()
     mutable types: [|permissions|::TypePermDesc; 80];
     mutable children: [u64; 320];
     mutable rows_scratch: [u32; 80];
+    mutable disp_frames: [|permissions|::DispositionFrame; 80];
     init_wide_perm_catalog(@mutable types[..], @mutable children[..], 80u64, 0u64);
     require_true(|permissions|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |permissions|::PERM_OK);
-    require_true(|permissions|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..]) == |permissions|::DISP_TRUE);
+    require_true(|permissions|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..], @mutable disp_frames[..]) == |permissions|::DISP_TRUE);
+    // Cache hit reuses settled rows in O(1) even with empty stack scratch.
+    require_true(|permissions|::prepare_disposition_cached(
+        @types[..],
+        80u64,
+        @children[0u64..316u64],
+        40u64,
+        @mutable rows_scratch[..],
+        @mutable disp_frames[..0u64]
+    ) == |permissions|::DISP_TRUE);
+    require_true(|permissions|::contains_nominal_cleanup(@rows_scratch[..], 80u64, 1u64));
 
-    // Negative twin: undersized rows_scratch (< 80) fails closed to DISP_UNSET.
-    require_true(|permissions|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[0u64..64u64]) == |permissions|::DISP_UNSET);
+    // Negative twin: undersized rows_scratch (< 80) or undersized frames_scratch fails closed to DISP_UNSET.
+    require_true(|permissions|::prepare_disposition(
+        @types[..],
+        80u64,
+        @children[0u64..316u64],
+        1u64,
+        @mutable rows_scratch[0u64..64u64],
+        @mutable disp_frames[..]
+    ) == |permissions|::DISP_UNSET);
+    require_true(|permissions|::prepare_disposition(
+        @types[..],
+        80u64,
+        @children[0u64..316u64],
+        1u64,
+        @mutable rows_scratch[..],
+        @mutable disp_frames[0u64..4u64]
+    ) == |permissions|::DISP_UNSET);
+    // Unwind left no stale active marker in rows_scratch[0], so a subsequent full call succeeds.
+    require_true(|permissions|::prepare_disposition_cached(
+        @types[..],
+        80u64,
+        @children[0u64..316u64],
+        1u64,
+        @mutable rows_scratch[..],
+        @mutable disp_frames[..]
+    ) == |permissions|::DISP_TRUE);
+
+    // Cyclic records and fixed-array forwarding:
+    // Type 1 -> Type 2 -> Type 1 fails closed to DISP_FALSE; fixed array of nominal leaf inherits DISP_NOMINAL.
+    mutable cycle_types: [|permissions|::TypePermDesc; 4];
+    cycle_types[0u64] = |permissions|::TypePermDesc {
+        id: 1u64,
+        shape: |permissions|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |permissions|::MULT_AFFINE,
+        child_start: 0u64,
+        child_len: 1u64,
+        ..
+    };
+    cycle_types[1u64] = |permissions|::TypePermDesc {
+        id: 2u64,
+        shape: |permissions|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |permissions|::MULT_AFFINE,
+        child_start: 1u64,
+        child_len: 1u64,
+        ..
+    };
+    cycle_types[2u64] = |permissions|::TypePermDesc {
+        id: 3u64,
+        shape: |permissions|::SHAPE_OTHER,
+        multiplicity: |permissions|::MULT_AFFINE,
+        has_nominal_cleanup: true,
+        nominal_cleanup_valid: true,
+        ..
+    };
+    cycle_types[3u64] = |permissions|::TypePermDesc {
+        id: 4u64,
+        shape: |permissions|::SHAPE_FIXED_ARRAY,
+        multiplicity: |permissions|::MULT_AFFINE,
+        has_literal_array_len: true,
+        array_element: 3u64,
+        ..
+    };
+    let cycle_children: [u64; 2] = [2u64, 1u64];
+    mutable cycle_rows: [u32; 4];
+    require_true(|permissions|::prepare_disposition(@cycle_types[..], 4u64, @cycle_children[..], 1u64, @mutable cycle_rows[..], @mutable disp_frames[..4u64]) == |permissions|::DISP_FALSE);
+    require_true(|permissions|::prepare_disposition_cached(
+        @cycle_types[..],
+        4u64,
+        @cycle_children[..],
+        4u64,
+        @mutable cycle_rows[..],
+        @mutable disp_frames[..4u64]
+    ) == |permissions|::DISP_TRUE);
+    require_true(|permissions|::contains_nominal_cleanup(@cycle_rows[..], 4u64, 4u64));
 
     // Negative twin: copyable parent at slot 78 containing non-copyable leaf 79 fails closed.
     types[78u64].is_copyable = true;
@@ -914,6 +1007,7 @@ public machine test_affine_obligations_reject_invalid_tags()
     mutable types: [|permissions|::TypePermDesc; 2];
     mutable children: [u64; 1] = [1u64];
     mutable rows: [u32; 2];
+    mutable disp_frames: [|permissions|::DispositionFrame; 2];
     types[0u64] = |permissions|::TypePermDesc {
         id: 1u64,
         shape: |permissions|::SHAPE_OTHER,
@@ -932,14 +1026,14 @@ public machine test_affine_obligations_reject_invalid_tags()
         has_erased_field: true,
         ..
     };
-    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |permissions|::DISP_FALSE);
+    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..], @mutable disp_frames[..]) == |permissions|::DISP_FALSE);
     types[1u64].shape = 99u32;
     require_true(|permissions|::validate_type_permissions(@types[..], 2u64, @children[..]) == |permissions|::PERM_ERR_INVALID_TAG);
-    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |permissions|::DISP_UNSET);
+    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..], @mutable disp_frames[..]) == |permissions|::DISP_UNSET);
     types[1u64].shape = |permissions|::SHAPE_OTHER;
     types[1u64].multiplicity = 99u32;
     require_true(|permissions|::validate_type_permissions(@types[..], 2u64, @children[..]) == |permissions|::PERM_ERR_INVALID_TAG);
-    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |permissions|::DISP_UNSET);
+    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..], @mutable disp_frames[..]) == |permissions|::DISP_UNSET);
 }
 
 public machine test_local_fence_precedence_and_disconnected_cycle()
@@ -971,83 +1065,135 @@ public machine test_machine_arena_frontiers()
     crashes? Trap
 {
     mutable scratch: |arena|::PlainAffineArena;
-    mutable nodes: [|regions|::RegionNode; 4];
-    mutable children: [|regions|::RegionChild; 4];
-    mutable frames: [|regions|::RegionFrame; 4];
+    mutable nodes: [|regions|::RegionNode; 8];
+    mutable children: [|regions|::RegionChild; 8];
+    mutable frames: [|regions|::RegionFrame; 8];
     mutable blocks: [|arena|::EnteringBlock; 2];
-    mutable slab: [|arena|::PlaceState; 4];
+    mutable region_entries: [|arena|::SparseRegionEntry; 8];
+    mutable erased_entries: [|arena|::SparseErasedEntry; 4];
+    mutable active_entries: [u32; 8];
     let jumps: [bool8; 2] = [true, false];
     let exits: [bool8; 2] = [false, true];
-    let claims: [u64; 2] = [1, 2];
+    let claims: [u64; 2] = [1u64, 2u64];
     let resident_rows: [|residents|::ResidentEntry; 0] = [];
-    mutable frontier: |arena|::Frontier = |arena|::Frontier { active_count: 2, claims_count: 1, .. };
+    let no_borrowed: [u32; 0] = [];
+    let erased_roots: [u32; 1] = [0u32];
+    mutable frontier: |arena|::Frontier = |arena|::Frontier { active_count: 2u64, claims_count: 1u64, .. };
     mutable work: [|arena|::PlaceState; 2] = [
         |arena|::PlaceState {
             region: |regions|::WHOLE_AVAILABLE,
-            active_slot: 1,
+            active_slot: 1u32,
             tracks_erased: true,
             ..
         },
-        |arena|::PlaceState { region: |regions|::WHOLE_AVAILABLE, active_slot: 0, .. }
+        |arena|::PlaceState { region: |regions|::WHOLE_AVAILABLE, active_slot: 0u32, .. }
     ];
-    require_true(!|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 3, 2, true, true, @jumps[..], @exits[..]));
-    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 4, 2, true, true, @jumps[..], @exits[..]));
+    // Undersized blocks slice fails closed.
+    require_true(!|arena|::begin_machine(@mutable scratch, @mutable blocks[..1u64], 2u64, true, true, @jumps[..], @exits[..]));
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 2u64, true, true, @jumps[..], @exits[..]));
     let first: |arena|::Meet = |arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
         @mutable blocks[..],
-        @mutable slab[..],
-        0,
+        @mutable region_entries[..],
+        @mutable erased_entries[..],
+        @mutable active_entries[..],
+        0u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
     );
-    require_true(first.valid && first.changed && blocks[0].present && !blocks[1].present);
+    require_true(first.valid && first.changed && blocks[0u64].present && !blocks[1u64].present);
+    require_true(blocks[0u64].region_len == 2u32 && blocks[0u64].erased_len == 1u32 && blocks[0u64].active_len == 2u32);
     let same: |arena|::Meet = |arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
         @mutable blocks[..],
-        @mutable slab[..],
-        0,
+        @mutable region_entries[..],
+        @mutable erased_entries[..],
+        @mutable active_entries[..],
+        0u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
     );
     require_true(same.valid && !same.changed);
-    work[0].region = |regions|::NONE;
-    work[0].retired = true;
-    work[1].region = |regions|::WHOLE_VACANT;
+    work[0u64].region = |regions|::NONE;
+    work[0u64].retired = true;
+    work[1u64].region = |regions|::WHOLE_VACANT;
     let joined: |arena|::Meet = |arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
         @mutable blocks[..],
-        @mutable slab[..],
-        0,
+        @mutable region_entries[..],
+        @mutable erased_entries[..],
+        @mutable active_entries[..],
+        0u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
     );
-    require_true(joined.valid && joined.changed && slab[0].retired && slab[1].region == |regions|::WHOLE_VACANT);
-    require_true(blocks[0].frontier.active_count == 1 && slab[0].active_slot == 1);
-    frontier.claims_start = 1;
+    require_true(joined.valid && joined.changed);
+    require_true(|arena|::entering_erased_retired(@erased_entries[..], blocks[0u64], 0u32));
+    require_true(|arena|::entering_region_at(@region_entries[..], blocks[0u64], 0u32) == |regions|::NONE);
+    require_true(|arena|::entering_region_at(@region_entries[..], blocks[0u64], 1u32) == |regions|::WHOLE_VACANT);
+    require_true(blocks[0u64].region_len == 1u32 && blocks[0u64].frontier.active_count == 1u64 && active_entries[0u64] == 1u32);
+
+    // Sparse load_block_into_work_sparse and copy_work_sparse restore the compacted state.
+    mutable loaded: [|arena|::PlaceState; 2] = zero_value::<[|arena|::PlaceState; 2]>();
+    loaded[0u64].region = |regions|::WHOLE_AVAILABLE;
+    loaded[0u64].active_slot = 0u32;
+    require_true(|arena|::load_block_into_work_sparse(
+        @mutable loaded[..],
+        1u64,
+        @no_borrowed[..],
+        @erased_roots[..],
+        blocks[0u64],
+        @region_entries[..],
+        @erased_entries[..],
+        @active_entries[..]
+    ));
+    require_true(loaded[0u64].region == |regions|::NONE && loaded[0u64].retired && loaded[1u64].region == |regions|::WHOLE_VACANT && loaded[0u64].active_slot == 1u32);
+
+    mutable copied: [|arena|::PlaceState; 2] = zero_value::<[|arena|::PlaceState; 2]>();
+    require_true(|arena|::copy_work_sparse(@mutable copied[..], 0u64, @loaded[..], 1u64, @no_borrowed[..], @erased_roots[..]));
+    require_true(copied[0u64].retired && copied[1u64].region == |regions|::WHOLE_VACANT && copied[0u64].active_slot == 1u32);
+
+    // open_window_sparse returns smallest 1-based slot across active U borrowed U lent_window roots.
+    let lent_roots: [u32; 0] = [];
+    require_true(|arena|::open_window_sparse(@copied[..], 1u64, @no_borrowed[..], @lent_roots[..], scratch.pool, @nodes[..]) == 2u64);
+    copied[1u64].region = |regions|::WHOLE_AVAILABLE;
+    require_true(|arena|::open_window_sparse(@copied[..], 1u64, @no_borrowed[..], @lent_roots[..], scratch.pool, @nodes[..]) == 0u64);
+
+    frontier.claims_start = 1u64;
     let disagreement: |arena|::Meet = |arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
         @mutable blocks[..],
-        @mutable slab[..],
-        0,
+        @mutable region_entries[..],
+        @mutable erased_entries[..],
+        @mutable active_entries[..],
+        0u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
@@ -1055,17 +1201,21 @@ public machine test_machine_arena_frontiers()
     require_true(!disagreement.valid && !scratch.ready);
 
     // A new straight-line machine needs no entering rows and keeps the work buffer.
-    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..0], 0, 2, true, false, @jumps[..], @exits[..]));
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..0u64], 2u64, true, false, @jumps[..], @exits[..]));
     require_true(scratch.streaming);
     require_true(|arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
-        @mutable blocks[..0],
-        @mutable slab[..0],
-        0,
+        @mutable blocks[..0u64],
+        @mutable region_entries[..0u64],
+        @mutable erased_entries[..0u64],
+        @mutable active_entries[..0u64],
+        0u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
@@ -1075,10 +1225,14 @@ public machine test_machine_arena_frontiers()
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
-        @mutable blocks[..0],
-        @mutable slab[..0],
-        1,
+        @mutable blocks[..0u64],
+        @mutable region_entries[..0u64],
+        @mutable erased_entries[..0u64],
+        @mutable active_entries[..0u64],
+        1u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
@@ -1088,45 +1242,160 @@ public machine test_machine_arena_frontiers()
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
-        @mutable blocks[..0],
-        @mutable slab[..0],
-        0,
+        @mutable blocks[..0u64],
+        @mutable region_entries[..0u64],
+        @mutable erased_entries[..0u64],
+        @mutable active_entries[..0u64],
+        0u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
     ).valid);
 
-    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 4, 2, true, true, @jumps[..], @exits[..]));
-    require_true(!blocks[0].present && !blocks[1].present && scratch.pool.node_count == 0);
-    work[0].region = |regions|::WHOLE_AVAILABLE;
-    work[0].retired = false;
+    // Active order disagreement fails closed.
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 2u64, true, true, @jumps[..], @exits[..]));
+    require_true(!blocks[0u64].present && !blocks[1u64].present && scratch.pool.node_count == 0u64);
+    work[0u64].region = |regions|::WHOLE_AVAILABLE;
+    work[0u64].retired = false;
     require_true(|arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
         @mutable blocks[..],
-        @mutable slab[..],
-        1,
+        @mutable region_entries[..],
+        @mutable erased_entries[..],
+        @mutable active_entries[..],
+        1u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
     ).valid);
-    work[0].active_slot = 0;
-    work[1].active_slot = 1;
+    work[0u64].active_slot = 0u32;
+    work[1u64].active_slot = 1u32;
     require_true(!|arena|::enter_block(
         @mutable scratch,
         @mutable nodes[..],
         @mutable children[..],
         @mutable frames[..],
         @mutable blocks[..],
-        @mutable slab[..],
-        1,
+        @mutable region_entries[..],
+        @mutable erased_entries[..],
+        @mutable active_entries[..],
+        1u64,
         @work[..],
+        @no_borrowed[..],
+        @erased_roots[..],
         frontier,
         @claims[..],
         @resident_rows[..]
     ).valid);
+
+    // Sparse CSR scaling test: 64 blocks x 256 places (would require 16,384 dense rows)
+    // with 2 live places/block fits cleanly inside 128 sparse entries!
+    mutable big_blocks: [|arena|::EnteringBlock; 64];
+    mutable big_regions: [|arena|::SparseRegionEntry; 128];
+    mutable big_erased: [|arena|::SparseErasedEntry; 1];
+    mutable big_active: [u32; 128];
+    mutable big_jumps: [bool8; 64];
+    mutable big_exits: [bool8; 64];
+    mutable big_work: [|arena|::PlaceState; 256];
+    let no_erased: [u32; 0] = [];
+    let borrowed_slot: [u32; 1] = [200u32];
+    big_work[42u64].region = |regions|::WHOLE_AVAILABLE;
+    big_work[200u64].region = |regions|::WHOLE_INITIALIZING;
+    big_work[0u64].active_slot = 42u32;
+    let sparse_frontier: |arena|::Frontier = |arena|::Frontier { active_count: 1u64, .. };
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable big_blocks[..], 256u64, true, true, @big_jumps[..], @big_exits[..]));
+    fill_sparse_blocks(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable big_blocks[..],
+        @mutable big_regions[..],
+        @mutable big_erased[..],
+        @mutable big_active[..],
+        @big_work[..],
+        @borrowed_slot[..],
+        @no_erased[..],
+        sparse_frontier,
+        @claims[..],
+        @resident_rows[..],
+        0u64
+    );
+    require_true(scratch.region_entry_count == 128u64 && scratch.active_entry_count == 64u64);
+    require_true(|arena|::entering_region_at(@big_regions[..], big_blocks[63u64], 42u32) == |regions|::WHOLE_AVAILABLE);
+    require_true(|arena|::entering_region_at(@big_regions[..], big_blocks[63u64], 200u32) == |regions|::WHOLE_INITIALIZING);
+    require_true(|arena|::entering_region_at(@big_regions[..], big_blocks[63u64], 100u32) == |regions|::NONE);
+    require_true(|arena|::open_window_sparse(@big_work[..], 1u64, @borrowed_slot[..], @lent_roots[..], scratch.pool, @nodes[..]) == 201u64);
+
+    machine fill_sparse_blocks(
+        arena_state: @mutable |arena|::PlainAffineArena,
+        nodes_buf: @mutable [|regions|::RegionNode],
+        children_buf: @mutable [|regions|::RegionChild],
+        frames_buf: @mutable [|regions|::RegionFrame],
+        blocks_buf: @mutable [|arena|::EnteringBlock],
+        regions_buf: @mutable [|arena|::SparseRegionEntry],
+        erased_buf: @mutable [|arena|::SparseErasedEntry],
+        active_buf: @mutable [u32],
+        work_buf: @[|arena|::PlaceState],
+        borrowed_buf: @[u32],
+        erased_roots_buf: @[u32],
+        frontier_val: |arena|::Frontier,
+        claims_buf: @[u64],
+        residents_buf: @[|residents|::ResidentEntry],
+        block_index: u64
+    )
+        requires block_index <= 64u64
+        terminates by 64u64 - block_index
+        crashes? Trap
+    {
+        match block_index == 64u64 {
+            true -> {},
+            false -> {
+                let res: |arena|::Meet = |arena|::enter_block(
+                    arena_state,
+                    nodes_buf,
+                    children_buf,
+                    frames_buf,
+                    blocks_buf,
+                    regions_buf,
+                    erased_buf,
+                    active_buf,
+                    block_index,
+                    work_buf,
+                    borrowed_buf,
+                    erased_roots_buf,
+                    frontier_val,
+                    claims_buf,
+                    residents_buf
+                );
+                require_true(res.valid && res.changed);
+                fill_sparse_blocks(
+                    arena_state,
+                    nodes_buf,
+                    children_buf,
+                    frames_buf,
+                    blocks_buf,
+                    regions_buf,
+                    erased_buf,
+                    active_buf,
+                    work_buf,
+                    borrowed_buf,
+                    erased_roots_buf,
+                    frontier_val,
+                    claims_buf,
+                    residents_buf,
+                    block_index + 1u64
+                )
+            }
+        };
+    }
 }

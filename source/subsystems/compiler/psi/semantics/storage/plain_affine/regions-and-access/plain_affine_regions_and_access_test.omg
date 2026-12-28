@@ -1342,3 +1342,56 @@ public machine test_erased_component_disposition()
     assert_true(|raae|::raa_classify_erased_component_disposition(false, |access_and_erased|::ERASED_FIELD_TYPE_ERASED) == |access_and_erased|::ERASED_DISP_UNSUPPORTED);
     assert_true(|raae|::raa_classify_erased_component_disposition(true, 7u8) == |access_and_erased|::ERASED_DISP_UNSUPPORTED);
 }
+
+public machine test_runtime_selector_flag_and_region_predicates()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    mutable frames: [|regions|::RegionFrame; 8] = zero_value::<[|regions|::RegionFrame; 8]>();
+    mutable pool: |regions|::RegionPool = zero_value::<|regions|::RegionPool>();
+    mutable nodes: [|regions|::RegionNode; 16] = zero_value::<[|regions|::RegionNode; 16]>();
+    mutable children: [|regions|::RegionChild; 16] = zero_value::<[|regions|::RegionChild; 16]>();
+
+    let static_seg: u64 = 7u64;
+    let runtime_seg: u64 = |regions|::RUNTIME_SELECTOR_TAG_BIT | 3u64;
+    assert_true(!|raae|::raa_is_runtime_selector_segment(static_seg));
+    assert_true(|raae|::raa_is_runtime_selector_segment(runtime_seg));
+    assert_true(!|raae|::raa_region_pool_has_runtime_selector(pool));
+
+    // Static segment replacement keeps `has_runtime_selector == false`.
+    let static_partial: u32 = |regions|::region_replace(
+        @mutable pool,
+        @mutable nodes[..],
+        @mutable children[..],
+        |regions|::WHOLE_AVAILABLE,
+        static_seg,
+        |regions|::WHOLE_VACANT
+    );
+    assert_true(static_partial != |regions|::NONE && !|raae|::raa_region_pool_has_runtime_selector(pool));
+    assert_true(|raae|::raa_region_is_whole(pool, @nodes[..], |regions|::WHOLE_AVAILABLE));
+    assert_true(!|raae|::raa_region_is_whole(pool, @nodes[..], static_partial));
+    assert_true(!|raae|::raa_region_initializing_at_root(pool, @nodes[..], static_partial));
+    let init_partial: u32 = |regions|::region_mark_initializing(@mutable pool, @mutable nodes[..], static_partial);
+    assert_true(|raae|::raa_region_initializing_at_root(pool, @nodes[..], init_partial));
+
+    // Identity intersection fast path returns identical handle without allocating nodes,
+    // while invalid handle fails closed to NONE.
+    let before_nodes: u64 = pool.node_count;
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], init_partial, init_partial) == init_partial);
+    assert_true(pool.node_count == before_nodes);
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], |regions|::NONE, |regions|::NONE) == |regions|::NONE);
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], 999u32, 999u32) == |regions|::NONE);
+
+    // Runtime-selector segment flips `has_runtime_selector == true`; pool reset clears it.
+    let runtime_partial: u32 = |regions|::region_replace(
+        @mutable pool,
+        @mutable nodes[..],
+        @mutable children[..],
+        |regions|::WHOLE_AVAILABLE,
+        runtime_seg,
+        |regions|::WHOLE_VACANT
+    );
+    assert_true(runtime_partial != |regions|::NONE && |raae|::raa_region_pool_has_runtime_selector(pool));
+    |regions|::region_pool_reset(@mutable pool);
+    assert_true(!|raae|::raa_region_pool_has_runtime_selector(pool));
+}

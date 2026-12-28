@@ -23,11 +23,22 @@ public const PERM_ERR_ERASES_OBLIGATION: u32 = 3u32;
 
 public const DISP_UNSET: u32 = 0u32;
 public const DISP_FALSE: u32 = 1u32;
-// Internal successful disposition with a transitive nominal destructor.
-public const DISP_NOMINAL: u32 = 4;
 public const DISP_TRUE: u32 = 2u32;
+const DISP_ERROR: u32 = 3u32;
+// Internal successful disposition with a transitive nominal destructor.
+public const DISP_NOMINAL: u32 = 4u32;
+const DISP_ACTIVE: u32 = 5u32;
 
 public const PERM_ERR_INVALID_TAG: u32 = 4u32;
+
+public data DispositionFrame [copy] {
+    raw_index: u64;
+    next_child: u64;
+    all_ok: bool8;
+    any_nontrivial: bool8;
+    any_nominal: bool8;
+    is_array: bool8;
+}
 
 public data TypePermDesc [copy] {
     id: u64;
@@ -202,149 +213,165 @@ public machine validate_type_permissions(
     }
 }
 
-/// Settle child dispositions into the caller's rows. A nominal cleanup
-/// survives transit through a record so edge cleanup can retire it in order.
-public machine prepare_disposition(
-    types: @[TypePermDesc],
-    num_types: u64,
-    children: @[u64],
-    ty_id: u64,
-    rows_scratch: @mutable [u32]
-) -> u32 {
-    let outcome: u32 = match num_types > types.length || num_types > rows_scratch.length || ty_id < 1u64 || ty_id - 1u64 >= num_types {
-        true -> DISP_UNSET,
-        false -> {
-            // Internal row states: 0 = pending, 1 = DISP_FALSE, 2 = DISP_TRUE, 3 = error (DISP_UNSET).
-            clear_rows(rows_scratch, num_types, 0u64);
-            rounds(types, num_types, children, rows_scratch, num_types);
-            let final_st: u32 = rows_scratch[ty_id - 1u64];
-            match final_st == 3u32 {
-                true -> DISP_UNSET,
-                false ->
-                    match final_st == DISP_TRUE || final_st == DISP_NOMINAL {
-                        true -> DISP_TRUE,
-                        false -> DISP_FALSE
-                    }
-            }
+/// Clear a reusable module-wide disposition cache before the first query.
+public machine clear_disposition_cache(
+    rows_cache: @mutable [u32],
+    num_types: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match num_types <= rows_cache.length {
+        false -> false,
+        true -> {
+            clear_loop(rows_cache, num_types, 0u64);
+            true
         }
     };
     outcome
 
-    machine clear_rows(
+    machine clear_loop(
         rows: @mutable [u32],
-        num_types: u64,
+        limit: u64,
         index: u64
     )
-        requires num_types <= rows.length && index <= num_types
-        terminates by num_types - index
+        reaches none
+        requires limit <= rows.length && index <= limit
+        terminates by limit - index
     {
-        match index < num_types {
+        match index < limit {
             false -> {},
             true -> {
-                rows[index] = 0u32;
-                clear_rows(rows, num_types, index + 1u64)
+                rows[index] = DISP_UNSET;
+                clear_loop(rows, limit, index + 1u64)
             }
         };
     }
+}
 
-    machine scan_children(
-        types: @[TypePermDesc],
-        num_types: u64,
-        children: @[u64],
-        depth: TypePermDesc,
-        rows: @[u32],
-        index: u64,
-        all_ok: bool8,
-        any_nontrivial: bool8,
-        any_nominal: bool8,
-        any_pending: bool8
-    ) -> u32
-        requires num_types <= types.length
-        requires num_types <= rows.length
-        requires depth.child_start <= children.length
-        requires depth.child_len <= children.length - depth.child_start
-        requires index <= depth.child_len
-        terminates by depth.child_len - index
-    {
-        let outcome: u32 = match index < depth.child_len {
-            true -> {
-                let cid: u64 = children[depth.child_start + index];
-                match cid >= 1u64 {
-                    false -> 3u32,
-                    true -> {
-                        let cidx: u64 = cid - 1u64;
-                        match cidx < num_types {
-                            false -> 3u32,
-                            true -> {
-                                let cdecl: TypePermDesc = types[cidx];
-                                let nt: bool8 = cdecl.has_nominal_cleanup || !cdecl.no_code_affine_cleanup || !cdecl.descriptor_cleanup;
-                                let cst: u32 = rows[cidx];
-                                match cst == 3u32 {
-                                    true -> 3u32,
-                                    false ->
-                                        scan_children(
-                                            types,
-                                            num_types,
-                                            children,
-                                            depth,
-                                            rows,
-                                            index + 1u64,
-                                            all_ok && (cst == DISP_TRUE || cst == DISP_NOMINAL),
-                                            any_nontrivial || nt || cst == DISP_NOMINAL,
-                                            any_nominal || cst == DISP_NOMINAL,
-                                            any_pending || (cst == 0u32)
-                                        )
+/// True iff the cached disposition row records a transitive nominal destructor.
+public machine contains_nominal_cleanup(
+    rows_cache: @[u32],
+    num_types: u64,
+    ty_id: u64
+) -> bool8
+    reaches none
+{
+    transition num_types <= rows_cache.length && ty_id >= 1u64 && ty_id - 1u64 < num_types {
+        true -> rows_cache[ty_id - 1u64] == DISP_NOMINAL,
+        false -> false
+    }
+}
+
+machine decode_public_disposition(
+    internal_state: u32
+) -> u32
+    reaches none
+{
+    transition {
+        internal_state == DISP_TRUE || internal_state == DISP_NOMINAL -> DISP_TRUE,
+        internal_state == DISP_FALSE -> DISP_FALSE,
+        _ -> DISP_UNSET
+    }
+}
+
+/// Mirrors Rust #29746 `SharedDispositions`: sparse iterative post-order DFS
+/// visiting only types reachable from `ty_id` and memoizing results in
+/// `rows_cache` for O(1) reuse across all subsequent machines in the module.
+/// Cycles fail closed to `DISP_FALSE`; invalid tags, out-of-range children, or
+/// undersized scratch fail closed to `DISP_UNSET`.
+public machine prepare_disposition_cached(
+    types: @[TypePermDesc],
+    num_types: u64,
+    children: @[u64],
+    ty_id: u64,
+    rows_cache: @mutable [u32],
+    frames_scratch: @mutable [DispositionFrame]
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match num_types > types.length || num_types > rows_cache.length || ty_id < 1u64 || ty_id - 1u64 >= num_types {
+        true -> DISP_UNSET,
+        false -> {
+            let root_index: u64 = ty_id - 1u64;
+            let cached: u32 = rows_cache[root_index];
+            match cached == DISP_FALSE || cached == DISP_TRUE || cached == DISP_NOMINAL || cached == DISP_ERROR {
+                true -> decode_public_disposition(cached),
+                false -> {
+                    match cached != DISP_UNSET || frames_scratch.length == 0u64 {
+                        true -> DISP_UNSET,
+                        false -> {
+                            let immediate: u32 = try_settle_leaf(types[root_index], children.length, root_index);
+                            match immediate != DISP_UNSET {
+                                true -> {
+                                    rows_cache[root_index] = immediate;
+                                    decode_public_disposition(immediate)
+                                },
+                                false -> {
+                                    let root_desc: TypePermDesc = types[root_index];
+                                    let root_is_array: bool8 = !root_desc.owns_linear_claim && root_desc.shape == SHAPE_FIXED_ARRAY && root_desc.has_literal_array_len;
+                                    rows_cache[root_index] = DISP_ACTIVE;
+                                    frames_scratch[0u64] = DispositionFrame {
+                                        raw_index: root_index,
+                                        next_child: 0u64,
+                                        all_ok: true,
+                                        any_nontrivial: false,
+                                        any_nominal: false,
+                                        is_array: root_is_array
+                                    };
+                                    let step_budget: u64 = ((children.length *| 2u64) +| 4u64) *| num_types +| 4u64;
+                                    let ok: bool8 = run_dfs(types, num_types, children, rows_cache, frames_scratch, 1u64, step_budget);
+                                    match ok {
+                                        false -> DISP_UNSET,
+                                        true -> decode_public_disposition(rows_cache[root_index])
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            },
-            false ->
-                match any_pending {
-                    true -> 0u32,
-                    false ->
-                        match all_ok && any_nontrivial {
-                            true ->
-                                match any_nominal {
-                                    true -> DISP_NOMINAL,
-                                    false -> DISP_TRUE
-                                },
-                            false -> DISP_FALSE
-                        }
-                }
-        };
-        outcome
-    }
+            }
+        }
+    };
+    outcome
 
-    machine eval_non_nominal_node(
-        types: @[TypePermDesc],
-        num_types: u64,
-        children: @[u64],
-        rows: @[u32],
-        d: TypePermDesc
+    machine try_settle_leaf(
+        desc: TypePermDesc,
+        children_length: u64,
+        raw_index: u64
     ) -> u32
-        requires num_types <= types.length && num_types <= rows.length
+        reaches none
     {
-        let outcome: u32 = match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
+        let outcome: u32 = match valid_type_tags(desc) && desc.id >= 1u64 && desc.id - 1u64 == raw_index {
+            false -> DISP_ERROR,
             true ->
-                match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
-                    false -> 3u32,
-                    true -> rows[d.array_element - 1u64]
-                },
-            false ->
-                match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                match desc.is_copyable && desc.has_nominal_cleanup {
                     true -> DISP_FALSE,
                     false ->
-                        match d.shape == SHAPE_TYPE_PARAM || (d.no_code_affine_cleanup && d.descriptor_cleanup) {
-                            true -> DISP_TRUE,
+                        match desc.has_nominal_cleanup {
+                            true ->
+                                match desc.nominal_cleanup_valid {
+                                    true -> DISP_NOMINAL,
+                                    false -> DISP_ERROR
+                                },
                             false ->
-                                match d.shape == SHAPE_RECORD_SUM_MIXED && !d.has_erased_field {
-                                    false -> DISP_FALSE,
-                                    true ->
-                                        match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
-                                            false -> 3u32,
-                                            true -> scan_children(types, num_types, children, d, rows, 0u64, true, false, false, false)
+                                match !desc.owns_linear_claim && desc.shape == SHAPE_FIXED_ARRAY && desc.has_literal_array_len {
+                                    true -> DISP_UNSET,
+                                    false ->
+                                        match desc.multiplicity == MULT_LINEAR || desc.owns_linear_claim {
+                                            true -> DISP_FALSE,
+                                            false ->
+                                                match desc.shape == SHAPE_TYPE_PARAM || (desc.no_code_affine_cleanup && desc.descriptor_cleanup) {
+                                                    true -> DISP_TRUE,
+                                                    false ->
+                                                        match desc.shape == SHAPE_RECORD_SUM_MIXED && !desc.has_erased_field {
+                                                            false -> DISP_FALSE,
+                                                            true ->
+                                                                match desc.child_start <= children_length && desc.child_len <= children_length - desc.child_start {
+                                                                    false -> DISP_ERROR,
+                                                                    true -> DISP_UNSET
+                                                                }
+                                                        }
+                                                }
                                         }
                                 }
                         }
@@ -353,88 +380,244 @@ public machine prepare_disposition(
         outcome
     }
 
-    machine eval_node(
-        types: @[TypePermDesc],
-        num_types: u64,
-        children: @[u64],
-        rows: @[u32],
-        raw: u64
-    ) -> u32
-        requires num_types <= types.length && num_types <= rows.length && raw < num_types
-    {
-        let depth: TypePermDesc = types[raw];
-        let outcome: u32 = match valid_type_tags(depth) && depth.id >= 1u64 && depth.id - 1u64 == raw {
-            false -> 3u32,
-            true ->
-                match depth.is_copyable && depth.has_nominal_cleanup {
-                    true -> DISP_FALSE,
-                    false ->
-                        match depth.has_nominal_cleanup {
-                            true ->
-                                match depth.nominal_cleanup_valid {
-                                    true -> DISP_NOMINAL,
-                                    false -> 3u32
-                                },
-                            false -> eval_non_nominal_node(types, num_types, children, rows, depth)
-                        }
-                }
-        };
-        outcome
-    }
-
-    machine sweep(
-        types: @[TypePermDesc],
-        num_types: u64,
-        children: @[u64],
-        rows: @mutable [u32],
-        raw: u64,
-        changed: bool8
-    ) -> bool8
-        requires num_types <= types.length && num_types <= rows.length && raw <= num_types
-        terminates by num_types - raw
-    {
-        let outcome: bool8 = match raw < num_types {
-            true -> {
-                let current: u32 = rows[raw];
-                let step_changed: bool8 = match current == 0u32 {
-                    true -> {
-                        let next_st: u32 = eval_node(types, num_types, children, @rows[..], raw);
-                        match next_st != 0u32 {
-                            true -> {
-                                rows[raw] = next_st;
-                                true
-                            },
-                            false -> false
-                        }
-                    },
-                    false -> false
-                };
-                sweep(types, num_types, children, rows, raw + 1u64, changed || step_changed)
-            },
-            false -> changed
-        };
-        outcome
-    }
-
-    machine rounds(
-        types: @[TypePermDesc],
-        num_types: u64,
-        children: @[u64],
-        rows: @mutable [u32],
-        remaining: u64
+    machine unwind_active(
+        rows_cache: @mutable [u32],
+        frames: @[DispositionFrame],
+        depth: u64
     )
-        requires num_types <= types.length && num_types <= rows.length
-        terminates by remaining
+        reaches none
+        requires depth <= frames.length
+        terminates by depth
     {
-        match remaining == 0u64 {
+        match depth == 0u64 {
             true -> {},
             false -> {
-                let changed: bool8 = sweep(types, num_types, children, rows, 0u64, false);
-                match changed {
-                    false -> {},
-                    true -> rounds(types, num_types, children, rows, remaining - 1u64)
-                }
+                let raw_index: u64 = frames[depth - 1u64].raw_index;
+                match raw_index < rows_cache.length && rows_cache[raw_index] == DISP_ACTIVE {
+                    true -> {
+                        rows_cache[raw_index] = DISP_UNSET;
+                    },
+                    false -> {}
+                };
+                unwind_active(rows_cache, frames, depth - 1u64)
             }
         };
     }
+
+    machine run_dfs(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        rows_cache: @mutable [u32],
+        frames: @mutable [DispositionFrame],
+        depth: u64,
+        remaining_steps: u64
+    ) -> bool8
+        reaches none
+        requires num_types <= types.length && num_types <= rows_cache.length && depth <= frames.length
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            depth == 0u64 -> true,
+            remaining_steps == 0u64 -> {
+                unwind_active(rows_cache, @frames[..], depth);
+                false
+            },
+            _ -> {
+                let top_slot: u64 = depth - 1u64;
+                let current: DispositionFrame = frames[top_slot];
+                match current.raw_index < num_types {
+                    false -> {
+                        unwind_active(rows_cache, @frames[..], depth);
+                        false
+                    },
+                    true -> {
+                        let parent_desc: TypePermDesc = types[current.raw_index];
+                        match current.is_array {
+                            true -> {
+                                let elem_id: u64 = parent_desc.array_element;
+                                match elem_id >= 1u64 && elem_id - 1u64 < num_types {
+                                    false -> {
+                                        rows_cache[current.raw_index] = DISP_ERROR;
+                                        run_dfs(types, num_types, children, rows_cache, frames, top_slot, remaining_steps - 1u64)
+                                    },
+                                    true -> {
+                                        let elem_index: u64 = elem_id - 1u64;
+                                        let elem_state: u32 = rows_cache[elem_index];
+                                        match elem_state == DISP_UNSET {
+                                            true -> {
+                                                let leaf_state: u32 = try_settle_leaf(types[elem_index], children.length, elem_index);
+                                                match leaf_state != DISP_UNSET {
+                                                    true -> {
+                                                        rows_cache[elem_index] = leaf_state;
+                                                        rows_cache[current.raw_index] = leaf_state;
+                                                        run_dfs(types, num_types, children, rows_cache, frames, top_slot, remaining_steps - 1u64)
+                                                    },
+                                                    false ->
+                                                        match depth < frames.length {
+                                                            false -> {
+                                                                unwind_active(rows_cache, @frames[..], depth);
+                                                                false
+                                                            },
+                                                            true -> {
+                                                                let child_desc: TypePermDesc = types[elem_index];
+                                                                let child_is_array: bool8 = !child_desc.owns_linear_claim && child_desc.shape == SHAPE_FIXED_ARRAY
+                                                                    && child_desc.has_literal_array_len;
+                                                                rows_cache[elem_index] = DISP_ACTIVE;
+                                                                frames[depth] = DispositionFrame {
+                                                                    raw_index: elem_index,
+                                                                    next_child: 0u64,
+                                                                    all_ok: true,
+                                                                    any_nontrivial: false,
+                                                                    any_nominal: false,
+                                                                    is_array: child_is_array
+                                                                };
+                                                                run_dfs(types, num_types, children, rows_cache, frames, depth + 1u64, remaining_steps - 1u64)
+                                                            }
+                                                        }
+                                                }
+                                            },
+                                            false -> {
+                                                let settled: u32 = match elem_state == DISP_ACTIVE {
+                                                    true -> DISP_FALSE,
+                                                    false -> elem_state
+                                                };
+                                                rows_cache[current.raw_index] = settled;
+                                                run_dfs(types, num_types, children, rows_cache, frames, top_slot, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match current.next_child >= parent_desc.child_len {
+                                    true -> {
+                                        let settled: u32 = match current.all_ok && current.any_nontrivial {
+                                            true ->
+                                                match current.any_nominal {
+                                                    true -> DISP_NOMINAL,
+                                                    false -> DISP_TRUE
+                                                },
+                                            false -> DISP_FALSE
+                                        };
+                                        rows_cache[current.raw_index] = settled;
+                                        run_dfs(types, num_types, children, rows_cache, frames, top_slot, remaining_steps - 1u64)
+                                    },
+                                    false ->
+                                        match parent_desc.child_start <= children.length && current.next_child < children.length - parent_desc.child_start {
+                                            false -> {
+                                                rows_cache[current.raw_index] = DISP_ERROR;
+                                                run_dfs(types, num_types, children, rows_cache, frames, top_slot, remaining_steps - 1u64)
+                                            },
+                                            true -> {
+                                                let child_id: u64 = children[parent_desc.child_start + current.next_child];
+                                                match child_id >= 1u64 && child_id - 1u64 < num_types {
+                                                    false -> {
+                                                        rows_cache[current.raw_index] = DISP_ERROR;
+                                                        run_dfs(types, num_types, children, rows_cache, frames, top_slot, remaining_steps - 1u64)
+                                                    },
+                                                    true -> {
+                                                        let child_index: u64 = child_id - 1u64;
+                                                        let child_state: u32 = rows_cache[child_index];
+                                                        match child_state == DISP_UNSET {
+                                                            true -> {
+                                                                let leaf_state: u32 = try_settle_leaf(types[child_index], children.length, child_index);
+                                                                match leaf_state != DISP_UNSET {
+                                                                    true -> {
+                                                                        rows_cache[child_index] = leaf_state;
+                                                                        run_dfs(types, num_types, children, rows_cache, frames, depth, remaining_steps - 1u64)
+                                                                    },
+                                                                    false ->
+                                                                        match depth < frames.length {
+                                                                            false -> {
+                                                                                unwind_active(rows_cache, @frames[..], depth);
+                                                                                false
+                                                                            },
+                                                                            true -> {
+                                                                                let child_desc: TypePermDesc = types[child_index];
+                                                                                let child_is_array: bool8 = !child_desc.owns_linear_claim && child_desc.shape == SHAPE_FIXED_ARRAY
+                                                                                    && child_desc.has_literal_array_len;
+                                                                                rows_cache[child_index] = DISP_ACTIVE;
+                                                                                frames[depth] = DispositionFrame {
+                                                                                    raw_index: child_index,
+                                                                                    next_child: 0u64,
+                                                                                    all_ok: true,
+                                                                                    any_nontrivial: false,
+                                                                                    any_nominal: false,
+                                                                                    is_array: child_is_array
+                                                                                };
+                                                                                run_dfs(
+                                                                                    types,
+                                                                                    num_types,
+                                                                                    children,
+                                                                                    rows_cache,
+                                                                                    frames,
+                                                                                    depth + 1u64,
+                                                                                    remaining_steps - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match child_state == DISP_ERROR {
+                                                                    true -> {
+                                                                        rows_cache[current.raw_index] = DISP_ERROR;
+                                                                        run_dfs(
+                                                                            types,
+                                                                            num_types,
+                                                                            children,
+                                                                            rows_cache,
+                                                                            frames,
+                                                                            top_slot,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                    },
+                                                                    false -> {
+                                                                        let child_desc: TypePermDesc = types[child_index];
+                                                                        let child_nontrivial: bool8 = child_desc.has_nominal_cleanup || !child_desc.no_code_affine_cleanup
+                                                                            || !child_desc.descriptor_cleanup;
+                                                                        frames[top_slot] = DispositionFrame {
+                                                                            raw_index: current.raw_index,
+                                                                            next_child: current.next_child + 1u64,
+                                                                            all_ok: current.all_ok && (child_state == DISP_TRUE || child_state == DISP_NOMINAL),
+                                                                            any_nontrivial: current.any_nontrivial || child_nontrivial || child_state == DISP_NOMINAL,
+                                                                            any_nominal: current.any_nominal || child_state == DISP_NOMINAL,
+                                                                            is_array: false
+                                                                        };
+                                                                        run_dfs(types, num_types, children, rows_cache, frames, depth, remaining_steps - 1u64)
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+/// Fresh one-shot disposition query over `ty_id` (clears `rows_scratch` then
+/// delegates to the sparse O(|reachable(ty_id)|) DFS).
+public machine prepare_disposition(
+    types: @[TypePermDesc],
+    num_types: u64,
+    children: @[u64],
+    ty_id: u64,
+    rows_scratch: @mutable [u32],
+    frames_scratch: @mutable [DispositionFrame]
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match clear_disposition_cache(rows_scratch, num_types) {
+        false -> DISP_UNSET,
+        true -> prepare_disposition_cached(types, num_types, children, ty_id, rows_scratch, frames_scratch)
+    };
+    outcome
 }

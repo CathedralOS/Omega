@@ -86,20 +86,17 @@ public machine test_loc_set_and_arrivals()
     assert_true(|loc_set_and_arrivals|::indexed_borrow_source(borrow_elem) == 42u64);
     assert_true(|loc_set_and_arrivals|::indexed_borrow_source(owned_elem) == 0u64);
 
-    // DeadTailCutoff::stops_after
-    let no_stop: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::DeadTailStop { has_stop: false, block: 0u64, stop_ordinal: 0u64 };
+    // Wave 6 DeadTailCutoff::stop_for + cached_stop_blocks_at over unbounded slice.
+    let no_stop: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::dead_tail_no_stop();
     let stop_b2_5: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::DeadTailStop { has_stop: true, block: 2u64, stop_ordinal: 5u64 };
-    let cutoff: |loc_set_and_arrivals|::DeadTailCutoffTable = |loc_set_and_arrivals|::DeadTailCutoffTable {
-        acyclic: true,
-        len: 2u64,
-        p0: no_stop,
-        p1: stop_b2_5,
-        p2: no_stop,
-        p3: no_stop
-    };
-    assert_true(!|loc_set_and_arrivals|::dead_tail_stops_after(cutoff, 2u64, 2u64, 4u64));
-    assert_true(|loc_set_and_arrivals|::dead_tail_stops_after(cutoff, 2u64, 2u64, 5u64));
-    assert_true(!|loc_set_and_arrivals|::dead_tail_stops_after(cutoff, 2u64, 3u64, 9u64));
+    let stops: [|loc_set_and_arrivals|::DeadTailStop; 6] = [no_stop, stop_b2_5, no_stop, no_stop, no_stop, stop_b2_5];
+    let resolved_2: |loc_set_and_arrivals|::DeadTailStop = |entry|::transport_dead_tail_stop_for(@stops[..], true, 2u64);
+    let resolved_6: |loc_set_and_arrivals|::DeadTailStop = |entry|::transport_dead_tail_stop_for(@stops[..], true, 6u64);
+    assert_true(!|entry|::transport_cached_stop_blocks_at(resolved_2, 2u64, 4u64));
+    assert_true(|entry|::transport_cached_stop_blocks_at(resolved_2, 2u64, 5u64));
+    assert_true(!|entry|::transport_cached_stop_blocks_at(resolved_2, 3u64, 9u64));
+    assert_true(|entry|::transport_cached_stop_blocks_at(resolved_6, 2u64, 6u64));
+    assert_true(!|entry|::transport_cached_stop_blocks_at(|entry|::transport_dead_tail_stop_for(@stops[..], true, 0u64), 2u64, 5u64));
 }
 
 public machine test_authority_transport_may_vs_must()
@@ -559,16 +556,10 @@ public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
     assert_true(|loc_set_and_arrivals|::indexed_borrow_source(bad_access_binding) == 0u64);
 
     let stop_b2_5: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::DeadTailStop { has_stop: true, block: 2u64, stop_ordinal: 5u64 };
-    let no_stop: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::DeadTailStop { has_stop: false, block: 0u64, stop_ordinal: 0u64 };
-    let cyclic_cutoff: |loc_set_and_arrivals|::DeadTailCutoffTable = |loc_set_and_arrivals|::DeadTailCutoffTable {
-        acyclic: false,
-        len: 2u64,
-        p0: no_stop,
-        p1: stop_b2_5,
-        p2: no_stop,
-        p3: no_stop
-    };
-    assert_true(!|loc_set_and_arrivals|::dead_tail_stops_after(cyclic_cutoff, 2u64, 2u64, 5u64));
+    let no_stop: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::dead_tail_no_stop();
+    let stops: [|loc_set_and_arrivals|::DeadTailStop; 2] = [no_stop, stop_b2_5];
+    let cyclic_stop: |loc_set_and_arrivals|::DeadTailStop = |entry|::transport_dead_tail_stop_for(@stops[..], false, 2u64);
+    assert_true(!|entry|::transport_cached_stop_blocks_at(cyclic_stop, 2u64, 5u64));
 
     // Unsorted overflow and residence capture slices fail closed without mutating.
     mutable bad_ov: [|flat_interner_and_overflow|::OverflowEntry; 4];
@@ -855,4 +846,250 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
         };
         selected_outcome
     }
+}
+
+public machine test_rpo_worklist_and_two_pass_transport()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+{
+    // 1. RPO bitset worklist spanning > 64 nodes pops strictly ascending min RPO.
+    mutable words: [u64; 2];
+    mutable worklist: |authority_transport|::RpoWorklist = |authority_transport|::rpo_worklist_reset(@mutable words[..], 90u64);
+    worklist = |authority_transport|::rpo_worklist_enqueue(worklist, @mutable words[..], 77u64);
+    worklist = |authority_transport|::rpo_worklist_enqueue(worklist, @mutable words[..], 5u64);
+    worklist = |authority_transport|::rpo_worklist_enqueue(worklist, @mutable words[..], 64u64);
+    let pop1: |authority_transport|::RpoPopResult = |authority_transport|::rpo_worklist_pop_min(worklist, @mutable words[..]);
+    let pop2: |authority_transport|::RpoPopResult = |authority_transport|::rpo_worklist_pop_min(pop1.worklist, @mutable words[..]);
+    let pop3: |authority_transport|::RpoPopResult = |authority_transport|::rpo_worklist_pop_min(pop2.worklist, @mutable words[..]);
+    let pop4: |authority_transport|::RpoPopResult = |authority_transport|::rpo_worklist_pop_min(pop3.worklist, @mutable words[..]);
+    assert_true(pop1.ok && pop1.found && pop1.rpo_pos == 5u64);
+    assert_true(pop2.ok && pop2.found && pop2.rpo_pos == 64u64);
+    assert_true(pop3.ok && pop3.found && pop3.rpo_pos == 77u64);
+    assert_true(pop4.ok && !pop4.found);
+
+    // 2. Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 4
+    let succ_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64];
+    let succ_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 4u64];
+    let pred_offsets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 4u64, 5u64];
+    let pred_sources: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 3u64];
+    let pred_plain: [bool8; 5] = [true, true, true, true, true];
+    mutable rpo_order: [u64; 5];
+    mutable rpo_rank: [u64; 5];
+    mutable dfs_nodes: [u64; 5];
+    mutable dfs_cursors: [u64; 5];
+    mutable visited: [bool8; 5];
+    assert_true(|entry|::transport_build_rpo_order_csr(
+        5u64,
+        0u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable rpo_order[..],
+        @mutable rpo_rank[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_cursors[..],
+        @mutable visited[..]
+    ));
+    assert_true(rpo_rank[0u64] == 0u64 && rpo_rank[3u64] > rpo_rank[1u64] && rpo_rank[3u64] > rpo_rank[2u64] && rpo_rank[4u64] == 4u64);
+
+    let locs: [|authority_transport|::SimpleLoc; 2] = [
+        |authority_transport|::SimpleLoc { root: 1u64, field: 0u64 },
+        |authority_transport|::SimpleLoc { root: 2u64, field: 0u64 }
+    ];
+    let no_derivs: [|authority_transport|::DerivEdge; 0] = [];
+    let no_stops: [|loc_set_and_arrivals|::DeadTailStop; 1] = [|loc_set_and_arrivals|::dead_tail_no_stop()];
+    mutable positions: [|authority_transport|::PositionMeta; 5] = [
+        |authority_transport|::PositionMeta { block_id: 0u64, ordinal: 0u64, .. },
+        |authority_transport|::PositionMeta { block_id: 1u64, ordinal: 0u64, .. },
+        |authority_transport|::PositionMeta { block_id: 2u64, ordinal: 0u64, .. },
+        |authority_transport|::PositionMeta { block_id: 3u64, ordinal: 0u64, .. },
+        |authority_transport|::PositionMeta { block_id: 4u64, ordinal: 0u64, .. }
+    ];
+    mutable may_after: [|loc_set_and_arrivals|::LocSet128; 5];
+    mutable must_after: [|loc_set_and_arrivals|::LocSet128; 5];
+    mutable surviving_after: [|loc_set_and_arrivals|::LocSet128; 5];
+    mutable must_seeds: [u64; 5];
+    mutable must_seed_stamp: [u32; 5];
+
+    // 2a. Agreeing diamond: both branches carry singleton {loc 0} -> hits single-bit
+    // agreeing-join fast path, never shrinks, so `distinct_surviving == false`!
+    let agreeing: |authority_transport|::TransportRpoOutcome = |authority_transport|::transport_may_and_must_rpo(
+        5u64,
+        @positions[..],
+        @locs[..],
+        @no_derivs[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @pred_plain[..],
+        @rpo_order[..],
+        @rpo_rank[..],
+        @no_stops[..],
+        true,
+        1u64,
+        0u64,
+        0u64,
+        true,
+        1u32,
+        @mutable may_after[..],
+        @mutable must_after[..],
+        @mutable surviving_after[..],
+        @mutable words[..],
+        @mutable must_seeds[..],
+        @mutable must_seed_stamp[..]
+    );
+    assert_true(agreeing.ok && agreeing.ran_must_pass && !agreeing.distinct_surviving && agreeing.must_seed_count == 1u64);
+    assert_true(|loc_set_and_arrivals|::loc_set_contains(may_after[4u64], 0u64) && |loc_set_and_arrivals|::loc_set_contains(must_after[4u64], 0u64));
+
+    // 2b. Disagreeing diamond: branch 2 kills loc 0 -> may_after[3,4] still have {loc 0},
+    // while must pass lazily materializes surviving_after (`distinct_surviving == true`)
+    // and shrinks both join (3) and tail (4) to empty! Reuse `stamp_epoch = 2u32` without clearing.
+    positions[2u64].has_def = true;
+    positions[2u64].def_loc = |authority_transport|::SimpleLoc { root: 1u64, field: 0u64 };
+    let disagreeing: |authority_transport|::TransportRpoOutcome = |authority_transport|::transport_may_and_must_rpo(
+        5u64,
+        @positions[..],
+        @locs[..],
+        @no_derivs[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @pred_plain[..],
+        @rpo_order[..],
+        @rpo_rank[..],
+        @no_stops[..],
+        true,
+        1u64,
+        0u64,
+        0u64,
+        true,
+        2u32,
+        @mutable may_after[..],
+        @mutable must_after[..],
+        @mutable surviving_after[..],
+        @mutable words[..],
+        @mutable must_seeds[..],
+        @mutable must_seed_stamp[..]
+    );
+    assert_true(disagreeing.ok && disagreeing.ran_must_pass && disagreeing.distinct_surviving);
+    assert_true(|loc_set_and_arrivals|::loc_set_contains(may_after[3u64], 0u64) && |loc_set_and_arrivals|::loc_set_contains(may_after[4u64], 0u64));
+    assert_true(|loc_set_and_arrivals|::loc_set_is_empty(must_after[3u64]) && |loc_set_and_arrivals|::loc_set_is_empty(surviving_after[3u64]));
+    assert_true(|loc_set_and_arrivals|::loc_set_is_empty(must_after[4u64]) && |loc_set_and_arrivals|::loc_set_is_empty(surviving_after[4u64]));
+
+    // 2c. Pre-resolved DeadTailStop at block 3 ordinal 0 blocks propagation to node 4!
+    let stop_at_3: [|loc_set_and_arrivals|::DeadTailStop; 1] = [|loc_set_and_arrivals|::DeadTailStop { has_stop: true, block: 3u64, stop_ordinal: 0u64 }];
+    let stopped: |authority_transport|::TransportRpoOutcome = |authority_transport|::transport_may_and_must_rpo(
+        5u64,
+        @positions[..],
+        @locs[..],
+        @no_derivs[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @pred_plain[..],
+        @rpo_order[..],
+        @rpo_rank[..],
+        @stop_at_3[..],
+        true,
+        1u64,
+        0u64,
+        0u64,
+        true,
+        3u32,
+        @mutable may_after[..],
+        @mutable must_after[..],
+        @mutable surviving_after[..],
+        @mutable words[..],
+        @mutable must_seeds[..],
+        @mutable must_seed_stamp[..]
+    );
+    assert_true(stopped.ok && |loc_set_and_arrivals|::loc_set_contains(may_after[3u64], 0u64) && |loc_set_and_arrivals|::loc_set_is_empty(may_after[4u64]));
+
+    // 2d. Straight-line seed from node 3 -> 4 has no joins, skipping must pass completely.
+    let straight: |authority_transport|::TransportRpoOutcome = |authority_transport|::transport_may_and_must_rpo(
+        5u64,
+        @positions[..],
+        @locs[..],
+        @no_derivs[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @pred_plain[..],
+        @rpo_order[..],
+        @rpo_rank[..],
+        @no_stops[..],
+        true,
+        1u64,
+        3u64,
+        0u64,
+        true,
+        4u32,
+        @mutable may_after[..],
+        @mutable must_after[..],
+        @mutable surviving_after[..],
+        @mutable words[..],
+        @mutable must_seeds[..],
+        @mutable must_seed_stamp[..]
+    );
+    assert_true(straight.ok && !straight.ran_must_pass && !straight.distinct_surviving && |loc_set_and_arrivals|::loc_set_contains(may_after[4u64], 0u64));
+
+    // 2e. Negative twins: zero stamp_epoch and broken RPO bijection fail closed.
+    let bad_epoch: |authority_transport|::TransportRpoOutcome = |authority_transport|::transport_may_and_must_rpo(
+        5u64,
+        @positions[..],
+        @locs[..],
+        @no_derivs[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @pred_plain[..],
+        @rpo_order[..],
+        @rpo_rank[..],
+        @no_stops[..],
+        true,
+        1u64,
+        0u64,
+        0u64,
+        true,
+        0u32,
+        @mutable may_after[..],
+        @mutable must_after[..],
+        @mutable surviving_after[..],
+        @mutable words[..],
+        @mutable must_seeds[..],
+        @mutable must_seed_stamp[..]
+    );
+    assert_true(!bad_epoch.ok);
+    rpo_rank[0u64] = 1u64;
+    let bad_rpo: |authority_transport|::TransportRpoOutcome = |authority_transport|::transport_may_and_must_rpo(
+        5u64,
+        @positions[..],
+        @locs[..],
+        @no_derivs[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @pred_plain[..],
+        @rpo_order[..],
+        @rpo_rank[..],
+        @no_stops[..],
+        true,
+        1u64,
+        0u64,
+        0u64,
+        true,
+        5u32,
+        @mutable may_after[..],
+        @mutable must_after[..],
+        @mutable surviving_after[..],
+        @mutable words[..],
+        @mutable must_seeds[..],
+        @mutable must_seed_stamp[..]
+    );
+    assert_true(!bad_rpo.ok);
 }

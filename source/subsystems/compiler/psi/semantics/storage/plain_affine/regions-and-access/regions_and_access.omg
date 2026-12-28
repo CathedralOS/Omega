@@ -31,6 +31,42 @@ public machine raa_region_leaf(
     |region_tree_and_meet|::region_leaf(available)
 }
 
+public machine raa_is_runtime_selector_segment(
+    segment: u64
+) -> bool8
+    reaches none
+{
+    |region_tree_and_meet|::is_runtime_selector_segment(segment)
+}
+
+public machine raa_region_pool_has_runtime_selector(
+    pool: |region_tree_and_meet|::RegionPool
+) -> bool8
+    reaches none
+{
+    |region_tree_and_meet|::region_pool_has_runtime_selector(pool)
+}
+
+public machine raa_region_is_whole(
+    pool: |region_tree_and_meet|::RegionPool,
+    nodes: @[|region_tree_and_meet|::RegionNode],
+    handle: u32
+) -> bool8
+    reaches none
+{
+    |region_tree_and_meet|::region_is_whole(pool, nodes, handle)
+}
+
+public machine raa_region_initializing_at_root(
+    pool: |region_tree_and_meet|::RegionPool,
+    nodes: @[|region_tree_and_meet|::RegionNode],
+    handle: u32
+) -> bool8
+    reaches none
+{
+    |region_tree_and_meet|::region_initializing_at_root(pool, nodes, handle)
+}
+
 // 3. residence_and_decomposition.omg
 public machine raa_compare_descriptor_position(
     left: |residence_and_decomposition|::DescriptorPosition,

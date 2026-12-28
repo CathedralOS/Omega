@@ -380,3 +380,74 @@ public machine test_dense_incoming_flow_reachability()
     assert_true(|descriptor_results_core|::bitset_contains(@edge_mask[..], 0u64) && |descriptor_results_core|::bitset_contains(@edge_mask[..], 1u64)
         && |descriptor_results_core|::bitset_contains(@edge_mask[..], 2u64));
 }
+
+public machine test_wave5_linear_sorted_flat_map_and_set_merges()
+    satisfies DescriptorResultsCoreTests::run
+    crashes? Trap
+{
+    // 1. Disjoint-tail fast path for flat_map_merge_sorted.
+    let low_map: [|descriptor_results_core|::FlatEntry; 2] = [
+        |descriptor_results_core|::FlatEntry { key: 1u64, value: 10u64 },
+        |descriptor_results_core|::FlatEntry { key: 3u64, value: 30u64 }
+    ];
+    let high_map: [|descriptor_results_core|::FlatEntry; 2] = [
+        |descriptor_results_core|::FlatEntry { key: 10u64, value: 100u64 },
+        |descriptor_results_core|::FlatEntry { key: 20u64, value: 200u64 }
+    ];
+    mutable out_map: [|descriptor_results_core|::FlatEntry; 6];
+    let disjoint_map: |descriptor_results_core|::FlatMergeResult = |descriptor_results_core|::flat_map_merge_sorted(
+        @low_map[..],
+        @high_map[..],
+        @mutable out_map[..]
+    );
+    assert_true(disjoint_map.ok && disjoint_map.count == 4u64);
+    assert_true(out_map[0u64].key == 1u64 && out_map[1u64].key == 3u64 && out_map[2u64].key == 10u64 && out_map[3u64].key == 20u64);
+
+    // 2. Interleaved merge with right-wins semantics on duplicate key 3.
+    let overlap_map: [|descriptor_results_core|::FlatEntry; 3] = [
+        |descriptor_results_core|::FlatEntry { key: 2u64, value: 20u64 },
+        |descriptor_results_core|::FlatEntry { key: 3u64, value: 333u64 },
+        |descriptor_results_core|::FlatEntry { key: 5u64, value: 50u64 }
+    ];
+    let merged_map: |descriptor_results_core|::FlatMergeResult = |descriptor_results_core|::flat_map_merge_sorted(
+        @low_map[..],
+        @overlap_map[..],
+        @mutable out_map[..]
+    );
+    assert_true(merged_map.ok && merged_map.count == 4u64);
+    assert_true(out_map[0u64].key == 1u64 && out_map[0u64].value == 10u64);
+    assert_true(out_map[1u64].key == 2u64 && out_map[1u64].value == 20u64);
+    assert_true(out_map[2u64].key == 3u64 && out_map[2u64].value == 333u64);
+    assert_true(out_map[3u64].key == 5u64 && out_map[3u64].value == 50u64);
+
+    // Negative twins: undersized output and unsorted input fail closed.
+    assert_true(!|descriptor_results_core|::flat_map_merge_sorted(@low_map[..], @overlap_map[..], @mutable out_map[..3u64]).ok);
+    let unsorted_map: [|descriptor_results_core|::FlatEntry; 2] = [
+        |descriptor_results_core|::FlatEntry { key: 9u64, value: 1u64 },
+        |descriptor_results_core|::FlatEntry { key: 4u64, value: 2u64 }
+    ];
+    assert_true(!|descriptor_results_core|::flat_map_merge_sorted(@unsorted_map[..], @high_map[..], @mutable out_map[..]).ok);
+
+    // 3. flat_set_merge_sorted disjoint-tail fast path, interleaved union, and fail-closed twins.
+    let set_left: [u64; 3] = [2u64, 6u64, 10u64];
+    let set_tail: [u64; 2] = [20u64, 30u64];
+    let set_overlap: [u64; 3] = [1u64, 6u64, 15u64];
+    mutable out_set: [u64; 6];
+    let disjoint_set: |descriptor_results_core|::FlatMergeResult = |descriptor_results_core|::flat_set_merge_sorted(
+        @set_left[..],
+        @set_tail[..],
+        @mutable out_set[..]
+    );
+    assert_true(disjoint_set.ok && disjoint_set.count == 5u64 && out_set[0u64] == 2u64 && out_set[4u64] == 30u64);
+
+    let union_set: |descriptor_results_core|::FlatMergeResult = |descriptor_results_core|::flat_set_merge_sorted(
+        @set_left[..],
+        @set_overlap[..],
+        @mutable out_set[..]
+    );
+    assert_true(union_set.ok && union_set.count == 5u64);
+    assert_true(out_set[0u64] == 1u64 && out_set[1u64] == 2u64 && out_set[2u64] == 6u64 && out_set[3u64] == 10u64 && out_set[4u64] == 15u64);
+    assert_true(!|descriptor_results_core|::flat_set_merge_sorted(@set_left[..], @set_overlap[..], @mutable out_set[..4u64]).ok);
+    let unsorted_set: [u64; 2] = [8u64, 8u64];
+    assert_true(!|descriptor_results_core|::flat_set_merge_sorted(@unsorted_set[..], @set_tail[..], @mutable out_set[..]).ok);
+}

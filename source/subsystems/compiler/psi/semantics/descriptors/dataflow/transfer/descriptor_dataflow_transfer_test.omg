@@ -658,3 +658,23 @@ public machine test_unresolved_indirect_write_untracked_family_and_fail_closed()
     // non-view-tracking slot kind and count zero.
     assert_true(|transfer|::classify_unresolved_indirect_write(false, false, false, 0u64) == |transfer_policy|::TRANSFER_DEST_REFUSED);
 }
+
+public machine test_direct_storage_write_and_invocation_mutation_policy()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    // Widened Wave 5 direct_storage_write_location accepts owned whole & static-projected paths.
+    assert_true(|transfer|::classify_direct_storage_write_location(true, true, false, true));
+    // Fail-closed negative twins: borrowed root, runtime/referent segment, UnknownContents, unresolved type.
+    assert_true(!|transfer|::classify_direct_storage_write_location(false, true, false, true));
+    assert_true(!|transfer|::classify_direct_storage_write_location(true, false, false, true));
+    assert_true(!|transfer|::classify_direct_storage_write_location(true, true, true, true));
+    assert_true(!|transfer|::classify_direct_storage_write_location(true, true, false, false));
+
+    // Zero-clone Wave 5 invocation_flow_may_mutate_policy.
+    assert_true(!|transfer|::invocation_flow_may_mutate_policy(false, false, false, false));
+    assert_true(|transfer|::invocation_flow_may_mutate_policy(true, false, false, false));
+    assert_true(|transfer|::invocation_flow_may_mutate_policy(false, true, false, false));
+    assert_true(|transfer|::invocation_flow_may_mutate_policy(false, false, true, false));
+    assert_true(|transfer|::invocation_flow_may_mutate_policy(false, false, false, true));
+}
