@@ -1106,7 +1106,7 @@ machine read_transcript_snapshot(
                                 _ -> 18446744073709551615u64
                             }
                     };
-                    mutable scratch: [u8; 8192];
+                    mutable scratch: [u8; 4096];
                     let read_ok: bool8 = blocks? read_bounded_loop(file, initial_length, @mutable scratch[..], @mutable output);
                     _ = blocks? |filesystem|::Filesystem::close(file);
                     read_ok && |byte_observation|::valid_utf8(|byte_buffer|::buffer_as_bytes(@output))
@@ -1122,7 +1122,7 @@ machine read_transcript_snapshot(
         scratch: @mutable [u8],
         destination: @mutable |byte_buffer|::ByteBuffer
     ) -> bool8
-        requires scratch.length >= 8192u64
+        requires scratch.length >= 4096u64
         blocks?
         terminates?
         crashes? Abort
@@ -1134,7 +1134,7 @@ machine read_transcript_snapshot(
         match remaining_limit == 0u64 {
             true -> {},
             false -> {
-                let to_read: u64 = |byte_buffer|::min_u64(remaining_limit, 8192u64);
+                let to_read: u64 = |byte_buffer|::min_u64(remaining_limit, 4096u64);
                 match blocks? |filesystem|::Filesystem::read(file, scratch, to_read) {
                     |filesystem|::IoResult::Error { kind } ->
                         match kind {

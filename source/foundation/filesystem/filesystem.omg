@@ -154,6 +154,14 @@ public machine resolve_confined_path(
     |host_capability|::resolve_confined_path(root, relative_path)
 }
 
+public machine resolve_confined_path_into(
+    root_path: @[u8],
+    relative_path: @[u8],
+    output: @mutable [u8]
+) -> |host_capability|::ResolvedPathSpan {
+    |host_capability|::resolve_confined_path_into(root_path, relative_path, output)
+}
+
 public machine evaluate_open_or_create_lock_file(
     create_new_outcome: u8,
     existing_open_ok: bool8

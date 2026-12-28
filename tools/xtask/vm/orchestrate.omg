@@ -1868,8 +1868,7 @@ machine capture_piped_handles(
 {
     mutable stdout_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
     mutable stderr_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
-    mutable stdout_scratch: [u8; 4096];
-    mutable stderr_scratch: [u8; 4096];
+    mutable pipe_scratch: [u8; 4096];
     let has_stdin_payload: bool8 = stdin_bytes.length > 0u64 && |console_process|::pipe_writer_is_open(@stdin_writer);
     let active_stdin: |console_process|::PipeWriter = prepare_stdin_writer(move stdin_writer, has_stdin_payload);
     let stdout_open: bool8 = |console_process|::pipe_reader_is_open(@stdout_reader);
@@ -1888,8 +1887,7 @@ machine capture_piped_handles(
         stderr_open,
         @mutable stdout_buffer,
         @mutable stderr_buffer,
-        @mutable stdout_scratch,
-        @mutable stderr_scratch,
+        @mutable pipe_scratch,
         start_instant,
         wall_timeout_ms,
         @mutable status_flags,
@@ -2222,8 +2220,7 @@ machine capture_piped_handles(
         stderr_open: bool8,
         stdout_buffer: @mutable |byte_buffer|::ByteBuffer,
         stderr_buffer: @mutable |byte_buffer|::ByteBuffer,
-        stdout_scratch: @mutable [u8; 4096],
-        stderr_scratch: @mutable [u8; 4096],
+        pipe_scratch: @mutable [u8; 4096],
         start_instant: |time|::Instant,
         timeout_ms: u64,
         status_flags: @mutable [bool8; 4],
@@ -2248,9 +2245,9 @@ machine capture_piped_handles(
         let next_stdin_offset: u64 = |byte_buffer|::min_u64(stdin_state[1], stdin_bytes.length);
         let stdin_progressed: bool8 = stdin_state[2] != 0u64;
         mutable stdout_flags: [bool8; 2] = [stdout_open, false];
-        blocks? drain_pipe(stdout_reader, stdout_open, stdout_buffer, stdout_scratch, status_flags[0], @mutable stdout_flags);
+        blocks? drain_pipe(stdout_reader, stdout_open, stdout_buffer, pipe_scratch, status_flags[0], @mutable stdout_flags);
         mutable stderr_flags: [bool8; 2] = [stderr_open, false];
-        blocks? drain_pipe(stderr_reader, stderr_open, stderr_buffer, stderr_scratch, status_flags[0], @mutable stderr_flags);
+        blocks? drain_pipe(stderr_reader, stderr_open, stderr_buffer, pipe_scratch, status_flags[0], @mutable stderr_flags);
         let next_stdout_open: bool8 = stdout_flags[0];
         let next_stderr_open: bool8 = stderr_flags[0];
         let made_progress: bool8 = stdin_progressed || stdout_flags[1] || stderr_flags[1];
@@ -2277,8 +2274,7 @@ machine capture_piped_handles(
                     next_stderr_open,
                     stdout_buffer,
                     stderr_buffer,
-                    stdout_scratch,
-                    stderr_scratch,
+                    pipe_scratch,
                     start_instant,
                     timeout_ms,
                     status_flags,

@@ -1330,6 +1330,44 @@ public machine test_filesystem_entrypoints()
     let confined_bad: |host_capability|::ResolvedHostPath = |filesystem|::resolve_confined_path(@fake_root, "../escape");
     require_true(confined_bad.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
 
+    // 0-cap positive + negative twins: `resolve_confined_path_into` &
+    // `resolve_confined_symlink_step_into` resolve > 512-byte paths into
+    // caller slices and fail closed on undersized output or root escapes.
+    mutable long_root: [u8; 320];
+    mutable long_rel: [u8; 320];
+    mutable long_out: [u8; 700];
+    fill_ascii_path(@mutable long_root[..], 47u8, 97u8, 0u64);
+    fill_ascii_path(@mutable long_rel[..], 98u8, 99u8, 0u64);
+    let long_span: |host_capability|::ResolvedPathSpan = |filesystem|::resolve_confined_path_into(@long_root[..], @long_rel[..], @mutable long_out[..]);
+    require_true(long_span.status == |host_capability|::HOST_OK && !long_span.is_dot && long_span.length == 641u64);
+    require_true(long_out[0u64] == 47u8 && long_out[320u64] == 47u8 && long_out[321u64] == 98u8 && long_out[640u64] == 99u8);
+    // Negative twin: 512-byte output fails closed with HOST_ERR_CAPACITY.
+    let tight_span: |host_capability|::ResolvedPathSpan = |filesystem|::resolve_confined_path_into(@long_root[..], @long_rel[..], @mutable root_bytes[..]);
+    require_true(tight_span.status == |host_capability|::HOST_ERR_CAPACITY && tight_span.length == 0u64);
+    // Positive + negative twin for > 512-byte symlink resolution.
+    mutable long_link_parent: [u8; 320];
+    fill_ascii_path(@mutable long_link_parent[..], 100u8, 101u8, 0u64);
+    long_link_parent[318u64] = 47u8;
+    long_link_parent[319u64] = 108u8;
+    let sym_ok: |host_capability|::NormalizedLengthOutcome = |host_capability|::resolve_confined_symlink_step_into(
+        @long_link_parent[..],
+        @long_rel[..],
+        @mutable long_out[..]
+    );
+    require_true(sym_ok.status == |host_capability|::HOST_OK && sym_ok.length == 639u64 && long_out[318u64] == 47u8 && long_out[319u64] == 98u8);
+    let sym_tight: |host_capability|::NormalizedLengthOutcome = |host_capability|::resolve_confined_symlink_step_into(
+        @long_link_parent[..],
+        @long_rel[..],
+        @mutable root_bytes[..]
+    );
+    require_true(sym_tight.status == |host_capability|::HOST_ERR_CAPACITY);
+    let sym_escape: |host_capability|::NormalizedLengthOutcome = |host_capability|::resolve_confined_symlink_step_into(
+        "a/b",
+        "../../outside",
+        @mutable long_out[..]
+    );
+    require_true(sym_escape.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+
     // lock_file
     let lock_new: |lock_file|::LockOpenDecision = |filesystem|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_OK, false);
     require_true(lock_new.status == |lock_file|::LOCK_OPEN_CREATED && lock_new.used_nofollow);
@@ -1361,6 +1399,37 @@ public machine test_filesystem_entrypoints()
     require_true(win_ok.status == |windows_capability|::WIN_OPEN_OK);
     let win_bad: |windows_capability|::WindowsOpenPlan = |filesystem|::plan_windows_capability_open(false, @opts);
     require_true(win_bad.status == |windows_capability|::WIN_OPEN_ERR_NO_ACCESS_MODE);
+
+    machine fill_ascii_path(
+        buf: @mutable [u8],
+        first_byte: u8,
+        rest_byte: u8,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> fill_ascii_path_advance(buf, first_byte, rest_byte, idx)
+        }
+
+        machine fill_ascii_path_advance(
+            buf: @mutable [u8],
+            first_byte: u8,
+            rest_byte: u8,
+            idx: u64
+        )
+            requires idx < buf.length
+            terminates by buf.length - idx
+        {
+            buf[idx] = match idx == 0u64 {
+                true -> first_byte,
+                false -> rest_byte
+            };
+            fill_ascii_path(buf, first_byte, rest_byte, idx + 1u64)
+        }
+    }
 }
 
 public machine test_directory_mappings_unbounded_slices()

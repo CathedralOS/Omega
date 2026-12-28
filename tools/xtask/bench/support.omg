@@ -27,8 +27,6 @@ use {xtask_shared}/text_list.omg;
 // - `TextList`-backed captured, timed, and inherited child-process execution
 
 const MAX_U64_VALUE: u64 = 18446744073709551615u64;
-const SPAWN_MAX_ARG_COUNT: u64 = 127u64;
-const SPAWN_MAX_ENV_COUNT: u64 = 64u64;
 
 public data U64List [linear] {
     storage: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -2344,254 +2342,6 @@ public machine timed_command_result_release(
     |shared_process|::command_result_release(move result);
 }
 
-machine extract_16_views<'view>(
-    list: @'view |text_list|::TextList,
-    base: u64
-) -> [@'view [u8]; 16]
-    reaches none
-{
-    [
-        |text_list|::text_list_at(list, base),
-        |text_list|::text_list_at(list, base +% 1u64),
-        |text_list|::text_list_at(list, base +% 2u64),
-        |text_list|::text_list_at(list, base +% 3u64),
-        |text_list|::text_list_at(list, base +% 4u64),
-        |text_list|::text_list_at(list, base +% 5u64),
-        |text_list|::text_list_at(list, base +% 6u64),
-        |text_list|::text_list_at(list, base +% 7u64),
-        |text_list|::text_list_at(list, base +% 8u64),
-        |text_list|::text_list_at(list, base +% 9u64),
-        |text_list|::text_list_at(list, base +% 10u64),
-        |text_list|::text_list_at(list, base +% 11u64),
-        |text_list|::text_list_at(list, base +% 12u64),
-        |text_list|::text_list_at(list, base +% 13u64),
-        |text_list|::text_list_at(list, base +% 14u64),
-        |text_list|::text_list_at(list, base +% 15u64)
-    ]
-}
-
-machine build_views_64<'view>(
-    list: @'view |text_list|::TextList
-) -> [@'view [u8]; 64]
-    reaches none
-{
-    let chunk_0: [@'view [u8]; 16] = extract_16_views(list, 0u64);
-    let chunk_1: [@'view [u8]; 16] = extract_16_views(list, 16u64);
-    let chunk_2: [@'view [u8]; 16] = extract_16_views(list, 32u64);
-    let chunk_3: [@'view [u8]; 16] = extract_16_views(list, 48u64);
-    [
-        chunk_0[0],
-        chunk_0[1],
-        chunk_0[2],
-        chunk_0[3],
-        chunk_0[4],
-        chunk_0[5],
-        chunk_0[6],
-        chunk_0[7],
-        chunk_0[8],
-        chunk_0[9],
-        chunk_0[10],
-        chunk_0[11],
-        chunk_0[12],
-        chunk_0[13],
-        chunk_0[14],
-        chunk_0[15],
-        chunk_1[0],
-        chunk_1[1],
-        chunk_1[2],
-        chunk_1[3],
-        chunk_1[4],
-        chunk_1[5],
-        chunk_1[6],
-        chunk_1[7],
-        chunk_1[8],
-        chunk_1[9],
-        chunk_1[10],
-        chunk_1[11],
-        chunk_1[12],
-        chunk_1[13],
-        chunk_1[14],
-        chunk_1[15],
-        chunk_2[0],
-        chunk_2[1],
-        chunk_2[2],
-        chunk_2[3],
-        chunk_2[4],
-        chunk_2[5],
-        chunk_2[6],
-        chunk_2[7],
-        chunk_2[8],
-        chunk_2[9],
-        chunk_2[10],
-        chunk_2[11],
-        chunk_2[12],
-        chunk_2[13],
-        chunk_2[14],
-        chunk_2[15],
-        chunk_3[0],
-        chunk_3[1],
-        chunk_3[2],
-        chunk_3[3],
-        chunk_3[4],
-        chunk_3[5],
-        chunk_3[6],
-        chunk_3[7],
-        chunk_3[8],
-        chunk_3[9],
-        chunk_3[10],
-        chunk_3[11],
-        chunk_3[12],
-        chunk_3[13],
-        chunk_3[14],
-        chunk_3[15]
-    ]
-}
-
-machine build_views_128<'view>(
-    list: @'view |text_list|::TextList
-) -> [@'view [u8]; 128]
-    reaches none
-{
-    let chunk_0: [@'view [u8]; 16] = extract_16_views(list, 0u64);
-    let chunk_1: [@'view [u8]; 16] = extract_16_views(list, 16u64);
-    let chunk_2: [@'view [u8]; 16] = extract_16_views(list, 32u64);
-    let chunk_3: [@'view [u8]; 16] = extract_16_views(list, 48u64);
-    let chunk_4: [@'view [u8]; 16] = extract_16_views(list, 64u64);
-    let chunk_5: [@'view [u8]; 16] = extract_16_views(list, 80u64);
-    let chunk_6: [@'view [u8]; 16] = extract_16_views(list, 96u64);
-    let chunk_7: [@'view [u8]; 16] = extract_16_views(list, 112u64);
-    [
-        chunk_0[0],
-        chunk_0[1],
-        chunk_0[2],
-        chunk_0[3],
-        chunk_0[4],
-        chunk_0[5],
-        chunk_0[6],
-        chunk_0[7],
-        chunk_0[8],
-        chunk_0[9],
-        chunk_0[10],
-        chunk_0[11],
-        chunk_0[12],
-        chunk_0[13],
-        chunk_0[14],
-        chunk_0[15],
-        chunk_1[0],
-        chunk_1[1],
-        chunk_1[2],
-        chunk_1[3],
-        chunk_1[4],
-        chunk_1[5],
-        chunk_1[6],
-        chunk_1[7],
-        chunk_1[8],
-        chunk_1[9],
-        chunk_1[10],
-        chunk_1[11],
-        chunk_1[12],
-        chunk_1[13],
-        chunk_1[14],
-        chunk_1[15],
-        chunk_2[0],
-        chunk_2[1],
-        chunk_2[2],
-        chunk_2[3],
-        chunk_2[4],
-        chunk_2[5],
-        chunk_2[6],
-        chunk_2[7],
-        chunk_2[8],
-        chunk_2[9],
-        chunk_2[10],
-        chunk_2[11],
-        chunk_2[12],
-        chunk_2[13],
-        chunk_2[14],
-        chunk_2[15],
-        chunk_3[0],
-        chunk_3[1],
-        chunk_3[2],
-        chunk_3[3],
-        chunk_3[4],
-        chunk_3[5],
-        chunk_3[6],
-        chunk_3[7],
-        chunk_3[8],
-        chunk_3[9],
-        chunk_3[10],
-        chunk_3[11],
-        chunk_3[12],
-        chunk_3[13],
-        chunk_3[14],
-        chunk_3[15],
-        chunk_4[0],
-        chunk_4[1],
-        chunk_4[2],
-        chunk_4[3],
-        chunk_4[4],
-        chunk_4[5],
-        chunk_4[6],
-        chunk_4[7],
-        chunk_4[8],
-        chunk_4[9],
-        chunk_4[10],
-        chunk_4[11],
-        chunk_4[12],
-        chunk_4[13],
-        chunk_4[14],
-        chunk_4[15],
-        chunk_5[0],
-        chunk_5[1],
-        chunk_5[2],
-        chunk_5[3],
-        chunk_5[4],
-        chunk_5[5],
-        chunk_5[6],
-        chunk_5[7],
-        chunk_5[8],
-        chunk_5[9],
-        chunk_5[10],
-        chunk_5[11],
-        chunk_5[12],
-        chunk_5[13],
-        chunk_5[14],
-        chunk_5[15],
-        chunk_6[0],
-        chunk_6[1],
-        chunk_6[2],
-        chunk_6[3],
-        chunk_6[4],
-        chunk_6[5],
-        chunk_6[6],
-        chunk_6[7],
-        chunk_6[8],
-        chunk_6[9],
-        chunk_6[10],
-        chunk_6[11],
-        chunk_6[12],
-        chunk_6[13],
-        chunk_6[14],
-        chunk_6[15],
-        chunk_7[0],
-        chunk_7[1],
-        chunk_7[2],
-        chunk_7[3],
-        chunk_7[4],
-        chunk_7[5],
-        chunk_7[6],
-        chunk_7[7],
-        chunk_7[8],
-        chunk_7[9],
-        chunk_7[10],
-        chunk_7[11],
-        chunk_7[12],
-        chunk_7[13],
-        chunk_7[14],
-        chunk_7[15]
-    ]
-}
-
 public machine run_text_list_captured(
     executable: @[u8],
     arguments: @|text_list|::TextList,
@@ -2607,7 +2357,7 @@ public machine run_text_list_captured(
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
-    let outcome: |shared_process|::CommandResult = match arg_count > SPAWN_MAX_ARG_COUNT || env_count > SPAWN_MAX_ENV_COUNT {
+    let outcome: |shared_process|::CommandResult = match arg_count > |console_process|::CONSOLE_MAX_ARGS || env_count > |console_process|::CONSOLE_MAX_ENV {
         true ->
             |shared_process|::CommandResult {
                 spawned: false,
@@ -2638,8 +2388,8 @@ public machine run_text_list_captured(
         crashes? Trap
         crashes? Abort
     {
-        let arg_slots: [@[u8]; 128] = build_views_128(arguments);
-        let env_slots: [@[u8]; 64] = build_views_64(environment);
+        let arg_slots: [@[u8]; 127] = |shared_process|::build_console_arg_views(arguments);
+        let env_slots: [@[u8]; 64] = |shared_process|::build_console_env_views(environment);
         blocks? |shared_process|::run_captured_command(executable, @arg_slots[0..arg_count], working_directory, @env_slots[0..env_count], timeout_milliseconds)
     }
 }
@@ -2732,7 +2482,7 @@ public machine run_text_list_inherited(
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
-    let outcome: InheritRunOutcome = match arg_count > SPAWN_MAX_ARG_COUNT || env_count > SPAWN_MAX_ENV_COUNT {
+    let outcome: InheritRunOutcome = match arg_count > |console_process|::CONSOLE_MAX_ARGS || env_count > |console_process|::CONSOLE_MAX_ENV {
         true -> InheritRunOutcome::SpawnFailed { kind: |console_process|::ProcessErrorKind::InvalidInput },
         false -> blocks? spawn_inherited_wide(executable, arguments, arg_count, working_directory, environment, env_count)
     };
@@ -2778,8 +2528,8 @@ public machine run_text_list_inherited(
         terminates?
         reaches |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
     {
-        let arg_slots: [@[u8]; 128] = build_views_128(arguments);
-        let env_slots: [@[u8]; 64] = build_views_64(environment);
+        let arg_slots: [@[u8]; 127] = |shared_process|::build_console_arg_views(arguments);
+        let env_slots: [@[u8]; 64] = |shared_process|::build_console_env_views(environment);
         let spawned: |console_process|::SpawnOutcome = blocks? |console_process|::ConsoleProcessService::spawn(
             executable,
             @arg_slots[0..arg_count],

@@ -38,6 +38,12 @@ public data ResolvedHostPath [copy] {
     is_dot: bool8;
 }
 
+public data ResolvedPathSpan [copy] {
+    status: u8;
+    length: u64;
+    is_dot: bool8;
+}
+
 public data HostOpenOutcome {
     status: u8;
     os_error: |system_filesystem|::ErrorKind;
@@ -83,39 +89,49 @@ machine invalid_capability_root(
     root
 }
 
-machine copy_bytes_into_path_buffer(
+machine copy_bytes_into_slice(
     source_bytes: @[u8],
-    destination: @mutable [u8; 512],
+    destination: @mutable [u8],
     destination_offset: u64,
     byte_index: u64
 )
-    requires source_bytes.length <= HOST_CAP_MAX_PATH
-    requires destination_offset <= HOST_CAP_MAX_PATH
-    requires source_bytes.length <= HOST_CAP_MAX_PATH - destination_offset
+    requires destination_offset <= destination.length
+    requires source_bytes.length <= destination.length - destination_offset
     requires byte_index <= source_bytes.length
     terminates by source_bytes.length - byte_index
 {
     transition byte_index < source_bytes.length {
-        true -> copy_bytes_into_path_buffer_advance(source_bytes, destination, destination_offset, byte_index),
+        true -> copy_bytes_into_slice_advance(source_bytes, destination, destination_offset, byte_index),
         false -> {}
     }
 
-    machine copy_bytes_into_path_buffer_advance(
+    machine copy_bytes_into_slice_advance(
         source_bytes: @[u8],
-        destination: @mutable [u8; 512],
+        destination: @mutable [u8],
         destination_offset: u64,
         byte_index: u64
     )
-        requires source_bytes.length <= HOST_CAP_MAX_PATH
-        requires destination_offset <= HOST_CAP_MAX_PATH
-        requires source_bytes.length <= HOST_CAP_MAX_PATH - destination_offset
+        requires destination_offset <= destination.length
+        requires source_bytes.length <= destination.length - destination_offset
         requires byte_index <= source_bytes.length
         terminates by source_bytes.length - byte_index
         requires byte_index < source_bytes.length
     {
         destination[destination_offset + byte_index] = source_bytes[byte_index];
-        copy_bytes_into_path_buffer(source_bytes, destination, destination_offset, byte_index + 1u64)
+        copy_bytes_into_slice(source_bytes, destination, destination_offset, byte_index + 1u64)
     }
+}
+
+machine slice_is_dot(
+    bytes: @[u8]
+) -> bool8 {
+    bytes.length == 1u64 && bytes[0u64] == 46u8
+}
+
+machine slice_is_slash(
+    bytes: @[u8]
+) -> bool8 {
+    bytes.length == 1u64 && bytes[0u64] == 47u8
 }
 
 machine trim_trailing_slashes(
@@ -440,180 +456,256 @@ machine failed_resolved_path(
 }
 
 // Verify that `root_path` names an existing directory on the live host and
-// anchor a `CapabilityRoot` value to it.
+// copy its trimmed path into caller-owned `output` (unbounded path length).
+public machine capability_root_open_into(
+    root_path: @[u8],
+    output: @mutable [u8]
+) -> ResolvedPathSpan
+    ensures result.length <= output.length
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: ResolvedPathSpan = match root_path.length == 0u64 {
+        true -> ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false },
+        false ->
+            match !|byte_observation|::no_nul(root_path) {
+                true -> ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false },
+                false -> blocks? open_verified_root_into(root_path, output)
+            }
+    };
+    outcome
+
+    machine open_verified_root_into(
+        verified_path: @[u8],
+        destination: @mutable [u8]
+    ) -> ResolvedPathSpan
+        requires verified_path.length > 0u64
+        requires |byte_observation|::no_nul(verified_path)
+        ensures result.length <= destination.length
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let metadata_result: |system_filesystem|::MetadataResult = blocks? |system_filesystem|::Filesystem::metadata_path(verified_path as + |sys_paths|::Path);
+        let outcome: ResolvedPathSpan = match metadata_result {
+            |system_filesystem|::MetadataResult::Ok { meta } ->
+                match |system_filesystem|::metadata_is_dir(@meta) {
+                    false -> ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false },
+                    true -> {
+                        let trimmed_length: u64 = trim_trailing_slashes(verified_path, verified_path.length);
+                        match trimmed_length > destination.length {
+                            true -> ResolvedPathSpan { status: HOST_ERR_CAPACITY, length: 0u64, is_dot: false },
+                            false -> {
+                                copy_bytes_into_slice(@verified_path[0u64..trimmed_length], destination, 0u64, 0u64);
+                                ResolvedPathSpan { status: HOST_OK, length: trimmed_length, is_dot: false }
+                            }
+                        }
+                    }
+                },
+            |system_filesystem|::MetadataResult::Error { kind } -> {
+                let _unused_kind: |system_filesystem|::ErrorKind = kind;
+                ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false }
+            }
+        };
+        outcome
+    }
+}
+
+// Create `root_path` (including parents) if absent and anchor it into caller-owned `output`.
+public machine capability_root_create_and_open_into(
+    root_path: @[u8],
+    output: @mutable [u8]
+) -> ResolvedPathSpan
+    ensures result.length <= output.length
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: ResolvedPathSpan = match root_path.length == 0u64 {
+        true -> ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false },
+        false ->
+            match !|byte_observation|::no_nul(root_path) {
+                true -> ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false },
+                false -> blocks? create_then_open_into(root_path, output)
+            }
+    };
+    outcome
+
+    machine create_then_open_into(
+        verified_path: @[u8],
+        destination: @mutable [u8]
+    ) -> ResolvedPathSpan
+        requires verified_path.length > 0u64
+        requires |byte_observation|::no_nul(verified_path)
+        ensures result.length <= destination.length
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let created: |system_filesystem|::UnitResult = blocks? |system_filesystem|::Filesystem::create_dir_all(verified_path as + |sys_paths|::Path);
+        let outcome: ResolvedPathSpan = match created {
+            |system_filesystem|::UnitResult::Ok -> blocks? capability_root_open_into(verified_path, destination),
+            |system_filesystem|::UnitResult::Error { kind } -> {
+                let _unused_kind: |system_filesystem|::ErrorKind = kind;
+                ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false }
+            }
+        };
+        outcome
+    }
+}
+
+// Verify that `root_path` names an existing directory on the live host and
+// anchor a legacy 512-byte `CapabilityRoot` value to it.
 public machine capability_root_open(
     root_path: @[u8]
 ) -> CapabilityRoot
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery
 {
-    let outcome: CapabilityRoot = match root_path.length == 0u64 || root_path.length > HOST_CAP_MAX_PATH {
-        true -> invalid_capability_root(),
-        false ->
-            match |byte_observation|::no_nul(root_path) {
-                false -> invalid_capability_root(),
-                true -> blocks? open_verified_root(root_path)
-            }
+    mutable root: CapabilityRoot;
+    let opened: ResolvedPathSpan = blocks? capability_root_open_into(root_path, @mutable root.path_bytes[..]);
+    let outcome: CapabilityRoot = match opened.status == HOST_OK {
+        true -> {
+            root.path_length = opened.length;
+            root.valid = true;
+            root
+        },
+        false -> invalid_capability_root()
     };
     outcome
-
-    machine open_verified_root(
-        verified_path: @[u8]
-    ) -> CapabilityRoot
-        requires verified_path.length > 0u64
-        requires verified_path.length <= HOST_CAP_MAX_PATH
-        requires |byte_observation|::no_nul(verified_path)
-        blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery
-    {
-        let metadata_result: |system_filesystem|::MetadataResult = blocks? |system_filesystem|::Filesystem::metadata_path(verified_path as + |sys_paths|::Path);
-        let outcome: CapabilityRoot = match metadata_result {
-            |system_filesystem|::MetadataResult::Ok { meta } ->
-                match |system_filesystem|::metadata_is_dir(@meta) {
-                    false -> invalid_capability_root(),
-                    true -> {
-                        let trimmed_length: u64 = trim_trailing_slashes(verified_path, verified_path.length);
-                        mutable root: CapabilityRoot;
-                        copy_bytes_into_path_buffer(@verified_path[0u64..trimmed_length], @mutable root.path_bytes, 0u64, 0u64);
-                        root.path_length = trimmed_length;
-                        root.valid = true;
-                        root
-                    }
-                },
-            |system_filesystem|::MetadataResult::Error { kind } -> {
-                let _unused_kind: |system_filesystem|::ErrorKind = kind;
-                invalid_capability_root()
-            }
-        };
-        outcome
-    }
 }
 
-// Create `root_path` (including parents) if absent and anchor a `CapabilityRoot`.
+// Create `root_path` (including parents) if absent and anchor a legacy `CapabilityRoot`.
 public machine capability_root_create_and_open(
     root_path: @[u8]
 ) -> CapabilityRoot
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
-    let outcome: CapabilityRoot = match root_path.length == 0u64 || root_path.length > HOST_CAP_MAX_PATH {
-        true -> invalid_capability_root(),
+    mutable root: CapabilityRoot;
+    let opened: ResolvedPathSpan = blocks? capability_root_create_and_open_into(root_path, @mutable root.path_bytes[..]);
+    let outcome: CapabilityRoot = match opened.status == HOST_OK {
+        true -> {
+            root.path_length = opened.length;
+            root.valid = true;
+            root
+        },
+        false -> invalid_capability_root()
+    };
+    outcome
+}
+
+// Validate `relative_path` through `capability_and_custody::plan_capability_relative_path`
+// and join it onto `root_path` inside caller-owned `output` (unbounded path length),
+// failing closed on empty, interior NUL, leading `/`, `..` traversal components,
+// `\` separators, Windows drive-prefix `:`, or insufficient `output` capacity.
+public machine resolve_confined_path_into(
+    root_path: @[u8],
+    relative_path: @[u8],
+    output: @mutable [u8]
+) -> ResolvedPathSpan
+    ensures result.length <= output.length
+{
+    let outcome: ResolvedPathSpan = match root_path.length == 0u64 {
+        true -> ResolvedPathSpan { status: HOST_ERR_INVALID_ROOT, length: 0u64, is_dot: false },
         false ->
-            match |byte_observation|::no_nul(root_path) {
-                false -> invalid_capability_root(),
-                true -> blocks? create_then_open(root_path)
+            match has_windows_escape_byte(relative_path, 0u64) {
+                true -> ResolvedPathSpan { status: HOST_ERR_ESCAPES_ROOT, length: 0u64, is_dot: false },
+                false -> {
+                    let plan: |capability_and_custody|::CapabilityPathPlan = |capability_and_custody|::plan_capability_relative_path(relative_path);
+                    match plan.status {
+                        0u8 ->
+                            match root_path.length > output.length {
+                                true -> ResolvedPathSpan { status: HOST_ERR_CAPACITY, length: 0u64, is_dot: false },
+                                false -> {
+                                    copy_bytes_into_slice(root_path, output, 0u64, 0u64);
+                                    ResolvedPathSpan { status: HOST_OK, length: root_path.length, is_dot: true }
+                                }
+                            },
+                        1u8 -> join_relative_to_root_into(root_path, relative_path, output),
+                        3u8 -> ResolvedPathSpan { status: HOST_ERR_ESCAPES_ROOT, length: 0u64, is_dot: false },
+                        _ -> ResolvedPathSpan { status: HOST_ERR_INVALID_PATH, length: 0u64, is_dot: false }
+                    }
+                }
             }
     };
     outcome
 
-    machine create_then_open(
-        verified_path: @[u8]
-    ) -> CapabilityRoot
-        requires verified_path.length > 0u64
-        requires verified_path.length <= HOST_CAP_MAX_PATH
-        requires |byte_observation|::no_nul(verified_path)
-        blocks?
-        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    machine join_relative_to_root_into(
+        checked_root: @[u8],
+        checked_relative: @[u8],
+        destination: @mutable [u8]
+    ) -> ResolvedPathSpan
+        requires checked_root.length > 0u64
+        ensures result.length <= destination.length
     {
-        let created: |system_filesystem|::UnitResult = blocks? |system_filesystem|::Filesystem::create_dir_all(verified_path as + |sys_paths|::Path);
-        let outcome: CapabilityRoot = match created {
-            |system_filesystem|::UnitResult::Ok -> blocks? capability_root_open(verified_path),
-            |system_filesystem|::UnitResult::Error { kind } -> {
-                let _unused_kind: |system_filesystem|::ErrorKind = kind;
-                invalid_capability_root()
+        let outcome: ResolvedPathSpan = match slice_is_dot(checked_root) {
+            true ->
+                match checked_relative.length > destination.length {
+                    true -> ResolvedPathSpan { status: HOST_ERR_CAPACITY, length: 0u64, is_dot: false },
+                    false -> {
+                        copy_bytes_into_slice(checked_relative, destination, 0u64, 0u64);
+                        ResolvedPathSpan {
+                            status: HOST_OK,
+                            length: checked_relative.length,
+                            is_dot: false
+                        }
+                    }
+                },
+            false -> {
+                let needs_separator: bool8 = !slice_is_slash(checked_root);
+                let separator_bytes: u64 = match needs_separator {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match checked_root.length > destination.length {
+                    true -> ResolvedPathSpan { status: HOST_ERR_CAPACITY, length: 0u64, is_dot: false },
+                    false -> {
+                        let available_for_relative: u64 = destination.length - checked_root.length;
+                        match separator_bytes > available_for_relative {
+                            true -> ResolvedPathSpan { status: HOST_ERR_CAPACITY, length: 0u64, is_dot: false },
+                            false -> {
+                                let relative_offset: u64 = checked_root.length + separator_bytes;
+                                match relative_offset <= destination.length && checked_relative.length <= destination.length - relative_offset
+                                        && checked_relative.length <= 18446744073709551615u64 - relative_offset {
+                                    false -> ResolvedPathSpan { status: HOST_ERR_CAPACITY, length: 0u64, is_dot: false },
+                                    true -> {
+                                        let total_length: u64 = relative_offset + checked_relative.length;
+                                        copy_bytes_into_slice(checked_root, destination, 0u64, 0u64);
+                                        match needs_separator && checked_root.length < destination.length {
+                                            true -> {
+                                                destination[checked_root.length] = 47u8;
+                                            },
+                                            false -> {}
+                                        };
+                                        copy_bytes_into_slice(checked_relative, destination, relative_offset, 0u64);
+                                        ResolvedPathSpan { status: HOST_OK, length: total_length, is_dot: false }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         };
         outcome
     }
 }
 
-// Validate `relative_path` through `capability_and_custody::plan_capability_relative_path`
-// and join it onto `root`, failing closed on empty, interior NUL, leading `/`,
-// `..` traversal components, `\` separators, or Windows drive-prefix `:`.
+// Legacy 512-byte wrapper over `resolve_confined_path_into`.
 public machine resolve_confined_path(
     root: @CapabilityRoot,
     relative_path: @[u8]
 ) -> ResolvedHostPath {
     let outcome: ResolvedHostPath = match !root.valid || root.path_length == 0u64 || root.path_length > HOST_CAP_MAX_PATH {
         true -> failed_resolved_path(HOST_ERR_INVALID_ROOT),
-        false ->
-            match has_windows_escape_byte(relative_path, 0u64) {
-                true -> failed_resolved_path(HOST_ERR_ESCAPES_ROOT),
-                false -> {
-                    let plan: |capability_and_custody|::CapabilityPathPlan = |capability_and_custody|::plan_capability_relative_path(relative_path);
-                    match plan.status {
-                        0u8 -> {
-                            mutable resolved_dot: ResolvedHostPath;
-                            copy_bytes_into_path_buffer(@root.path_bytes[0u64..root.path_length], @mutable resolved_dot.bytes, 0u64, 0u64);
-                            resolved_dot.status = HOST_OK;
-                            resolved_dot.length = root.path_length;
-                            resolved_dot.is_dot = true;
-                            resolved_dot
-                        },
-                        1u8 -> join_relative_to_root(root, relative_path),
-                        3u8 -> failed_resolved_path(HOST_ERR_ESCAPES_ROOT),
-                        _ -> failed_resolved_path(HOST_ERR_INVALID_PATH)
-                    }
-                }
-            }
+        false -> {
+            mutable resolved: ResolvedHostPath;
+            let span: ResolvedPathSpan = resolve_confined_path_into(@root.path_bytes[0u64..root.path_length], relative_path, @mutable resolved.bytes[..]);
+            resolved.status = span.status;
+            resolved.length = span.length;
+            resolved.is_dot = span.is_dot;
+            resolved
+        }
     };
     outcome
-
-    machine join_relative_to_root(
-        checked_root: @CapabilityRoot,
-        checked_relative: @[u8]
-    ) -> ResolvedHostPath
-        requires checked_root.path_length > 0u64
-        requires checked_root.path_length <= HOST_CAP_MAX_PATH
-    {
-        let outcome: ResolvedHostPath = match checked_relative.length > HOST_CAP_MAX_PATH {
-            true -> failed_resolved_path(HOST_ERR_CAPACITY),
-            false ->
-                match root_is_dot(checked_root) {
-                    true -> {
-                        mutable resolved_direct: ResolvedHostPath;
-                        copy_bytes_into_path_buffer(checked_relative, @mutable resolved_direct.bytes, 0u64, 0u64);
-                        resolved_direct.status = HOST_OK;
-                        resolved_direct.length = checked_relative.length;
-                        resolved_direct.is_dot = false;
-                        resolved_direct
-                    },
-                    false -> {
-                        let needs_separator: bool8 = !root_is_slash(checked_root);
-                        let separator_bytes: u64 = match needs_separator {
-                            true -> 1u64,
-                            false -> 0u64
-                        };
-                        let available_for_relative: u64 = HOST_CAP_MAX_PATH - checked_root.path_length;
-                        match separator_bytes > available_for_relative || checked_relative.length > available_for_relative - separator_bytes {
-                            true -> failed_resolved_path(HOST_ERR_CAPACITY),
-                            false -> {
-                                mutable resolved_joined: ResolvedHostPath;
-                                copy_bytes_into_path_buffer(
-                                    @checked_root.path_bytes[0u64..checked_root.path_length],
-                                    @mutable resolved_joined.bytes,
-                                    0u64,
-                                    0u64
-                                );
-                                let relative_offset: u64 = match needs_separator && checked_root.path_length < HOST_CAP_MAX_PATH {
-                                    true -> {
-                                        resolved_joined.bytes[checked_root.path_length] = 47u8;
-                                        checked_root.path_length + 1u64
-                                    },
-                                    false -> checked_root.path_length
-                                };
-                                copy_bytes_into_path_buffer(checked_relative, @mutable resolved_joined.bytes, relative_offset, 0u64);
-                                resolved_joined.status = HOST_OK;
-                                resolved_joined.length = relative_offset + checked_relative.length;
-                                resolved_joined.is_dot = false;
-                                resolved_joined
-                            }
-                        }
-                    }
-                }
-        };
-        outcome
-    }
 }
 
 data ConfinedTargetOutcome [copy] {
@@ -621,7 +713,7 @@ data ConfinedTargetOutcome [copy] {
     os_error: |system_filesystem|::ErrorKind;
 }
 
-data NormalizedLengthOutcome [copy] {
+public data NormalizedLengthOutcome [copy] {
     status: u8;
     length: u64;
 }
@@ -655,10 +747,10 @@ machine has_windows_escape_byte(
 }
 
 machine find_last_slash(
-    buffer: @[u8; 512],
+    buffer: @[u8],
     scan_index: u64
 ) -> u64
-    requires scan_index <= HOST_CAP_MAX_PATH
+    requires scan_index <= buffer.length
     ensures result <= scan_index
     terminates by scan_index
 {
@@ -668,10 +760,10 @@ machine find_last_slash(
     }
 
     machine find_last_slash_advance(
-        buffer: @[u8; 512],
+        buffer: @[u8],
         scan_index: u64
     ) -> u64
-        requires scan_index <= HOST_CAP_MAX_PATH
+        requires scan_index <= buffer.length
         ensures result <= scan_index
         terminates by scan_index
         requires scan_index > 0u64
@@ -685,11 +777,11 @@ machine find_last_slash(
 
 machine apply_normalized_segment(
     segment: @[u8],
-    buffer: @mutable [u8; 512],
+    buffer: @mutable [u8],
     current_length: u64
 ) -> NormalizedLengthOutcome
-    requires current_length <= HOST_CAP_MAX_PATH
-    ensures result.length <= HOST_CAP_MAX_PATH
+    requires current_length <= buffer.length
+    ensures result.length <= buffer.length
 {
     let outcome: NormalizedLengthOutcome = match segment.length == 0u64 {
         true -> NormalizedLengthOutcome { status: HOST_OK, length: current_length },
@@ -709,24 +801,25 @@ machine apply_normalized_segment(
                         false ->
                             match current_length == 0u64 {
                                 true ->
-                                    match segment.length > HOST_CAP_MAX_PATH {
+                                    match segment.length > buffer.length {
                                         true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
                                         false -> {
-                                            copy_bytes_into_path_buffer(segment, buffer, 0u64, 0u64);
+                                            copy_bytes_into_slice(segment, buffer, 0u64, 0u64);
                                             NormalizedLengthOutcome { status: HOST_OK, length: segment.length }
                                         }
                                     },
                                 false ->
-                                    match current_length >= HOST_CAP_MAX_PATH {
+                                    match current_length >= buffer.length {
                                         true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
                                         false -> {
                                             let next_offset: u64 = current_length + 1u64;
-                                            match segment.length > HOST_CAP_MAX_PATH - next_offset {
-                                                true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
-                                                false -> {
+                                            match next_offset <= buffer.length && segment.length <= buffer.length - next_offset && segment.length <= 18446744073709551615u64 - next_offset {
+                                                false -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
+                                                true -> {
+                                                    let total_length: u64 = next_offset + segment.length;
                                                     buffer[current_length] = 47u8;
-                                                    copy_bytes_into_path_buffer(segment, buffer, next_offset, 0u64);
-                                                    NormalizedLengthOutcome { status: HOST_OK, length: next_offset + segment.length }
+                                                    copy_bytes_into_slice(segment, buffer, next_offset, 0u64);
+                                                    NormalizedLengthOutcome { status: HOST_OK, length: total_length }
                                                 }
                                             }
                                         }
@@ -742,13 +835,13 @@ machine walk_normalized_segments(
     path_bytes: @[u8],
     cursor: u64,
     segment_start: u64,
-    buffer: @mutable [u8; 512],
+    buffer: @mutable [u8],
     current_length: u64
 ) -> NormalizedLengthOutcome
     requires cursor <= path_bytes.length
     requires segment_start <= cursor
-    requires current_length <= HOST_CAP_MAX_PATH
-    ensures result.length <= HOST_CAP_MAX_PATH
+    requires current_length <= buffer.length
+    ensures result.length <= buffer.length
     terminates by path_bytes.length - cursor
 {
     transition cursor < path_bytes.length {
@@ -760,13 +853,13 @@ machine walk_normalized_segments(
         path_bytes: @[u8],
         cursor: u64,
         segment_start: u64,
-        buffer: @mutable [u8; 512],
+        buffer: @mutable [u8],
         current_length: u64
     ) -> NormalizedLengthOutcome
         requires cursor <= path_bytes.length
         requires segment_start <= cursor
-        requires current_length <= HOST_CAP_MAX_PATH
-        ensures result.length <= HOST_CAP_MAX_PATH
+        requires current_length <= buffer.length
+        ensures result.length <= buffer.length
         terminates by path_bytes.length - cursor
         requires cursor < path_bytes.length
     {
@@ -779,13 +872,13 @@ machine walk_normalized_segments(
             path_bytes: @[u8],
             cursor: u64,
             segment_start: u64,
-            buffer: @mutable [u8; 512],
+            buffer: @mutable [u8],
             current_length: u64
         ) -> NormalizedLengthOutcome
             requires cursor <= path_bytes.length
             requires segment_start <= cursor
-            requires current_length <= HOST_CAP_MAX_PATH
-            ensures result.length <= HOST_CAP_MAX_PATH
+            requires current_length <= buffer.length
+            ensures result.length <= buffer.length
             terminates by path_bytes.length - cursor
             requires cursor < path_bytes.length
             requires path_bytes[cursor] == 47u8
@@ -800,15 +893,16 @@ machine walk_normalized_segments(
 }
 
 // Resolve a relative symbolic link target against the parent directory of
-// `current_relative` strictly within the capability root. Refuses empty,
-// interior-NUL, absolute, Windows-escape (`\` / `:`), and root-escaping (`..`)
-// link targets without touching the OS.
-machine resolve_confined_symlink_step(
+// `current_relative` strictly within the capability root into caller-owned
+// `output_relative` (unbounded length). Refuses empty, interior-NUL, absolute,
+// Windows-escape (`\` / `:`), and root-escaping (`..`) link targets without
+// touching the OS.
+public machine resolve_confined_symlink_step_into(
     current_relative: @[u8],
     link_target: @[u8],
-    output_relative: @mutable [u8; 512]
+    output_relative: @mutable [u8]
 ) -> NormalizedLengthOutcome
-    ensures result.length <= HOST_CAP_MAX_PATH
+    ensures result.length <= output_relative.length
 {
     let status: u8 = match {
         link_target.length == 0u64 -> HOST_ERR_SYMLINK,
@@ -824,9 +918,9 @@ machine resolve_confined_symlink_step(
     machine resolve_parent(
         current_relative: @[u8],
         link_target: @[u8],
-        output_relative: @mutable [u8; 512]
+        output_relative: @mutable [u8]
     ) -> NormalizedLengthOutcome
-        ensures result.length <= HOST_CAP_MAX_PATH
+        ensures result.length <= output_relative.length
     {
         let seeded: NormalizedLengthOutcome = walk_normalized_segments(current_relative, 0u64, 0u64, output_relative, 0u64);
         transition seeded.status == HOST_OK {
@@ -837,11 +931,11 @@ machine resolve_confined_symlink_step(
 
     machine resolve_target(
         link_target: @[u8],
-        output_relative: @mutable [u8; 512],
+        output_relative: @mutable [u8],
         seeded_length: u64
     ) -> NormalizedLengthOutcome
-        requires seeded_length <= HOST_CAP_MAX_PATH
-        ensures result.length <= HOST_CAP_MAX_PATH
+        requires seeded_length <= output_relative.length
+        ensures result.length <= output_relative.length
     {
         let parent_length: u64 = find_last_slash(output_relative, seeded_length);
         let stepped: NormalizedLengthOutcome = walk_normalized_segments(link_target, 0u64, 0u64, output_relative, parent_length);
@@ -852,12 +946,18 @@ machine resolve_confined_symlink_step(
     }
 
     machine current_directory(
-        output_relative: @mutable [u8; 512]
+        output_relative: @mutable [u8]
     ) -> NormalizedLengthOutcome
-        ensures result.length <= HOST_CAP_MAX_PATH
+        ensures result.length <= output_relative.length
     {
-        output_relative[0u64] = 46u8;
-        NormalizedLengthOutcome { status: HOST_OK, length: 1u64 }
+        let outcome: NormalizedLengthOutcome = match output_relative.length == 0u64 {
+            true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
+            false -> {
+                output_relative[0u64] = 46u8;
+                NormalizedLengthOutcome { status: HOST_OK, length: 1u64 }
+            }
+        };
+        outcome
     }
 }
 
@@ -879,7 +979,7 @@ machine resolve_confined_following_symlinks(
             },
         false -> {
             mutable initial_relative: [u8; 512];
-            copy_bytes_into_path_buffer(relative_path, @mutable initial_relative, 0u64, 0u64);
+            copy_bytes_into_slice(relative_path, @mutable initial_relative[..], 0u64, 0u64);
             blocks? follow_loop(root, initial_relative, relative_path.length, 0u64)
         }
     };
@@ -921,7 +1021,7 @@ machine resolve_confined_following_symlinks(
                 |system_filesystem|::IoResult::Ok { count } ->
                     match count == 0u64 || count >= HOST_CAP_MAX_PATH {
                         true -> NormalizedLengthOutcome { status: HOST_ERR_SYMLINK, length: 0u64 },
-                        false -> resolve_confined_symlink_step(rel, @target_buffer[0u64..count], output_relative)
+                        false -> resolve_confined_symlink_step_into(rel, @target_buffer[0u64..count], @mutable output_relative[..])
                     }
             };
             outcome

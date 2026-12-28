@@ -35,8 +35,6 @@ public const RVV_INST_IMPURE_OR_CALL: u8 = 14u8;
 public const RVV_DETECT_OK: u8 = 0u8;
 public const RVV_DETECT_ERR_CAPACITY: u8 = 1u8;
 
-public const RVV_MAX_BODY_CHAIN: u64 = 8u64;
-
 public data RvRvvIntConst [copy] {
     is_signed: bool8;
     signed_value: i64;
@@ -879,9 +877,10 @@ machine walk_body_chain(
 }
 
 // 1:1 port of `vector.rs::detect_rvv_loops`: validates predecessor counts,
-// single-entry linear body chains (up to 8 blocks), pure/vector body ops,
-// uniform RVV element width, header `Compare(LessThan)` induction test, and
-// non-escaping condition & body definitions.
+// single-entry linear body chains (bounded only by caller `body_blocks_scratch`
+// and acyclic CFG `blocks.length`), pure/vector body ops, uniform RVV element
+// width, header `Compare(LessThan)` induction test, and non-escaping condition
+// & body definitions.
 public machine rv_rvv_detect_loops(
     blocks: @[RvRvvCfgBlock],
     insts: @[RvRvvCfgInst],
@@ -930,7 +929,7 @@ public machine rv_rvv_detect_loops(
             false,
             0u8,
             false,
-            RVV_MAX_BODY_CHAIN
+            blocks.length
         );
         let exit_in_body: bool8 = block_in_slice(body_blocks_scratch, chain.body_count, hdr.when_false_target, 0u64);
         let escaped: bool8 = rv_rvv_any_body_def_used_outside(

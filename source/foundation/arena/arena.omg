@@ -64,17 +64,20 @@ public machine arena_img_view_copy_slice(
 }
 
 // 2. handles/handle_set.omg
-public machine arena_hset_clear(
-    set: @mutable |handle_set|::HandleSet
+public machine arena_hset_view_clear(
+    view: @mutable |handle_set|::HandleSetView,
+    buckets: @mutable [u32]
 ) {
-    |handle_set|::hset_clear(set);
+    |handle_set|::hset_view_clear(view, buckets);
 }
 
-public machine arena_hset_extend_slice(
-    set: @mutable |handle_set|::HandleSet,
+public machine arena_hset_view_extend_slice(
+    view: @mutable |handle_set|::HandleSetView,
+    items: @mutable [|handles|::Handle],
+    buckets: @mutable [u32],
     incoming: @[|handles|::Handle]
 ) -> |handle_set|::HandleCountResult {
-    |handle_set|::hset_extend_slice(set, incoming)
+    |handle_set|::hset_view_extend_slice(view, items, buckets, incoming)
 }
 
 // 3. handles/handles.omg
@@ -90,16 +93,19 @@ public machine arena_handle_from_index(
 }
 
 // 4. handles/hierarchy.omg
-public machine arena_hierarchy_init(
-    hier: @mutable |hierarchy|::HierarchyArena
-) {
-    |hierarchy|::hierarchy_init(hier);
+public machine arena_hierarchy_view_init(
+    generations: @mutable [u32],
+    occupied: @mutable [bool8],
+    free_indices: @mutable [u32],
+    links: @mutable [|hierarchy|::HierarchyNodeLinks]
+) -> |hierarchy|::HierarchyArenaView {
+    |hierarchy|::hierarchy_view_init(generations, occupied, free_indices, links)
 }
 
-public machine arena_hierarchy_len(
-    hier: @|hierarchy|::HierarchyArena
+public machine arena_hierarchy_view_len(
+    view: @|hierarchy|::HierarchyArenaView
 ) -> u64 {
-    |hierarchy|::hierarchy_len(hier)
+    |hierarchy|::hierarchy_view_len(view)
 }
 
 // 5. handles/id_table.omg
@@ -152,10 +158,12 @@ public machine arena_rows_slice(
 }
 
 // 10. storage/slot_arena.omg
-public machine arena_slot_init(
-    arena: @mutable |slot_arena|::SlotArena
-) {
-    |slot_arena|::slot_arena_init(arena);
+public machine arena_slot_view_init(
+    generations: @mutable [u32],
+    occupied: @mutable [bool8],
+    free_indices: @mutable [u32]
+) -> |slot_arena|::SlotArenaView {
+    |slot_arena|::slot_arena_view_init(generations, occupied, free_indices)
 }
 
 // 11. tables/index_hasher.omg
@@ -172,23 +180,24 @@ public machine arena_text_position(
 }
 
 // 13. tables/normalized_set.omg
-public machine arena_norm_set_init(
-    set: @mutable |normalized_set|::NormalizedIdentitySet
-) {
-    |normalized_set|::norm_set_init(set);
+public machine arena_norm_set_view_init(
+    items: @[u64]
+) -> |normalized_set|::NormalizedIdentitySetView {
+    |normalized_set|::norm_set_view_init(items)
 }
 
-public machine arena_norm_set_len(
-    set: @|normalized_set|::NormalizedIdentitySet
+public machine arena_norm_set_view_len(
+    view: @|normalized_set|::NormalizedIdentitySetView
 ) -> u64 {
-    |normalized_set|::norm_set_len(set)
+    |normalized_set|::norm_set_view_len(view)
 }
 
-public machine arena_norm_set_from_slice(
-    out: @mutable |normalized_set|::NormalizedIdentitySet,
+public machine arena_norm_set_view_from_slice(
+    view: @mutable |normalized_set|::NormalizedIdentitySetView,
+    items: @mutable [u64],
     ids: @[u64]
 ) -> bool8 {
-    |normalized_set|::norm_set_from_slice(out, ids)
+    |normalized_set|::norm_set_view_from_slice(view, items, ids)
 }
 
 public machine arena_norm_set_view_union_into(
@@ -202,16 +211,19 @@ public machine arena_norm_set_view_union_into(
 }
 
 // 14. tables/ordered_roots.omg
-public machine arena_ordered_roots_init(
-    arena: @mutable |ordered_roots|::OrderedRootArena
-) {
-    |ordered_roots|::ordered_roots_init(arena);
+public machine arena_ordered_roots_view_init(
+    generations: @mutable [u32],
+    occupied: @mutable [bool8],
+    free_indices: @mutable [u32],
+    roots: @[|handles|::Handle]
+) -> |ordered_roots|::OrderedRootArenaView {
+    |ordered_roots|::ordered_roots_view_init(generations, occupied, free_indices, roots)
 }
 
-public machine arena_ordered_roots_len(
-    arena: @|ordered_roots|::OrderedRootArena
+public machine arena_ordered_roots_view_len(
+    view: @|ordered_roots|::OrderedRootArenaView
 ) -> u64 {
-    |ordered_roots|::ordered_roots_len(arena)
+    |ordered_roots|::ordered_roots_view_len(view)
 }
 
 // 15. {wire}/hashes/fnv_table.omg

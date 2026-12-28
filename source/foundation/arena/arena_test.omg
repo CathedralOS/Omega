@@ -19,22 +19,46 @@ use arena_slab.omg as slab;
 use arena.omg;
 
 public data ArenaTestBufs {
-    hset_a: |handle_set|::HandleSet;
-    hset_b: |handle_set|::HandleSet;
+    hset_a_view: |handle_set|::HandleSetView;
+    hset_a_items: [|handles|::Handle; 256];
+    hset_a_buckets: [u32; 512];
+    hset_b_view: |handle_set|::HandleSetView;
+    hset_b_items: [|handles|::Handle; 256];
+    hset_b_buckets: [u32; 512];
     unique_out: [|handles|::Handle; 32];
-    arena: |slot_arena|::SlotArena;
+    slot_view: |slot_arena|::SlotArenaView;
+    slot_gens: [u32; 256];
+    slot_occ: [bool8; 256];
+    slot_free: [u32; 256];
+    seen_free_words: [u64; 8];
     hier_state: [u8; 16];
     hier_chain: [u64; 16];
-    idset_a: |idt|::IdSet;
-    idset_b: |idt|::IdSet;
-    nset_a: |normalized_set|::NormalizedIdentitySet;
-    nset_b: |normalized_set|::NormalizedIdentitySet;
-    nset_u: |normalized_set|::NormalizedIdentitySet;
-    hier: |hierarchy|::HierarchyArena;
-    hier_parents_256: [u32; 256];
-    hier_state_256: [u8; 256];
-    hier_chain_256: [u64; 256];
-    ordered: |ordered_roots|::OrderedRootArena;
+    idset_a_view: |idt|::IdSetSparseView;
+    idset_a_words: [u64; 16];
+    idset_a_overflow: [u64; 64];
+    idset_b_view: |idt|::IdSetSparseView;
+    idset_b_words: [u64; 16];
+    idset_b_overflow: [u64; 64];
+    idset_merge_scratch: [u64; 128];
+    nset_a_view: |normalized_set|::NormalizedIdentitySetView;
+    nset_a_items: [u64; 64];
+    nset_b_view: |normalized_set|::NormalizedIdentitySetView;
+    nset_b_items: [u64; 64];
+    nset_u_view: |normalized_set|::NormalizedIdentitySetView;
+    nset_u_items: [u64; 64];
+    hier_view: |hierarchy|::HierarchyArenaView;
+    hier_gens: [u32; 300];
+    hier_occ: [bool8; 300];
+    hier_free: [u32; 300];
+    hier_links: [|hierarchy|::HierarchyNodeLinks; 300];
+    hier_parents_300: [u32; 300];
+    hier_state_300: [u8; 300];
+    hier_chain_300: [u64; 300];
+    ordered_view: |ordered_roots|::OrderedRootArenaView;
+    ordered_gens: [u32; 300];
+    ordered_occ: [bool8; 300];
+    ordered_free: [u32; 300];
+    ordered_roots: [|handles|::Handle; 300];
 }
 
 public trait ArenaTests {
@@ -132,7 +156,7 @@ public machine test_handles_and_spans(
     require_true(!|handles|::span_handles_next(step4.rest).some && !|handles|::span_handles_next_back(step4.rest).some);
 
     // Silence unused parameter in this test.
-    |handle_set|::hset_reset(@mutable bufs.hset_a);
+    bufs.hset_a_view = |handle_set|::hset_view_init(@bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..]);
 }
 
 public machine test_handle_set_inline_spill_and_unique_order(
@@ -141,44 +165,106 @@ public machine test_handle_set_inline_spill_and_unique_order(
     satisfies ArenaTests::run
     crashes? Trap
 {
-    |handle_set|::hset_reset(@mutable bufs.hset_a);
+    bufs.hset_a_view = |handle_set|::hset_view_init(@bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..]);
+    bufs.hset_b_view = |handle_set|::hset_view_init(@bufs.hset_b_items[..], @mutable bufs.hset_b_buckets[..]);
     // Insert 24 handles to trigger inline -> spilled transition at 16.
-    insert_range(@mutable bufs.hset_a, 1u32, 25u32, 1u32);
-    require_true(bufs.hset_a.spilled && bufs.hset_a.len == 24u64);
-    require_true(|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(1u32, 1u32)));
-    require_true(|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(24u32, 1u32)));
+    insert_range(@mutable bufs.hset_a_view, @mutable bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..], 1u32, 25u32, 1u32);
+    require_true(bufs.hset_a_view.spilled && bufs.hset_a_view.len == 24u64);
+    require_true(|handle_set|::hset_view_contains(@bufs.hset_a_view, @bufs.hset_a_items[..], @bufs.hset_a_buckets[..], |handles|::handle_from_parts(1u32, 1u32)));
+    require_true(|handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(24u32, 1u32)
+    ));
     // Different generation is distinct.
-    require_true(!|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(1u32, 2u32)));
-    let dup: |handle_set|::HandleInsertResult = |handle_set|::hset_insert(@mutable bufs.hset_a, |handles|::handle_from_parts(10u32, 1u32));
-    require_true(dup.ok && !dup.inserted && bufs.hset_a.len == 24u64);
+    require_true(!|handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(1u32, 2u32)
+    ));
+    let dup: |handle_set|::HandleInsertResult = |handle_set|::hset_view_insert(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(10u32, 1u32)
+    );
+    require_true(dup.ok && !dup.inserted && bufs.hset_a_view.len == 24u64);
 
     // Clear retains spilled state and allows clean reinsertion (and second empty clear is a no-op).
-    |handle_set|::hset_clear(@mutable bufs.hset_a);
-    |handle_set|::hset_clear(@mutable bufs.hset_a);
-    require_true(bufs.hset_a.len == 0u64 && bufs.hset_a.spilled);
-    require_true(!|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(1u32, 1u32)));
-    let re: |handle_set|::HandleInsertResult = |handle_set|::hset_insert(@mutable bufs.hset_a, |handles|::handle_from_parts(99999u32, 7u32));
-    require_true(re.ok && re.inserted && |handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(99999u32, 7u32)));
+    |handle_set|::hset_view_clear(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
+    |handle_set|::hset_view_clear(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
+    require_true(bufs.hset_a_view.len == 0u64 && bufs.hset_a_view.spilled);
+    require_true(!|handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(1u32, 1u32)
+    ));
+    let re: |handle_set|::HandleInsertResult = |handle_set|::hset_view_insert(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(99999u32, 7u32)
+    );
+    require_true(re.ok && re.inserted && |handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(99999u32, 7u32)
+    ));
 
-    // Same-order and permuted-order hset_eq, hset_difference, and spilled hset_retain_max_index.
-    |handle_set|::hset_reset(@mutable bufs.hset_a);
-    |handle_set|::hset_reset(@mutable bufs.hset_b);
-    insert_range(@mutable bufs.hset_a, 1u32, 21u32, 1u32);
-    insert_range(@mutable bufs.hset_b, 1u32, 21u32, 1u32);
-    require_true(|handle_set|::hset_eq(@bufs.hset_a, @bufs.hset_b));
+    // Same-order and permuted-order hset_view_eq, hset_view_difference, and spilled hset_view_retain_max_index.
+    |handle_set|::hset_view_reset(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
+    |handle_set|::hset_view_reset(@mutable bufs.hset_b_view, @mutable bufs.hset_b_buckets[..]);
+    insert_range(@mutable bufs.hset_a_view, @mutable bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..], 1u32, 21u32, 1u32);
+    insert_range(@mutable bufs.hset_b_view, @mutable bufs.hset_b_items[..], @mutable bufs.hset_b_buckets[..], 1u32, 21u32, 1u32);
+    require_true(|handle_set|::hset_view_eq(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        @bufs.hset_b_view,
+        @bufs.hset_b_items[..],
+        @bufs.hset_b_buckets[..]
+    ));
 
     // Permuted order still compares equal via membership fallback.
-    |handle_set|::hset_reset(@mutable bufs.hset_b);
-    insert_range_rev(@mutable bufs.hset_b, 20u32, 1u32);
-    require_true(|handle_set|::hset_eq(@bufs.hset_a, @bufs.hset_b));
+    |handle_set|::hset_view_reset(@mutable bufs.hset_b_view, @mutable bufs.hset_b_buckets[..]);
+    insert_range_rev(@mutable bufs.hset_b_view, @mutable bufs.hset_b_items[..], @mutable bufs.hset_b_buckets[..], 20u32, 1u32);
+    require_true(|handle_set|::hset_view_eq(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        @bufs.hset_b_view,
+        @bufs.hset_b_items[..],
+        @bufs.hset_b_buckets[..]
+    ));
 
     // Retain <= 5 on spilled set compacts items & rebuilds buckets cleanly.
-    let kept: |handle_set|::HandleCountResult = |handle_set|::hset_retain_max_index(@mutable bufs.hset_a, 5u32);
-    require_true(kept.ok && kept.count == 5u64 && bufs.hset_a.len == 5u64);
-    require_true(|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(5u32, 1u32)));
-    require_true(!|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(6u32, 1u32)));
+    let kept: |handle_set|::HandleCountResult = |handle_set|::hset_view_retain_max_index(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        5u32
+    );
+    require_true(kept.ok && kept.count == 5u64 && bufs.hset_a_view.len == 5u64);
+    require_true(|handle_set|::hset_view_contains(@bufs.hset_a_view, @bufs.hset_a_items[..], @bufs.hset_a_buckets[..], |handles|::handle_from_parts(5u32, 1u32)));
+    require_true(!|handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(6u32, 1u32)
+    ));
     // Difference of b (1..=20) minus a (1..=5) yields 15 handles (20 down to 6), and fails closed if output is too small.
-    let diff_res: |handle_set|::HandleCountResult = |handle_set|::hset_difference(@bufs.hset_b, @bufs.hset_a, @mutable bufs.unique_out[..]);
+    let diff_res: |handle_set|::HandleCountResult = |handle_set|::hset_view_difference(
+        @bufs.hset_b_view,
+        @bufs.hset_b_items[..],
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        @mutable bufs.unique_out[..]
+    );
     require_true(diff_res.ok && diff_res.count == 15u64);
     require_true(|handles|::handle_eq(bufs.unique_out[0u64], |handles|::handle_from_parts(20u32, 1u32)));
     require_true(|handles|::handle_eq(bufs.unique_out[14u64], |handles|::handle_from_parts(6u32, 1u32)));
@@ -186,36 +272,63 @@ public machine test_handle_set_inline_spill_and_unique_order(
     let diff_sentinel: |handles|::Handle = |handles|::handle_from_parts(999u32, 9u32);
     tiny_diff_output[0u64] = diff_sentinel;
     tiny_diff_output[1u64] = diff_sentinel;
-    require_true(!|handle_set|::hset_difference(@bufs.hset_b, @bufs.hset_a, @mutable tiny_diff_output[..]).ok);
+    require_true(!|handle_set|::hset_view_difference(
+        @bufs.hset_b_view,
+        @bufs.hset_b_items[..],
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        @mutable tiny_diff_output[..]
+    ).ok);
     require_true(|handles|::handle_eq(tiny_diff_output[0u64], diff_sentinel) && |handles|::handle_eq(tiny_diff_output[1u64], diff_sentinel));
 
-    // hset_extend_slice fails atomically on capacity overflow without mutating the set,
-    // and succeeds when duplicates keep distinct new handles within HSET_MAX_ITEMS.
-    |handle_set|::hset_reset(@mutable bufs.hset_a);
-    insert_range(@mutable bufs.hset_a, 1u32, 256u32, 1u32);
-    require_true(bufs.hset_a.len == 255u64);
+    // hset_view_extend_slice fails atomically on capacity overflow without mutating the set,
+    // and succeeds when duplicates keep distinct new handles within the caller's slice capacity.
+    |handle_set|::hset_view_reset(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
+    insert_range(@mutable bufs.hset_a_view, @mutable bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..], 1u32, 256u32, 1u32);
+    require_true(bufs.hset_a_view.len == 255u64);
     let overflow_batch: [|handles|::Handle; 2] = [
         |handles|::handle_from_parts(300u32, 1u32),
         |handles|::handle_from_parts(301u32, 1u32)
     ];
-    require_true(!|handle_set|::hset_extend_slice(@mutable bufs.hset_a, @overflow_batch[..]).ok);
-    require_true(bufs.hset_a.len == 255u64 && !|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(300u32, 1u32)));
+    require_true(!|handle_set|::hset_view_extend_slice(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        @overflow_batch[..]
+    ).ok);
+    require_true(bufs.hset_a_view.len == 255u64 && !|handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(300u32, 1u32)
+    ));
     let exact_fit_batch: [|handles|::Handle; 3] = [
         |handles|::handle_from_parts(1u32, 1u32),
         |handles|::handle_from_parts(300u32, 1u32),
         |handles|::handle_from_parts(300u32, 1u32)
     ];
-    let fit_res: |handle_set|::HandleCountResult = |handle_set|::hset_extend_slice(@mutable bufs.hset_a, @exact_fit_batch[..]);
-    require_true(fit_res.ok && fit_res.count == 1u64 && bufs.hset_a.len == 256u64);
-    require_true(|handle_set|::hset_contains(@bufs.hset_a, |handles|::handle_from_parts(300u32, 1u32)));
-    |handle_set|::hset_reset(@mutable bufs.hset_a);
-    insert_range(@mutable bufs.hset_a, 1u32, 6u32, 1u32);
+    let fit_res: |handle_set|::HandleCountResult = |handle_set|::hset_view_extend_slice(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        @exact_fit_batch[..]
+    );
+    require_true(fit_res.ok && fit_res.count == 1u64 && bufs.hset_a_view.len == 256u64);
+    require_true(|handle_set|::hset_view_contains(
+        @bufs.hset_a_view,
+        @bufs.hset_a_items[..],
+        @bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(300u32, 1u32)
+    ));
+    |handle_set|::hset_view_reset(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
+    insert_range(@mutable bufs.hset_a_view, @mutable bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..], 1u32, 6u32, 1u32);
 
-    // Canonical sorted order check and pre-spilling bulk extend (`hset_extend_slice`).
-    require_true(|handle_set|::hset_is_sorted_canonical(@bufs.hset_a));
-    require_true(!|handle_set|::hset_is_sorted_canonical(@bufs.hset_b));
-    |handle_set|::hset_reset(@mutable bufs.hset_b);
-    require_true(|handle_set|::hset_is_sorted_canonical(@bufs.hset_b));
+    // Canonical sorted order check and pre-spilling bulk extend (`hset_view_extend_slice`).
+    require_true(|handle_set|::hset_view_is_sorted_canonical(@bufs.hset_a_view, @bufs.hset_a_items[..]));
+    require_true(!|handle_set|::hset_view_is_sorted_canonical(@bufs.hset_b_view, @bufs.hset_b_items[..]));
+    |handle_set|::hset_view_reset(@mutable bufs.hset_b_view, @mutable bufs.hset_b_buckets[..]);
+    require_true(|handle_set|::hset_view_is_sorted_canonical(@bufs.hset_b_view, @bufs.hset_b_items[..]));
     let batch: [|handles|::Handle; 18] = [
         |handles|::handle_from_parts(1u32, 1u32),
         |handles|::handle_from_parts(2u32, 1u32),
@@ -236,11 +349,16 @@ public machine test_handle_set_inline_spill_and_unique_order(
         |handles|::handle_from_parts(17u32, 1u32),
         |handles|::handle_from_parts(17u32, 1u32)
     ];
-    let added: |handle_set|::HandleCountResult = |handle_set|::hset_extend_slice(@mutable bufs.hset_b, @batch[..]);
-    require_true(added.ok && added.count == 17u64 && bufs.hset_b.spilled && bufs.hset_b.len == 17u64);
-    require_true(|handle_set|::hset_is_sorted_canonical(@bufs.hset_b));
+    let added: |handle_set|::HandleCountResult = |handle_set|::hset_view_extend_slice(
+        @mutable bufs.hset_b_view,
+        @mutable bufs.hset_b_items[..],
+        @mutable bufs.hset_b_buckets[..],
+        @batch[..]
+    );
+    require_true(added.ok && added.count == 17u64 && bufs.hset_b_view.spilled && bufs.hset_b_view.len == 17u64);
+    require_true(|handle_set|::hset_view_is_sorted_canonical(@bufs.hset_b_view, @bufs.hset_b_items[..]));
 
-    // unique_handles_in_order preserves first-appearance order and generations, and fails closed on small output.
+    // unique_handles_in_order_view preserves first-appearance order and generations, and fails closed on small output.
     let seq: [|handles|::Handle; 6] = [
         |handles|::handle_from_parts(8u32, 1u32),
         |handles|::handle_from_parts(7u32, 2u32),
@@ -249,16 +367,30 @@ public machine test_handle_set_inline_spill_and_unique_order(
         |handles|::handle_invalid(),
         |handles|::handle_from_parts(7u32, 2u32)
     ];
-    let total_count: |handle_set|::HandleCountResult = |handle_set|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable bufs.unique_out[..]);
+    let total_count: |handle_set|::HandleCountResult = |handle_set|::unique_handles_in_order_view(
+        @mutable bufs.hset_b_view,
+        @mutable bufs.hset_b_items[..],
+        @mutable bufs.hset_b_buckets[..],
+        @seq[..],
+        @mutable bufs.unique_out[..]
+    );
     require_true(total_count.ok && total_count.count == 4u64);
     require_true(|handles|::handle_eq(bufs.unique_out[0u64], |handles|::handle_from_parts(8u32, 1u32)));
     require_true(|handles|::handle_eq(bufs.unique_out[1u64], |handles|::handle_from_parts(7u32, 2u32)));
     require_true(|handles|::handle_eq(bufs.unique_out[2u64], |handles|::handle_from_parts(7u32, 1u32)));
     require_true(|handles|::handle_eq(bufs.unique_out[3u64], |handles|::handle_invalid()));
-    require_true(!|handle_set|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable tiny_diff_output[..]).ok);
+    require_true(!|handle_set|::unique_handles_in_order_view(
+        @mutable bufs.hset_b_view,
+        @mutable bufs.hset_b_items[..],
+        @mutable bufs.hset_b_buckets[..],
+        @seq[..],
+        @mutable tiny_diff_output[..]
+    ).ok);
 
     machine insert_range(
-        set: @mutable |handle_set|::HandleSet,
+        view: @mutable |handle_set|::HandleSetView,
+        items: @mutable [|handles|::Handle],
+        buckets: @mutable [u32],
         current_index: u32,
         end: u32,
         generation: u32
@@ -268,12 +400,14 @@ public machine test_handle_set_inline_spill_and_unique_order(
         terminates by end - current_index
     {
         transition current_index < end {
-            true -> insert_range_advance(set, current_index, end, generation),
+            true -> insert_range_advance(view, items, buckets, current_index, end, generation),
             _ -> {}
         }
 
         machine insert_range_advance(
-            set: @mutable |handle_set|::HandleSet,
+            view: @mutable |handle_set|::HandleSetView,
+            items: @mutable [|handles|::Handle],
+            buckets: @mutable [u32],
             current_index: u32,
             end: u32,
             generation: u32
@@ -283,14 +417,21 @@ public machine test_handle_set_inline_spill_and_unique_order(
             terminates by end - current_index
             requires current_index < end
         {
-            let inserted: |handle_set|::HandleInsertResult = |handle_set|::hset_insert(set, |handles|::handle_from_parts(current_index, generation));
+            let inserted: |handle_set|::HandleInsertResult = |handle_set|::hset_view_insert(
+                view,
+                items,
+                buckets,
+                |handles|::handle_from_parts(current_index, generation)
+            );
             require_true(inserted.ok && inserted.inserted);
-            insert_range(set, current_index + 1u32, end, generation)
+            insert_range(view, items, buckets, current_index + 1u32, end, generation)
         }
     }
 
     machine insert_range_rev(
-        set: @mutable |handle_set|::HandleSet,
+        view: @mutable |handle_set|::HandleSetView,
+        items: @mutable [|handles|::Handle],
+        buckets: @mutable [u32],
         remaining: u32,
         generation: u32
     )
@@ -298,12 +439,14 @@ public machine test_handle_set_inline_spill_and_unique_order(
         terminates by remaining
     {
         transition remaining > 0u32 {
-            true -> insert_range_rev_advance(set, remaining, generation),
+            true -> insert_range_rev_advance(view, items, buckets, remaining, generation),
             _ -> {}
         }
 
         machine insert_range_rev_advance(
-            set: @mutable |handle_set|::HandleSet,
+            view: @mutable |handle_set|::HandleSetView,
+            items: @mutable [|handles|::Handle],
+            buckets: @mutable [u32],
             remaining: u32,
             generation: u32
         )
@@ -311,9 +454,14 @@ public machine test_handle_set_inline_spill_and_unique_order(
             terminates by remaining
             requires remaining > 0u32
         {
-            let inserted: |handle_set|::HandleInsertResult = |handle_set|::hset_insert(set, |handles|::handle_from_parts(remaining, generation));
+            let inserted: |handle_set|::HandleInsertResult = |handle_set|::hset_view_insert(
+                view,
+                items,
+                buckets,
+                |handles|::handle_from_parts(remaining, generation)
+            );
             require_true(inserted.ok && inserted.inserted);
-            insert_range_rev(set, remaining - 1u32, generation)
+            insert_range_rev(view, items, buckets, remaining - 1u32, generation)
         }
     }
 }
@@ -324,58 +472,130 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     satisfies ArenaTests::run
     crashes? Trap
 {
-    |slot_arena|::slot_arena_init(@mutable bufs.arena);
-    require_true(bufs.arena.implicit_slot_metadata && bufs.arena.active_count == 0u64);
+    bufs.slot_view = |slot_arena|::slot_arena_view_init(@mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], @mutable bufs.slot_free[..]);
+    require_true(bufs.slot_view.implicit_slot_metadata && bufs.slot_view.active_count == 0u64);
 
-    let first: |handles|::OptHandle = |slot_arena|::slot_arena_alloc(@mutable bufs.arena);
-    let second: |handles|::OptHandle = |slot_arena|::slot_arena_alloc(@mutable bufs.arena);
+    let first: |handles|::OptHandle = |slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    );
+    let second: |handles|::OptHandle = |slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    );
     require_true(first.some && second.some);
     require_true(first.handle.arena_index == 1u32 && first.handle.generation == 1u32);
     require_true(second.handle.arena_index == 2u32 && second.handle.generation == 1u32);
-    require_true(|slot_arena|::slot_arena_is_valid(@bufs.arena, first.handle));
+    require_true(|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], first.handle));
 
     // Freeing first slot retires its generation and enables reuse with generation 2.
-    require_true(|slot_arena|::slot_arena_free(@mutable bufs.arena, first.handle));
-    require_true(!|slot_arena|::slot_arena_free(@mutable bufs.arena, first.handle));
-    require_true(!|slot_arena|::slot_arena_is_valid(@bufs.arena, first.handle));
-    require_true(|slot_arena|::slot_arena_is_valid(@bufs.arena, second.handle));
-    require_true(bufs.arena.active_count == 1u64);
+    require_true(|slot_arena|::slot_arena_view_free(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..],
+        first.handle
+    ));
+    require_true(!|slot_arena|::slot_arena_view_free(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..],
+        first.handle
+    ));
+    require_true(!|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], first.handle));
+    require_true(|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], second.handle));
+    require_true(bufs.slot_view.active_count == 1u64);
 
-    let reused: |handles|::OptHandle = |slot_arena|::slot_arena_alloc(@mutable bufs.arena);
+    let reused: |handles|::OptHandle = |slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    );
     require_true(reused.some && reused.handle.arena_index == 1u32 && reused.handle.generation == 2u32);
-    require_true(!|slot_arena|::slot_arena_is_valid(@bufs.arena, first.handle));
-    require_true(|slot_arena|::slot_arena_is_valid(@bufs.arena, reused.handle));
+    require_true(!|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], first.handle));
+    require_true(|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], reused.handle));
 
     // Span allocation & invalidation when one member is freed.
-    // Batched `slot_arena_alloc_span` bumps revision once across the entire span.
-    let rev_before_span: u64 = bufs.arena.revision;
-    let span: |handles|::OptHandleSpan = |slot_arena|::slot_arena_alloc_span(@mutable bufs.arena, 3u32);
-    require_true(span.some && bufs.arena.revision > rev_before_span && bufs.arena.revision - rev_before_span == 1u64 && |slot_arena|::slot_arena_span_valid(
-        @bufs.arena,
+    // Batched `slot_arena_view_alloc_span` bumps revision once across the entire span.
+    let rev_before_span: u64 = bufs.slot_view.revision;
+    let span: |handles|::OptHandleSpan = |slot_arena|::slot_arena_view_alloc_span(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        3u32
+    );
+    require_true(span.some && bufs.slot_view.revision > rev_before_span && bufs.slot_view.revision - rev_before_span == 1u64 && |slot_arena|::slot_arena_view_span_valid(
+        @bufs.slot_view,
+        @bufs.slot_gens[..],
+        @bufs.slot_occ[..],
         span.span
     ));
     let mid: |handles|::OptHandle = |handles|::span_handle_at(span.span, 1u32);
-    require_true(mid.some && |slot_arena|::slot_arena_free(@mutable bufs.arena, mid.handle));
-    require_true(!|slot_arena|::slot_arena_span_valid(@bufs.arena, span.span));
+    require_true(mid.some && |slot_arena|::slot_arena_view_free(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..],
+        mid.handle
+    ));
+    require_true(!|slot_arena|::slot_arena_view_span_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], span.span));
 
     // Single-pass `slot_arena_validate_storage`: zero generation takes precedence over fresh mismatch.
     let gens_zero: [u32; 2] = [1u32, 0u32];
     let occ_all: [bool8; 2] = [true, true];
     let empty_free: [u32; 0] = [];
-    require_true(|slot_arena|::slot_arena_validate_storage(2u64, true, @gens_zero[..], @occ_all[..], @empty_free[..], 1u32, true) == |slot_arena|::SLOT_STORAGE_ERR_ZERO_GEN);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        2u64,
+        true,
+        @gens_zero[..],
+        @occ_all[..],
+        @empty_free[..],
+        1u32,
+        true,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_ZERO_GEN);
     let gens_mixed: [u32; 2] = [1u32, 2u32];
-    require_true(|slot_arena|::slot_arena_validate_storage(2u64, true, @gens_mixed[..], @occ_all[..], @empty_free[..], 1u32, true) == |slot_arena|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
-    require_true(|slot_arena|::slot_arena_validate_storage(2u64, true, @gens_mixed[..], @occ_all[..], @empty_free[..], 1u32, false) == |slot_arena|::SLOT_STORAGE_OK);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        2u64,
+        true,
+        @gens_mixed[..],
+        @occ_all[..],
+        @empty_free[..],
+        1u32,
+        true,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        2u64,
+        true,
+        @gens_mixed[..],
+        @occ_all[..],
+        @empty_free[..],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_OK);
 
     // Clear advances fresh_generation past every per-slot generation so prior handles (including `reused` at gen 2) never alias new rows.
-    |slot_arena|::slot_arena_clear(@mutable bufs.arena);
-    require_true(bufs.arena.active_count == 0u64 && bufs.arena.implicit_slot_metadata);
-    require_true(!|slot_arena|::slot_arena_is_valid(@bufs.arena, second.handle));
-    require_true(!|slot_arena|::slot_arena_is_valid(@bufs.arena, reused.handle));
-    let after: |handles|::OptHandle = |slot_arena|::slot_arena_alloc(@mutable bufs.arena);
+    |slot_arena|::slot_arena_view_clear(@mutable bufs.slot_view, @bufs.slot_gens[..]);
+    require_true(bufs.slot_view.active_count == 0u64 && bufs.slot_view.implicit_slot_metadata);
+    require_true(!|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], second.handle));
+    require_true(!|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], reused.handle));
+    let after: |handles|::OptHandle = |slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    );
     require_true(after.some && after.handle.arena_index == 1u32 && after.handle.generation == 3u32);
-    require_true(!|slot_arena|::slot_arena_is_valid(@bufs.arena, reused.handle));
-    require_true(|slot_arena|::slot_arena_is_valid(@bufs.arena, after.handle));
+    require_true(!|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], reused.handle));
+    require_true(|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], after.handle));
 
     // Hierarchy cycle detector: top-down tree uses zero chain pushes,
     // out-of-order acyclic chain succeeds via chain walk, cycles reject.
@@ -403,47 +623,203 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     );
     require_true(!self_stats.acyclic && self_stats.chain_pushes == 0u64);
 
-    // Storage recovery validation (`Arena::from_storage` 1:1 port).
+    // Storage recovery validation (`Arena::from_storage` 1:1 port), including > 256-slot multi-hole positive & negative twins.
     let gens_ok: [u32; 3] = [1u32, 2u32, 1u32];
     let occ_1hole: [bool8; 3] = [true, false, true];
     let free_1: [u32; 1] = [2u32];
     let free_dup: [u32; 2] = [2u32, 2u32];
     let occ_2hole: [bool8; 3] = [false, true, false];
     let free_2: [u32; 2] = [1u32, 3u32];
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, true) == |slot_arena|::SLOT_STORAGE_OK);
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[..], 1u32, true) == |slot_arena|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, false) == |slot_arena|::SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS);
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_1[..], 1u32, false) == |slot_arena|::SLOT_STORAGE_OK);
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, false) == |slot_arena|::SLOT_STORAGE_ERR_FREE_OMITS_VACANT);
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_2hole[..], @free_2[..], 1u32, false) == |slot_arena|::SLOT_STORAGE_OK);
-    require_true(|slot_arena|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_dup[..], 1u32, false) == |slot_arena|::SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        false,
+        @gens_ok[..],
+        @occ_1hole[..],
+        @free_1[0u64..0u64],
+        1u32,
+        true,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_OK);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        false,
+        @gens_ok[..],
+        @occ_1hole[..],
+        @free_1[..],
+        1u32,
+        true,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        false,
+        @gens_ok[..],
+        @occ_1hole[..],
+        @free_1[0u64..0u64],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        true,
+        @gens_ok[..],
+        @occ_1hole[..],
+        @free_1[..],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_OK);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        true,
+        @gens_ok[..],
+        @occ_1hole[..],
+        @free_1[0u64..0u64],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_FREE_OMITS_VACANT);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        true,
+        @gens_ok[..],
+        @occ_2hole[..],
+        @free_2[..],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_OK);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        3u64,
+        true,
+        @gens_ok[..],
+        @occ_1hole[..],
+        @free_dup[..],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[..]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED);
 
-    // SlotArena hardening: zero-generation handle rejection, atomic free on corrupt free_len,
+    // Unbounded > 256-slot storage validation positive & undersized-scratch negative twins.
+    fill_valid_storage(@mutable bufs.hier_gens[..], @mutable bufs.hier_occ[..], 0u64, 300u64);
+    bufs.hier_occ[4u64] = false;
+    bufs.hier_occ[299u64] = false;
+    let wide_free_holes: [u32; 2] = [5u32, 300u32];
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        300u64,
+        true,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @wide_free_holes[..],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[0u64..5u64]
+    ) == |slot_arena|::SLOT_STORAGE_OK);
+    require_true(|slot_arena|::slot_arena_validate_storage(
+        300u64,
+        true,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @wide_free_holes[..],
+        1u32,
+        false,
+        @mutable bufs.seen_free_words[0u64..4u64]
+    ) == |slot_arena|::SLOT_STORAGE_ERR_SCRATCH_TOO_SMALL);
+
+    // SlotArenaView hardening: zero-generation handle rejection, atomic free on corrupt free_len,
     // and fail-closed alloc on corrupt free_len or already-occupied free list entry.
-    |slot_arena|::slot_arena_init(@mutable bufs.arena);
-    let h_fresh: |handles|::OptHandle = |slot_arena|::slot_arena_alloc(@mutable bufs.arena);
+    bufs.slot_view = |slot_arena|::slot_arena_view_init(@mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], @mutable bufs.slot_free[..]);
+    let h_fresh: |handles|::OptHandle = |slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    );
     require_true(h_fresh.some);
-    let saved_fg: u32 = bufs.arena.fresh_generation;
-    bufs.arena.fresh_generation = 0u32;
-    require_true(!|slot_arena|::slot_arena_resolve(@bufs.arena, |handles|::handle_from_parts(1u32, 0u32)).valid);
-    bufs.arena.fresh_generation = saved_fg;
+    let saved_fg: u32 = bufs.slot_view.fresh_generation;
+    bufs.slot_view.fresh_generation = 0u32;
+    require_true(!|slot_arena|::slot_arena_view_resolve(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], |handles|::handle_from_parts(1u32, 0u32)).valid);
+    bufs.slot_view.fresh_generation = saved_fg;
 
-    bufs.arena.free_len = |slot_arena|::ARENA_MAX_SLOTS;
-    require_true(!|slot_arena|::slot_arena_free(@mutable bufs.arena, h_fresh.handle));
-    require_true(bufs.arena.implicit_slot_metadata && bufs.arena.active_count == 1u64);
-    bufs.arena.free_len = |slot_arena|::ARENA_MAX_SLOTS + 1u64;
-    require_true(!|slot_arena|::slot_arena_alloc(@mutable bufs.arena).some && bufs.arena.len == 1u64);
-    bufs.arena.free_len = 0u64;
+    bufs.slot_view.free_len = bufs.slot_view.cap;
+    require_true(!|slot_arena|::slot_arena_view_free(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..],
+        h_fresh.handle
+    ));
+    require_true(bufs.slot_view.implicit_slot_metadata && bufs.slot_view.active_count == 1u64);
+    bufs.slot_view.free_len = 257u64;
+    require_true(!|slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    ).some && bufs.slot_view.len == 1u64);
+    bufs.slot_view.free_len = 0u64;
 
-    let h_second: |handles|::OptHandle = |slot_arena|::slot_arena_alloc(@mutable bufs.arena);
-    require_true(h_second.some && |slot_arena|::slot_arena_free(@mutable bufs.arena, h_second.handle));
+    let h_second: |handles|::OptHandle = |slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    );
+    require_true(h_second.some && |slot_arena|::slot_arena_view_free(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..],
+        h_second.handle
+    ));
     // Point free list top at still-occupied slot 1 -> must fail closed without aliasing slot 1.
-    bufs.arena.free_indices[0u64] = 1u32;
-    require_true(!|slot_arena|::slot_arena_alloc(@mutable bufs.arena).some && bufs.arena.free_len == 1u64);
+    bufs.slot_free[0u64] = 1u32;
+    require_true(!|slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    ).some && bufs.slot_view.free_len == 1u64);
     // Zero generation on vacant slot 2 -> must fail closed.
-    bufs.arena.free_indices[0u64] = 2u32;
-    bufs.arena.generations[1u64] = 0u32;
-    require_true(!|slot_arena|::slot_arena_alloc(@mutable bufs.arena).some && bufs.arena.free_len == 1u64);
+    bufs.slot_free[0u64] = 2u32;
+    bufs.slot_gens[1u64] = 0u32;
+    require_true(!|slot_arena|::slot_arena_view_alloc(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        @mutable bufs.slot_free[..]
+    ).some && bufs.slot_view.free_len == 1u64);
+
+    machine fill_valid_storage(
+        generations: @mutable [u32],
+        occupied: @mutable [bool8],
+        slot_index: u64,
+        slot_count: u64
+    )
+        requires slot_index <= slot_count && slot_count <= generations.length && slot_count <= occupied.length
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            true -> fill_valid_storage_advance(generations, occupied, slot_index, slot_count),
+            _ -> {}
+        }
+
+        machine fill_valid_storage_advance(
+            generations: @mutable [u32],
+            occupied: @mutable [bool8],
+            slot_index: u64,
+            slot_count: u64
+        )
+            requires slot_index <= slot_count && slot_count <= generations.length && slot_count <= occupied.length
+            terminates by slot_count - slot_index
+            requires slot_index < slot_count
+        {
+            generations[slot_index] = 1u32;
+            occupied[slot_index] = true;
+            fill_valid_storage(generations, occupied, slot_index + 1u64, slot_count)
+        }
+    }
 }
 
 public machine test_id_table_id_set_and_index_hasher(
@@ -487,66 +863,149 @@ public machine test_id_table_id_set_and_index_hasher(
     let pushed2: |idt|::IdTablePushResult = |idt|::id_table_push(popped);
     require_true(pushed2.ok && pushed2.id == 2u64);
 
-    // IdSet across word boundaries (0, 2, 65), dense/sparse edge, union_with, len, eq, and iteration.
-    |idt|::idset_clear(@mutable bufs.idset_a);
-    |idt|::idset_clear(@mutable bufs.idset_b);
-    require_true(|idt|::idset_is_empty(@bufs.idset_a) && |idt|::idset_len(@bufs.idset_a) == 0u64);
-    require_true(|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
-    let ins0: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
-    let ins2: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 2u64);
-    let ins0_dup: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
-    let ins65: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, 65u64);
+    // IdSetSparseView across word boundaries (0, 2, 65), dense/sparse edge, union_with, len, eq, and iteration.
+    bufs.idset_a_view = |idt|::idset_sparse_init(@mutable bufs.idset_a_words[..], @bufs.idset_a_overflow[..]);
+    bufs.idset_b_view = |idt|::idset_sparse_init(@mutable bufs.idset_b_words[..], @bufs.idset_b_overflow[..]);
+    require_true(|idt|::idset_sparse_is_empty(@bufs.idset_a_view, @bufs.idset_a_words[..]) && |idt|::idset_sparse_len(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..]
+    ) == 0u64);
+    require_true(|idt|::idset_sparse_eq(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..],
+        @bufs.idset_a_overflow[..],
+        @bufs.idset_b_view,
+        @bufs.idset_b_words[..],
+        @bufs.idset_b_overflow[..]
+    ));
+    let ins0: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        0u64
+    );
+    let ins2: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        2u64
+    );
+    let ins0_dup: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        0u64
+    );
+    let ins65: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_b_view,
+        @mutable bufs.idset_b_words[..],
+        @mutable bufs.idset_b_overflow[..],
+        65u64
+    );
     require_true(ins0.ok && ins0.inserted && ins2.ok && ins2.inserted);
     require_true(ins0_dup.ok && !ins0_dup.inserted);
     require_true(ins65.ok && ins65.inserted);
-    require_true(!|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
-    require_true(|idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b));
-    require_true(|idt|::idset_len(@bufs.idset_a) == 3u64 && !|idt|::idset_is_empty(@bufs.idset_a));
-    require_true(|idt|::idset_contains(@bufs.idset_a, 0u64));
-    require_true(|idt|::idset_contains(@bufs.idset_a, 2u64));
-    require_true(|idt|::idset_contains(@bufs.idset_a, 65u64));
-    require_true(!|idt|::idset_contains(@bufs.idset_a, 64u64));
-    let next_id_from_0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
-    let next_id_from_1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 1u64);
-    let next_id_from_3: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 3u64);
-    let next_id_from_66: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 66u64);
+    require_true(!|idt|::idset_sparse_eq(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..],
+        @bufs.idset_a_overflow[..],
+        @bufs.idset_b_view,
+        @bufs.idset_b_words[..],
+        @bufs.idset_b_overflow[..]
+    ));
+    require_true(|idt|::idset_sparse_union_with(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        @bufs.idset_b_view,
+        @bufs.idset_b_words[..],
+        @bufs.idset_b_overflow[..],
+        @mutable bufs.idset_merge_scratch[..]
+    ));
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 3u64 && !|idt|::idset_sparse_is_empty(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..]
+    ));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 0u64));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 2u64));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 65u64));
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 64u64));
+    let next_id_from_0: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 0u64);
+    let next_id_from_1: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 1u64);
+    let next_id_from_3: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 3u64);
+    let next_id_from_66: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 66u64);
     require_true(next_id_from_0.some && next_id_from_0.value == 0u64);
     require_true(next_id_from_1.some && next_id_from_1.value == 2u64);
     require_true(next_id_from_3.some && next_id_from_3.value == 65u64);
     require_true(!next_id_from_66.some);
-    require_true(|idt|::idset_remove(@mutable bufs.idset_a, 0u64));
-    require_true(|idt|::idset_len(@bufs.idset_a) == 2u64);
-    require_true(!|idt|::idset_contains(@bufs.idset_a, 0u64));
-    require_true(!|idt|::idset_remove(@mutable bufs.idset_a, 900u64));
+    require_true(|idt|::idset_sparse_remove(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..], @mutable bufs.idset_a_overflow[..], 0u64));
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 2u64);
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 0u64));
+    require_true(!|idt|::idset_sparse_remove(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..], @mutable bufs.idset_a_overflow[..], 900u64));
 
     // Sparse and extreme u64 identities (mirrors Rust `id_table::tests::set_handles_sparse_and_extreme_u64_identities_without_dense_growth`).
-    let dense_edge: u64 = |idt|::IDSET_DENSE_BIT_LIMIT - 1u64;
-    let sparse_edge: u64 = |idt|::IDSET_DENSE_BIT_LIMIT;
+    let dense_limit: u64 = 1024u64;
+    require_true(bufs.idset_a_view.word_count == 16u64);
+    let dense_edge: u64 = dense_limit - 1u64;
+    let sparse_edge: u64 = dense_limit;
     let tampered_operation: u64 = 0x00ff_0000_0000_0001u64;
     let maximum_id: u64 = 0xFFFF_FFFF_FFFF_FFFFu64;
-    |idt|::idset_clear(@mutable bufs.idset_a);
-    |idt|::idset_clear(@mutable bufs.idset_b);
-    let s1_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, tampered_operation);
-    let s1_dup: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, tampered_operation);
-    let s2_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, maximum_id);
-    let s3_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, sparse_edge);
-    let s4_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 7u64);
-    let s5_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, dense_edge);
+    |idt|::idset_sparse_clear(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..]);
+    |idt|::idset_sparse_clear(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..]);
+    let s1_ins: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        tampered_operation
+    );
+    let s1_dup: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        tampered_operation
+    );
+    let s2_ins: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        maximum_id
+    );
+    let s3_ins: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        sparse_edge
+    );
+    let s4_ins: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        7u64
+    );
+    let s5_ins: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        dense_edge
+    );
     require_true(s1_ins.ok && s1_ins.inserted && s1_dup.ok && !s1_dup.inserted);
     require_true(s2_ins.ok && s2_ins.inserted && s3_ins.ok && s3_ins.inserted);
     require_true(s4_ins.ok && s4_ins.inserted && s5_ins.ok && s5_ins.inserted);
-    require_true(|idt|::idset_len(@bufs.idset_a) == 5u64 && !|idt|::idset_is_empty(@bufs.idset_a));
-    require_true(|idt|::idset_contains(@bufs.idset_a, 7u64));
-    require_true(|idt|::idset_contains(@bufs.idset_a, dense_edge));
-    require_true(|idt|::idset_contains(@bufs.idset_a, sparse_edge));
-    require_true(|idt|::idset_contains(@bufs.idset_a, tampered_operation));
-    require_true(|idt|::idset_contains(@bufs.idset_a, maximum_id));
-    require_true(!|idt|::idset_contains(@bufs.idset_a, sparse_edge + 1u64));
-    let it0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
-    let it1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 8u64);
-    let it2: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, sparse_edge);
-    let it3: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, sparse_edge + 1u64);
-    let it4: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, tampered_operation + 1u64);
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 5u64 && !|idt|::idset_sparse_is_empty(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..]
+    ));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 7u64));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], dense_edge));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], tampered_operation));
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], maximum_id));
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge + 1u64));
+    let it0: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 0u64);
+    let it1: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 8u64);
+    let it2: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge);
+    let it3: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge + 1u64);
+    let it4: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], tampered_operation + 1u64);
     require_true(it0.some && it0.value == 7u64);
     require_true(it1.some && it1.value == dense_edge);
     require_true(it2.some && it2.value == sparse_edge);
@@ -554,48 +1013,111 @@ public machine test_id_table_id_set_and_index_hasher(
     require_true(it4.some && it4.value == maximum_id);
 
     // Union dense + overlapping sparse sets and verify sorted iteration, removal, equality, and clear.
-    let o1: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, 2u64);
-    let o2: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, tampered_operation);
-    let o3: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge + 42u64);
+    let o1: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_b_view,
+        @mutable bufs.idset_b_words[..],
+        @mutable bufs.idset_b_overflow[..],
+        2u64
+    );
+    let o2: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_b_view,
+        @mutable bufs.idset_b_words[..],
+        @mutable bufs.idset_b_overflow[..],
+        tampered_operation
+    );
+    let o3: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_b_view,
+        @mutable bufs.idset_b_words[..],
+        @mutable bufs.idset_b_overflow[..],
+        sparse_edge + 42u64
+    );
     require_true(o1.ok && o2.ok && o3.ok);
-    require_true(|idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b));
-    require_true(|idt|::idset_len(@bufs.idset_a) == 7u64);
-    let u_mid: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, sparse_edge + 1u64);
+    require_true(|idt|::idset_sparse_union_with(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        @bufs.idset_b_view,
+        @bufs.idset_b_words[..],
+        @bufs.idset_b_overflow[..],
+        @mutable bufs.idset_merge_scratch[..]
+    ));
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 7u64);
+    let u_mid: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge + 1u64);
     require_true(u_mid.some && u_mid.value == sparse_edge + 42u64);
-    require_true(|idt|::idset_remove(@mutable bufs.idset_a, tampered_operation));
-    require_true(!|idt|::idset_remove(@mutable bufs.idset_a, tampered_operation));
-    require_true(!|idt|::idset_contains(@bufs.idset_a, tampered_operation));
-    require_true(|idt|::idset_len(@bufs.idset_a) == 6u64);
+    require_true(|idt|::idset_sparse_remove(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..], @mutable bufs.idset_a_overflow[..], tampered_operation));
+    require_true(!|idt|::idset_sparse_remove(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        tampered_operation
+    ));
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], tampered_operation));
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 6u64);
 
-    |idt|::idset_clear(@mutable bufs.idset_b);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, 2u64);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, 7u64);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, dense_edge);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge + 42u64);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, maximum_id);
-    require_true(|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
+    |idt|::idset_sparse_clear(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..]);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], 2u64);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], 7u64);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], dense_edge);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], sparse_edge);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], sparse_edge + 42u64);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], maximum_id);
+    require_true(|idt|::idset_sparse_eq(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..],
+        @bufs.idset_a_overflow[..],
+        @bufs.idset_b_view,
+        @bufs.idset_b_words[..],
+        @bufs.idset_b_overflow[..]
+    ));
 
-    |idt|::idset_clear(@mutable bufs.idset_a);
-    require_true(|idt|::idset_is_empty(@bufs.idset_a) && |idt|::idset_len(@bufs.idset_a) == 0u64);
-    require_true(!|idt|::idset_contains(@bufs.idset_a, maximum_id));
+    |idt|::idset_sparse_clear(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..]);
+    require_true(|idt|::idset_sparse_is_empty(@bufs.idset_a_view, @bufs.idset_a_words[..]) && |idt|::idset_sparse_len(
+        @bufs.idset_a_view,
+        @bufs.idset_a_words[..]
+    ) == 0u64);
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], maximum_id));
 
-    // Negative twin: bounded sparse overflow rejects excess sparse IDs and keeps union atomic.
-    fill_sparse_cap(@mutable bufs.idset_a, 0u64);
-    require_true(|idt|::idset_len(@bufs.idset_a) == |idt|::IDSET_OVERFLOW_CAP);
-    let dup_at_capacity: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, sparse_edge + 3u64);
+    // Negative twin: bounded caller overflow slice rejects excess sparse IDs and keeps union atomic,
+    // then `idset_sparse_grow_overflow` grows past the legacy 64-entry limit (75 sparse IDs).
+    fill_sparse_range(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..], @mutable bufs.idset_a_overflow[..], sparse_edge, 0u64, 64u64);
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 64u64);
+    let dup_at_capacity: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        sparse_edge + 3u64
+    );
     require_true(dup_at_capacity.ok && !dup_at_capacity.inserted);
-    let full_reject: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, sparse_edge + 999u64);
+    let full_reject: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        sparse_edge + 999u64
+    );
     require_true(!full_reject.ok && !full_reject.inserted);
-    require_true(!|idt|::idset_contains(@bufs.idset_a, sparse_edge + 999u64));
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge + 999u64));
 
-    |idt|::idset_clear(@mutable bufs.idset_b);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, 11u64);
-    _ = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge + 999u64);
-    require_true(!|idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b));
-    require_true(!|idt|::idset_contains(@bufs.idset_a, 11u64));
-    require_true(!|idt|::idset_contains(@bufs.idset_a, sparse_edge + 999u64));
-    require_true(|idt|::idset_len(@bufs.idset_a) == |idt|::IDSET_OVERFLOW_CAP);
+    |idt|::idset_sparse_clear(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..]);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], 11u64);
+    _ = |idt|::idset_sparse_insert(@mutable bufs.idset_b_view, @mutable bufs.idset_b_words[..], @mutable bufs.idset_b_overflow[..], sparse_edge + 999u64);
+    require_true(!|idt|::idset_sparse_union_with(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        @bufs.idset_b_view,
+        @bufs.idset_b_words[..],
+        @bufs.idset_b_overflow[..],
+        @mutable bufs.idset_merge_scratch[..]
+    ));
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 11u64));
+    require_true(!|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], sparse_edge + 999u64));
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 64u64);
+
+    // Positive twin: grow sparse overflow into 128-slot slice and exceed legacy 64-item limit.
+    require_true(|idt|::idset_sparse_grow_overflow(@mutable bufs.idset_a_view, @bufs.idset_a_overflow[..], @mutable bufs.idset_merge_scratch[..]));
+    fill_sparse_range(@mutable bufs.idset_a_view, @mutable bufs.idset_a_words[..], @mutable bufs.idset_merge_scratch[..], sparse_edge, 64u64, 75u64);
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 75u64);
+    require_true(|idt|::idset_sparse_contains(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_merge_scratch[..], sparse_edge + 74u64));
 
     // IndexHasher determinism and sensitivity to bytes/tail/u32.
     let original_bytes: [u8; 11] = "hello world";
@@ -613,30 +1135,38 @@ public machine test_id_table_id_set_and_index_hasher(
     let hu2: u64 = |index_hasher|::index_hasher_finish(|index_hasher|::index_hasher_write_u32(|index_hasher|::index_hasher_new(), 43u32));
     require_true(hu1 != hu2);
 
-    machine fill_sparse_cap(
-        set: @mutable |idt|::IdSet,
-        index: u64
+    machine fill_sparse_range(
+        view: @mutable |idt|::IdSetSparseView,
+        words: @mutable [u64],
+        overflow: @mutable [u64],
+        base_id: u64,
+        item_index: u64,
+        end_exclusive: u64
     )
-        requires index <= |idt|::IDSET_OVERFLOW_CAP
-        terminates by |idt|::IDSET_OVERFLOW_CAP - index
+        requires item_index <= end_exclusive && end_exclusive <= 128u64 && base_id <= 100000u64
+        terminates by end_exclusive - item_index
         crashes? Trap
     {
-        transition index < |idt|::IDSET_OVERFLOW_CAP {
-            true -> fill_sparse_cap_advance(set, index),
+        transition item_index < end_exclusive {
+            true -> fill_sparse_range_advance(view, words, overflow, base_id, item_index, end_exclusive),
             _ -> {}
         }
 
-        machine fill_sparse_cap_advance(
-            set: @mutable |idt|::IdSet,
-            index: u64
+        machine fill_sparse_range_advance(
+            view: @mutable |idt|::IdSetSparseView,
+            words: @mutable [u64],
+            overflow: @mutable [u64],
+            base_id: u64,
+            item_index: u64,
+            end_exclusive: u64
         )
-            requires index < |idt|::IDSET_OVERFLOW_CAP
-            terminates by |idt|::IDSET_OVERFLOW_CAP - index
+            requires item_index < end_exclusive && end_exclusive <= 128u64 && base_id <= 100000u64
+            terminates by end_exclusive - item_index
             crashes? Trap
         {
-            let outcome: |idt|::IdSetInsertResult = |idt|::idset_insert(set, |idt|::IDSET_DENSE_BIT_LIMIT + index);
+            let outcome: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(view, words, overflow, base_id + item_index);
             require_true(outcome.ok && outcome.inserted);
-            fill_sparse_cap(set, index + 1u64)
+            fill_sparse_range(view, words, overflow, base_id, item_index + 1u64, end_exclusive)
         }
     }
 }
@@ -647,74 +1177,131 @@ public machine test_normalized_identity_set(
     satisfies ArenaTests::run
     crashes? Trap
 {
+    bufs.nset_a_view = |normalized_set|::norm_set_view_init(@bufs.nset_a_items[..]);
+    bufs.nset_b_view = |normalized_set|::norm_set_view_init(@bufs.nset_b_items[..]);
+    bufs.nset_u_view = |normalized_set|::norm_set_view_init(@bufs.nset_u_items[..]);
+
     let raw_a: [u64; 5] = [9u64, 3u64, 9u64, 1u64, 5u64];
     let raw_b: [u64; 4] = [7u64, 3u64, 11u64, 5u64];
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_a, @raw_a[..]));
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_b, @raw_b[..]));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_a) == 4u64);
-    require_true(bufs.nset_a.items[0] == 1u64 && bufs.nset_a.items[1] == 3u64 && bufs.nset_a.items[2] == 5u64 && bufs.nset_a.items[3] == 9u64);
-    require_true(|normalized_set|::norm_set_contains_id(@bufs.nset_a, 5u64));
-    require_true(!|normalized_set|::norm_set_contains_id(@bufs.nset_a, 7u64));
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @raw_a[..]));
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_b_view, @mutable bufs.nset_b_items[..], @raw_b[..]));
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_a_view) == 4u64);
+    require_true(bufs.nset_a_items[0] == 1u64 && bufs.nset_a_items[1] == 3u64 && bufs.nset_a_items[2] == 5u64 && bufs.nset_a_items[3] == 9u64);
+    require_true(|normalized_set|::norm_set_view_contains_id(@bufs.nset_a_view, @bufs.nset_a_items[..], 5u64));
+    require_true(!|normalized_set|::norm_set_view_contains_id(@bufs.nset_a_view, @bufs.nset_a_items[..], 7u64));
 
-    require_true(|normalized_set|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_u) == 6u64);
-    require_true(|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
-    require_true(|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_b));
-    require_true(|normalized_set|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_a));
-    require_true(!|normalized_set|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
-    require_true(!|normalized_set|::norm_set_eq(@bufs.nset_a, @bufs.nset_u));
+    let union_ab: |normalized_set|::NormSetViewMergeResult = |normalized_set|::norm_set_view_union_into(
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @bufs.nset_b_view,
+        @bufs.nset_b_items[..],
+        @mutable bufs.nset_u_items[..]
+    );
+    require_true(union_ab.ok);
+    bufs.nset_u_view = union_ab.view;
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_u_view) == 6u64);
+    require_true(|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
+    require_true(|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_b_view, @bufs.nset_b_items[..]));
+    require_true(|normalized_set|::norm_set_view_contains_subset(@bufs.nset_a_view, @bufs.nset_a_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
+    require_true(!|normalized_set|::norm_set_view_contains_subset(@bufs.nset_a_view, @bufs.nset_a_items[..], @bufs.nset_b_view, @bufs.nset_b_items[..]));
+    require_true(!|normalized_set|::norm_set_view_eq(@bufs.nset_a_view, @bufs.nset_a_items[..], @bufs.nset_u_view, @bufs.nset_u_items[..]));
 
     // Equal-set union, disjoint low/high unions, singleton subset, and endpoint-bound rejection.
-    require_true(|normalized_set|::norm_set_union(@bufs.nset_a, @bufs.nset_a, @mutable bufs.nset_u));
-    require_true(|normalized_set|::norm_set_eq(@bufs.nset_u, @bufs.nset_a));
+    let union_aa: |normalized_set|::NormSetViewMergeResult = |normalized_set|::norm_set_view_union_into(
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @mutable bufs.nset_u_items[..]
+    );
+    require_true(union_aa.ok);
+    bufs.nset_u_view = union_aa.view;
+    require_true(|normalized_set|::norm_set_view_eq(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
     let low_array: [u64; 3] = [1u64, 2u64, 3u64];
     let high_array: [u64; 3] = [10u64, 20u64, 30u64];
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_a, @low_array[..]));
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_b, @high_array[..]));
-    require_true(|normalized_set|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0] == 1u64 && bufs.nset_u.items[5] == 30u64);
-    require_true(|normalized_set|::norm_set_union(@bufs.nset_b, @bufs.nset_a, @mutable bufs.nset_u));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0] == 1u64 && bufs.nset_u.items[5] == 30u64);
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @low_array[..]));
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_b_view, @mutable bufs.nset_b_items[..], @high_array[..]));
+    let union_lh: |normalized_set|::NormSetViewMergeResult = |normalized_set|::norm_set_view_union_into(
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @bufs.nset_b_view,
+        @bufs.nset_b_items[..],
+        @mutable bufs.nset_u_items[..]
+    );
+    require_true(union_lh.ok);
+    bufs.nset_u_view = union_lh.view;
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_u_view) == 6u64 && bufs.nset_u_items[0] == 1u64 && bufs.nset_u_items[5] == 30u64);
+    let union_hl: |normalized_set|::NormSetViewMergeResult = |normalized_set|::norm_set_view_union_into(
+        @bufs.nset_b_view,
+        @bufs.nset_b_items[..],
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @mutable bufs.nset_u_items[..]
+    );
+    require_true(union_hl.ok);
+    bufs.nset_u_view = union_hl.view;
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_u_view) == 6u64 && bufs.nset_u_items[0] == 1u64 && bufs.nset_u_items[5] == 30u64);
     let single_hit: [u64; 1] = [20u64];
     let single_miss: [u64; 1] = [15u64];
     let out_of_range: [u64; 1] = [99u64];
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_a, @single_hit[..]));
-    require_true(|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_a, @single_miss[..]));
-    require_true(!|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
-    require_true(|normalized_set|::norm_set_from_slice(@mutable bufs.nset_a, @out_of_range[..]));
-    require_true(!|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @single_hit[..]));
+    require_true(|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @single_miss[..]));
+    require_true(!|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
+    require_true(|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @out_of_range[..]));
+    require_true(!|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
 
-    |normalized_set|::norm_set_init(@mutable bufs.nset_b);
-    require_true(|normalized_set|::norm_set_is_empty(@bufs.nset_b));
-    require_true(|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_b));
-    require_true(|normalized_set|::norm_set_union(@bufs.nset_b, @bufs.nset_u, @mutable bufs.nset_a));
-    require_true(|normalized_set|::norm_set_eq(@bufs.nset_a, @bufs.nset_u));
+    bufs.nset_b_view = |normalized_set|::norm_set_view_init(@bufs.nset_b_items[..]);
+    require_true(|normalized_set|::norm_set_view_is_empty(@bufs.nset_b_view));
+    require_true(|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_b_view, @bufs.nset_b_items[..]));
+    let union_bu: |normalized_set|::NormSetViewMergeResult = |normalized_set|::norm_set_view_union_into(
+        @bufs.nset_b_view,
+        @bufs.nset_b_items[..],
+        @bufs.nset_u_view,
+        @bufs.nset_u_items[..],
+        @mutable bufs.nset_a_items[..]
+    );
+    require_true(union_bu.ok);
+    bufs.nset_a_view = union_bu.view;
+    require_true(|normalized_set|::norm_set_view_eq(@bufs.nset_a_view, @bufs.nset_a_items[..], @bufs.nset_u_view, @bufs.nset_u_items[..]));
 
-    // Negative twins: corrupted len > NORMALIZED_SET_MAX fails closed instead of clamping.
-    bufs.nset_a.len = |normalized_set|::NORMALIZED_SET_MAX + 1u64;
-    require_true(!|normalized_set|::norm_set_contains_id(@bufs.nset_a, 1u64));
-    require_true(!|normalized_set|::norm_set_insert(@mutable bufs.nset_a, 999u64));
-    require_true(!|normalized_set|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
-    require_true(!|normalized_set|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
-    require_true(!|normalized_set|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0u64] == 1u64);
+    // Negative twins: corrupted len > cap fails closed instead of clamping.
+    bufs.nset_a_view.len = 65u64;
+    require_true(!|normalized_set|::norm_set_view_contains_id(@bufs.nset_a_view, @bufs.nset_a_items[..], 1u64));
+    require_true(!|normalized_set|::norm_set_view_insert(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], 999u64));
+    require_true(!|normalized_set|::norm_set_view_contains_subset(@bufs.nset_a_view, @bufs.nset_a_items[..], @bufs.nset_b_view, @bufs.nset_b_items[..]));
+    require_true(!|normalized_set|::norm_set_view_contains_subset(@bufs.nset_u_view, @bufs.nset_u_items[..], @bufs.nset_a_view, @bufs.nset_a_items[..]));
+    require_true(!|normalized_set|::norm_set_view_union_into(
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @bufs.nset_b_view,
+        @bufs.nset_b_items[..],
+        @mutable bufs.nset_u_items[..]
+    ).ok);
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_u_view) == 6u64 && bufs.nset_u_items[0u64] == 1u64);
 
-    // Negative twins: norm_set_union and norm_set_from_slice fail atomically on overflow without modifying `out`.
-    |normalized_set|::norm_set_init(@mutable bufs.nset_a);
-    |normalized_set|::norm_set_init(@mutable bufs.nset_b);
-    fill_norm_range(@mutable bufs.nset_a, 1u64, 41u64);
-    fill_norm_range(@mutable bufs.nset_b, 100u64, 140u64);
-    require_true(!|normalized_set|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0u64] == 1u64 && bufs.nset_u.items[5u64] == 30u64);
+    // Negative twins: norm_set_view_union_into and norm_set_view_from_slice fail atomically on overflow without modifying `out`.
+    bufs.nset_a_view = |normalized_set|::norm_set_view_init(@bufs.nset_a_items[..]);
+    bufs.nset_b_view = |normalized_set|::norm_set_view_init(@bufs.nset_b_items[..]);
+    fill_norm_range(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], 1u64, 41u64);
+    fill_norm_range(@mutable bufs.nset_b_view, @mutable bufs.nset_b_items[..], 100u64, 140u64);
+    require_true(!|normalized_set|::norm_set_view_union_into(
+        @bufs.nset_a_view,
+        @bufs.nset_a_items[..],
+        @bufs.nset_b_view,
+        @bufs.nset_b_items[..],
+        @mutable bufs.nset_u_items[..]
+    ).ok);
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_u_view) == 6u64 && bufs.nset_u_items[0u64] == 1u64 && bufs.nset_u_items[5u64] == 30u64);
 
     mutable too_many: [u64; 65];
     fill_u64_seq(@mutable too_many[..], 0u64, 65u64);
-    require_true(!|normalized_set|::norm_set_from_slice(@mutable bufs.nset_u, @too_many[..]));
-    require_true(|normalized_set|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0u64] == 1u64 && bufs.nset_u.items[5u64] == 30u64);
+    require_true(!|normalized_set|::norm_set_view_from_slice(@mutable bufs.nset_u_view, @mutable bufs.nset_u_items[..], @too_many[..]));
+    require_true(|normalized_set|::norm_set_view_len(@bufs.nset_u_view) == 6u64 && bufs.nset_u_items[0u64] == 1u64 && bufs.nset_u_items[5u64] == 30u64);
 
     machine fill_norm_range(
-        set: @mutable |normalized_set|::NormalizedIdentitySet,
+        view: @mutable |normalized_set|::NormalizedIdentitySetView,
+        items: @mutable [u64],
         current: u64,
         end_exclusive: u64
     )
@@ -723,12 +1310,13 @@ public machine test_normalized_identity_set(
         crashes? Trap
     {
         transition current < end_exclusive {
-            true -> fill_norm_range_advance(set, current, end_exclusive),
+            true -> fill_norm_range_advance(view, items, current, end_exclusive),
             _ -> {}
         }
 
         machine fill_norm_range_advance(
-            set: @mutable |normalized_set|::NormalizedIdentitySet,
+            view: @mutable |normalized_set|::NormalizedIdentitySetView,
+            items: @mutable [u64],
             current: u64,
             end_exclusive: u64
         )
@@ -737,8 +1325,8 @@ public machine test_normalized_identity_set(
             crashes? Trap
             requires current < end_exclusive
         {
-            require_true(|normalized_set|::norm_set_insert(set, current));
-            fill_norm_range(set, current + 1u64, end_exclusive)
+            require_true(|normalized_set|::norm_set_view_insert(view, items, current));
+            fill_norm_range(view, items, current + 1u64, end_exclusive)
         }
     }
 
@@ -776,110 +1364,265 @@ public machine test_hierarchy_arena(
     satisfies ArenaTests::run
     crashes? Trap
 {
-    |hierarchy|::hierarchy_init(@mutable bufs.hier);
-    require_true(|hierarchy|::hierarchy_is_empty(@bufs.hier));
-    require_true(|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    bufs.hier_view = |hierarchy|::hierarchy_view_init(
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_free[..],
+        @mutable bufs.hier_links[..]
+    );
+    require_true(|hierarchy|::hierarchy_view_is_empty(@bufs.hier_view));
+    require_true(|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
 
-    let root: |handles|::OptHandle = |hierarchy|::hierarchy_insert_root(@mutable bufs.hier);
+    let root: |handles|::OptHandle = |hierarchy|::hierarchy_view_insert_root(
+        @mutable bufs.hier_view,
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_links[..]
+    );
     require_true(root.some);
-    require_true(!|handles|::handle_is_valid(|hierarchy|::hierarchy_parent(@bufs.hier, root.handle)));
+    require_true(!|handles|::handle_is_valid(|hierarchy|::hierarchy_view_parent(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        root.handle
+    )));
 
-    let kids: |handles|::OptHandleSpan = |hierarchy|::hierarchy_insert_children(@mutable bufs.hier, root.handle, 2u32);
+    let kids: |handles|::OptHandleSpan = |hierarchy|::hierarchy_view_insert_children(
+        @mutable bufs.hier_view,
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_links[..],
+        root.handle,
+        2u32
+    );
     require_true(kids.some && kids.span.count == 2u32);
-    require_true(|hierarchy|::hierarchy_child_count(@bufs.hier, root.handle) == 2u32);
-    let c1: |handles|::OptHandle = |hierarchy|::hierarchy_child_at(@bufs.hier, root.handle, 1u32);
-    require_true(c1.some && !|hierarchy|::hierarchy_child_at(@bufs.hier, root.handle, 2u32).some);
+    require_true(|hierarchy|::hierarchy_view_child_count(@bufs.hier_view, @bufs.hier_gens[..], @bufs.hier_occ[..], @bufs.hier_links[..], root.handle) == 2u32);
+    let c1: |handles|::OptHandle = |hierarchy|::hierarchy_view_child_at(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        root.handle,
+        1u32
+    );
+    require_true(c1.some && !|hierarchy|::hierarchy_view_child_at(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        root.handle,
+        2u32
+    ).some);
     // Second child range on same parent must be refused.
-    require_true(!|hierarchy|::hierarchy_insert_children(@mutable bufs.hier, root.handle, 1u32).some);
+    require_true(!|hierarchy|::hierarchy_view_insert_children(
+        @mutable bufs.hier_view,
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_links[..],
+        root.handle,
+        1u32
+    ).some);
 
     let first_child: |handles|::OptHandle = |handles|::span_handle_at(kids.span, 0u32);
     let second_child: |handles|::OptHandle = |handles|::span_handle_at(kids.span, 1u32);
     require_true(first_child.some && second_child.some);
-    require_true(|handles|::handle_eq(|hierarchy|::hierarchy_parent(@bufs.hier, first_child.handle), root.handle));
-    require_true(|handles|::handle_eq(|hierarchy|::hierarchy_parent(@bufs.hier, second_child.handle), root.handle));
+    require_true(|handles|::handle_eq(
+        |hierarchy|::hierarchy_view_parent(@bufs.hier_view, @bufs.hier_gens[..], @bufs.hier_occ[..], @bufs.hier_links[..], first_child.handle),
+        root.handle
+    ));
+    require_true(|handles|::handle_eq(
+        |hierarchy|::hierarchy_view_parent(@bufs.hier_view, @bufs.hier_gens[..], @bufs.hier_occ[..], @bufs.hier_links[..], second_child.handle),
+        root.handle
+    ));
 
-    let supp: |handles|::OptHandle = |hierarchy|::hierarchy_insert_supplemental_child(@mutable bufs.hier, first_child.handle);
-    require_true(supp.some && |hierarchy|::hierarchy_len(@bufs.hier) == 4u64);
-    require_true(|handles|::handle_eq(|hierarchy|::hierarchy_parent(@bufs.hier, supp.handle), first_child.handle));
+    let supp: |handles|::OptHandle = |hierarchy|::hierarchy_view_insert_supplemental_child(
+        @mutable bufs.hier_view,
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_links[..],
+        first_child.handle
+    );
+    require_true(supp.some && |hierarchy|::hierarchy_view_len(@bufs.hier_view) == 4u64);
+    require_true(|handles|::handle_eq(
+        |hierarchy|::hierarchy_view_parent(@bufs.hier_view, @bufs.hier_gens[..], @bufs.hier_occ[..], @bufs.hier_links[..], supp.handle),
+        first_child.handle
+    ));
 
-    let ch_q: |handles|::OptHandleSpan = |hierarchy|::hierarchy_children(@bufs.hier, root.handle);
+    let ch_q: |handles|::OptHandleSpan = |hierarchy|::hierarchy_view_children(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        root.handle
+    );
     require_true(ch_q.some && |handles|::span_eq(ch_q.span, kids.span));
 
     // Top-down hierarchy validates without touching cycle-check scratch.
-    bufs.hier_state_256[0] = 77u8;
-    require_true(|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    bufs.hier_state_300[0] = 77u8;
+    require_true(|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
-    require_true(bufs.hier_state_256[0] == 77u8);
+    require_true(bufs.hier_state_300[0] == 77u8);
 
     // Out-of-order acyclic parent link (slot 0 -> slot 3, with no child span disagreement)
     // falls back to cycle detection and still validates cleanly.
-    bufs.hier.links[0].children = |handles|::span_empty();
-    bufs.hier.links[1].parent = |handles|::handle_invalid();
-    bufs.hier.links[2].parent = |handles|::handle_invalid();
-    bufs.hier.links[0].parent = supp.handle;
-    require_true(|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    bufs.hier_links[0].children = |handles|::span_empty();
+    bufs.hier_links[1].parent = |handles|::handle_invalid();
+    bufs.hier_links[2].parent = |handles|::handle_invalid();
+    bufs.hier_links[0].parent = supp.handle;
+    require_true(|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
-    require_true(bufs.hier_state_256[0] != 77u8);
+    require_true(bufs.hier_state_300[0] != 77u8);
 
     // Corrupt parent pointer into a cycle (slot 0 -> supp -> k0 -> slot 0) and verify rejection.
-    bufs.hier.links[1].parent = root.handle;
-    require_true(!|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    bufs.hier_links[1].parent = root.handle;
+    require_true(!|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
 
     // Spoofing active_count = 0 must NOT bypass link/cycle validation.
-    let saved_active: u64 = bufs.hier.slots.active_count;
-    bufs.hier.slots.active_count = 0u64;
-    require_true(!|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    let saved_active: u64 = bufs.hier_view.slots.active_count;
+    bufs.hier_view.slots.active_count = 0u64;
+    require_true(!|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
-    bufs.hier.slots.active_count = saved_active;
+    bufs.hier_view.slots.active_count = saved_active;
 
     // Restore acyclic link, then verify active_count mismatch and oversized slots.len fail closed.
-    bufs.hier.links[1].parent = |handles|::handle_invalid();
-    require_true(|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    bufs.hier_links[1].parent = |handles|::handle_invalid();
+    require_true(|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
-    bufs.hier.slots.active_count = 1u64;
-    require_true(!|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    bufs.hier_view.slots.active_count = 1u64;
+    require_true(!|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
-    bufs.hier.slots.active_count = saved_active;
+    bufs.hier_view.slots.active_count = saved_active;
 
-    let saved_length: u64 = bufs.hier.slots.len;
-    bufs.hier.slots.len = |slot_arena|::ARENA_MAX_SLOTS + 1u64;
-    require_true(!|hierarchy|::hierarchy_validate(
-        @bufs.hier,
-        @mutable bufs.hier_parents_256[..],
-        @mutable bufs.hier_state_256[..],
-        @mutable bufs.hier_chain_256[..]
+    let saved_length: u64 = bufs.hier_view.slots.len;
+    bufs.hier_view.slots.len = 301u64;
+    require_true(!|hierarchy|::hierarchy_view_validate(
+        @bufs.hier_view,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
     ));
-    bufs.hier.slots.len = saved_length;
+    bufs.hier_view.slots.len = saved_length;
+
+    // Unbounded positive + negative twins: grow small 4-slot hierarchy into 300-slot slices,
+    // exceed legacy 256-slot cap (271 nodes), validate cleanly, and fail closed on undersized scratch.
+    mutable small_gens: [u32; 4];
+    mutable small_occ: [bool8; 4];
+    mutable small_free: [u32; 4];
+    mutable small_links: [|hierarchy|::HierarchyNodeLinks; 4];
+    mutable small_hier: |hierarchy|::HierarchyArenaView = |hierarchy|::hierarchy_view_init(
+        @mutable small_gens[..],
+        @mutable small_occ[..],
+        @mutable small_free[..],
+        @mutable small_links[..]
+    );
+    let wide_root: |handles|::OptHandle = |hierarchy|::hierarchy_view_insert_root(
+        @mutable small_hier,
+        @mutable small_gens[..],
+        @mutable small_occ[..],
+        @mutable small_links[..]
+    );
+    require_true(wide_root.some);
+    require_true(!|hierarchy|::hierarchy_view_insert_children(
+        @mutable small_hier,
+        @mutable small_gens[..],
+        @mutable small_occ[..],
+        @mutable small_links[..],
+        wide_root.handle,
+        270u32
+    ).some);
+    require_true(|hierarchy|::hierarchy_view_grow(
+        @mutable small_hier,
+        @small_gens[..],
+        @small_occ[..],
+        @small_free[..],
+        @small_links[..],
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_free[..],
+        @mutable bufs.hier_links[..]
+    ));
+    let wide_kids: |handles|::OptHandleSpan = |hierarchy|::hierarchy_view_insert_children(
+        @mutable small_hier,
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_links[..],
+        wide_root.handle,
+        270u32
+    );
+    require_true(wide_kids.some && wide_kids.span.count == 270u32 && |hierarchy|::hierarchy_view_len(@small_hier) == 271u64);
+    require_true(|hierarchy|::hierarchy_view_validate(
+        @small_hier,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[..],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
+    ));
+    require_true(!|hierarchy|::hierarchy_view_validate(
+        @small_hier,
+        @bufs.hier_gens[..],
+        @bufs.hier_occ[..],
+        @bufs.hier_links[..],
+        @mutable bufs.hier_parents_300[0u64..16u64],
+        @mutable bufs.hier_state_300[..],
+        @mutable bufs.hier_chain_300[..]
+    ));
 }
 
 public machine test_ordered_root_arena(
@@ -888,79 +1631,242 @@ public machine test_ordered_root_arena(
     satisfies ArenaTests::run
     crashes? Trap
 {
-    |ordered_roots|::ordered_roots_init(@mutable bufs.ordered);
-    require_true(|ordered_roots|::ordered_roots_is_empty(@bufs.ordered));
+    bufs.hset_a_view = |handle_set|::hset_view_init(@bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..]);
+    bufs.ordered_view = |ordered_roots|::ordered_roots_view_init(
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_free[..],
+        @bufs.ordered_roots[..]
+    );
+    require_true(|ordered_roots|::ordered_roots_view_is_empty(@bufs.ordered_view));
 
-    let first_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_push(@mutable bufs.ordered);
-    let second_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_push(@mutable bufs.ordered);
-    let third_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_push(@mutable bufs.ordered);
+    let first_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_roots[..]
+    );
+    let second_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_roots[..]
+    );
+    let third_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_roots[..]
+    );
     require_true(first_root.some && second_root.some && third_root.some);
-    require_true(|ordered_roots|::ordered_roots_len(@bufs.ordered) == 3u64);
-    require_true(|ordered_roots|::ordered_roots_contains(@bufs.ordered, second_root.handle));
-    require_true(|ordered_roots|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+    require_true(|ordered_roots|::ordered_roots_view_len(@bufs.ordered_view) == 3u64);
+    require_true(|ordered_roots|::ordered_roots_view_contains(@bufs.ordered_view, @bufs.ordered_roots[..], second_root.handle));
+    require_true(|ordered_roots|::ordered_roots_view_validate(
+        @bufs.ordered_view,
+        @bufs.ordered_gens[..],
+        @bufs.ordered_occ[..],
+        @bufs.ordered_roots[..],
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..]
+    ));
 
     // Retaining all roots does not bump revision.
-    let rev_before: u64 = |ordered_roots|::ordered_roots_revision(@bufs.ordered);
+    let rev_before: u64 = |ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view);
     let keep_all: [bool8; 3] = [true, true, true];
-    require_true(|ordered_roots|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_all[..]) == 3u64);
-    require_true(|ordered_roots|::ordered_roots_revision(@bufs.ordered) == rev_before);
+    require_true(|ordered_roots|::ordered_roots_view_retain_flags(@mutable bufs.ordered_view, @mutable bufs.ordered_roots[..], @keep_all[..]) == 3u64);
+    require_true(|ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view) == rev_before);
 
     // Dropping r1 keeps order [r0, r2], retains backing storage (3), and bumps revision.
     let keep_ends: [bool8; 3] = [true, false, true];
-    require_true(|ordered_roots|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_ends[..]) == 2u64);
-    require_true(|ordered_roots|::ordered_roots_revision(@bufs.ordered) != rev_before);
-    require_true(|ordered_roots|::ordered_roots_retained_count(@bufs.ordered) == 3u64);
-    require_true(!|ordered_roots|::ordered_roots_contains(@bufs.ordered, second_root.handle));
-    let first_root_lookup: |handles|::OptHandle = |ordered_roots|::ordered_roots_get(@bufs.ordered, 0u64);
-    let second_root_lookup: |handles|::OptHandle = |ordered_roots|::ordered_roots_get(@bufs.ordered, 1u64);
+    require_true(|ordered_roots|::ordered_roots_view_retain_flags(@mutable bufs.ordered_view, @mutable bufs.ordered_roots[..], @keep_ends[..]) == 2u64);
+    require_true(|ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view) != rev_before);
+    require_true(|ordered_roots|::ordered_roots_view_retained_count(@bufs.ordered_view) == 3u64);
+    require_true(!|ordered_roots|::ordered_roots_view_contains(@bufs.ordered_view, @bufs.ordered_roots[..], second_root.handle));
+    let first_root_lookup: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_get(@bufs.ordered_view, @bufs.ordered_roots[..], 0u64);
+    let second_root_lookup: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_get(@bufs.ordered_view, @bufs.ordered_roots[..], 1u64);
     require_true(first_root_lookup.some && |handles|::handle_eq(first_root_lookup.handle, first_root.handle));
     require_true(second_root_lookup.some && |handles|::handle_eq(second_root_lookup.handle, third_root.handle));
     // Strictly ascending root rosters validate without touching `seen`.
-    |handle_set|::hset_reset(@mutable bufs.hset_a);
-    let sentinel: |handle_set|::HandleInsertResult = |handle_set|::hset_insert(@mutable bufs.hset_a, |handles|::handle_from_parts(99u32, 1u32));
-    require_true(sentinel.ok && bufs.hset_a.len == 1u64);
-    require_true(|ordered_roots|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
-    require_true(bufs.hset_a.len == 1u64);
+    |handle_set|::hset_view_reset(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
+    let sentinel: |handle_set|::HandleInsertResult = |handle_set|::hset_view_insert(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        |handles|::handle_from_parts(99u32, 1u32)
+    );
+    require_true(sentinel.ok && bufs.hset_a_view.len == 1u64);
+    require_true(|ordered_roots|::ordered_roots_view_validate(
+        @bufs.ordered_view,
+        @bufs.ordered_gens[..],
+        @bufs.ordered_occ[..],
+        @bufs.ordered_roots[..],
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..]
+    ));
+    require_true(bufs.hset_a_view.len == 1u64);
 
-    // Out-of-order valid roster ([r2, r0]) falls back to HandleSet and validates cleanly.
-    bufs.ordered.roots[0] = third_root.handle;
-    bufs.ordered.roots[1] = first_root.handle;
-    require_true(|ordered_roots|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
-    require_true(bufs.hset_a.len == 2u64);
+    // Out-of-order valid roster ([r2, r0]) falls back to HandleSetView and validates cleanly.
+    bufs.ordered_roots[0] = third_root.handle;
+    bufs.ordered_roots[1] = first_root.handle;
+    require_true(|ordered_roots|::ordered_roots_view_validate(
+        @bufs.ordered_view,
+        @bufs.ordered_gens[..],
+        @bufs.ordered_occ[..],
+        @bufs.ordered_roots[..],
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..]
+    ));
+    require_true(bufs.hset_a_view.len == 2u64);
 
     // Duplicate root and out-of-range root_len must fail validation.
-    bufs.ordered.roots[1] = third_root.handle;
-    require_true(!|ordered_roots|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
-    bufs.ordered.roots[1] = first_root.handle;
-    bufs.ordered.root_len = |slot_arena|::ARENA_MAX_SLOTS + 1u64;
-    require_true(!|ordered_roots|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+    bufs.ordered_roots[1] = third_root.handle;
+    require_true(!|ordered_roots|::ordered_roots_view_validate(
+        @bufs.ordered_view,
+        @bufs.ordered_gens[..],
+        @bufs.ordered_occ[..],
+        @bufs.ordered_roots[..],
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..]
+    ));
+    bufs.ordered_roots[1] = first_root.handle;
+    bufs.ordered_view.root_len = 301u64;
+    require_true(!|ordered_roots|::ordered_roots_view_validate(
+        @bufs.ordered_view,
+        @bufs.ordered_gens[..],
+        @bufs.ordered_occ[..],
+        @bufs.ordered_roots[..],
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..]
+    ));
 
     // Prefix-truncation fast path (0 moved handles) and first/last endpoints.
-    |ordered_roots|::ordered_roots_init(@mutable bufs.ordered);
-    let first_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_push(@mutable bufs.ordered);
-    let second_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_push(@mutable bufs.ordered);
-    let third_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_push(@mutable bufs.ordered);
+    bufs.ordered_view = |ordered_roots|::ordered_roots_view_init(
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_free[..],
+        @bufs.ordered_roots[..]
+    );
+    let first_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_roots[..]
+    );
+    let second_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_roots[..]
+    );
+    let third_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_roots[..]
+    );
     require_true(first_replacement_root.some && second_replacement_root.some && third_replacement_root.some);
-    let first_handle: |handles|::OptHandle = |ordered_roots|::ordered_roots_first(@bufs.ordered);
-    let last_h: |handles|::OptHandle = |ordered_roots|::ordered_roots_last(@bufs.ordered);
+    let first_handle: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_first(@bufs.ordered_view, @bufs.ordered_roots[..]);
+    let last_h: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_last(@bufs.ordered_view, @bufs.ordered_roots[..]);
     require_true(first_handle.some && |handles|::handle_eq(first_handle.handle, first_replacement_root.handle));
     require_true(last_h.some && |handles|::handle_eq(last_h.handle, third_replacement_root.handle));
 
     let keep_prefix: [bool8; 3] = [true, false, false];
-    let stat_prefix: |ordered_roots|::RetainOutcome = |ordered_roots|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
+    let stat_prefix: |ordered_roots|::RetainOutcome = |ordered_roots|::ordered_roots_view_retain_with_stats(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_roots[..],
+        @keep_prefix[..]
+    );
     require_true(stat_prefix.kept_count == 1u64 && stat_prefix.moved_handles == 0u64 && stat_prefix.prefix_truncated);
-    let last_after: |handles|::OptHandle = |ordered_roots|::ordered_roots_last(@bufs.ordered);
+    let last_after: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_last(@bufs.ordered_view, @bufs.ordered_roots[..]);
     require_true(last_after.some && |handles|::handle_eq(last_after.handle, first_replacement_root.handle));
 
-    // Corrupted root_len > ARENA_MAX_SLOTS fails closed instead of clamping across get/contains/retain.
-    let rev_corrupt: u64 = |ordered_roots|::ordered_roots_revision(@bufs.ordered);
-    bufs.ordered.root_len = |slot_arena|::ARENA_MAX_SLOTS + 5u64;
-    require_true(!|ordered_roots|::ordered_roots_get(@bufs.ordered, 0u64).some);
-    require_true(!|ordered_roots|::ordered_roots_contains(@bufs.ordered, first_replacement_root.handle));
-    require_true(|ordered_roots|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_prefix[..]) == |slot_arena|::ARENA_MAX_SLOTS + 5u64);
-    let failed_retention: |ordered_roots|::RetainOutcome = |ordered_roots|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
-    require_true(failed_retention.kept_count == |slot_arena|::ARENA_MAX_SLOTS + 5u64 && failed_retention.moved_handles == 0u64 && !failed_retention.prefix_truncated);
-    require_true(bufs.ordered.root_len == |slot_arena|::ARENA_MAX_SLOTS + 5u64 && |ordered_roots|::ordered_roots_revision(@bufs.ordered) == rev_corrupt);
+    // Corrupted root_len > root_cap fails closed instead of clamping across get/contains/retain.
+    let rev_corrupt: u64 = |ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view);
+    let corrupt_len: u64 = 305u64;
+    bufs.ordered_view.root_len = corrupt_len;
+    require_true(!|ordered_roots|::ordered_roots_view_get(@bufs.ordered_view, @bufs.ordered_roots[..], 0u64).some);
+    require_true(!|ordered_roots|::ordered_roots_view_contains(@bufs.ordered_view, @bufs.ordered_roots[..], first_replacement_root.handle));
+    require_true(|ordered_roots|::ordered_roots_view_retain_flags(@mutable bufs.ordered_view, @mutable bufs.ordered_roots[..], @keep_prefix[..]) == corrupt_len);
+    let failed_retention: |ordered_roots|::RetainOutcome = |ordered_roots|::ordered_roots_view_retain_with_stats(
+        @mutable bufs.ordered_view,
+        @mutable bufs.ordered_roots[..],
+        @keep_prefix[..]
+    );
+    require_true(failed_retention.kept_count == corrupt_len && failed_retention.moved_handles == 0u64 && !failed_retention.prefix_truncated);
+    require_true(bufs.ordered_view.root_len == corrupt_len && |ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view) == rev_corrupt);
+
+    // Unbounded positive + negative twins: grow small 4-slot ordered root arena into 300-slot slices
+    // and push 270 roots (> legacy 256-root cap).
+    mutable small_gens: [u32; 4];
+    mutable small_occ: [bool8; 4];
+    mutable small_free: [u32; 4];
+    mutable small_roots: [|handles|::Handle; 4];
+    mutable small_ordered: |ordered_roots|::OrderedRootArenaView = |ordered_roots|::ordered_roots_view_init(
+        @mutable small_gens[..],
+        @mutable small_occ[..],
+        @mutable small_free[..],
+        @small_roots[..]
+    );
+    push_roots(@mutable small_ordered, @mutable small_gens[..], @mutable small_occ[..], @mutable small_roots[..], 4u64);
+    require_true(!|ordered_roots|::ordered_roots_view_push(@mutable small_ordered, @mutable small_gens[..], @mutable small_occ[..], @mutable small_roots[..]).some);
+    require_true(|ordered_roots|::ordered_roots_view_grow(
+        @mutable small_ordered,
+        @small_gens[..],
+        @small_occ[..],
+        @small_free[..],
+        @small_roots[..],
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_free[..],
+        @mutable bufs.ordered_roots[..]
+    ));
+    push_roots(@mutable small_ordered, @mutable bufs.ordered_gens[..], @mutable bufs.ordered_occ[..], @mutable bufs.ordered_roots[..], 266u64);
+    require_true(|ordered_roots|::ordered_roots_view_len(@small_ordered) == 270u64);
+    require_true(|ordered_roots|::ordered_roots_view_validate(
+        @small_ordered,
+        @bufs.ordered_gens[..],
+        @bufs.ordered_occ[..],
+        @bufs.ordered_roots[..],
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..]
+    ));
+
+    machine push_roots(
+        view: @mutable |ordered_roots|::OrderedRootArenaView,
+        generations: @mutable [u32],
+        occupied: @mutable [bool8],
+        roots: @mutable [|handles|::Handle],
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap
+    {
+        transition remaining > 0u64 {
+            true -> push_roots_advance(view, generations, occupied, roots, remaining),
+            _ -> {}
+        }
+
+        machine push_roots_advance(
+            view: @mutable |ordered_roots|::OrderedRootArenaView,
+            generations: @mutable [u32],
+            occupied: @mutable [bool8],
+            roots: @mutable [|handles|::Handle],
+            remaining: u64
+        )
+            terminates by remaining
+            crashes? Trap
+            requires remaining > 0u64
+        {
+            require_true(|ordered_roots|::ordered_roots_view_push(view, generations, occupied, roots).some);
+            push_roots(view, generations, occupied, roots, remaining - 1u64)
+        }
+    }
 }
 
 public machine test_retained_arena_and_rows(
@@ -1475,23 +2381,53 @@ public machine test_paged_arena_and_text_interner(
     require_true(second_probe.found && second_probe.slot == 1u64);
     require_true(!missing_probe.found && !maximum_slot_miss.found);
 
-    // IdSet binary-halving CTZ across bit 0, 31, 32, 63, 64, and 1023 boundaries.
-    |idt|::idset_clear(@mutable bufs.idset_a);
-    let c0: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
-    let c31: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 31u64);
-    let c32: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 32u64);
-    let c63: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 63u64);
-    let c64: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 64u64);
-    let c1023: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 1023u64);
+    // IdSetSparseView binary-halving CTZ across bit 0, 31, 32, 63, 64, and 1023 boundaries.
+    bufs.idset_a_view = |idt|::idset_sparse_init(@mutable bufs.idset_a_words[..], @bufs.idset_a_overflow[..]);
+    let c0: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        0u64
+    );
+    let c31: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        31u64
+    );
+    let c32: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        32u64
+    );
+    let c63: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        63u64
+    );
+    let c64: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        64u64
+    );
+    let c1023: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
+        @mutable bufs.idset_a_view,
+        @mutable bufs.idset_a_words[..],
+        @mutable bufs.idset_a_overflow[..],
+        1023u64
+    );
     require_true(c0.ok && c0.inserted && c31.ok && c31.inserted && c32.ok && c32.inserted);
     require_true(c63.ok && c63.inserted && c64.ok && c64.inserted && c1023.ok && c1023.inserted);
-    require_true(|idt|::idset_len(@bufs.idset_a) == 6u64);
-    let next_id_from_0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
-    let next_id_from_1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 1u64);
-    let next_id_from_32: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 32u64);
-    let next_id_from_33: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 33u64);
-    let next_id_from_64: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 64u64);
-    let next_id_from_65: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 65u64);
+    require_true(|idt|::idset_sparse_len(@bufs.idset_a_view, @bufs.idset_a_words[..]) == 6u64);
+    let next_id_from_0: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 0u64);
+    let next_id_from_1: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 1u64);
+    let next_id_from_32: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 32u64);
+    let next_id_from_33: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 33u64);
+    let next_id_from_64: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 64u64);
+    let next_id_from_65: |idt|::OptU64 = |idt|::idset_sparse_next_from(@bufs.idset_a_view, @bufs.idset_a_words[..], @bufs.idset_a_overflow[..], 65u64);
     require_true(next_id_from_0.some && next_id_from_0.value == 0u64 && next_id_from_1.some && next_id_from_1.value == 31u64 && next_id_from_32.some
         && next_id_from_32.value == 32u64);
     require_true(next_id_from_33.some && next_id_from_33.value == 63u64 && next_id_from_64.some && next_id_from_64.value == 64u64 && next_id_from_65.some
@@ -1874,7 +2810,8 @@ public machine test_wired_all_arena_entrypoints(
     require_true(ledger.ok && ledger.active_bytes == 0u64);
 
     // 2. handles/handle_set.omg
-    |arena|::arena_hset_clear(@mutable bufs.hset_a);
+    bufs.hset_a_view = |handle_set|::hset_view_init(@bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..]);
+    |arena|::arena_hset_view_clear(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
 
     // 3. handles/handles.omg
     let inv_h: |handles|::Handle = |arena|::arena_handle_invalid();
@@ -1882,8 +2819,13 @@ public machine test_wired_all_arena_entrypoints(
     require_true(inv_h.arena_index != idx_h.arena_index);
 
     // 4. handles/hierarchy.omg
-    |arena|::arena_hierarchy_init(@mutable bufs.hier);
-    require_true(|arena|::arena_hierarchy_len(@bufs.hier) == 0u64);
+    bufs.hier_view = |arena|::arena_hierarchy_view_init(
+        @mutable bufs.hier_gens[..],
+        @mutable bufs.hier_occ[..],
+        @mutable bufs.hier_free[..],
+        @mutable bufs.hier_links[..]
+    );
+    require_true(|arena|::arena_hierarchy_view_len(@bufs.hier_view) == 0u64);
 
     // 5. handles/id_table.omg
     let idt_empty: |idt|::IdTableRange = |arena|::arena_id_table_empty();
@@ -1906,7 +2848,7 @@ public machine test_wired_all_arena_entrypoints(
     require_true(|arena|::arena_association_page_count(0u64) == 0u64);
 
     // 10. storage/slot_arena.omg
-    |arena|::arena_slot_init(@mutable bufs.arena);
+    bufs.slot_view = |arena|::arena_slot_view_init(@mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], @mutable bufs.slot_free[..]);
 
     // 11. tables/index_hasher.omg
     let hasher: |index_hasher|::IndexHasher = |arena|::arena_index_hasher_new();
@@ -1917,12 +2859,17 @@ public machine test_wired_all_arena_entrypoints(
     require_true(tpos.page == 0u64 && tpos.offset == 0u64);
 
     // 13. tables/normalized_set.omg
-    |arena|::arena_norm_set_init(@mutable bufs.nset_a);
-    require_true(|arena|::arena_norm_set_len(@bufs.nset_a) == 0u64);
+    bufs.nset_a_view = |arena|::arena_norm_set_view_init(@bufs.nset_a_items[..]);
+    require_true(|arena|::arena_norm_set_view_len(@bufs.nset_a_view) == 0u64);
 
     // 14. tables/ordered_roots.omg
-    |arena|::arena_ordered_roots_init(@mutable bufs.ordered);
-    require_true(|arena|::arena_ordered_roots_len(@bufs.ordered) == 0u64);
+    bufs.ordered_view = |arena|::arena_ordered_roots_view_init(
+        @mutable bufs.ordered_gens[..],
+        @mutable bufs.ordered_occ[..],
+        @mutable bufs.ordered_free[..],
+        @bufs.ordered_roots[..]
+    );
+    require_true(|arena|::arena_ordered_roots_view_len(@bufs.ordered_view) == 0u64);
 }
 
 public machine test_unbounded_slice_views_and_index_hasher(
@@ -2153,7 +3100,7 @@ public machine test_unbounded_slice_views_and_index_hasher(
     ).ok);
 
     // Silence unused bufs warning by touching one scratch field.
-    require_true(bufs.arena.len <= |slot_arena|::ARENA_MAX_SLOTS);
+    require_true(bufs.slot_view.len <= bufs.slot_view.cap || bufs.slot_view.cap == 0u64);
 
     machine insert_handle_range(
         view: @mutable |handle_set|::HandleSetView,
@@ -2282,17 +3229,28 @@ public machine test_wired_arena_slice_and_into_entrypoints(
     require_true(!|arena|::arena_img_view_copy_slice(@mutable iview, @mutable img_bytes[..], 6u64, @payload[..], 4u64));
     require_true(!iview.ok && iview.err_code == |slab|::SLAB_ERR_CAPACITY);
 
-    // 3. arena_hset_extend_slice: deduplicates handles and counts newly inserted
-    |arena|::arena_hset_clear(@mutable bufs.hset_a);
+    // 3. arena_hset_view_extend_slice: deduplicates handles and counts newly inserted
+    bufs.hset_a_view = |handle_set|::hset_view_init(@bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..]);
+    |arena|::arena_hset_view_clear(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
     let hs_in: [|handles|::Handle; 3] = [
         |handles|::handle_from_parts(1u32, 1u32),
         |handles|::handle_from_parts(2u32, 1u32),
         |handles|::handle_from_parts(1u32, 1u32)
     ];
-    let ext: |handle_set|::HandleCountResult = |arena|::arena_hset_extend_slice(@mutable bufs.hset_a, @hs_in[..]);
-    require_true(ext.ok && ext.count == 2u64 && bufs.hset_a.len == 2u64);
-    let ext_dup: |handle_set|::HandleCountResult = |arena|::arena_hset_extend_slice(@mutable bufs.hset_a, @hs_in[..]);
-    require_true(ext_dup.ok && ext_dup.count == 0u64 && bufs.hset_a.len == 2u64);
+    let ext: |handle_set|::HandleCountResult = |arena|::arena_hset_view_extend_slice(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        @hs_in[..]
+    );
+    require_true(ext.ok && ext.count == 2u64 && bufs.hset_a_view.len == 2u64);
+    let ext_dup: |handle_set|::HandleCountResult = |arena|::arena_hset_view_extend_slice(
+        @mutable bufs.hset_a_view,
+        @mutable bufs.hset_a_items[..],
+        @mutable bufs.hset_a_buckets[..],
+        @hs_in[..]
+    );
+    require_true(ext_dup.ok && ext_dup.count == 0u64 && bufs.hset_a_view.len == 2u64);
 
     // 4. arena_rows_slice: valid subrange vs inverted/OOB fail-closed empty range
     let base_rows: |rooted|::RootRowsRange = |rooted|::RootRowsRange { start_slot: 10u64, len: 6u64 };
@@ -2302,12 +3260,13 @@ public machine test_wired_arena_slice_and_into_entrypoints(
     let oob_rows: |rooted|::RootRowsRange = |arena|::arena_rows_slice(base_rows, 0u64, 7u64);
     require_true(inv_rows.len == 0u64 && oob_rows.len == 0u64);
 
-    // 5. arena_norm_set_from_slice: deduplicates & sorts unsorted IDs; empty slice yields len 0
+    // 5. arena_norm_set_view_from_slice: deduplicates & sorts unsorted IDs; empty slice yields len 0
+    bufs.nset_a_view = |arena|::arena_norm_set_view_init(@bufs.nset_a_items[..]);
     let unsorted_ids: [u64; 4] = [30u64, 10u64, 30u64, 20u64];
-    require_true(|arena|::arena_norm_set_from_slice(@mutable bufs.nset_a, @unsorted_ids[..]));
-    require_true(|arena|::arena_norm_set_len(@bufs.nset_a) == 3u64 && bufs.nset_a.items[0u64] == 10u64 && bufs.nset_a.items[2u64] == 30u64);
-    require_true(|arena|::arena_norm_set_from_slice(@mutable bufs.nset_a, @unsorted_ids[0u64..0u64]));
-    require_true(|arena|::arena_norm_set_len(@bufs.nset_a) == 0u64);
+    require_true(|arena|::arena_norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @unsorted_ids[..]));
+    require_true(|arena|::arena_norm_set_view_len(@bufs.nset_a_view) == 3u64 && bufs.nset_a_items[0u64] == 10u64 && bufs.nset_a_items[2u64] == 30u64);
+    require_true(|arena|::arena_norm_set_view_from_slice(@mutable bufs.nset_a_view, @mutable bufs.nset_a_items[..], @unsorted_ids[0u64..0u64]));
+    require_true(|arena|::arena_norm_set_view_len(@bufs.nset_a_view) == 0u64);
 }
 
 public machine test_paged_frontier_and_slot_arena_invariants(
@@ -2438,24 +3397,31 @@ public machine test_paged_frontier_and_slot_arena_invariants(
         6u32
     ) == 0u64);
 
-    // 3. `SlotArena` rejects zero `fresh_generation`, corrupt `len > ARENA_MAX_SLOTS`,
+    // 3. `SlotArenaView` rejects zero `fresh_generation`, corrupt `len > cap`,
     //    and generation-0 spans even when `fresh_generation == 0`.
-    |slot_arena|::slot_arena_init(@mutable bufs.arena);
-    bufs.arena.fresh_generation = 0u32;
-    require_true(!|slot_arena|::slot_arena_append(@mutable bufs.arena).some && bufs.arena.len == 0u64);
-    require_true(!|slot_arena|::slot_arena_alloc_span(@mutable bufs.arena, 0u32).some);
-    require_true(!|slot_arena|::slot_arena_alloc_span(@mutable bufs.arena, 2u32).some && bufs.arena.len == 0u64);
+    bufs.slot_view = |slot_arena|::slot_arena_view_init(@mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], @mutable bufs.slot_free[..]);
+    bufs.slot_view.fresh_generation = 0u32;
+    require_true(!|slot_arena|::slot_arena_view_append(@mutable bufs.slot_view, @mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..]).some
+        && bufs.slot_view.len == 0u64);
+    require_true(!|slot_arena|::slot_arena_view_alloc_span(@mutable bufs.slot_view, @mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], 0u32).some);
+    require_true(!|slot_arena|::slot_arena_view_alloc_span(@mutable bufs.slot_view, @mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], 2u32).some
+        && bufs.slot_view.len == 0u64);
 
-    |slot_arena|::slot_arena_init(@mutable bufs.arena);
-    let sp_valid: |handles|::OptHandleSpan = |slot_arena|::slot_arena_alloc_span(@mutable bufs.arena, 2u32);
-    require_true(sp_valid.some && |slot_arena|::slot_arena_span_valid(@bufs.arena, sp_valid.span));
+    bufs.slot_view = |slot_arena|::slot_arena_view_init(@mutable bufs.slot_gens[..], @mutable bufs.slot_occ[..], @mutable bufs.slot_free[..]);
+    let sp_valid: |handles|::OptHandleSpan = |slot_arena|::slot_arena_view_alloc_span(
+        @mutable bufs.slot_view,
+        @mutable bufs.slot_gens[..],
+        @mutable bufs.slot_occ[..],
+        2u32
+    );
+    require_true(sp_valid.some && |slot_arena|::slot_arena_view_span_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], sp_valid.span));
     let zero_gen_span: |handles|::HandleSpan = |handles|::span_from_parts(|handles|::handle_from_parts(1u32, 0u32), 1u32);
-    bufs.arena.fresh_generation = 0u32;
-    require_true(!|slot_arena|::slot_arena_span_valid(@bufs.arena, zero_gen_span));
-    bufs.arena.fresh_generation = 1u32;
-    bufs.arena.len = |slot_arena|::ARENA_MAX_SLOTS + 1u64;
-    require_true(!|slot_arena|::slot_arena_is_valid(@bufs.arena, sp_valid.span.start));
-    require_true(!|slot_arena|::slot_arena_span_valid(@bufs.arena, sp_valid.span));
+    bufs.slot_view.fresh_generation = 0u32;
+    require_true(!|slot_arena|::slot_arena_view_span_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], zero_gen_span));
+    bufs.slot_view.fresh_generation = 1u32;
+    bufs.slot_view.len = 257u64;
+    require_true(!|slot_arena|::slot_arena_view_is_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], sp_valid.span.start));
+    require_true(!|slot_arena|::slot_arena_view_span_valid(@bufs.slot_view, @bufs.slot_gens[..], @bufs.slot_occ[..], sp_valid.span));
 
     // 4. `SlotArenaView` tracks `rewrite_revision` across free and free-list reuse,
     //    and rejects zero `fresh_generation` / corrupt `len > cap`.

@@ -1,482 +1,13 @@
-// Generational slot directory, lazy slot metadata materialization, and hierarchy cycle check.
+// Unbounded slice-backed generational slot directory, lazy slot metadata
+// materialization, hierarchy cycle check, and storage-recovery validation.
 // Mirrors `source-rust/foundation/arena/src/arena/{arena,hierarchy}.rs` 1:1.
 
 use handles/handles.omg;
-
-public const ARENA_MAX_SLOTS: u64 = 256u64;
-
-public data SlotArena {
-    len: u64;
-    active_count: u64;
-    fresh_generation: u32;
-    fresh: bool8;
-    implicit_slot_metadata: bool8;
-    revision: u64;
-    rewrite_revision: u64;
-    generations: [u32; 256];
-    occupied: [bool8; 256];
-    free_indices: [u32; 256];
-    free_len: u64;
-}
 
 public data SlotResolveResult [copy] {
     valid: bool8;
     is_zero: bool8;
     storage_index: u64;
-}
-
-public machine slot_arena_init(
-    arena: @mutable SlotArena
-) {
-    arena.len = 0u64;
-    arena.active_count = 0u64;
-    arena.fresh_generation = 1u32;
-    arena.fresh = true;
-    arena.implicit_slot_metadata = true;
-    arena.revision = 1u64;
-    arena.rewrite_revision = 0u64;
-    arena.free_len = 0u64;
-    clear_arrays(arena, 0u64)
-
-    machine clear_arrays(
-        arena: @mutable SlotArena,
-        slot_index: u64
-    )
-        requires slot_index <= ARENA_MAX_SLOTS
-        terminates by ARENA_MAX_SLOTS - slot_index
-    {
-        transition slot_index < ARENA_MAX_SLOTS {
-            true -> clear_arrays_advance(arena, slot_index),
-            _ -> {}
-        }
-
-        machine clear_arrays_advance(
-            arena: @mutable SlotArena,
-            slot_index: u64
-        )
-            requires slot_index <= ARENA_MAX_SLOTS
-            terminates by ARENA_MAX_SLOTS - slot_index
-            requires slot_index < ARENA_MAX_SLOTS
-        {
-            arena.generations[slot_index] = 0u32;
-            arena.occupied[slot_index] = false;
-            arena.free_indices[slot_index] = 0u32;
-            clear_arrays(arena, slot_index + 1u64)
-        }
-    }
-}
-
-machine bump_revision(
-    arena: @mutable SlotArena
-) {
-    match arena.revision < 18446744073709551615u64 {
-        true -> {
-            arena.revision = arena.revision + 1u64;
-        },
-        _ -> {}
-    };
-}
-
-machine materialize_metadata(
-    arena: @mutable SlotArena
-) {
-    match arena.implicit_slot_metadata {
-        true -> {
-            let slot_count: u64 = match arena.len <= ARENA_MAX_SLOTS {
-                true -> arena.len,
-                _ -> ARENA_MAX_SLOTS
-            };
-            let fresh_generation: u32 = arena.fresh_generation;
-            fill_meta(arena, 0u64, slot_count, fresh_generation);
-            arena.implicit_slot_metadata = false;
-        },
-        _ -> {}
-    };
-
-    machine fill_meta(
-        arena: @mutable SlotArena,
-        slot_index: u64,
-        slot_count: u64,
-        generation: u32
-    )
-        requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
-        terminates by slot_count - slot_index
-    {
-        transition slot_index < slot_count {
-            true -> fill_meta_advance(arena, slot_index, slot_count, generation),
-            _ -> {}
-        }
-
-        machine fill_meta_advance(
-            arena: @mutable SlotArena,
-            slot_index: u64,
-            slot_count: u64,
-            generation: u32
-        )
-            requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
-            terminates by slot_count - slot_index
-            requires slot_index < slot_count
-        {
-            arena.generations[slot_index] = generation;
-            arena.occupied[slot_index] = true;
-            fill_meta(arena, slot_index + 1u64, slot_count, generation)
-        }
-    }
-}
-
-// Allocates a slot, reusing the LIFO free list if non-empty, otherwise appending.
-public machine slot_arena_alloc(
-    arena: @mutable SlotArena
-) -> |handles|::OptHandle {
-    let outcome: |handles|::OptHandle = match arena.len <= ARENA_MAX_SLOTS && arena.free_len <= ARENA_MAX_SLOTS {
-        false -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() },
-        true ->
-            match !arena.implicit_slot_metadata && arena.free_len > 0u64 {
-                true -> {
-                    let next_free: u64 = arena.free_len - 1u64;
-                    let arena_index: u32 = arena.free_indices[next_free];
-                    match arena_index >= 1u32 && ((arena_index - 1u32) as u64) < arena.len && ((arena_index - 1u32) as u64) < ARENA_MAX_SLOTS {
-                        true -> {
-                            let slot_index: u64 = (arena_index - 1u32) as u64;
-                            match !arena.occupied[slot_index] && arena.generations[slot_index] > 0u32 {
-                                true -> {
-                                    arena.free_len = next_free;
-                                    arena.occupied[slot_index] = true;
-                                    match arena.active_count < ARENA_MAX_SLOTS {
-                                        true -> {
-                                            arena.active_count = arena.active_count + 1u64;
-                                        },
-                                        _ -> {}
-                                    };
-                                    bump_revision(arena);
-                                    match arena.rewrite_revision < 18446744073709551615u64 {
-                                        true -> {
-                                            arena.rewrite_revision = arena.rewrite_revision + 1u64;
-                                        },
-                                        _ -> {}
-                                    };
-                                    |handles|::OptHandle {
-                                        some: true,
-                                        handle: |handles|::handle_from_parts(arena_index, arena.generations[slot_index])
-                                    }
-                                },
-                                _ -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() }
-                            }
-                        },
-                        _ -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() }
-                    }
-                },
-                _ -> slot_arena_append(arena)
-            }
-    };
-    outcome
-}
-
-// Always appends a fresh slot at the tail (never reuses free slots).
-public machine slot_arena_append(
-    arena: @mutable SlotArena
-) -> |handles|::OptHandle {
-    let outcome: |handles|::OptHandle = match arena.fresh_generation > 0u32 && arena.len < ARENA_MAX_SLOTS {
-        true -> {
-            let slot_index: u64 = arena.len;
-            arena.len = slot_index + 1u64;
-            match !arena.implicit_slot_metadata {
-                true -> {
-                    arena.generations[slot_index] = arena.fresh_generation;
-                    arena.occupied[slot_index] = true;
-                },
-                _ -> {}
-            };
-            match arena.active_count < ARENA_MAX_SLOTS {
-                true -> {
-                    arena.active_count = arena.active_count + 1u64;
-                },
-                _ -> {}
-            };
-            bump_revision(arena);
-            |handles|::OptHandle {
-                some: true,
-                handle: |handles|::handle_from_parts((slot_index + 1u64) as u32, arena.fresh_generation)
-            }
-        },
-        _ -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() }
-    };
-    outcome
-}
-
-public machine slot_arena_alloc_span(
-    arena: @mutable SlotArena,
-    count: u32
-) -> |handles|::OptHandleSpan {
-    let outcome: |handles|::OptHandleSpan = match arena.fresh_generation == 0u32 || arena.len > ARENA_MAX_SLOTS {
-        true -> |handles|::OptHandleSpan { some: false, span: |handles|::span_empty() },
-        _ ->
-            match count == 0u32 {
-                true -> |handles|::OptHandleSpan { some: true, span: |handles|::span_empty() },
-                _ -> {
-                    let span_count: u64 = count as u64;
-                    let start_length: u64 = arena.len;
-                    match start_length <= ARENA_MAX_SLOTS && span_count <= ARENA_MAX_SLOTS - start_length {
-                        true -> {
-                            let start_index: u32 = (start_length + 1u64) as u32;
-                            let start_gen: u32 = arena.fresh_generation;
-                            let end_length: u64 = start_length + span_count;
-                            match !arena.implicit_slot_metadata {
-                                true -> fill_span_meta(arena, start_length, end_length, start_gen),
-                                _ -> {}
-                            };
-                            arena.len = end_length;
-                            match arena.active_count <= ARENA_MAX_SLOTS - span_count {
-                                true -> {
-                                    arena.active_count = arena.active_count + span_count;
-                                },
-                                _ -> {
-                                    arena.active_count = ARENA_MAX_SLOTS;
-                                }
-                            };
-                            bump_revision(arena);
-                            |handles|::OptHandleSpan {
-                                some: true,
-                                span: |handles|::span_from_parts(|handles|::handle_from_parts(start_index, start_gen), count)
-                            }
-                        },
-                        _ -> |handles|::OptHandleSpan { some: false, span: |handles|::span_empty() }
-                    }
-                }
-            }
-    };
-    outcome
-
-    machine fill_span_meta(
-        arena: @mutable SlotArena,
-        slot_index: u64,
-        end_length: u64,
-        generation: u32
-    )
-        requires slot_index <= end_length && end_length <= ARENA_MAX_SLOTS
-        terminates by end_length - slot_index
-    {
-        transition slot_index < end_length {
-            true -> fill_span_meta_advance(arena, slot_index, end_length, generation),
-            _ -> {}
-        }
-
-        machine fill_span_meta_advance(
-            arena: @mutable SlotArena,
-            slot_index: u64,
-            end_length: u64,
-            generation: u32
-        )
-            requires slot_index <= end_length && end_length <= ARENA_MAX_SLOTS
-            terminates by end_length - slot_index
-            requires slot_index < end_length
-        {
-            arena.generations[slot_index] = generation;
-            arena.occupied[slot_index] = true;
-            fill_span_meta(arena, slot_index + 1u64, end_length, generation)
-        }
-    }
-}
-
-public machine slot_arena_resolve(
-    arena: @SlotArena,
-    handle: |handles|::Handle
-) -> SlotResolveResult {
-    let outcome: SlotResolveResult = match handle.arena_index == 0u32 {
-        true -> SlotResolveResult { valid: false, is_zero: true, storage_index: 0u64 },
-        _ ->
-            match handle.generation == 0u32 {
-                true -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 },
-                _ -> {
-                    let slot_index: u64 = (handle.arena_index - 1u32) as u64;
-                    match arena.len <= ARENA_MAX_SLOTS && slot_index < arena.len && slot_index < ARENA_MAX_SLOTS {
-                        true ->
-                            match arena.implicit_slot_metadata {
-                                true ->
-                                    match handle.generation == arena.fresh_generation {
-                                        true -> SlotResolveResult { valid: true, is_zero: false, storage_index: slot_index },
-                                        _ -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 }
-                                    },
-                                _ ->
-                                    match arena.occupied[slot_index] && arena.generations[slot_index] == handle.generation {
-                                        true -> SlotResolveResult { valid: true, is_zero: false, storage_index: slot_index },
-                                        _ -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 }
-                                    }
-                            },
-                        _ -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 }
-                    }
-                }
-            }
-    };
-    outcome
-}
-
-public machine slot_arena_is_valid(
-    arena: @SlotArena,
-    handle: |handles|::Handle
-) -> bool8 {
-    let resolved: SlotResolveResult = slot_arena_resolve(arena, handle);
-    resolved.valid
-}
-
-public machine slot_arena_span_valid(
-    arena: @SlotArena,
-    span: |handles|::HandleSpan
-) -> bool8 {
-    let outcome: bool8 = match |handles|::span_is_empty(span) {
-        true -> true,
-        _ ->
-            match span.start.arena_index == 0u32 || span.start.generation == 0u32 || arena.len > ARENA_MAX_SLOTS {
-                true -> false,
-                _ -> {
-                    let start: u64 = (span.start.arena_index - 1u32) as u64;
-                    let span_count: u64 = span.count as u64;
-                    match start <= ARENA_MAX_SLOTS && span_count <= ARENA_MAX_SLOTS && start + span_count <= arena.len && start + span_count <= ARENA_MAX_SLOTS {
-                        true ->
-                            match arena.implicit_slot_metadata {
-                                true -> span.start.generation == arena.fresh_generation,
-                                _ -> check_slots(arena, start, start + span_count, span.start.generation)
-                            },
-                        _ -> false
-                    }
-                }
-            }
-    };
-    outcome
-
-    machine check_slots(
-        arena: @SlotArena,
-        slot_index: u64,
-        end: u64,
-        generation: u32
-    ) -> bool8
-        requires slot_index <= end && end <= ARENA_MAX_SLOTS
-        terminates by end - slot_index
-    {
-        transition slot_index < end {
-            true -> check_slots_advance(arena, slot_index, end, generation),
-            _ -> true
-        }
-
-        machine check_slots_advance(
-            arena: @SlotArena,
-            slot_index: u64,
-            end: u64,
-            generation: u32
-        ) -> bool8
-            requires slot_index <= end && end <= ARENA_MAX_SLOTS
-            terminates by end - slot_index
-            requires slot_index < end
-        {
-            transition arena.occupied[slot_index] && arena.generations[slot_index] == generation {
-                true -> check_slots(arena, slot_index + 1u64, end, generation),
-                _ -> false
-            }
-        }
-    }
-}
-
-public machine slot_arena_free(
-    arena: @mutable SlotArena,
-    handle: |handles|::Handle
-) -> bool8 {
-    let resolved: SlotResolveResult = slot_arena_resolve(arena, handle);
-    let outcome: bool8 = match !resolved.valid || resolved.storage_index >= ARENA_MAX_SLOTS || arena.len > ARENA_MAX_SLOTS || arena.free_len >= ARENA_MAX_SLOTS {
-        true -> false,
-        _ -> {
-            materialize_metadata(arena);
-            let slot_index: u64 = resolved.storage_index;
-            arena.occupied[slot_index] = false;
-            let next_generation: u32 = match arena.generations[slot_index] < 4294967295u32 {
-                true -> arena.generations[slot_index] + 1u32,
-                _ -> 1u32
-            };
-            arena.generations[slot_index] = next_generation;
-            arena.free_indices[arena.free_len] = handle.arena_index;
-            arena.free_len = arena.free_len + 1u64;
-            match arena.active_count > 0u64 {
-                true -> {
-                    arena.active_count = arena.active_count - 1u64;
-                },
-                _ -> {}
-            };
-            arena.fresh = false;
-            bump_revision(arena);
-            match arena.rewrite_revision < 18446744073709551615u64 {
-                true -> {
-                    arena.rewrite_revision = arena.rewrite_revision + 1u64;
-                },
-                _ -> {}
-            };
-            true
-        }
-    };
-    outcome
-}
-
-// Clears all rows and advances `fresh_generation` past the highest generation
-// ever issued by any slot, invalidating every prior handle without ABA reuse.
-public machine slot_arena_clear(
-    arena: @mutable SlotArena
-) {
-    let slot_count: u64 = match arena.len <= ARENA_MAX_SLOTS {
-        true -> arena.len,
-        _ -> ARENA_MAX_SLOTS
-    };
-    let latest_gen: u32 = match arena.implicit_slot_metadata {
-        true -> arena.fresh_generation,
-        _ -> max_slot_generation(arena, 0u64, slot_count, arena.fresh_generation)
-    };
-    let next_gen: u32 = match latest_gen < 4294967295u32 {
-        true -> latest_gen + 1u32,
-        _ -> 1u32
-    };
-    arena.len = 0u64;
-    arena.active_count = 0u64;
-    arena.fresh_generation = next_gen;
-    arena.fresh = true;
-    arena.implicit_slot_metadata = true;
-    arena.free_len = 0u64;
-    bump_revision(arena);
-    match arena.rewrite_revision < 18446744073709551615u64 {
-        true -> {
-            arena.rewrite_revision = arena.rewrite_revision + 1u64;
-        },
-        _ -> {}
-    };
-
-    machine max_slot_generation(
-        arena: @SlotArena,
-        slot_index: u64,
-        slot_count: u64,
-        best_gen: u32
-    ) -> u32
-        requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
-        terminates by slot_count - slot_index
-    {
-        transition slot_index < slot_count {
-            true -> max_slot_generation_advance(arena, slot_index, slot_count, best_gen),
-            _ -> best_gen
-        }
-
-        machine max_slot_generation_advance(
-            arena: @SlotArena,
-            slot_index: u64,
-            slot_count: u64,
-            best_gen: u32
-        ) -> u32
-            requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
-            terminates by slot_count - slot_index
-            requires slot_index < slot_count
-        {
-            let slot_gen: u32 = arena.generations[slot_index];
-            let next_best: u32 = match slot_gen > best_gen {
-                true -> slot_gen,
-                _ -> best_gen
-            };
-            max_slot_generation(arena, slot_index + 1u64, slot_count, next_best)
-        }
-    }
 }
 
 public data HierarchyAcyclicStats [copy] {
@@ -520,7 +51,7 @@ public machine hierarchy_parents_acyclic_with_stats(
             terminates by node_count - node_index
             requires node_index < node_count
         {
-            state [node_index] = 0u8;
+            state[node_index] = 0u8;
             zero_state(state, node_index + 1u64, node_count)
         }
     }
@@ -560,7 +91,7 @@ public machine hierarchy_parents_acyclic_with_stats(
             terminates by parents.length - node_index
             requires node_index < parents.length
         {
-            transition state [node_index] == 2u8 {
+            transition state[node_index] == 2u8 {
                 true -> check_all(parents, state, chain, node_index + 1u64, chain_pushes),
                 _ -> check_all_step_2(parents, state, chain, node_index, chain_pushes)
             }
@@ -575,7 +106,7 @@ public machine hierarchy_parents_acyclic_with_stats(
                 requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                 terminates by parents.length - node_index
                 requires node_index < parents.length
-                requires state [node_index] != 2u8
+                requires state[node_index] != 2u8
             {
                 let parent_raw: u32 = parents[node_index];
                 transition parent_raw == 0u32 {
@@ -594,10 +125,10 @@ public machine hierarchy_parents_acyclic_with_stats(
                     requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                     terminates by parents.length - node_index
                     requires node_index < parents.length
-                    requires state [node_index] != 2u8
+                    requires state[node_index] != 2u8
                     requires parent_raw == 0u32
                 {
-                    state [node_index] = 2u8;
+                    state[node_index] = 2u8;
                     check_all(parents, state, chain, node_index + 1u64, chain_pushes)
                 }
 
@@ -612,7 +143,7 @@ public machine hierarchy_parents_acyclic_with_stats(
                     requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                     terminates by parents.length - node_index
                     requires node_index < parents.length
-                    requires state [node_index] != 2u8
+                    requires state[node_index] != 2u8
                     requires parent_raw > 0u32
                 {
                     let parent_index: u64 = (parent_raw - 1u32) as u64;
@@ -633,11 +164,11 @@ public machine hierarchy_parents_acyclic_with_stats(
                         requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                         terminates by parents.length - node_index
                         requires node_index < parents.length
-                        requires state [node_index] != 2u8
+                        requires state[node_index] != 2u8
                         requires parent_raw > 0u32
                         requires parent_index < parents.length && parent_index < state.length
                     {
-                        transition state [parent_index] == 2u8 {
+                        transition state[parent_index] == 2u8 {
                             true -> check_all_step_6(parents, state, chain, node_index, chain_pushes, parent_raw, parent_index),
                             _ -> check_all_step_7(parents, state, chain, node_index, chain_pushes, parent_raw, parent_index)
                         }
@@ -654,12 +185,12 @@ public machine hierarchy_parents_acyclic_with_stats(
                             requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                             terminates by parents.length - node_index
                             requires node_index < parents.length
-                            requires state [node_index] != 2u8
+                            requires state[node_index] != 2u8
                             requires parent_raw > 0u32
                             requires parent_index < parents.length && parent_index < state.length
-                            requires state [parent_index] == 2u8
+                            requires state[parent_index] == 2u8
                         {
-                            state [node_index] = 2u8;
+                            state[node_index] = 2u8;
                             check_all(parents, state, chain, node_index + 1u64, chain_pushes)
                         }
 
@@ -675,10 +206,10 @@ public machine hierarchy_parents_acyclic_with_stats(
                             requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                             terminates by parents.length - node_index
                             requires node_index < parents.length
-                            requires state [node_index] != 2u8
+                            requires state[node_index] != 2u8
                             requires parent_raw > 0u32
                             requires parent_index < parents.length && parent_index < state.length
-                            requires state [parent_index] != 2u8
+                            requires state[parent_index] != 2u8
                         {
                             transition parent_index == node_index {
                                 true -> HierarchyAcyclicStats { acyclic: false, chain_pushes: chain_pushes },
@@ -697,10 +228,10 @@ public machine hierarchy_parents_acyclic_with_stats(
                                 requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
                                 terminates by parents.length - node_index
                                 requires node_index < parents.length
-                                requires state [node_index] != 2u8
+                                requires state[node_index] != 2u8
                                 requires parent_raw > 0u32
                                 requires parent_index < parents.length && parent_index < state.length
-                                requires state [parent_index] != 2u8
+                                requires state[parent_index] != 2u8
                                 requires parent_index != node_index
                             {
                                 let step: HierarchyAcyclicStats = walk(parents, state, chain, node_index, 0u64, chain_pushes);
@@ -727,7 +258,7 @@ public machine hierarchy_parents_acyclic_with_stats(
         requires current_node < parents.length && chain_length <= parents.length && parents.length <= state.length && parents.length <= chain.length
         terminates by parents.length - chain_length
     {
-        transition state [current_node] {
+        transition state[current_node] {
             2u8 -> walk_finish(parents, state, chain, current_node, chain_length, chain_pushes),
             1u8 -> HierarchyAcyclicStats { acyclic: false, chain_pushes: chain_pushes },
             _ -> walk_advance(parents, state, chain, current_node, chain_length, chain_pushes)
@@ -776,7 +307,7 @@ public machine hierarchy_parents_acyclic_with_stats(
                 terminates by parents.length - chain_length
                 requires chain_length < parents.length
             {
-                state [current_node] = 1u8;
+                state[current_node] = 1u8;
                 chain[chain_length] = current_node;
                 let next_pushes: u64 = inc_pushes(chain_pushes);
                 let parent_raw: u32 = parents[current_node];
@@ -854,7 +385,7 @@ public machine hierarchy_parents_acyclic_with_stats(
             let node_position: u64 = chain[entry_index];
             match node_position < state.length {
                 true -> {
-                    state [node_position] = 2u8;
+                    state[node_position] = 2u8;
                 },
                 _ -> {}
             };
@@ -874,7 +405,8 @@ public machine hierarchy_parents_acyclic(
 }
 
 // Storage-recovery validation mirroring `Arena::from_storage` with 0/1-free
-// zero-scratch fast paths and a 256-bit (4x u64) bitset for multi-hole validation.
+// zero-scratch fast paths and caller-supplied unbounded bitset scratch for
+// multi-hole validation.
 public const SLOT_STORAGE_OK: u8 = 0u8;
 public const SLOT_STORAGE_ERR_INVALID_GEN: u8 = 1u8;
 public const SLOT_STORAGE_ERR_LEN_MISMATCH: u8 = 2u8;
@@ -884,6 +416,7 @@ public const SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED: u8 = 5u8;
 public const SLOT_STORAGE_ERR_FREE_OMITS_VACANT: u8 = 6u8;
 public const SLOT_STORAGE_ERR_FRESH_DISAGREES: u8 = 7u8;
 public const SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS: u8 = 8u8;
+public const SLOT_STORAGE_ERR_SCRATCH_TOO_SMALL: u8 = 9u8;
 
 public machine slot_arena_validate_storage(
     item_count: u64,
@@ -892,9 +425,10 @@ public machine slot_arena_validate_storage(
     occupied: @[bool8],
     free_indices: @[u32],
     fresh_generation: u32,
-    fresh: bool8
+    fresh: bool8,
+    seen_free_words: @mutable [u64]
 ) -> u8 {
-    let outcome: u8 = match fresh_generation == 0u32 || item_count > ARENA_MAX_SLOTS {
+    let outcome: u8 = match fresh_generation == 0u32 {
         true -> SLOT_STORAGE_ERR_INVALID_GEN,
         false ->
             match !has_slots {
@@ -915,7 +449,7 @@ public machine slot_arena_validate_storage(
                             match gen_scan == 2u8 {
                                 true -> SLOT_STORAGE_ERR_ZERO_GEN,
                                 false -> {
-                                    let free_status: u8 = check_free_list(item_count, occupied, free_indices);
+                                    let free_status: u8 = check_free_list(item_count, occupied, free_indices, seen_free_words);
                                     match free_status != SLOT_STORAGE_OK {
                                         true -> free_status,
                                         false ->
@@ -936,42 +470,42 @@ public machine slot_arena_validate_storage(
     machine scan_generations(
         generations: @[u32],
         fresh_generation: u32,
-        index: u64,
+        slot_index: u64,
         all_fresh: bool8
     ) -> u8
-        requires index <= generations.length
-        terminates by generations.length - index
+        requires slot_index <= generations.length
+        terminates by generations.length - slot_index
     {
-        transition index < generations.length {
-            true -> scan_generations_advance(generations, fresh_generation, index, all_fresh),
-            _ -> scan_generations_finish(generations, index, all_fresh)
+        transition slot_index < generations.length {
+            true -> scan_generations_advance(generations, fresh_generation, slot_index, all_fresh),
+            _ -> scan_generations_finish(generations, slot_index, all_fresh)
         }
 
         machine scan_generations_advance(
             generations: @[u32],
             fresh_generation: u32,
-            index: u64,
+            slot_index: u64,
             all_fresh: bool8
         ) -> u8
-            requires index <= generations.length
-            terminates by generations.length - index
-            requires index < generations.length
+            requires slot_index <= generations.length
+            terminates by generations.length - slot_index
+            requires slot_index < generations.length
         {
-            let group: u32 = generations[index];
-            transition group == 0u32 {
+            let generation_value: u32 = generations[slot_index];
+            transition generation_value == 0u32 {
                 true -> 2u8,
-                false -> scan_generations(generations, fresh_generation, index + 1u64, all_fresh && group == fresh_generation)
+                false -> scan_generations(generations, fresh_generation, slot_index + 1u64, all_fresh && generation_value == fresh_generation)
             }
         }
 
         machine scan_generations_finish(
             generations: @[u32],
-            index: u64,
+            slot_index: u64,
             all_fresh: bool8
         ) -> u8
-            requires index <= generations.length
-            terminates by generations.length - index
-            requires index >= generations.length
+            requires slot_index <= generations.length
+            terminates by generations.length - slot_index
+            requires slot_index >= generations.length
         {
             transition all_fresh {
                 true -> 0u8,
@@ -982,68 +516,96 @@ public machine slot_arena_validate_storage(
 
     machine has_false(
         occupied: @[bool8],
-        index: u64,
-        end: u64
+        slot_index: u64,
+        end_index: u64
     ) -> bool8
-        requires index <= end && end <= occupied.length
-        terminates by end - index
+        requires slot_index <= end_index && end_index <= occupied.length
+        terminates by end_index - slot_index
     {
-        transition index < end {
-            true -> has_false_advance(occupied, index, end),
+        transition slot_index < end_index {
+            true -> has_false_advance(occupied, slot_index, end_index),
             _ -> false
         }
 
         machine has_false_advance(
             occupied: @[bool8],
-            index: u64,
-            end: u64
+            slot_index: u64,
+            end_index: u64
         ) -> bool8
-            requires index <= end && end <= occupied.length
-            terminates by end - index
-            requires index < end
+            requires slot_index <= end_index && end_index <= occupied.length
+            terminates by end_index - slot_index
+            requires slot_index < end_index
         {
-            transition !occupied[index] {
+            transition !occupied[slot_index] {
                 true -> true,
-                false -> has_false(occupied, index + 1u64, end)
+                false -> has_false(occupied, slot_index + 1u64, end_index)
             }
         }
     }
 
     machine count_vacant(
         occupied: @[bool8],
-        index: u64,
+        slot_index: u64,
         accumulator: u64
     ) -> u64
-        requires index <= occupied.length && accumulator <= index
-        terminates by occupied.length - index
+        requires slot_index <= occupied.length && accumulator <= slot_index
+        terminates by occupied.length - slot_index
     {
-        transition index < occupied.length {
-            true -> count_vacant_advance(occupied, index, accumulator),
+        transition slot_index < occupied.length {
+            true -> count_vacant_advance(occupied, slot_index, accumulator),
             _ -> accumulator
         }
 
         machine count_vacant_advance(
             occupied: @[bool8],
-            index: u64,
+            slot_index: u64,
             accumulator: u64
         ) -> u64
-            requires index <= occupied.length && accumulator <= index
-            terminates by occupied.length - index
-            requires index < occupied.length
+            requires slot_index <= occupied.length && accumulator <= slot_index
+            terminates by occupied.length - slot_index
+            requires slot_index < occupied.length
         {
-            transition !occupied[index] {
-                true -> count_vacant(occupied, index + 1u64, accumulator + 1u64),
-                false -> count_vacant(occupied, index + 1u64, accumulator)
+            transition !occupied[slot_index] {
+                true -> count_vacant(occupied, slot_index + 1u64, accumulator + 1u64),
+                false -> count_vacant(occupied, slot_index + 1u64, accumulator)
             }
+        }
+    }
+
+    machine zero_seen_words(
+        seen_free_words: @mutable [u64],
+        word_index: u64,
+        word_count: u64
+    )
+        requires word_index <= word_count && word_count <= seen_free_words.length
+        terminates by word_count - word_index
+    {
+        transition word_index < word_count {
+            true -> zero_seen_words_advance(seen_free_words, word_index, word_count),
+            _ -> {}
+        }
+
+        machine zero_seen_words_advance(
+            seen_free_words: @mutable [u64],
+            word_index: u64,
+            word_count: u64
+        )
+            requires word_index <= word_count && word_count <= seen_free_words.length
+            terminates by word_count - word_index
+            requires word_index < word_count
+        {
+            seen_free_words[word_index] = 0u64;
+            zero_seen_words(seen_free_words, word_index + 1u64, word_count)
         }
     }
 
     machine check_free_list(
         item_count: u64,
         occupied: @[bool8],
-        free_indices: @[u32]
+        free_indices: @[u32],
+        seen_free_words: @mutable [u64]
     ) -> u8
-        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count
+        requires occupied.length == item_count
     {
         let outcome: u8 = match free_indices.length == 0u64 {
             true ->
@@ -1054,11 +616,11 @@ public machine slot_arena_validate_storage(
             false ->
                 match free_indices.length == 1u64 {
                     true -> {
-                        let raw: u32 = free_indices[0u64];
-                        match raw >= 1u32 && ((raw - 1u32) as u64) < item_count {
+                        let raw_index: u32 = free_indices[0u64];
+                        match raw_index >= 1u32 && ((raw_index - 1u32) as u64) < item_count {
                             false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
                             true -> {
-                                let slot_index: u64 = (raw - 1u32) as u64;
+                                let slot_index: u64 = (raw_index - 1u32) as u64;
                                 match occupied[slot_index] {
                                     true -> SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED,
                                     false ->
@@ -1071,15 +633,26 @@ public machine slot_arena_validate_storage(
                         }
                     },
                     false -> {
-                        mutable seen_free: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-                        let scan_status: u8 = scan_free_bitset(item_count, occupied, free_indices, @mutable seen_free, 0u64);
-                        match scan_status != SLOT_STORAGE_OK {
-                            true -> scan_status,
-                            false ->
-                                match count_vacant(occupied, 0u64, 0u64) == free_indices.length {
-                                    true -> SLOT_STORAGE_OK,
-                                    false -> SLOT_STORAGE_ERR_FREE_OMITS_VACANT
+                        let full_words: u64 = item_count / 64u64;
+                        let extra_word: u64 = match (item_count & 63u64) != 0u64 {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let required_words: u64 = full_words + extra_word;
+                        match required_words <= seen_free_words.length {
+                            false -> SLOT_STORAGE_ERR_SCRATCH_TOO_SMALL,
+                            true -> {
+                                zero_seen_words(seen_free_words, 0u64, required_words);
+                                let scan_status: u8 = scan_free_bitset(item_count, occupied, free_indices, seen_free_words, required_words, 0u64);
+                                match scan_status != SLOT_STORAGE_OK {
+                                    true -> scan_status,
+                                    false ->
+                                        match count_vacant(occupied, 0u64, 0u64) == free_indices.length {
+                                            true -> SLOT_STORAGE_OK,
+                                            false -> SLOT_STORAGE_ERR_FREE_OMITS_VACANT
+                                        }
                                 }
+                            }
                         }
                     }
                 }
@@ -1091,14 +664,17 @@ public machine slot_arena_validate_storage(
         item_count: u64,
         occupied: @[bool8],
         free_indices: @[u32],
-        seen_free: @mutable [u64; 4],
-        index: u64
+        seen_free_words: @mutable [u64],
+        word_count: u64,
+        entry_index: u64
     ) -> u8
-        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count && index <= free_indices.length
-        terminates by free_indices.length - index
+        requires occupied.length == item_count
+        requires word_count <= seen_free_words.length
+        requires entry_index <= free_indices.length
+        terminates by free_indices.length - entry_index
     {
-        transition index < free_indices.length {
-            true -> scan_free_bitset_advance(item_count, occupied, free_indices, seen_free, index),
+        transition entry_index < free_indices.length {
+            true -> scan_free_bitset_advance(item_count, occupied, free_indices, seen_free_words, word_count, entry_index),
             _ -> SLOT_STORAGE_OK
         }
 
@@ -1106,27 +682,30 @@ public machine slot_arena_validate_storage(
             item_count: u64,
             occupied: @[bool8],
             free_indices: @[u32],
-            seen_free: @mutable [u64; 4],
-            index: u64
+            seen_free_words: @mutable [u64],
+            word_count: u64,
+            entry_index: u64
         ) -> u8
-            requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count && index <= free_indices.length
-            terminates by free_indices.length - index
-            requires index < free_indices.length
+            requires occupied.length == item_count
+            requires word_count <= seen_free_words.length
+            requires entry_index <= free_indices.length
+            terminates by free_indices.length - entry_index
+            requires entry_index < free_indices.length
         {
-            let raw: u32 = free_indices[index];
-            let status: u8 = match raw >= 1u32 && ((raw - 1u32) as u64) < item_count {
+            let raw_index: u32 = free_indices[entry_index];
+            let status: u8 = match raw_index >= 1u32 && ((raw_index - 1u32) as u64) < item_count {
                 false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
                 true -> {
-                    let slot_index: u64 = (raw - 1u32) as u64;
-                    let word: u64 = slot_index / 64u64;
-                    match word < 4u64 {
+                    let slot_index: u64 = (raw_index - 1u32) as u64;
+                    let word_index: u64 = slot_index / 64u64;
+                    match word_index < word_count && word_index < seen_free_words.length {
                         false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
                         true -> {
-                            let mask: u64 = 1u64 << (slot_index & 63u64);
-                            match occupied[slot_index] || (seen_free[word] & mask) != 0u64 {
+                            let bit_mask: u64 = 1u64 << (slot_index & 63u64);
+                            match occupied[slot_index] || (seen_free_words[word_index] & bit_mask) != 0u64 {
                                 true -> SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED,
                                 false -> {
-                                    seen_free[word] = seen_free[word] | mask;
+                                    seen_free_words[word_index] = seen_free_words[word_index] | bit_mask;
                                     SLOT_STORAGE_OK
                                 }
                             }
@@ -1136,14 +715,14 @@ public machine slot_arena_validate_storage(
             };
             transition status == SLOT_STORAGE_OK {
                 false -> status,
-                true -> scan_free_bitset(item_count, occupied, free_indices, seen_free, index + 1u64)
+                true -> scan_free_bitset(item_count, occupied, free_indices, seen_free_words, word_count, entry_index + 1u64)
             }
         }
     }
 }
 
-// Unbounded slice-backed generational slot directory, lifting the 256-slot cap
-// of inline `SlotArena` via caller-supplied backing slices and 2x grow.
+// Unbounded slice-backed generational slot directory over caller-supplied
+// backing slices with 2x grow.
 public data SlotArenaView [copy] {
     len: u64;
     active_count: u64;
@@ -1275,6 +854,44 @@ machine slot_view_materialize_metadata(
     }
 }
 
+// Always appends a fresh slot at the tail (never reuses free slots).
+public machine slot_arena_view_append(
+    view: @mutable SlotArenaView,
+    generations: @mutable [u32],
+    occupied: @mutable [bool8]
+) -> |handles|::OptHandle {
+    let outcome: |handles|::OptHandle = match view.fresh_generation > 0u32 && view.len < view.cap && view.len < 4294967295u64 && view.cap <= generations.length
+            && view.cap <= occupied.length {
+        false -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() },
+        true -> {
+            let slot_index: u64 = view.len;
+            let arena_index: u32 = (slot_index + 1u64) as u32;
+            let generation: u32 = view.fresh_generation;
+            match !view.implicit_slot_metadata {
+                true -> {
+                    generations[slot_index] = generation;
+                    occupied[slot_index] = true;
+                },
+                _ -> {}
+            };
+            view.len = slot_index + 1u64;
+            match view.active_count < view.cap {
+                true -> {
+                    view.active_count = view.active_count + 1u64;
+                },
+                _ -> {}
+            };
+            slot_view_bump_revision(view);
+            |handles|::OptHandle {
+                some: true,
+                handle: |handles|::handle_from_parts(arena_index, generation)
+            }
+        }
+    };
+    outcome
+}
+
+// Allocates a slot, reusing the LIFO free list if non-empty, otherwise appending.
 public machine slot_arena_view_alloc(
     view: @mutable SlotArenaView,
     generations: @mutable [u32],
@@ -1320,38 +937,88 @@ public machine slot_arena_view_alloc(
                         _ -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() }
                     }
                 },
+                _ -> slot_arena_view_append(view, generations, occupied)
+            }
+    };
+    outcome
+}
+
+public machine slot_arena_view_alloc_span(
+    view: @mutable SlotArenaView,
+    generations: @mutable [u32],
+    occupied: @mutable [bool8],
+    count: u32
+) -> |handles|::OptHandleSpan {
+    let outcome: |handles|::OptHandleSpan = match view.fresh_generation == 0u32 || view.len > view.cap || view.cap > generations.length || view.cap > occupied.length {
+        true -> |handles|::OptHandleSpan { some: false, span: |handles|::span_empty() },
+        _ ->
+            match count == 0u32 {
+                true -> |handles|::OptHandleSpan { some: true, span: |handles|::span_empty() },
                 _ -> {
-                    match view.fresh_generation > 0u32 && view.len < view.cap && view.len < 4294967295u64 {
-                        false -> |handles|::OptHandle { some: false, handle: |handles|::handle_invalid() },
+                    let span_count: u64 = count as u64;
+                    let start_length: u64 = view.len;
+                    match span_count <= view.cap - start_length && start_length < 4294967295u64 && span_count <= 4294967295u64 - start_length {
                         true -> {
-                            let slot_index: u64 = view.len;
-                            let arena_index: u32 = (slot_index + 1u64) as u32;
-                            let generation: u32 = view.fresh_generation;
+                            let start_index: u32 = (start_length + 1u64) as u32;
+                            let start_generation: u32 = view.fresh_generation;
+                            let end_length: u64 = start_length + span_count;
                             match !view.implicit_slot_metadata {
-                                true -> {
-                                    generations[slot_index] = generation;
-                                    occupied[slot_index] = true;
-                                },
+                                true -> fill_span_meta(generations, occupied, start_length, end_length, start_generation),
                                 _ -> {}
                             };
-                            view.len = slot_index + 1u64;
-                            match view.active_count < view.cap {
+                            view.len = end_length;
+                            match view.active_count <= view.cap - span_count && view.active_count <= 18446744073709551615u64 - span_count {
                                 true -> {
-                                    view.active_count = view.active_count + 1u64;
+                                    view.active_count = view.active_count + span_count;
                                 },
-                                _ -> {}
+                                _ -> {
+                                    view.active_count = view.cap;
+                                }
                             };
                             slot_view_bump_revision(view);
-                            |handles|::OptHandle {
+                            |handles|::OptHandleSpan {
                                 some: true,
-                                handle: |handles|::handle_from_parts(arena_index, generation)
+                                span: |handles|::span_from_parts(|handles|::handle_from_parts(start_index, start_generation), count)
                             }
-                        }
+                        },
+                        _ -> |handles|::OptHandleSpan { some: false, span: |handles|::span_empty() }
                     }
                 }
             }
     };
     outcome
+
+    machine fill_span_meta(
+        generations: @mutable [u32],
+        occupied: @mutable [bool8],
+        slot_index: u64,
+        end_length: u64,
+        generation: u32
+    )
+        requires slot_index <= end_length && end_length <= generations.length && end_length <= occupied.length
+        terminates by end_length - slot_index
+    {
+        transition slot_index < end_length {
+            true -> fill_span_meta_advance(generations, occupied, slot_index, end_length, generation),
+            _ -> {}
+        }
+
+        machine fill_span_meta_advance(
+            generations: @mutable [u32],
+            occupied: @mutable [bool8],
+            slot_index: u64,
+            end_length: u64,
+            generation: u32
+        )
+            requires slot_index <= end_length && end_length <= generations.length && end_length <= occupied.length
+            terminates by end_length - slot_index
+            requires slot_index < end_length
+        {
+            generations[slot_index] = generation;
+            occupied[slot_index] = true;
+            fill_span_meta(generations, occupied, slot_index + 1u64, end_length, generation)
+        }
+    }
 }
 
 public machine slot_arena_view_resolve(
@@ -1394,6 +1061,82 @@ public machine slot_arena_view_resolve(
     outcome
 }
 
+public machine slot_arena_view_is_valid(
+    view: @SlotArenaView,
+    generations: @[u32],
+    occupied: @[bool8],
+    handle: |handles|::Handle
+) -> bool8 {
+    slot_arena_view_resolve(view, generations, occupied, handle).valid
+}
+
+public machine slot_arena_view_span_valid(
+    view: @SlotArenaView,
+    generations: @[u32],
+    occupied: @[bool8],
+    span: |handles|::HandleSpan
+) -> bool8 {
+    let outcome: bool8 = match |handles|::span_is_empty(span) {
+        true -> true,
+        _ ->
+            match span.start.arena_index == 0u32 || span.start.generation == 0u32 || view.len > view.cap {
+                true -> false,
+                _ -> {
+                    let start_index: u64 = (span.start.arena_index - 1u32) as u64;
+                    let span_count: u64 = span.count as u64;
+                    match start_index <= view.len && span_count <= view.len - start_index {
+                        false -> false,
+                        true -> {
+                            let end_index: u64 = start_index + span_count;
+                            match view.implicit_slot_metadata {
+                                true -> span.start.generation == view.fresh_generation,
+                                _ ->
+                                    match end_index <= generations.length && end_index <= occupied.length {
+                                        true -> check_slots(generations, occupied, start_index, end_index, span.start.generation),
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine check_slots(
+        generations: @[u32],
+        occupied: @[bool8],
+        slot_index: u64,
+        end_index: u64,
+        generation: u32
+    ) -> bool8
+        requires slot_index <= end_index && end_index <= generations.length && end_index <= occupied.length
+        terminates by end_index - slot_index
+    {
+        transition slot_index < end_index {
+            true -> check_slots_advance(generations, occupied, slot_index, end_index, generation),
+            _ -> true
+        }
+
+        machine check_slots_advance(
+            generations: @[u32],
+            occupied: @[bool8],
+            slot_index: u64,
+            end_index: u64,
+            generation: u32
+        ) -> bool8
+            requires slot_index <= end_index && end_index <= generations.length && end_index <= occupied.length
+            terminates by end_index - slot_index
+            requires slot_index < end_index
+        {
+            transition occupied[slot_index] && generations[slot_index] == generation {
+                true -> check_slots(generations, occupied, slot_index + 1u64, end_index, generation),
+                _ -> false
+            }
+        }
+    }
+}
+
 public machine slot_arena_view_free(
     view: @mutable SlotArenaView,
     generations: @mutable [u32],
@@ -1415,11 +1158,11 @@ public machine slot_arena_view_free(
                         true -> {
                             slot_view_materialize_metadata(view, generations, occupied);
                             occupied[slot_index] = false;
-                            let next_gen: u32 = match generations[slot_index] < 4294967295u32 {
+                            let next_generation: u32 = match generations[slot_index] < 4294967295u32 {
                                 true -> generations[slot_index] + 1u32,
                                 _ -> 1u32
                             };
-                            generations[slot_index] = next_gen;
+                            generations[slot_index] = next_generation;
                             free_indices[free_slot] = handle.arena_index;
                             view.free_len = free_slot + 1u64;
                             view.fresh = false;
@@ -1444,6 +1187,76 @@ public machine slot_arena_view_free(
         }
     };
     outcome
+}
+
+// Clears all rows and advances `fresh_generation` past the highest generation
+// ever issued by any slot, invalidating every prior handle without ABA reuse.
+public machine slot_arena_view_clear(
+    view: @mutable SlotArenaView,
+    generations: @[u32]
+) {
+    let bounded_count: u64 = match view.len <= view.cap {
+        true -> view.len,
+        _ -> view.cap
+    };
+    let slot_count: u64 = match bounded_count <= generations.length {
+        true -> bounded_count,
+        _ -> generations.length
+    };
+    let latest_generation: u32 = match view.implicit_slot_metadata {
+        true -> view.fresh_generation,
+        _ -> max_slot_generation(generations, 0u64, slot_count, view.fresh_generation)
+    };
+    let next_generation: u32 = match latest_generation < 4294967295u32 {
+        true -> latest_generation + 1u32,
+        _ -> 1u32
+    };
+    view.len = 0u64;
+    view.active_count = 0u64;
+    view.fresh_generation = next_generation;
+    view.fresh = true;
+    view.implicit_slot_metadata = true;
+    view.free_len = 0u64;
+    slot_view_bump_revision(view);
+    match view.rewrite_revision < 18446744073709551615u64 {
+        true -> {
+            view.rewrite_revision = view.rewrite_revision + 1u64;
+        },
+        _ -> {}
+    };
+
+    machine max_slot_generation(
+        generations: @[u32],
+        slot_index: u64,
+        slot_count: u64,
+        best_generation: u32
+    ) -> u32
+        requires slot_index <= slot_count && slot_count <= generations.length
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            true -> max_slot_generation_advance(generations, slot_index, slot_count, best_generation),
+            _ -> best_generation
+        }
+
+        machine max_slot_generation_advance(
+            generations: @[u32],
+            slot_index: u64,
+            slot_count: u64,
+            best_generation: u32
+        ) -> u32
+            requires slot_index <= slot_count && slot_count <= generations.length
+            terminates by slot_count - slot_index
+            requires slot_index < slot_count
+        {
+            let slot_generation: u32 = generations[slot_index];
+            let next_best: u32 = match slot_generation > best_generation {
+                true -> slot_generation,
+                _ -> best_generation
+            };
+            max_slot_generation(generations, slot_index + 1u64, slot_count, next_best)
+        }
+    }
 }
 
 // Migrates slot directory metadata into larger caller-supplied slices.

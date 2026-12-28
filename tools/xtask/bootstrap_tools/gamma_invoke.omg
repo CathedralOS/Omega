@@ -904,7 +904,7 @@ machine run_evaluator(
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        mutable scratch_chunk: [u8; 65536];
+        mutable scratch_chunk: [u8; 4096];
         blocks? step_available(stdout_pipe, output_buffer, @mutable scratch_chunk[..], was_truncated)
 
         machine step_available(
@@ -913,7 +913,7 @@ machine run_evaluator(
             chunk_storage: @mutable [u8],
             truncated_so_far: bool8
         ) -> PipeDrainState
-            requires chunk_storage.length == 65536u64
+            requires chunk_storage.length == 4096u64
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory
@@ -944,7 +944,7 @@ machine run_evaluator(
                                         state: PipeDrainState { truncated: false, read_error: false }
                                     },
                                 false -> {
-                                    let bytes_to_read: u64 = |byte_buffer|::min_u64(count, 65536u64);
+                                    let bytes_to_read: u64 = |byte_buffer|::min_u64(count, 4096u64);
                                     match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk_storage, bytes_to_read) {
                                         |console_process|::PipeTransferOutcome::Error { kind } ->
                                             match is_interrupted_error(kind) {
@@ -967,7 +967,7 @@ machine run_evaluator(
                                                         state: PipeDrainState { truncated: false, read_error: false }
                                                     },
                                                 false -> {
-                                                    let clamped_read: u64 = |byte_buffer|::min_u64(read_count, 65536u64);
+                                                    let clamped_read: u64 = |byte_buffer|::min_u64(read_count, 4096u64);
                                                     let appended: PipeDrainState = append_capped_chunk(target_buffer, @chunk_storage[0..clamped_read], false);
                                                     PipeStepOutcome { continue_reading: !appended.truncated, state: appended }
                                                 }
@@ -994,7 +994,7 @@ machine run_evaluator(
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        mutable scratch_chunk: [u8; 131072];
+        mutable scratch_chunk: [u8; 4096];
         blocks? step_eof(stdout_pipe, output_buffer, @mutable scratch_chunk[..], was_truncated)
 
         machine step_eof(
@@ -1003,7 +1003,7 @@ machine run_evaluator(
             chunk_storage: @mutable [u8],
             truncated_so_far: bool8
         ) -> PipeDrainState
-            requires chunk_storage.length == 131072u64
+            requires chunk_storage.length == 4096u64
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory
@@ -1015,7 +1015,7 @@ machine run_evaluator(
                         state: PipeDrainState { truncated: true, read_error: false }
                     },
                 false ->
-                    match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk_storage, 131072u64) {
+                    match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk_storage, 4096u64) {
                         |console_process|::PipeTransferOutcome::Error { kind } ->
                             match is_interrupted_error(kind) {
                                 true -> PipeStepOutcome {
@@ -1034,7 +1034,7 @@ machine run_evaluator(
                                         state: PipeDrainState { truncated: false, read_error: false }
                                     },
                                 false -> {
-                                    let clamped_read: u64 = |byte_buffer|::min_u64(read_count, 131072u64);
+                                    let clamped_read: u64 = |byte_buffer|::min_u64(read_count, 4096u64);
                                     let appended: PipeDrainState = append_capped_chunk(target_buffer, @chunk_storage[0..clamped_read], false);
                                     PipeStepOutcome { continue_reading: !appended.truncated, state: appended }
                                 }

@@ -22,8 +22,6 @@ use {xtask_shared}/text_list.omg;
 //          ./target/release/xtask qualify arithmetic <omega-path> <new-directory> [decimal-seed]
 //          (also supports `bridge --output <new-directory> [--target <host>]`).
 
-const MAX_REQUESTED_SAMPLES: u64 = 200u64;
-
 data QualifyFlagParse [copy] {
     valid: bool8;
     help_requested: bool8;
@@ -1502,7 +1500,7 @@ public machine parse_and_validate_samples(
 {
     let outcome: OptionalTextList = match samples_argument.length == 0u64 {
         true -> {
-            |stderr|::ErrorConsole::write_line("qualify: request 1 through 200 exact programs before preparing a producer");
+            |stderr|::ErrorConsole::write_line("qualify: request at least 1 exact program before preparing a producer");
             OptionalTextList { valid: false, list: |text_list|::text_list_create() }
         },
         false -> blocks? split_and_verify_step(repository_root, samples_argument, 0u64, |text_list|::text_list_create())
@@ -1524,9 +1522,9 @@ public machine parse_and_validate_samples(
         let count_now: u64 = |text_list|::text_list_count(@accumulated);
         let outcome: OptionalTextList = match cursor >= csv_text.length {
             true ->
-                match count_now == 0u64 || count_now > MAX_REQUESTED_SAMPLES {
+                match count_now == 0u64 {
                     true -> {
-                        |stderr|::ErrorConsole::write_line("qualify: request 1 through 200 exact programs before preparing a producer");
+                        |stderr|::ErrorConsole::write_line("qualify: request at least 1 exact program before preparing a producer");
                         OptionalTextList { valid: false, list: move accumulated }
                     },
                     false -> OptionalTextList { valid: true, list: move accumulated }
@@ -1534,7 +1532,7 @@ public machine parse_and_validate_samples(
             false -> {
                 let comma_offset: u64 = |byte_buffer|::find_byte_from(csv_text, 44u8, cursor);
                 let sample_relative_path: @[u8] = |byte_buffer|::trim_ascii_bytes(@csv_text[cursor..comma_offset]);
-                let duplicate_or_invalid: bool8 = !is_valid_sample_rel_path(sample_relative_path) || count_now >= MAX_REQUESTED_SAMPLES || |text_list|::text_list_contains(
+                let duplicate_or_invalid: bool8 = !is_valid_sample_rel_path(sample_relative_path) || |text_list|::text_list_contains(
                     @accumulated,
                     sample_relative_path
                 );
