@@ -164,6 +164,12 @@ public machine read(
                                         false -> refused
                                     }
                                 },
+                                place.resident_source != 0u32 && |returned_borrow|::is_referent_place(place, input) -> {
+                                    match |codec|::primitive_carrier(input, place.storage, to) && |codec|::push_referent_read(input, op, place.id, result) {
+                                        true -> ReadResult { value: value, next_op: op +| 1, released: false },
+                                        false -> refused
+                                    }
+                                },
                                 |codec|::push_primitive_read(input, op, |projection|::whole(place), place.storage, result) ->
                                     ReadResult { value: value, next_op: op +| 1, .. },
                                 _ -> refused

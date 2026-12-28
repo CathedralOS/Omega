@@ -1,4 +1,5 @@
 // A checked return preserves the access and identity of its source parameter.
+use production/values/index_evidence.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
@@ -28,12 +29,39 @@ public machine establish(
     let index: u64 = (value as u64) -| 1;
     let outcome: u64 = match {
         index >= program.insts.length || param <= first_parameter || param > input.structural_param_count || param > input.structural_params.length -> 0,
-        |lowered_program|::insts_at(program, index).op != |lowered_program|::OP_LOAD_LOCAL && |lowered_program|::insts_at(program, index).op != |lowered_program|::OP_PARAM ->
-            0,
-        (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
-            0,
-        !matches_parameter(input, source.id, source.access, first_parameter, param) -> 0,
-        _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
+        _ -> {
+            let source_op: u8 = |lowered_program|::insts_at(program, index).op;
+            let whole_producer: bool8 = source_op == |lowered_program|::OP_LOAD_LOCAL || source_op == |lowered_program|::OP_PARAM;
+            let projected_producer: bool8 = source.seg_count > 0u32 && source.seg_count <= 16u32 && (whole_producer || source_op == |lowered_program|::OP_BORROW
+                || source_op == |lowered_program|::OP_FIELD_READ || source_op == |lowered_program|::OP_INDEX_READ || source_op == |lowered_program|::OP_CAST);
+            match {
+                !whole_producer && !projected_producer -> 0,
+                (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || source.id == 0u64 ->
+                    0,
+                source.seg_count == 0u32 && |projection|::whole(source) == 0u64 -> 0,
+                !matches_parameter(input, source.id, source.access, first_parameter, param) -> 0,
+                source.seg_count == 0u32 ->
+                    |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. }),
+                _ -> {
+                    let path_start: u64 = |index_evidence|::operand(input, source.first_seg, source.seg_count);
+                    match path_start >= |codec|::CANONICAL_MAX_PATH_SEGS {
+                        true -> 0,
+                        false ->
+                            |codec|::establish_projected_reference(
+                                input,
+                                op,
+                                carrier,
+                                |codec|::PublishedStructArg {
+                                    place_id: source.id,
+                                    access: source.access,
+                                    first_seg: path_start as u32,
+                                    seg_count: source.seg_count
+                                }
+                            )
+                    }
+                }
+            }
+        }
     };
     outcome
 
@@ -83,6 +111,11 @@ public machine temporary(
     outcome
 }
 
+data ConsumerMatch [copy] {
+    slot: u64;
+    local: u64;
+}
+
 // A returned loan moves between a value and its current binding until a
 // single read, replacement or consuming call ends it. Only scalar literals
 // can intervene without observing the borrowed storage.
@@ -93,9 +126,91 @@ public machine consumer_slot(
     next: u64,
     remaining: u64
 ) -> u64 {
-    let access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference));
+    find_consumer(typed, program, reference, next, remaining).slot
+}
+
+// A single-use returned loan can retire at its sole consumer. If the
+// returned value or its bound local is reused later in the block, keep it
+// live as a block-scoped resident instead.
+public machine single_consumer(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    reference: u32,
+    next: u64,
+    remaining: u64
+) -> u64 {
+    let found: ConsumerMatch = find_consumer(typed, program, reference, next, remaining);
+    let block_end: u64 = next +| remaining;
     let outcome: u64 = match {
-        next == 0 || access == 0 || |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE -> 0,
+        found.slot == 0u64 -> 0u64,
+        found.slot +| 1u64 >= block_end -> found.slot,
+        reused_after(program, next, found.local, found.slot +| 1u64, block_end) -> 0u64,
+        _ -> found.slot
+    };
+    outcome
+
+    machine args_mention_value(
+        program: @|lowered_program|::LoweredProgram,
+        target_value: u64,
+        start: u64,
+        count: u64
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match {
+            count == 0u64 -> false,
+            start >= program.args.length || start >= (program.arg_count as u64) -> true,
+            (|lowered_program|::args_at(program, start) as u64) == target_value -> true,
+            _ -> args_mention_value(program, target_value, start + 1u64, count - 1u64)
+        };
+        outcome
+    }
+
+    machine reused_after(
+        program: @|lowered_program|::LoweredProgram,
+        call_value: u64,
+        bound_local: u64,
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match {
+            cursor == limit -> false,
+            cursor >= program.insts.length || cursor >= (program.inst_count as u64) -> true,
+            _ -> {
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let op: u8 = instruction.op;
+                let uses_local: bool8 = bound_local != 0u64 && (op == |lowered_program|::OP_LOAD_LOCAL || op == |lowered_program|::OP_STORE_LOCAL)
+                    && (instruction.arg_a as u64) == bound_local;
+                let uses_call_arg: bool8 = (op == |lowered_program|::OP_CALL || op == |lowered_program|::OP_BOUNDARY_CALL || op == |lowered_program|::OP_INDIRECT_CALL)
+                    && args_mention_value(program, call_value, instruction.arg_b as u64, instruction.imm_u64);
+                let uses_call_direct: bool8 = op != |lowered_program|::OP_LOAD_LOCAL && op != |lowered_program|::OP_PARAM && op != |lowered_program|::OP_CALL
+                    && op != |lowered_program|::OP_BOUNDARY_CALL && op != |lowered_program|::OP_CONST_INT && op != |lowered_program|::OP_CONST_UINT
+                    && op != |lowered_program|::OP_CONST_BOOL && op != |lowered_program|::OP_CONST_INTEGER128 && op != |lowered_program|::OP_CONST_FLOAT
+                    && op != |lowered_program|::OP_CONST_BYTES && (((op != |lowered_program|::OP_STORE_LOCAL) && (instruction.arg_a as u64) == call_value)
+                    || (instruction.arg_b as u64) == call_value);
+                match uses_local || uses_call_arg || uses_call_direct {
+                    true -> true,
+                    false -> reused_after(program, call_value, bound_local, cursor + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_consumer(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    reference: u32,
+    next: u64,
+    remaining: u64
+) -> ConsumerMatch {
+    let access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference));
+    let outcome: ConsumerMatch = match {
+        next == 0 || access == 0 || |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE -> ConsumerMatch { .. },
         _ -> follow(typed, program, reference, access, next, 0, next, remaining)
     };
     outcome
@@ -109,11 +224,12 @@ public machine consumer_slot(
         local: u64,
         slot: u64,
         remaining: u64
-    ) -> u64
+    ) -> ConsumerMatch
         terminates by remaining
     {
-        let outcome: u64 = match {
-            remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> 0,
+        let none: ConsumerMatch = ConsumerMatch { .. };
+        let outcome: ConsumerMatch = match {
+            remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> none,
             _ -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
                 let first_operand: u64 = instruction.arg_a as u64;
@@ -132,24 +248,24 @@ public machine consumer_slot(
                                 instruction.imm_u64,
                                 false
                             ) {
-                            true -> slot,
-                            false -> 0
+                            true -> ConsumerMatch { slot: slot, local: local },
+                            false -> none
                         },
                     instruction.op == |lowered_program|::OP_DEREF && access != |tags|::ACCESS_WRITE_ONLY_BORROW && value != 0 && first_operand == value && instruction.type_id == referent ->
-                        slot,
-                    instruction.op != |lowered_program|::OP_STORE_LOCAL && instruction.op != |lowered_program|::OP_LOAD_LOCAL -> 0,
+                        ConsumerMatch { slot: slot, local: local },
+                    instruction.op != |lowered_program|::OP_STORE_LOCAL && instruction.op != |lowered_program|::OP_LOAD_LOCAL -> none,
                     first_operand == 0 || first_operand > program.locals.length || first_operand > program.local_count as u64 || |lowered_program|::locals_at(program, first_operand - 1).is_param || |lowered_program|::locals_at(program, first_operand - 1).type_id != reference || instruction.imm_u64 != 0 ->
-                        0,
+                        none,
                     instruction.op == |lowered_program|::OP_LOAD_LOCAL ->
                         match first_operand == local && value == 0 && second_operand == 0 && instruction.type_id == reference {
                             true -> follow(typed, program, reference, access, slot + 1, local, slot + 1, remaining - 1),
-                            false -> 0
+                            false -> none
                         },
                     instruction.type_id == reference && value != 0 && second_operand == value ->
                         follow(typed, program, reference, access, 0, first_operand, slot + 1, remaining - 1),
                     first_operand == local && !|lowered_program|::locals_at(program, first_operand - 1).is_mutable && writable(access) && instruction.type_id == referent && second_operand > 0 && second_operand <= slot ->
-                        slot,
-                    _ -> 0
+                        ConsumerMatch { slot: slot, local: local },
+                    _ -> none
                 }
             }
         };

@@ -157,7 +157,19 @@ machine record_uses(
         |lowered_ir|::OP_LOG_NOT -> invalid_use(marks, slot, row.arg_a as u64),
         |lowered_ir|::OP_DEREF -> invalid_use(marks, slot, row.arg_a as u64),
         |lowered_ir|::OP_CAST -> invalid_use(marks, slot, row.arg_a as u64),
-        |lowered_ir|::OP_BORROW -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_BORROW -> {
+            let borrowed_id: u64 = row.arg_a as u64;
+            match borrowed_id > 0u64 && borrowed_id <= slot && borrowed_id <= marks.length && borrowed_id <= program.insts.length && |lowered_ir|::insts_at(
+                    program,
+                    borrowed_id - 1u64
+                ).op == |lowered_ir|::OP_FIELD_READ && marks[borrowed_id - 1u64] != OTHER_USE {
+                true -> {
+                    marks[borrowed_id - 1u64] = SCALAR_PROJECTION;
+                    true
+                },
+                false -> invalid_use(marks, slot, borrowed_id)
+            }
+        },
         |lowered_ir|::OP_COLLECTION_LENGTH -> invalid_use(marks, slot, row.arg_a as u64),
         |lowered_ir|::OP_STORAGE_ALIGNMENT -> invalid_use(marks, slot, row.arg_a as u64),
         |lowered_ir|::OP_STORAGE_ADDRESS -> invalid_use(marks, slot, row.arg_a as u64),

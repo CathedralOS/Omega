@@ -260,10 +260,11 @@ public machine projected_root(
     let entry_position: u64 = value.first_seg as u64;
     let seg_count: u64 = value.seg_count as u64;
     let depth: u64 = path.count;
-    let borrow_access: bool8 = value.access == |tags|::ACCESS_SHARED_BORROW || value.access == |tags|::ACCESS_MUTABLE_BORROW || value.access == |tags|::ACCESS_WRITE_ONLY_BORROW;
+    let valid_access: bool8 = value.access == |tags|::ACCESS_SHARED_BORROW || value.access == |tags|::ACCESS_MUTABLE_BORROW || value.access == |tags|::ACCESS_WRITE_ONLY_BORROW
+        || (value.access == |tags|::ACCESS_OWNED && value.storage == 0u64);
     let outcome: u64 = match {
         seg_count == 0u64 -> value.id,
-        value.id == 0u64 || !borrow_access || depth > path.segments.length || seg_count > path.segments.length - depth -> 0u64,
+        value.id == 0u64 || !valid_access || depth > path.segments.length || seg_count > path.segments.length - depth -> 0u64,
         entry_position > input.path_seg_count || seg_count > input.path_seg_count - entry_position || entry_position > input.path_segs.length || seg_count > input.path_segs.length - entry_position ->
             0u64,
         !append_prefix_reversed(input, path, entry_position, depth, seg_count) -> 0u64,
@@ -336,6 +337,7 @@ public machine transfer(
         !valid || path.count == 0u64 || path.count > 16u64 || root >= values.length || root >= program.insts.length || slot >= program.insts.length -> invalid,
         _ -> {
             let parent: Place = values[root];
+            let origin_place: u64 = projected_root(input, parent, @mutable path);
             let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root);
             let local: u64 = (base.arg_a as u64) -| 1;
             let key: u64 = (|lowered_program|::insts_at(program, slot).type_id as u64) -| 1;
@@ -343,18 +345,19 @@ public machine transfer(
             let local_root: bool8 = (base.op == |lowered_program|::OP_LOAD_LOCAL || base.op == |lowered_program|::OP_PARAM) && base.arg_a != 0
                 && local < program.locals.length;
             let rvalue_root: bool8 = base.op == |lowered_program|::OP_CALL || base.op == |lowered_program|::OP_BOUNDARY_CALL || base.op == |lowered_program|::OP_INDIRECT_CALL
-                || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_BLOCK_PARAM
-                || base.op == |lowered_program|::OP_FIELD_READ;
+                || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_ARRAY_INIT
+                || base.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || base.op == |lowered_program|::OP_BLOCK_PARAM || base.op == |lowered_program|::OP_FIELD_READ
+                || base.op == |lowered_program|::OP_INDEX_READ || base.op == |lowered_program|::OP_CAST;
             match {
                 !local_root && !rvalue_root -> invalid,
-                parent.access != |tags|::ACCESS_OWNED || whole(parent) == 0 || key >= map.ids.length -> invalid,
+                parent.access != |tags|::ACCESS_OWNED || origin_place == 0 || path.count > 16 || key >= map.ids.length -> invalid,
                 _ -> {
                     let entry_id: u64 = |storage|::id_at(map, key);
                     match entry_id != 0 && append_path(@path, input, path.count, false) {
                         false -> invalid,
                         true ->
                             Place {
-                                id: |codec|::push_projected_move(input, producer, entry_id, parent.id, first),
+                                id: |codec|::push_projected_move(input, producer, entry_id, origin_place, first),
                                 access: |tags|::ACCESS_OWNED,
                                 storage: entry_id,
                                 ..

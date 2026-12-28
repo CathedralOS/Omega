@@ -310,8 +310,27 @@ machine establish_with_window(
                 array_type > 0u32 && (array_type as u64) <= map.ids.length -> |storage|::id_at(map, (array_type - 1u32) as u64),
                 _ -> 0
             };
+            let root_slot: u64 = match whole_source {
+                true -> entry_slot,
+                false -> path.root
+            };
+            let immutable_owned_local: bool8 = match root_place.access == |tags|::ACCESS_OWNED && root_slot < program.insts.length {
+                false -> false,
+                true -> {
+                    let root_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root_slot);
+                    let root_local_id: u64 = root_inst.arg_a as u64;
+                    match (root_inst.op == |lowered_program|::OP_LOAD_LOCAL || root_inst.op == |lowered_program|::OP_PARAM) && root_local_id > 0u64
+                            && root_local_id <= program.locals.length && root_local_id <= (program.local_count as u64) {
+                        false -> false,
+                        true -> {
+                            let root_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, root_local_id - 1u64);
+                            |types|::type_kind(@typed.pool, root_local.type_id as u32) != |types|::TY_KIND_REFERENCE && !root_local.is_mutable
+                        }
+                    }
+                }
+            };
             let source_ok: bool8 = match mutable_view {
-                true -> root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_MUTABLE_BORROW,
+                true -> (root_place.access == |tags|::ACCESS_OWNED && !immutable_owned_local) || root_place.access == |tags|::ACCESS_MUTABLE_BORROW,
                 false ->
                     root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_SHARED_BORROW || root_place.access == |tags|::ACCESS_MUTABLE_BORROW
             };

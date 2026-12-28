@@ -2,6 +2,7 @@ use production/values/index_evidence.omg;
 // A match can carry one result from each arm. Owned nominal values use
 // a structural edge argument and a block place, never a scalar value id.
 use production/values/field_projection.omg as projection;
+use production/values/collection_views.omg;
 use production/machines/boolean_edges.omg;
 use cleanup.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -32,6 +33,18 @@ public machine borrowed_scalar_reference(
         && |storage|::scalar_referent(typed, target)
 }
 
+public machine borrowed_slice_view(
+    typed: @|types|::LoweredTypes,
+    ty: u32
+) -> bool8 {
+    let target: u32 = |types|::type_data_a(@typed.pool, ty);
+    let access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty));
+    |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_c(@typed.pool, ty) == 0u32 && |types|::type_kind(
+        @typed.pool,
+        target
+    ) == |types|::TY_KIND_SLICE && (access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW)
+}
+
 public machine parameter(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -43,40 +56,37 @@ public machine parameter(
 ) -> |projection|::Place {
     let invalid: |projection|::Place = |projection|::Place { .. };
     let scalar_reference: bool8 = borrowed_scalar_reference(typed, ty);
-    let shared_byte_view: bool8 = |views|::shared_bytes(@typed.pool, ty);
-    let reference_access: u8 = match {
-        scalar_reference -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
-        shared_byte_view -> |tags|::ACCESS_SHARED_BORROW,
-        _ -> |tags|::ACCESS_OWNED
+    let shared_byte_view: bool8 = !scalar_reference && |views|::shared_bytes(@typed.pool, ty);
+    let slice_view: bool8 = !scalar_reference && !shared_byte_view && borrowed_slice_view(typed, ty);
+    let is_borrow: bool8 = scalar_reference || shared_byte_view || slice_view;
+    let reference_access: u8 = match is_borrow {
+        true -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
+        false -> |tags|::ACCESS_OWNED
     };
-    let storage_type: u32 = match scalar_reference {
+    let storage_type: u32 = match is_borrow {
         true -> |types|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    let declared: |storage|::Declaration = match shared_byte_view {
-        true -> {
-            let view_id: u64 = |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input);
-            match view_id != 0u64 {
-                true -> |storage|::Declaration::Ready { id: view_id },
-                false -> |storage|::Declaration::Unsupported
+    let declared_id: u64 = match {
+        shared_byte_view -> |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input),
+        slice_view && (|views|::byte_view_access(@typed.pool, ty) != 0u8 || |views|::shared_byte_list(@typed.pool, ty)) ->
+            |views|::parameter(@typed.pool, ty, |storage|::ids_mut_slice(map), input),
+        slice_view && |collection_views|::scalar_slice(@typed.pool, ty) -> |collection_views|::declare_scalar_slice(typed, ty, map, input),
+        _ ->
+            match |storage|::declare(resolved, typed, program, storage_type, is_borrow, map, input) {
+                |storage|::Declaration::Ready { id } -> id,
+                _ -> 0u64
             }
-        },
-        false -> |storage|::declare(resolved, typed, program, storage_type, scalar_reference, map, input)
     };
-    let outcome: |projection|::Place = match declared {
-        |storage|::Declaration::Ready { id } -> {
-            match {
-                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
-                !eligible(input.structural_types[id - 1], scalar_reference) -> invalid,
-                _ -> |projection|::Place {
-                        id: |codec|::push_block_place(input, block_id),
-                        storage: id,
-                        access: reference_access,
-                        ..
-                    }
+    let outcome: |projection|::Place = match {
+        declared_id == 0u64 || declared_id > input.structural_type_count || declared_id > input.structural_types.length -> invalid,
+        !eligible(input.structural_types[declared_id - 1u64], scalar_reference) -> invalid,
+        _ -> |projection|::Place {
+                id: |codec|::push_block_place(input, block_id),
+                storage: declared_id,
+                access: reference_access,
+                ..
             }
-        },
-        _ -> invalid
     };
     outcome
 }
@@ -237,14 +247,18 @@ public machine argument(
             let instruction_start_index: u64 = destination.inst_start as u64;
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source - 1);
             let scalar_reference: bool8 = borrowed_scalar_reference(typed, instruction.type_id as u32);
-            let shared_byte_view: bool8 = |views|::shared_bytes(@typed.pool, instruction.type_id as u32);
-            let expected_reference_access: u8 = match scalar_reference {
+            let shared_byte_view: bool8 = !scalar_reference && |views|::shared_bytes(@typed.pool, instruction.type_id as u32);
+            let slice_view: bool8 = !scalar_reference && !shared_byte_view && borrowed_slice_view(typed, instruction.type_id as u32);
+            let expected_reference_access: u8 = match scalar_reference || slice_view {
                 true -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, instruction.type_id as u32)),
                 false -> |tags|::ACCESS_OWNED
             };
             let valid_scalar_ref_producer: bool8 = instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_LOAD_LOCAL
                 || instruction.op == |lowered_program|::OP_PARAM || instruction.op == |lowered_program|::OP_CAST || instruction.op == |lowered_program|::OP_BLOCK_PARAM;
             let key: u64 = (instruction.type_id as u64) -| 1;
+            let slice_key: u64 = (|types|::type_data_a(@typed.pool, instruction.type_id as u32) as u64) -| 1;
+            let slice_storage_ok: bool8 = (slice_key < map.ids.length && |storage|::id_at(map, slice_key) == value.storage) || (key < map.ids.length
+                && |storage|::id_at(map, key) == value.storage);
             match {
                 destination.inst_count == 0 || instruction_start_index >= program.insts.length || |lowered_program|::insts_at(program, instruction_start_index).op != |lowered_program|::OP_BLOCK_PARAM ->
                     false,
@@ -254,7 +268,8 @@ public machine argument(
                 scalar_reference && (!valid_scalar_ref_producer || value.access != expected_reference_access) -> false,
                 shared_byte_view && (|projection|::whole(value) == 0 || value.access != |tags|::ACCESS_SHARED_BORROW || value.storage == 0 || value.storage > input.structural_type_count || value.storage > input.structural_types.length || !|codec|::shared_byte_view(input.structural_types[value.storage - 1])) ->
                     false,
-                !scalar_reference && !shared_byte_view && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
+                slice_view && (value.access != expected_reference_access || |projection|::whole(value) == 0 || !slice_storage_ok) -> false,
+                !scalar_reference && !shared_byte_view && !slice_view && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
                     false,
                 _ -> {
                     let path_start: u64 = |index_evidence|::operand(input, value.first_seg, value.seg_count);
