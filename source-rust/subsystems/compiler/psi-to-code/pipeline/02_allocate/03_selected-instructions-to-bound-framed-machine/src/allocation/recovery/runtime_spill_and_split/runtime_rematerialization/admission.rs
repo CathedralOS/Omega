@@ -165,7 +165,7 @@ pub(crate) struct Admission<'source> {
     pub victim: &'source VirtualRegister,
     pub lineage: Lineage,
     pub kind: SelectedInstructionKind, // Definition instruction kind regenerated before each use.
-    pub source_register: Option<VirtualRegisterId>, // Scalar input for a broadcast, packed load or pointer offset.
+    pub operands: &'source selected_instructions::SelectedOperands, // Verified inputs followed by a single output.
     pub provenance: SelectedInstructionProvenance,
     pub first_instruction: u32, // Starting fresh `SelectedInstructionId`.
     pub first_register: u32,    // Starting fresh `VirtualRegisterId`.
@@ -254,6 +254,41 @@ pub(crate) fn admit_in_batch<'source>(
     )
 }
 
+/// Only encodings that preserve flags for every legal assignment, including
+/// when the destination aliases an input. For example, a shift by one can
+/// become SHL instead of LEA after coloring and must stay out of this list.
+pub(crate) fn x86_scalar_input_count(
+    architecture: target::Architecture,
+    kind: SelectedInstructionKind,
+) -> Option<usize> {
+    use SelectedInstructionKind as Kind;
+    if architecture != target::Architecture::X86_64 {
+        return None;
+    }
+    if matches!(
+        kind,
+        Kind::AddShiftedLeftI64 { shift: 1..=3 } | Kind::ByteViewAddress | Kind::WrappingAddI64
+    ) {
+        return Some(2);
+    }
+    let extension = matches!(
+        kind,
+        Kind::ZeroExtendU8
+            | Kind::ZeroExtendU16
+            | Kind::ZeroExtendU32
+            | Kind::SignExtendI8
+            | Kind::SignExtendI16
+            | Kind::SignExtendI32
+    );
+    let subtract = matches!(
+        kind,
+        Kind::WrappingSubtractI64Immediate {
+            immediate: semantic_vocabulary::IntegerValue::Unsigned(value)
+        } if value <= i32::MAX as u128
+    );
+    (extension || subtract || super::single_lea_offset(architecture, kind)).then_some(1)
+}
+
 fn admit_inner<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -313,7 +348,7 @@ fn admit_inner<'source>(
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
     let keys = environment.selected_keys_ref();
     let mut initializer = None;
-    let mut source_register: Option<VirtualRegisterId> = None;
+    let mut input_count = 0;
     let abi_stack_alignment_bytes = 16u16;
     let mut frame_address_alignment_is_one = false;
     let valid_pure_lineage = || match lineage {
@@ -337,8 +372,8 @@ fn admit_inner<'source>(
     let is_pure_constant = defined_instruction
         .kind
         .is_pure_constant_rematerialization();
-    let is_offset =
-        super::single_lea_offset(environment.target().architecture, defined_instruction.kind);
+    let scalar_inputs =
+        x86_scalar_input_count(environment.target().architecture, defined_instruction.kind);
     let row_key = match remat_class {
         RematerializationClass::MaterializeI64 => {
             let scalar_payload = match victim.scalar_type {
@@ -580,17 +615,21 @@ fn admit_inner<'source>(
             if local_batch
                 || !valid_pure_lineage()
                 || has_memory_access()
-                || !stable_broadcast_source(
-                    function,
-                    scalar.virtual_register,
-                    block_index,
-                    definition,
-                    dominance,
-                )
+                || !function
+                    .virtual_register(scalar.virtual_register)
+                    .is_some_and(|source| {
+                        source.entry_fixed_view.is_none()
+                            && (!function.is_entry_register(source)
+                                || matches!(
+                                    source.origin,
+                                    VirtualRegisterOrigin::EntryParameter { .. }
+                                ))
+                            && stable_input(function, source, block_index, definition, dominance)
+                    })
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            source_register = Some(scalar.virtual_register);
+            input_count = 1;
             // Wide GPR broadcasts use the corresponding GPR-to-vector load row.
             let key = if matches!(
                 defined_instruction.kind,
@@ -638,7 +677,7 @@ fn admit_inner<'source>(
             ) {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            source_register = Some(base_register);
+            input_count = 1;
             let load_key = if matches!(
                 defined_instruction.kind,
                 SelectedInstructionKind::PackedLoad512 { .. }
@@ -659,26 +698,15 @@ fn admit_inner<'source>(
             };
             load_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
-        RematerializationClass::None if is_offset => {
+        RematerializationClass::None => {
+            input_count = scalar_inputs.ok_or(RuntimeRematerializationError::UnsupportedValue)?;
             if local_batch || !valid_pure_lineage() || has_memory_access() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            let [base, _] = defined_instruction.operands.as_slice() else {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            };
-            source_register = Some(base.virtual_register);
-            if matches!(
+            keys.for_semantic(selected_instructions::instructions::machine_semantic_kind(
                 defined_instruction.kind,
-                SelectedInstructionKind::AddressOffset { .. }
-            ) {
-                keys.address_offset
-                    .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
-            } else {
-                keys.add_i64_immediate
-            }
-        }
-        RematerializationClass::None => {
-            return Err(RuntimeRematerializationError::UnsupportedValue);
+            ))
+            .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
     };
     if local_batch && initializer.is_none() {
@@ -687,51 +715,37 @@ fn admit_inner<'source>(
     let row = environment
         .constraint(row_key)
         .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
-    let (row_operand, def_operand) = if let Some(src_reg) = source_register {
-        let [src_row_op, def_row_op] = row.operands.as_slice() else {
-            return Err(RuntimeRematerializationError::ConstraintMismatch);
-        };
-        if src_row_op.access != RegisterOperandAccess::Use
-            || src_row_op.fixed_view.is_some()
-            || src_row_op.tied_to.is_some()
-            || src_row_op.early_clobber
-        {
-            return Err(RuntimeRematerializationError::ConstraintMismatch);
-        }
-        if defined_instruction.constraint != row.key
-            || defined_instruction.operands.len() != 2
-            || defined_instruction.implicit_uses != row.implicit_uses
-            || defined_instruction.implicit_defs != row.implicit_defs
-            || defined_instruction.clobbers != row.clobbers
-        {
-            return Err(RuntimeRematerializationError::UnsupportedValue);
-        }
-        let src_op = &defined_instruction.operands[0];
-        if src_op.virtual_register != src_reg
-            || src_op.operand != src_row_op.operand
-            || src_op.access != RegisterOperandAccess::Use
-            || src_op.class != src_row_op.class
-            || src_op.fixed_view.is_some()
-            || src_op.tied_to.is_some()
-            || src_op.early_clobber
-        {
-            return Err(RuntimeRematerializationError::UnsupportedValue);
-        }
-        (def_row_op, &defined_instruction.operands[1])
-    } else {
-        let [row_operand] = row.operands.as_slice() else {
-            return Err(RuntimeRematerializationError::ConstraintMismatch);
-        };
-        if defined_instruction.constraint != row.key
-            || defined_instruction.operands.len() != 1
-            || defined_instruction.implicit_uses != row.implicit_uses
-            || defined_instruction.implicit_defs != row.implicit_defs
-            || defined_instruction.clobbers != row.clobbers
-        {
-            return Err(RuntimeRematerializationError::UnsupportedValue);
-        }
-        (row_operand, &defined_instruction.operands[0])
-    };
+    let (row_operand, input_rows) = row
+        .operands
+        .as_slice()
+        .split_last()
+        .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
+    if input_rows.len() != input_count
+        || input_rows.iter().any(|input| {
+            input.access != RegisterOperandAccess::Use
+                || input.fixed_view.is_some()
+                || input.tied_to.is_some()
+                || input.early_clobber
+        })
+    {
+        return Err(RuntimeRematerializationError::ConstraintMismatch);
+    }
+    let (def_operand, inputs) = defined_instruction
+        .operands
+        .as_slice()
+        .split_last()
+        .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
+    if defined_instruction.constraint != row.key
+        || defined_instruction.implicit_uses != row.implicit_uses
+        || defined_instruction.implicit_defs != row.implicit_defs
+        || defined_instruction.clobbers != row.clobbers
+        || inputs.len() != input_count
+        || inputs.iter().zip(input_rows).any(|(input, constraint)| {
+            *input != selected_operand(constraint, input.virtual_register)
+        })
+    {
+        return Err(RuntimeRematerializationError::UnsupportedValue);
+    }
     // No allocated value may live in a unit the definition reads, so every
     // copy reads what the original read (the stack pointer).
     let physical = environment.physical().model();
@@ -747,7 +761,8 @@ fn admit_inner<'source>(
                 .implicit_uses
                 .iter()
                 .any(|unit| row.clobbers.contains(unit)))
-        || (is_pure_constant && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
+        || ((is_pure_constant || scalar_inputs.is_some())
+            && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
         || row_operand.access != RegisterOperandAccess::Def
         || row_operand.class != victim.class
         || row_operand.fixed_view.is_some()
@@ -756,13 +771,7 @@ fn admit_inner<'source>(
     {
         return Err(RuntimeRematerializationError::ConstraintMismatch);
     }
-    if def_operand.virtual_register != register
-        || def_operand.operand != row_operand.operand
-        || def_operand.access != RegisterOperandAccess::Def
-        || def_operand.class != victim.class
-        || def_operand.fixed_view.is_some()
-        || def_operand.tied_to.is_some()
-        || def_operand.early_clobber
+    if *def_operand != selected_operand(row_operand, register)
         || matches!(victim.origin, VirtualRegisterOrigin::InstructionScratch { operand, .. }
             if operand != def_operand.operand)
     {
@@ -941,10 +950,9 @@ fn admit_inner<'source>(
                 }
             }
         }
-        // Offset copies need the very same base value. Limit them to
-        // instruction uses in this block, with the base already live through
-        // the last copy. Extending a dead base would just move the pressure.
-        if is_offset && (current_block_index != block_index || uses != previous_uses) {
+        // Scalar recipes handle instruction reads only. An outgoing argument
+        // or a terminator use would need a separate proof of input liveness.
+        if scalar_inputs.is_some() && uses != previous_uses {
             return Err(RuntimeRematerializationError::UnsupportedUse);
         }
         if let Some((start_idx, end_idx)) = function
@@ -988,6 +996,15 @@ fn admit_inner<'source>(
                                 }
                                 continue;
                             }
+                            // Foreign-call bindings retain a separate producer identity.
+                            if scalar_inputs.is_some()
+                                && matches!(
+                                    instruction.kind,
+                                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                                )
+                            {
+                                return Err(RuntimeRematerializationError::UnsupportedUse);
+                            }
                             body_use = Some((start_idx + offset, operand_index));
                             if local_batch && operand.fixed_view.is_some() {
                                 return Err(RuntimeRematerializationError::UnsupportedUse);
@@ -1016,35 +1033,63 @@ fn admit_inner<'source>(
             }
         }
         if uses != previous_uses {
+            if scalar_inputs.is_some() {
+                let (last_use, _) =
+                    body_use.ok_or(RuntimeRematerializationError::UnsupportedUse)?;
+                if !inputs.iter().all(|input| {
+                    read_at_or_after(
+                        function,
+                        current_block_index,
+                        last_use,
+                        input.virtual_register,
+                    )
+                }) {
+                    return Err(RuntimeRematerializationError::UnsupportedUse);
+                }
+            }
             use_blocks.push(current_block_index);
         }
     }
     if !defined || uses == 0 {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
-    if is_offset
-        && let Some(base) = source_register
-        && !base_live_through_offset_uses(function, block_index, base, register)
-    {
-        return Err(RuntimeRematerializationError::UnsupportedUse);
-    }
-    // For 1-input rematerializations, require that
-    // rematerializing strictly shortens `register`'s live range: if `register`
-    // has only a single use immediately after its definition (e.g. a freshly
-    // rematerialized load), re-rematerializing it makes zero progress.
-    if source_register.is_some()
-        && uses == 1
+    // Rebuilding a fresh copy immediately before its only consumer makes
+    // no progress, even when the consumer reads that copy more than once.
+    if !inputs.is_empty()
+        && (scalar_inputs.is_some() || uses == 1)
         && use_blocks.as_slice() == [block_index]
-        && let Some(def_pos) = function
+        && function
             .blocks
             .instruction_index_in_block(block_index, definition)
-        && let Some((first_use, last_use)) = function
-            .blocks
-            .block_register_instruction_span(block_index, register)
-        && first_use == def_pos
-        && last_use <= def_pos + 1
+            .is_some_and(|position| {
+                let last_use = body_use.map_or(
+                    function.blocks[block_index].instructions.len(),
+                    |(position, _)| position,
+                );
+                last_use == position + 1
+            })
     {
         return Err(RuntimeRematerializationError::UnsupportedValue);
+    }
+    if scalar_inputs.is_some() {
+        for (position, input) in inputs.iter().enumerate() {
+            if inputs[..position]
+                .iter()
+                .any(|previous| previous.virtual_register == input.virtual_register)
+            {
+                continue;
+            }
+            if input.virtual_register == register
+                || !function
+                    .virtual_register(input.virtual_register)
+                    .is_some_and(|source| {
+                        source.class == input.class
+                            && stable_input(function, source, block_index, definition, dominance)
+                    })
+            {
+                return Err(RuntimeRematerializationError::UnsupportedUse);
+            }
+        }
     }
     let base_scan = match batch_ctx {
         Some(context) => context.base_scan,
@@ -1134,7 +1179,7 @@ fn admit_inner<'source>(
         victim,
         lineage,
         kind: defined_instruction.kind,
-        source_register,
+        operands: &defined_instruction.operands,
         provenance: match lineage {
             Lineage::Value(source_value) if is_pure_constant => {
                 SelectedInstructionProvenance::from_data(
@@ -1225,8 +1270,7 @@ impl OwnedRematTemplate {
 
 impl Admission<'_> {
     pub(crate) fn can_batch_zero_input(&self) -> bool {
-        if self.source_register.is_some() || self.initializer.is_some() || self.clobbers_live_units
-        {
+        if self.operands.len() != 1 || self.initializer.is_some() || self.clobbers_live_units {
             return false;
         }
         let settlements = &self.function.boundary_settlements;
@@ -1242,7 +1286,7 @@ impl Admission<'_> {
     }
 
     pub(crate) fn into_owned_template(self) -> OwnedRematTemplate {
-        debug_assert!(self.source_register.is_none());
+        debug_assert_eq!(self.operands.len(), 1);
         OwnedRematTemplate {
             register: self.victim.id,
             use_blocks: self.use_blocks,
@@ -1284,20 +1328,11 @@ pub(crate) fn materialization(
 ) -> Result<Materialization, RuntimeRematerializationError> {
     let instruction = SelectedInstructionId(fresh(next_instruction)?);
     let register = VirtualRegisterId(fresh(next_register)?);
-    let (row_operand, operands) = if let Some(src_reg) = admitted.source_register {
-        (
-            &admitted.row.operands[1],
-            vec![
-                selected_operand(&admitted.row.operands[0], src_reg),
-                selected_operand(&admitted.row.operands[1], register),
-            ],
-        )
-    } else {
-        (
-            &admitted.row.operands[0],
-            vec![selected_operand(&admitted.row.operands[0], register)],
-        )
-    };
+    let mut operands = admitted.operands.clone();
+    let output = operands
+        .last_mut()
+        .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
+    output.virtual_register = register;
     Ok(Materialization {
         register: VirtualRegister {
             id: register,
@@ -1317,7 +1352,7 @@ pub(crate) fn materialization(
                 }
                 Lineage::Scratch => VirtualRegisterOrigin::InstructionScratch {
                     instruction,
-                    operand: row_operand.operand,
+                    operand: output.operand,
                 },
             },
             definition_site: admitted.victim.definition_site,
@@ -1327,7 +1362,7 @@ pub(crate) fn materialization(
             id: instruction,
             kind: admitted.kind,
             constraint: admitted.row.key,
-            operands: operands.into(),
+            operands,
             implicit_uses: admitted.row.implicit_uses.as_slice().into(),
             implicit_defs: admitted.row.implicit_defs.as_slice().into(),
             clobbers: admitted.row.clobbers.as_slice().into(),
@@ -1390,11 +1425,13 @@ fn single_def_info(
             .block_register_instruction_span(b_idx, virtual_register_id)
         {
             for instruction in &block.instructions[span_start..=span_end] {
-                if instruction.operands.iter().any(|operand| {
-                    operand.virtual_register == virtual_register_id
-                        && operand.access != RegisterOperandAccess::Use
-                }) {
-                    if found.is_some() {
+                for operand in &instruction.operands {
+                    if operand.virtual_register != virtual_register_id
+                        || operand.access == RegisterOperandAccess::Use
+                    {
+                        continue;
+                    }
+                    if found.is_some() || operand.access != RegisterOperandAccess::Def {
                         return None;
                     }
                     found = Some((b_idx, instruction));
@@ -1434,28 +1471,22 @@ fn single_def_info(
     Some(found)
 }
 
-fn stable_broadcast_source(
+/// A live-in has no writes. Otherwise the only write must be the declared
+/// producer and must precede the original computation on every path.
+fn stable_input(
     function: &SelectedFunction,
-    register: VirtualRegisterId,
+    source: &VirtualRegister,
     block: usize,
-    broadcast: SelectedInstructionId,
+    computation: SelectedInstructionId,
     dominance: &BlockDominance,
 ) -> bool {
-    let Some(source) = function.virtual_register(register) else {
-        return false;
-    };
-    if source.entry_fixed_view.is_some() {
-        return false;
-    }
-    match single_def_info(function, register) {
+    match single_def_info(function, source.id) {
         None => false,
-        Some(None) => matches!(source.origin, VirtualRegisterOrigin::EntryParameter { .. }),
+        Some(None) => function.is_entry_register(source),
         Some(Some((definition_block, instruction))) => {
-            if source.origin.origin_instruction() != Some(instruction.id)
-                || !instruction.operands.iter().any(|operand| {
-                    operand.virtual_register == register
-                        && operand.access == RegisterOperandAccess::Def
-                })
+            if function.is_entry_register(source)
+                || source.entry_fixed_view.is_some()
+                || source.origin.origin_instruction() != Some(instruction.id)
             {
                 return false;
             }
@@ -1465,10 +1496,45 @@ fn stable_broadcast_source(
             function
                 .blocks
                 .instruction_index_in_block(block, instruction.id)
-                .zip(function.blocks.instruction_index_in_block(block, broadcast))
+                .zip(
+                    function
+                        .blocks
+                        .instruction_index_in_block(block, computation),
+                )
                 .is_some_and(|(definition, use_index)| definition < use_index)
         }
     }
+}
+
+/// A stable input read at or after the last regenerated use in a block
+/// must already be live at every insertion point in that block. A span is
+/// only a search bound, since short blocks can return the entire body.
+fn read_at_or_after(
+    function: &SelectedFunction,
+    block: usize,
+    last_use: usize,
+    register: VirtualRegisterId,
+) -> bool {
+    let reads_input = |instruction: &SelectedInstruction| {
+        instruction.operands.iter().any(|operand| {
+            operand.virtual_register == register && operand.access == RegisterOperandAccess::Use
+        })
+    };
+    let body = &function.blocks[block];
+    if reads_input(control(&body.terminator).0) {
+        return true;
+    }
+    let Some((_, end)) = function
+        .blocks
+        .block_register_instruction_span(block, register)
+    else {
+        return false;
+    };
+    end >= last_use
+        && body.instructions[last_use..=end]
+            .iter()
+            .rev()
+            .any(reads_input)
 }
 
 /// Returns `true` iff `base_reg` is an unpinned SSA single-def pointer register
@@ -1610,44 +1676,6 @@ fn is_provably_readonly_single_def_base(
             continue;
         }
         return false;
-    }
-    false
-}
-
-fn base_live_through_offset_uses(
-    function: &SelectedFunction,
-    block: usize,
-    base: VirtualRegisterId,
-    offset: VirtualRegisterId,
-) -> bool {
-    let Some((definition, last_use)) = function
-        .blocks
-        .block_register_instruction_span(block, offset)
-    else {
-        return false;
-    };
-    let Some((_, last_base)) = function.blocks.block_register_instruction_span(block, base) else {
-        return false;
-    };
-    if base == offset || last_base < last_use {
-        return false;
-    }
-    // A later definition alone does not establish liveness. The first
-    // reference at or beyond the last offset use must read the old base.
-    for (index, instruction) in function.blocks[block].instructions[definition..=last_base]
-        .iter()
-        .enumerate()
-    {
-        for operand in &instruction.operands {
-            if operand.virtual_register == base {
-                if operand.access != RegisterOperandAccess::Use {
-                    return false;
-                }
-                if definition + index >= last_use {
-                    return true;
-                }
-            }
-        }
     }
     false
 }

@@ -2,6 +2,7 @@
 // bookkeeping, and spill/split/rematerialization ranking for recovery.
 
 use super::*;
+use crate::allocation::rewrites::runtime_rematerialization::{admission, rewrite};
 use crate::register_mask::RegisterMask;
 
 #[cfg(test)]
@@ -1634,90 +1635,6 @@ pub(super) enum RematChoice {
     ),
 }
 
-/// Reject an offset before rewriting if the input is not one stable value
-/// or if recomputing it would make the input live at any new point.
-/// The instruction rewrite still checks the exact supported use sites.
-fn offset_base_is_live(
-    body: &selected_instructions::SelectedFunction,
-    ranges: &FunctionLiveRanges,
-    register: VirtualRegisterId,
-    dominance: &BlockDominance,
-) -> bool {
-    use super::next_use::range_for;
-    use register_model::RegisterOperandAccess;
-    let Some(definition) = body
-        .virtual_register(register)
-        .and_then(|value| value.origin.origin_instruction())
-    else {
-        return false;
-    };
-    let Some(block) = body.blocks.instruction_block(definition) else {
-        return false;
-    };
-    let Some(position) = body.blocks.instruction_index_in_block(block, definition) else {
-        return false;
-    };
-    let instruction = &body.blocks[block].instructions[position];
-    let [base, _] = instruction.operands.as_slice() else {
-        return false;
-    };
-    let Some(input) = body.virtual_register(base.virtual_register) else {
-        return false;
-    };
-    let (Some(source), Some(result)) = (range_for(ranges, input.id), range_for(ranges, register))
-    else {
-        return false;
-    };
-    if input.id == register
-        || ranges
-            .edge_transfers
-            .iter()
-            .any(|transfer| transfer.parameter == input.id)
-    {
-        return false;
-    }
-    let mut writes = ranges
-        .occurrences(source)
-        .iter()
-        .filter(|operand| operand.access != RegisterOperandAccess::Use);
-    if let Some(write) = writes.next() {
-        if write.access != RegisterOperandAccess::Def
-            || writes.next().is_some()
-            || input.origin.origin_instruction() != Some(write.instruction)
-            || body.is_entry_register(input)
-        {
-            return false;
-        }
-        let Some(producer) = body.blocks.instruction_block(write.instruction) else {
-            return false;
-        };
-        if !dominance.dominates(producer, block)
-            || (producer == block
-                && !body
-                    .blocks
-                    .instruction_index_in_block(block, write.instruction)
-                    .is_some_and(|index| index < position))
-        {
-            return false;
-        }
-    } else if !body.is_entry_register(input) {
-        return false;
-    }
-    // A common base can span the whole function. Search its ordered
-    // fragments by point instead of scanning every block for each use.
-    let inputs = ranges.fragments(source);
-    let results = ranges.fragments(result);
-    !results.is_empty()
-        && results.iter().all(|fragment| {
-            let position = inputs.partition_point(|input| input.end <= fragment.start);
-            inputs.get(position).is_some_and(|input| {
-                input.block == fragment.block
-                    && input.start <= fragment.start
-                    && fragment.end <= input.end
-            })
-        })
-}
-
 pub(super) fn admissible_rematerialization_batched(
     domain: Option<&FailedDomain<'_>>,
     scope: RewriteScope,
@@ -1726,7 +1643,7 @@ pub(super) fn admissible_rematerialization_batched(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &mut Option<BlockDominance>,
-    pending_remats: &mut crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
+    pending_remats: &mut rewrite::PendingRematBatch,
     allow_queue: bool,
 ) -> Result<Option<RematChoice>, RuntimeSpillAllocationError> {
     let candidates = ranked_rematerializations(domain, scope, roster, selected, environment);
@@ -1737,73 +1654,40 @@ pub(super) fn admissible_rematerialization_batched(
     let admit_context = if cand_len >= 2 {
         let function_index = candidates[0].1.0;
         let plan = selected.selected_plan();
-        plan.functions.get(function_index).and_then(|function| {
-            crate::allocation::rewrites::runtime_rematerialization::admission::BatchAdmitContext::build(
-                plan, function, budget,
-            )
-        })
+        plan.functions
+            .get(function_index)
+            .and_then(|function| admission::BatchAdmitContext::build(plan, function, budget))
     } else {
         None
     };
     for (_, (function, register)) in candidates {
         let step_dom = step_dominance(dominance, selected, function)?;
-        let body = &selected.selected_plan().functions[function];
-        if roster.cached_remat_kind(body, register) == Some(RematerializableKind::CheapOffset)
-            && !domain
-                .is_some_and(|failed| offset_base_is_live(body, failed.ranges, register, step_dom))
-        {
-            roster.mark_remat_inadmissible(register);
-            continue;
-        }
         let can_queue = allow_queue
             && (pending_remats.is_empty() || pending_remats.function() == Some(function));
-        if can_queue {
-            match crate::allocation::rewrites::runtime_rematerialization::admission::admit_with_context(
-                selected,
-                function,
-                register,
-                environment,
-                budget,
-                step_dom,
-                pending_remats.added_uses(),
-                admit_context.as_ref(),
-            ) {
-                Ok(admitted) if admitted.can_batch_zero_input() => {
-                    pending_remats.push(function, admitted.into_owned_template());
-                    return Ok(Some(RematChoice::Queued((function, register))));
-                }
-                Ok(_) => {
-                    if let Ok(remat) = crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_selected_runtime_value_with_context(
-                        selected,
-                        function,
-                        register,
-                        environment,
-                        budget,
-                        step_dom,
-                        admit_context.as_ref(),
-                    ) {
-                        return Ok(Some(RematChoice::Applied((function, register), remat)));
-                    }
-                    roster.mark_remat_inadmissible(register);
-                }
-                Err(_) => {
-                    roster.mark_remat_inadmissible(register);
-                }
-            }
+        let pending_uses = if can_queue {
+            pending_remats.added_uses()
         } else {
-            match crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_selected_runtime_value_with_context(
-                selected,
-                function,
-                register,
-                environment,
-                budget,
-                step_dom,
-                admit_context.as_ref(),
-            ) {
-                Ok(remat) => return Ok(Some(RematChoice::Applied((function, register), remat))),
-                Err(_) => roster.mark_remat_inadmissible(register),
+            0
+        };
+        if let Ok(admitted) = admission::admit_with_context(
+            selected,
+            function,
+            register,
+            environment,
+            budget,
+            step_dom,
+            pending_uses,
+            admit_context.as_ref(),
+        ) {
+            if can_queue && admitted.can_batch_zero_input() {
+                pending_remats.push(function, admitted.into_owned_template());
+                return Ok(Some(RematChoice::Queued((function, register))));
+            }
+            if let Ok(remat) = rewrite::rematerialize_admitted(selected, function, admitted) {
+                return Ok(Some(RematChoice::Applied((function, register), remat)));
             }
         }
+        roster.mark_remat_inadmissible(register);
     }
     Ok(None)
 }
@@ -1932,7 +1816,7 @@ pub(super) fn ranked_rematerializations(
         let max_occs = match kind {
             RematerializableKind::CheapImmediate => MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES,
             RematerializableKind::Immediate => MAX_PREEMPTIVE_IMM_OCCURRENCES,
-            RematerializableKind::CheapFrameAddress | RematerializableKind::CheapOffset => {
+            RematerializableKind::CheapFrameAddress | RematerializableKind::CheapScalar => {
                 MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES
             }
             RematerializableKind::FrameAddress => MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
@@ -1941,7 +1825,7 @@ pub(super) fn ranked_rematerializations(
             kind,
             RematerializableKind::CheapImmediate
                 | RematerializableKind::CheapFrameAddress
-                | RematerializableKind::CheapOffset
+                | RematerializableKind::CheapScalar
         ) && body
             .virtual_register(reg)
             .is_some_and(|value| Some(value.class) == x86_gpr);
@@ -1978,7 +1862,7 @@ enum RematerializableKind {
     CheapImmediate,
     Immediate,
     CheapFrameAddress,
-    CheapOffset,
+    CheapScalar,
     FrameAddress,
 }
 
@@ -1988,7 +1872,7 @@ impl RematerializableKind {
         match self {
             Self::CheapImmediate => 0,
             Self::Immediate => 1,
-            Self::CheapFrameAddress | Self::CheapOffset => 2,
+            Self::CheapFrameAddress | Self::CheapScalar => 2,
             Self::FrameAddress => 3,
         }
     }
@@ -2031,7 +1915,7 @@ pub(super) fn cheap_frame(
 ) -> bool {
     matches!(
         rematerializable_kind(body, architecture, register, None),
-        Some(RematerializableKind::CheapFrameAddress | RematerializableKind::CheapOffset)
+        Some(RematerializableKind::CheapFrameAddress | RematerializableKind::CheapScalar)
     )
 }
 
@@ -2081,13 +1965,8 @@ fn rematerializable_kind(
         .get(instruction_index)?;
     use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
     match defined.kind.rematerialization_class() {
-        Class::None
-            if crate::allocation::rewrites::runtime_rematerialization::single_lea_offset(
-                architecture,
-                defined.kind,
-            ) =>
-        {
-            Some(RematerializableKind::CheapOffset)
+        Class::None if admission::x86_scalar_input_count(architecture, defined.kind).is_some() => {
+            Some(RematerializableKind::CheapScalar)
         }
         Class::PackedMaterializeZero
         | Class::PackedMaterializeZero256
