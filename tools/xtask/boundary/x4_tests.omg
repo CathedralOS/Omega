@@ -1,24 +1,22 @@
-// Phase X4 core smoke, arena/slab-spill, evaluated options, and optimization inventory tests.
+// Core smoke, buffer/arena growth, evaluated options/TSV, and optimization inventory tests (`Suite::run`).
 
-use byte_buffers.omg;
-use dependencies.omg;
 use evaluated.omg;
 use linear_pipeline.omg;
 use native_stages.omg;
 use package_dirs.omg;
 use paths.omg;
-use runtime.omg;
 use source_packages_composition.omg;
 use source_packages_contracts.omg;
 use source_pipeline.omg;
 use subsystems_rules.omg;
+use support.omg;
 use x4_tests_helpers.omg;
-use {xtask_shared}/optimization_inventory.omg;
-use {xtask_shared}/text_list.omg as shared_text_list;
-
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/optimization_inventory.omg;
+use {xtask_shared}/text_list.omg;
 
 public trait Suite {
     machine run()
@@ -32,10 +30,9 @@ machine test_static_tables(
 ) -> bool8
     reaches none
 {
-    let package_name: @[u8] = |package_dirs|::catalog_name("source/subsystems/compiler/psi");
-    let package_matched: bool8 = |byte_buffers|::slice_equal(package_name, "compiler_psi");
+    let package_matched: bool8 = |byte_buffer|::bytes_equal(|package_dirs|::catalog_name("source/subsystems/compiler/psi"), "compiler_psi");
     let stage_matched: bool8 = |native_stages|::is_scoped_reader(|native_stages|::runtime_root(), |native_stages|::native_artifact());
-    let path_matched: bool8 = |byte_buffers|::slice_equal(|paths|::psi_source_relative_path(), "source-rust/subsystems/compiler/psi/psi.rs");
+    let path_matched: bool8 = |byte_buffer|::bytes_equal(|paths|::psi_source_relative_path(), "source-rust/subsystems/compiler/psi/psi.rs");
     let composition_matched: bool8 = (|source_packages_composition|::permits("source/subsystems/compiler/psi", "source/subsystems/compiler/psi/verify") == |source_packages_composition|::GRANT_PERMITTED)
         && (|source_packages_composition|::permits("source/subsystems/compiler/psi/artifact/codec", "source/subsystems/compiler/psi/artifact/wire") == |source_packages_composition|::GRANT_DENIED)
         && (|source_packages_composition|::permits("source/subsystems/compiler/psi/artifact/codec", "source/subsystems/compiler/psi/artifact/wire/child") == |source_packages_composition|::GRANT_PERMITTED)
@@ -107,8 +104,8 @@ machine test_static_tables(
     let rule_matched: bool8 = lanes_only && |subsystems_rules|::find_subsystem_rule_index("source/subsystems/compiler/facade/mod.omg") == 0i64
         && |subsystems_rules|::is_build_only_registration("source/subsystems/compiler/source-to-psi/build.omg", "source/subsystems/compiler/psi/artifact/wire");
     let source_stage_matched: bool8 = match |linear_pipeline|::source_stage_number("source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees") {
-        |byte_buffers|::FindOutcome::Found { index } -> index == 3u64,
-        |byte_buffers|::FindOutcome::NotFound -> false
+        |support|::IndexLookup::Found { index } -> index == 3u64,
+        |support|::IndexLookup::Missing -> false
     };
     let source_pipeline_matched: bool8 = source_stage_matched && |linear_pipeline|::links_another_source_stage(
         "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
@@ -120,13 +117,13 @@ machine test_static_tables(
         "source-rust/subsystems/compiler/source-to-psi/source-syntax",
         "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens"
     );
-    let source_edge_matched: bool8 = |source_pipeline|::forbidden_stage_edge(
+    let source_edge_matched: bool8 = !|source_pipeline|::forbidden_stage_edge(
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/tokens.omg"
-    ) == false && |source_pipeline|::forbidden_stage_edge(
+    ) && |source_pipeline|::forbidden_stage_edge(
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
         "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
-    ) == true;
+    );
     let stage_directories: bool8 = |source_pipeline|::aligned_bucket_allows(11, "constants") && |source_pipeline|::aligned_bucket_allows(11, "lookup")
         && |source_pipeline|::aligned_bucket_allows(11, "prelude") && |source_pipeline|::aligned_bucket_allows(11, "resolve") && |source_pipeline|::aligned_bucket_allows(
         11,
@@ -152,67 +149,6 @@ public machine run_tables_smoke()
     |x4_tests_helpers|::require_true(test_static_tables());
 }
 
-machine check_arena_roundtrip(
-) -> u64
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: u64 = match |runtime|::arena_create(4096u64) {
-        |runtime|::TextArenaCreateOutcome::Failed -> 1u64,
-        |runtime|::TextArenaCreateOutcome::Ok { arena as arena_initial } ->
-            match |runtime|::arena_push_bytes(move arena_initial, "hello world") {
-                |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
-                    |runtime|::arena_release(move failed_arena);
-                    2u64
-                },
-                |runtime|::TextArenaPushOutcome::Ok { arena as arena_pushed, span } ->
-                    match |runtime|::record_list_create(16u64, 8u64) {
-                        |runtime|::RecordListCreateOutcome::Failed -> {
-                            |runtime|::arena_release(move arena_pushed);
-                            3u64
-                        },
-                        |runtime|::RecordListCreateOutcome::Ok { list as list_initial } ->
-                            match |runtime|::span_list_push(move list_initial, span) {
-                                |runtime|::RecordListPushOutcome::Failed { list as failed_list } -> {
-                                    |runtime|::record_list_release(move failed_list);
-                                    |runtime|::arena_release(move arena_pushed);
-                                    4u64
-                                },
-                                |runtime|::RecordListPushOutcome::Ok { list as list_pushed, index as _ } -> {
-                                    let got_span: |runtime|::TextSpan = |runtime|::span_list_get(@list_pushed, 0u64);
-                                    let equal_span: bool8 = got_span.offset == span.offset && got_span.length == span.length;
-                                    let copied_matched: bool8 = match |runtime|::arena_copy_to_new_buffer(@arena_pushed, got_span) {
-                                        |byte_buffers|::BufferCreateOutcome::Failed -> false,
-                                        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                                            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-                                            let matched: bool8 = buffer.length == 11u64 && |byte_buffers|::slice_equal(
-                                                @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)],
-                                                "hello world"
-                                            );
-                                            |byte_buffers|::buffer_release(move buffer);
-                                            matched
-                                        }
-                                    };
-                                    |runtime|::record_list_release(move list_pushed);
-                                    |runtime|::arena_release(move arena_pushed);
-                                    match equal_span && copied_matched {
-                                        true -> 0u64,
-                                        false ->
-                                            match equal_span {
-                                                false -> 5u64,
-                                                true -> 6u64
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
 public machine run_arena_and_slab_spill_test()
     satisfies Suite::run
     terminates?
@@ -220,96 +156,60 @@ public machine run_arena_and_slab_spill_test()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    |x4_tests_helpers|::require_true(check_arena_roundtrip() == 0u64);
+    mutable arena: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+    mutable spans: |dynamic_buffer|::DynamicBuffer<|support|::TextSpan> = |support|::vec_create::<|support|::TextSpan>(8u64);
+    let span: |support|::TextSpan = |support|::arena_push(@mutable arena, "hello world");
+    |support|::vec_push::<|support|::TextSpan>(@mutable spans, span);
+    let span_slice: @[|support|::TextSpan] = |dynamic_buffer|::as_slice::<|support|::TextSpan>(@spans);
+    let roundtrip_ok: bool8 = span_slice.length == 1u64 && span_slice[0].offset == span.offset && span_slice[0].length == 11u64 && |byte_buffer|::bytes_equal(
+        |support|::arena_slice(@arena, span_slice[0]),
+        "hello world"
+    );
+    |support|::vec_release::<|support|::TextSpan>(move spans);
+    |byte_buffer|::buffer_release(move arena);
 
-    let paged_outcome: |byte_buffers|::PagedCreateOutcome = |byte_buffers|::paged_create(65536u64);
-    match paged_outcome {
-        |byte_buffers|::PagedCreateOutcome::Failed -> {
-            crash Trap;
+    mutable template_chunk: |dynamic_buffer|::DynamicBuffer<u8> = |support|::vec_zeroed::<u8>(65536u64);
+    let chunk_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable template_chunk);
+    match chunk_mut.length >= 65536u64 {
+        true -> {
+            chunk_mut[0] = 65u8;
+            chunk_mut[65535] = 66u8;
         },
-        |byte_buffers|::PagedCreateOutcome::Ok { paged } ->
-            match |byte_buffers|::buffer_allocate(65536u64) {
-                |byte_buffers|::BufferCreateOutcome::Failed -> {
-                    |byte_buffers|::paged_release(move paged);
-                    crash Trap;
-                },
-                |byte_buffers|::BufferCreateOutcome::Ok { buffer as template_chunk } -> {
-                    mutable chunk_buffer: |byte_buffers|::DynamicBytes = move template_chunk;
-                    |byte_buffers|::buffer_set_length(@mutable chunk_buffer, 65536u64);
-                    let chunk_backing_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable chunk_buffer.run);
-                    match chunk_backing_bytes.length >= 65536u64 {
-                        true -> {
-                            chunk_backing_bytes[0] = 65u8;
-                            chunk_backing_bytes[65535] = 66u8;
-                        },
-                        false -> {}
-                    };
-                    let appended: |byte_buffers|::PagedModifyOutcome = append_spill_slabs(move paged, @chunk_buffer, 0u64, 40u64);
-                    |byte_buffers|::buffer_release(move chunk_buffer);
-                    match move appended {
-                        |byte_buffers|::PagedModifyOutcome::Failed { paged as failed_paged } -> {
-                            |byte_buffers|::paged_release(move failed_paged);
-                            crash Trap;
-                        },
-                        |byte_buffers|::PagedModifyOutcome::Ok { paged as filled_paged } -> {
-                            let count_matched: bool8 = filled_paged.slab_count >= 5u64 && filled_paged.length == 40u64 *| 65536u64;
-                            let byte_start_matched: bool8 = |byte_buffers|::paged_byte_at(@filled_paged, 0u64) == 65u8;
-                            let byte_mid_matched: bool8 = |byte_buffers|::paged_byte_at(@filled_paged, 34u64 *| 65536u64) == 65u8;
-                            let byte_tail_matched: bool8 = |byte_buffers|::paged_byte_at(@filled_paged, 39u64 *| 65536u64) == 65u8;
-                            let byte_tail_end_matched: bool8 = |byte_buffers|::paged_byte_at(@filled_paged, (39u64 *| 65536u64) +| 65535u64) == 66u8;
-                            match |byte_buffers|::paged_flatten_exact(move filled_paged) {
-                                |byte_buffers|::BufferCreateOutcome::Failed -> {
-                                    crash Trap;
-                                },
-                                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                                    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-                                    let flatten_matched: bool8 = buffer.length == 40u64 *| 65536u64 && match backing_bytes.length >= 40u64 *| 65536u64 {
-                                        false -> false,
-                                        true ->
-                                            backing_bytes[0] == 65u8 && backing_bytes[34u64 *| 65536u64] == 65u8 && backing_bytes[39u64 *| 65536u64] == 65u8
-                                                && backing_bytes[(39u64 *| 65536u64) +| 65535u64] == 66u8
-                                    };
-                                    |byte_buffers|::buffer_release(move buffer);
-                                    |x4_tests_helpers|::require_true(count_matched && byte_start_matched && byte_mid_matched && byte_tail_matched
-                                        && byte_tail_end_matched && flatten_matched);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        false -> {}
     };
+    mutable large_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(65536u64);
+    append_chunks(@mutable large_buffer, |dynamic_buffer|::as_slice::<u8>(@template_chunk), 0u64, 40u64);
+    |support|::vec_release::<u8>(move template_chunk);
 
-    machine append_spill_slabs(
-        paged: |byte_buffers|::PagedBytes,
-        chunk_buffer: @|byte_buffers|::DynamicBytes,
-        slab_index: u64,
-        total_slabs: u64
-    ) -> |byte_buffers|::PagedModifyOutcome
-        crashes? Trap
+    let full_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@large_buffer);
+    let spill_ok: bool8 = full_slice.length == 40u64 *| 65536u64 && full_slice[0] == 65u8 && full_slice[34u64 *| 65536u64] == 65u8 && full_slice[39u64 *| 65536u64] == 65u8
+        && full_slice[(39u64 *| 65536u64) +| 65535u64] == 66u8;
+    |byte_buffer|::buffer_release(move large_buffer);
+    |x4_tests_helpers|::require_true(roundtrip_ok && spill_ok);
+
+    machine append_chunks(
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        chunk: @[u8],
+        index: u64,
+        total: u64
+    )
+        requires index <= total
+        terminates by total - index
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates?
     {
-        let outcome: |byte_buffers|::PagedModifyOutcome = match slab_index < total_slabs {
-            false -> |byte_buffers|::PagedModifyOutcome::Ok { paged: move paged },
-            true -> {
-                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@chunk_buffer.run);
-                let chunk: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(chunk_buffer.length, backing_bytes.length)];
-                match |byte_buffers|::paged_append_bytes(move paged, chunk, 65536u64) {
-                    |byte_buffers|::PagedModifyOutcome::Failed { paged as failed_paged } ->
-                        |byte_buffers|::PagedModifyOutcome::Failed { paged: move failed_paged },
-                    |byte_buffers|::PagedModifyOutcome::Ok { paged as next_paged } ->
-                        append_spill_slabs(move next_paged, chunk_buffer, slab_index +| 1u64, total_slabs)
-                }
-            }
+        match index < total {
+            false -> {},
+            true -> |byte_buffer|::buffer_append_bytes(destination, chunk)
         };
-        outcome
+        transition index < total {
+            false -> {},
+            true -> append_chunks(destination, chunk, index + 1u64, total)
+        }
     }
 }
 
-// Fill each head with one byte, then request more contiguous space than
-// remains. The ninth spill packs the prefix. Check a write across that seam.
+// Verify buffer growth across seams, text list dedup sorting, and u64 string map roundtrip.
 public machine run_slab_rollover_test()
     satisfies Suite::run
     terminates?
@@ -317,53 +217,42 @@ public machine run_slab_rollover_test()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    match |byte_buffers|::paged_create(1u64) {
-        |byte_buffers|::PagedCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |byte_buffers|::PagedCreateOutcome::Ok { paged } -> spill(move paged, 9u64)
-    };
+    mutable packed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1u64);
+    append_repeated(@mutable packed, 8u64);
+    |byte_buffer|::buffer_append_bytes(@mutable packed, "yz");
+    let packed_ok: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@packed), "xxxxxxxxyz");
+    |byte_buffer|::buffer_release(move packed);
 
-    machine spill(
-        paged: |byte_buffers|::PagedBytes,
+    mutable map: |text_list|::StringMap = |text_list|::string_map_create();
+    |support|::u64_map_set(@mutable map, "alpha", 42u64);
+    |support|::u64_map_set(@mutable map, "beta", 99u64);
+    let alpha_ok: bool8 = match |support|::u64_map_get(@map, "alpha") {
+        |support|::IndexLookup::Found { index } -> index == 42u64,
+        |support|::IndexLookup::Missing -> false
+    };
+    let missing_ok: bool8 = match |support|::u64_map_get(@map, "gamma") {
+        |support|::IndexLookup::Missing -> true,
+        |support|::IndexLookup::Found { index as _ } -> false
+    };
+    |text_list|::string_map_release(move map);
+    |x4_tests_helpers|::require_true(packed_ok && alpha_ok && missing_ok);
+
+    machine append_repeated(
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        match |byte_buffers|::paged_append_bytes(move paged, "x", 1u64) {
-            |byte_buffers|::PagedModifyOutcome::Failed { paged as failed } -> {
-                |byte_buffers|::paged_release(move failed);
-                crash Trap;
-            },
-            |byte_buffers|::PagedModifyOutcome::Ok { paged as filled } ->
-                match remaining == 0u64 {
-                    true -> {
-                        mutable packed: |byte_buffers|::PagedBytes = move filled;
-                        |byte_buffers|::paged_write_bytes_at(@mutable packed, 8u64, "yz");
-                        let correct: bool8 = packed.length == 10u64 && packed.head_base == 9u64 && |byte_buffers|::paged_equal_slice(
-                            @packed,
-                            0u64,
-                            10u64,
-                            "xxxxxxxxyz"
-                        );
-                        |byte_buffers|::paged_release(move packed);
-                        |x4_tests_helpers|::require_true(correct);
-                    },
-                    false -> {
-                        let capacity: u64 = filled.head.run.count;
-                        match |byte_buffers|::paged_reserve_head(move filled, capacity, 1u64) {
-                            |byte_buffers|::PagedModifyOutcome::Failed { paged as rejected } -> {
-                                |byte_buffers|::paged_release(move rejected);
-                                crash Trap;
-                            },
-                            |byte_buffers|::PagedModifyOutcome::Ok { paged as next } -> spill(move next, remaining - 1u64)
-                        }
-                    }
-                }
+        match remaining == 0u64 {
+            true -> {},
+            false -> |byte_buffer|::buffer_append_byte(buffer, 120u8)
         };
+        transition remaining == 0u64 {
+            true -> {},
+            false -> append_repeated(buffer, remaining - 1u64)
+        }
     }
 }
 
@@ -387,22 +276,14 @@ public machine run_evaluated_options_tests()
     ];
     let valid_matched: bool8 = match |evaluated|::options_parse_slice(@valid_arguments[..]) {
         |evaluated|::OptionsParseOutcome::Error { message } -> {
-            match move message {
-                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                |byte_buffers|::BufferCreateOutcome::Failed -> {}
-            };
+            |byte_buffer|::buffer_release(move message);
             false
         },
         |evaluated|::OptionsParseOutcome::Ok { options } -> {
-            let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.target_name.run);
-            let profile_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.profile_name.run);
-            let matched: bool8 = options.entries_spans.count == 1u64 && options.has_target && !options.has_all_hosted && |byte_buffers|::slice_equal(
-                @target_backing_bytes[0..|byte_buffers|::min_u64(options.target_name.length, target_backing_bytes.length)],
+            let matched: bool8 = |text_list|::text_list_count(@options.entries) == 1u64 && options.has_target && !options.has_all_hosted && |byte_buffer|::bytes_equal(
+                |byte_buffer|::buffer_as_bytes(@options.target_name),
                 "linux_arm64"
-            ) && options.has_profile && |byte_buffers|::slice_equal(
-                @profile_backing_bytes[0..|byte_buffers|::min_u64(options.profile_name.length, profile_backing_bytes.length)],
-                "ci_profile"
-            ) && options.build_arguments_spans.count == 0u64;
+            ) && options.has_profile && |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@options.profile_name), "ci_profile") && |text_list|::text_list_count(@options.build_arguments) == 0u64;
             |evaluated|::options_release(move options);
             matched
         }
@@ -411,14 +292,11 @@ public machine run_evaluated_options_tests()
     let all_hosted_arguments: [@[u8]; 5] = ["a/build.omg", "b/build.omg", "--all-hosted", "--", "--flag"];
     let hosted_matched: bool8 = match |evaluated|::options_parse_slice(@all_hosted_arguments[..]) {
         |evaluated|::OptionsParseOutcome::Error { message } -> {
-            match move message {
-                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                |byte_buffers|::BufferCreateOutcome::Failed -> {}
-            };
+            |byte_buffer|::buffer_release(move message);
             false
         },
         |evaluated|::OptionsParseOutcome::Ok { options } -> {
-            let matched: bool8 = options.entries_spans.count == 2u64 && !options.has_target && options.has_all_hosted && options.build_arguments_spans.count == 1u64;
+            let matched: bool8 = |text_list|::text_list_count(@options.entries) == 2u64 && !options.has_target && options.has_all_hosted && |text_list|::text_list_count(@options.build_arguments) == 1u64;
             |evaluated|::options_release(move options);
             matched
         }
@@ -445,7 +323,6 @@ public machine run_evaluated_options_tests()
     machine expect_valid_target(
         target_name: @[u8]
     ) -> bool8
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
@@ -457,10 +334,7 @@ public machine run_evaluated_options_tests()
                 true
             },
             |evaluated|::OptionsParseOutcome::Error { message } -> {
-                match move message {
-                    |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                    |byte_buffers|::BufferCreateOutcome::Failed -> {}
-                };
+                |byte_buffer|::buffer_release(move message);
                 false
             }
         };
@@ -471,7 +345,6 @@ public machine run_evaluated_options_tests()
         arguments: @[@[u8]],
         expected_substring: @[u8]
     ) -> bool8
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
@@ -481,17 +354,11 @@ public machine run_evaluated_options_tests()
                 |evaluated|::options_release(move options);
                 false
             },
-            |evaluated|::OptionsParseOutcome::Error { message } ->
-                match move message {
-                    |byte_buffers|::BufferCreateOutcome::Failed -> false,
-                    |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-                        let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
-                        let matched: bool8 = |x4_tests_helpers|::bytes_contain(slice, expected_substring);
-                        |byte_buffers|::buffer_release(move buffer);
-                        matched
-                    }
-                }
+            |evaluated|::OptionsParseOutcome::Error { message } -> {
+                let matched: bool8 = |x4_tests_helpers|::bytes_contain(|byte_buffer|::buffer_as_bytes(@message), expected_substring);
+                |byte_buffer|::buffer_release(move message);
+                matched
+            }
         };
         outcome
     }
@@ -505,18 +372,18 @@ public machine run_optimization_inventory_tests()
     reaches |virtual_memory|::OsPageMemory
 {
     let tables_matched: bool8 = (|optimization_inventory|::OPTIMIZATION_TOTAL_COUNT == 77u64) && (|optimization_inventory|::OPTIMIZATION_PSI_COUNT == 9u64)
-        && (|optimization_inventory|::OPTIMIZATION_DEFAULT_COUNT == 28u64) && |byte_buffers|::slice_equal(
+        && (|optimization_inventory|::OPTIMIZATION_DEFAULT_COUNT == 28u64) && |byte_buffer|::bytes_equal(
         |optimization_inventory|::expected_variant_name(1u64),
         "ControlFlowCleanup"
     ) && (|optimization_inventory|::expected_variant_tag("ControlFlowCleanup") == 1u64) && |optimization_inventory|::expected_default_enabled(1u64);
 
-    let clean_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(0u64);
-    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
-    |dependencies|::violations_release(move clean_violations);
+    let clean_violations: |text_list|::TextList = run_generated_inventory_fixture(0u64);
+    let clean_matched: bool8 = |text_list|::text_list_count(@clean_violations) == 0u64;
+    |text_list|::text_list_release(move clean_violations);
 
-    let start_table_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(1u64);
+    let start_table_violations: |text_list|::TextList = run_generated_inventory_fixture(1u64);
     let start_table_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@start_table_violations, "`OPT_NAME_POOL` mismatch for `ControlFlowCleanup`") == 1u64;
-    |dependencies|::violations_release(move start_table_violations);
+    |text_list|::text_list_release(move start_table_violations);
 
     |x4_tests_helpers|::require_true(tables_matched && clean_matched && start_table_matched);
 }
@@ -528,19 +395,19 @@ public machine run_optimization_inventory_length_and_phase_tests()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let length_table_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(2u64);
+    let length_table_violations: |text_list|::TextList = run_generated_inventory_fixture(2u64);
     let length_table_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
         @length_table_violations,
         "`OPT_NAME_POOL` mismatch for `ControlFlowCleanup`"
     ) == 1u64;
-    |dependencies|::violations_release(move length_table_violations);
+    |text_list|::text_list_release(move length_table_violations);
 
-    let phase_table_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(3u64);
+    let phase_table_violations: |text_list|::TextList = run_generated_inventory_fixture(3u64);
     let phase_table_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
         @phase_table_violations,
         "`OPT_PHASE_TABLE` mismatch for `SelectedIncomingU12ExactAddImmediate`"
     ) == 1u64;
-    |dependencies|::violations_release(move phase_table_violations);
+    |text_list|::text_list_release(move phase_table_violations);
 
     |x4_tests_helpers|::require_true(length_table_matched && phase_table_matched);
 }
@@ -552,16 +419,16 @@ public machine run_optimization_inventory_psi_tag_table_tests()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let psi_tag_table_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(4u64);
+    let psi_tag_table_violations: |text_list|::TextList = run_generated_inventory_fixture(4u64);
     let psi_tag_table_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@psi_tag_table_violations, "Psi/Opt tag tables missing or mismatched") == 1u64;
-    |dependencies|::violations_release(move psi_tag_table_violations);
+    |text_list|::text_list_release(move psi_tag_table_violations);
 
-    let psi_to_opt_table_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(5u64);
+    let psi_to_opt_table_violations: |text_list|::TextList = run_generated_inventory_fixture(5u64);
     let psi_to_opt_table_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
         @psi_to_opt_table_violations,
         "Psi/Opt tag tables missing or mismatched"
     ) == 1u64;
-    |dependencies|::violations_release(move psi_to_opt_table_violations);
+    |text_list|::text_list_release(move psi_to_opt_table_violations);
 
     |x4_tests_helpers|::require_true(psi_tag_table_matched && psi_to_opt_table_matched);
 }
@@ -573,25 +440,25 @@ public machine run_optimization_inventory_rules_and_opt_bit_tests()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let rules_order_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(6u64);
+    let rules_order_violations: |text_list|::TextList = run_generated_inventory_fixture(6u64);
     let rules_order_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@rules_order_violations, "optimization out of numeric tag order") >= 1u64;
-    |dependencies|::violations_release(move rules_order_violations);
+    |text_list|::text_list_release(move rules_order_violations);
 
     let broken_catalog: @[u8] = "// empty catalog\n";
     let broken_rules: @[u8] = "| `WrongName` | Psi | Default | Executor | `--disable-optimization WrongName` |\n";
     let broken_rust: @[u8] = "pub enum Optimization { WrongName }\n";
 
-    let drift_violations: |dependencies|::ViolationList = run_check_contents(broken_catalog, broken_rules, broken_rust);
-    let drift_matched: bool8 = drift_violations.entries.count >= 1u64 && |x4_tests_helpers|::violations_count_matching(
+    let drift_violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(broken_catalog, broken_rules, broken_rust);
+    let drift_matched: bool8 = |text_list|::text_list_count(@drift_violations) >= 1u64 && |x4_tests_helpers|::violations_count_matching(
         @drift_violations,
         "missing or invalid table header"
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@drift_violations, "constant `OPT_COUNT` missing or mismatched") >= 1u64;
-    |dependencies|::violations_release(move drift_violations);
+    |text_list|::text_list_release(move drift_violations);
 
     let commented_catalog: @[u8] = "// pub const OPT_COUNT: u64 = 77u64;\n// pub const OPT_NONE: u64 = 0u64;\n/* pub const OPT_ALL_MASK: u128 = 0; */\npub const OPT_COUNT: u64 = 76u64;\npub const OPT_NONE: u64 = 1u64;\npub const OPT_EXTRA: u64 = 5u64;\n";
     let bad_rules: @[u8] = "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n| `ControlFlowCleanup` | Bogus | Target-independent | Experimental | `--disable-optimization ControlFlowCleanup` | Required |\n";
     let bad_rust: @[u8] = "pub enum Optimization { ControlFlowCleanup = 2 }\n";
-    let comment_drift_violations: |dependencies|::ViolationList = run_check_contents(commented_catalog, bad_rules, bad_rust);
+    let comment_drift_violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(commented_catalog, bad_rules, bad_rust);
     let comment_mutation_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
         @comment_drift_violations,
         "optimization variant count does not match expected inventory"
@@ -600,45 +467,73 @@ public machine run_optimization_inventory_rules_and_opt_bit_tests()
         @comment_drift_violations,
         "unexpected or duplicate constant `OPT_EXTRA`"
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@comment_drift_violations, "column mismatch for `ControlFlowCleanup`") == 1u64;
-    |dependencies|::violations_release(move comment_drift_violations);
+    |text_list|::text_list_release(move comment_drift_violations);
 
     let missing_separator_rules: @[u8] = "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| `ControlFlowCleanup` | Psi | Target-independent | Default | `--disable-optimization ControlFlowCleanup` | Required |\n";
-    let missing_separator_violations: |dependencies|::ViolationList = run_check_contents(broken_catalog, missing_separator_rules, broken_rust);
+    let missing_separator_violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(
+        broken_catalog,
+        missing_separator_rules,
+        broken_rust
+    );
     let missing_separator_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@missing_separator_violations, "missing or invalid table separator") == 1u64;
-    |dependencies|::violations_release(move missing_separator_violations);
+    |text_list|::text_list_release(move missing_separator_violations);
 
-    let valid_opt_bit_catalog: @[u8] = "public machine opt_bit(\n    tag: u8\n) -> u128\n    requires tag >= 1u8 && tag <= 77u8 {\n    1u128 <<% (tag as u128)\n}\n";
-    let valid_opt_bit_violations: |dependencies|::ViolationList = run_check_contents(valid_opt_bit_catalog, broken_rules, broken_rust);
-    let valid_opt_bit_clean: bool8 = |x4_tests_helpers|::violations_count_matching(@valid_opt_bit_violations, "opt_bit") == 0u64;
-    |dependencies|::violations_release(move valid_opt_bit_violations);
-
-    let shadowed_opt_bit_catalog: @[u8] = "public machine opt_bit(\n    tag: u8\n) -> u128\n    requires tag >= 1u8 && tag <= 77u8 {\n    0u128 // 1u128 <<% (tag as u128)\n}\n";
-    let shadowed_opt_bit_violations: |dependencies|::ViolationList = run_check_contents(shadowed_opt_bit_catalog, broken_rules, broken_rust);
-    let shadowed_opt_bit_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@shadowed_opt_bit_violations, "opt_bit") == 1u64;
-    |dependencies|::violations_release(move shadowed_opt_bit_violations);
-
-    let duplicate_opt_bit_catalog: @[u8] = "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 { 1u128 <<% (tag as u128) }\npublic machine opt_bit(tag: u8) -> u128 { 0u128 }\n";
-    let duplicate_opt_bit_violations: |dependencies|::ViolationList = run_check_contents(duplicate_opt_bit_catalog, broken_rules, broken_rust);
-    let duplicate_opt_bit_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@duplicate_opt_bit_violations, "opt_bit") == 1u64;
-    |dependencies|::violations_release(move duplicate_opt_bit_violations);
-
-    let wrong_shift_opt_bit_catalog: @[u8] = "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 { 2u128 <<% (tag as u128) }\n";
-    let wrong_shift_opt_bit_violations: |dependencies|::ViolationList = run_check_contents(wrong_shift_opt_bit_catalog, broken_rules, broken_rust);
-    let wrong_shift_opt_bit_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@wrong_shift_opt_bit_violations, "opt_bit") == 1u64;
-    |dependencies|::violations_release(move wrong_shift_opt_bit_violations);
-
-    let wrong_bound_opt_bit_catalog: @[u8] = "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 76u8 { 1u128 <<% (tag as u128) }\n";
-    let wrong_bound_opt_bit_violations: |dependencies|::ViolationList = run_check_contents(wrong_bound_opt_bit_catalog, broken_rules, broken_rust);
-    let wrong_bound_opt_bit_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@wrong_bound_opt_bit_violations, "opt_bit") == 1u64;
-    |dependencies|::violations_release(move wrong_bound_opt_bit_violations);
-
-    let renamed_opt_bit_catalog: @[u8] = "public machine retired_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 { 1u128 <<% (tag as u128) }\n";
-    let renamed_opt_bit_violations: |dependencies|::ViolationList = run_check_contents(renamed_opt_bit_catalog, broken_rules, broken_rust);
-    let renamed_opt_bit_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@renamed_opt_bit_violations, "opt_bit") == 1u64;
-    |dependencies|::violations_release(move renamed_opt_bit_violations);
+    let valid_opt_bit_clean: bool8 = check_opt_bit_hits(
+        "public machine opt_bit(\n    tag: u8\n) -> u128\n    requires tag >= 1u8 && tag <= 77u8 {\n    1u128 <<% (tag as u128)\n}\n",
+        broken_rules,
+        broken_rust,
+        0u64
+    );
+    let shadowed_opt_bit_rejected: bool8 = check_opt_bit_hits(
+        "public machine opt_bit(\n    tag: u8\n) -> u128\n    requires tag >= 1u8 && tag <= 77u8 {\n    0u128 // 1u128 <<% (tag as u128)\n}\n",
+        broken_rules,
+        broken_rust,
+        1u64
+    );
+    let duplicate_opt_bit_rejected: bool8 = check_opt_bit_hits(
+        "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 { 1u128 <<% (tag as u128) }\npublic machine opt_bit(tag: u8) -> u128 { 0u128 }\n",
+        broken_rules,
+        broken_rust,
+        1u64
+    );
+    let wrong_shift_opt_bit_rejected: bool8 = check_opt_bit_hits(
+        "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 { 2u128 <<% (tag as u128) }\n",
+        broken_rules,
+        broken_rust,
+        1u64
+    );
+    let wrong_bound_opt_bit_rejected: bool8 = check_opt_bit_hits(
+        "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 76u8 { 1u128 <<% (tag as u128) }\n",
+        broken_rules,
+        broken_rust,
+        1u64
+    );
+    let renamed_opt_bit_rejected: bool8 = check_opt_bit_hits(
+        "public machine retired_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 { 1u128 <<% (tag as u128) }\n",
+        broken_rules,
+        broken_rust,
+        1u64
+    );
 
     |x4_tests_helpers|::require_true(rules_order_matched && drift_matched && comment_mutation_matched && missing_separator_matched && valid_opt_bit_clean
         && shadowed_opt_bit_rejected && duplicate_opt_bit_rejected && wrong_shift_opt_bit_rejected && wrong_bound_opt_bit_rejected && renamed_opt_bit_rejected);
+
+    machine check_opt_bit_hits(
+        catalog: @[u8],
+        rules: @[u8],
+        rust: @[u8],
+        expected_hits: u64
+    ) -> bool8
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(catalog, rules, rust);
+        let matched: bool8 = |x4_tests_helpers|::violations_count_matching(@violations, "opt_bit") == expected_hits;
+        |text_list|::text_list_release(move violations);
+        matched
+    }
 }
 
 public machine run_optimization_inventory_constant_parse_negative_tests()
@@ -648,19 +543,24 @@ public machine run_optimization_inventory_constant_parse_negative_tests()
     crashes? Abort
     reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
 {
-    let trailing_token_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(8u64);
-    let trailing_token_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@trailing_token_violations, "failed to parse catalog declarations") == 1u64;
-    |dependencies|::violations_release(move trailing_token_violations);
-
-    let mismatched_suffix_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(9u64);
-    let mismatched_suffix_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@mismatched_suffix_violations, "failed to parse catalog declarations") == 1u64;
-    |dependencies|::violations_release(move mismatched_suffix_violations);
-
-    let missing_comma_violations: |dependencies|::ViolationList = run_generated_inventory_fixture(10u64);
-    let missing_comma_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@missing_comma_violations, "failed to parse catalog declarations") == 1u64;
-    |dependencies|::violations_release(move missing_comma_violations);
-
+    let trailing_token_matched: bool8 = check_parse_failure(8u64);
+    let mismatched_suffix_matched: bool8 = check_parse_failure(9u64);
+    let missing_comma_matched: bool8 = check_parse_failure(10u64);
     |x4_tests_helpers|::require_true(trailing_token_matched && mismatched_suffix_matched && missing_comma_matched);
+
+    machine check_parse_failure(
+        override_kind: u64
+    ) -> bool8
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let violations: |text_list|::TextList = run_generated_inventory_fixture(override_kind);
+        let matched: bool8 = |x4_tests_helpers|::violations_count_matching(@violations, "failed to parse catalog declarations") == 1u64;
+        |text_list|::text_list_release(move violations);
+        matched
+    }
 }
 
 machine phase_code_for_tag(
@@ -668,53 +568,16 @@ machine phase_code_for_tag(
 ) -> u64
     reaches none
 {
-    transition tag {
-        1u64 -> 0u64,
-        2u64 -> 0u64,
-        3u64 -> 0u64,
-        4u64 -> 0u64,
-        5u64 -> 0u64,
-        6u64 -> 0u64,
-        8u64 -> 7u64,
-        10u64 -> 5u64,
-        11u64 -> 5u64,
-        12u64 -> 6u64,
-        34u64 -> 0u64,
-        35u64 -> 0u64,
-        36u64 -> 4u64,
-        37u64 -> 4u64,
-        38u64 -> 4u64,
-        39u64 -> 4u64,
-        40u64 -> 4u64,
-        41u64 -> 4u64,
-        42u64 -> 4u64,
-        43u64 -> 4u64,
-        44u64 -> 0u64,
-        45u64 -> 4u64,
-        46u64 -> 4u64,
-        47u64 -> 2u64,
-        48u64 -> 2u64,
-        51u64 -> 7u64,
-        52u64 -> 7u64,
-        55u64 -> 5u64,
-        56u64 -> 5u64,
-        57u64 -> 5u64,
-        62u64 -> 2u64,
-        63u64 -> 2u64,
-        64u64 -> 7u64,
-        65u64 -> 7u64,
-        67u64 -> 2u64,
-        68u64 -> 2u64,
-        69u64 -> 2u64,
-        70u64 -> 2u64,
-        71u64 -> 2u64,
-        72u64 -> 2u64,
-        73u64 -> 5u64,
-        74u64 -> 5u64,
-        75u64 -> 5u64,
-        76u64 -> 7u64,
+    let code: u64 = match {
+        (tag >= 1u64 && tag <= 6u64) || tag == 34u64 || tag == 35u64 || tag == 44u64 -> 0u64,
+        tag == 47u64 || tag == 48u64 || tag == 62u64 || tag == 63u64 || (tag >= 67u64 && tag <= 72u64) -> 2u64,
+        (tag >= 36u64 && tag <= 43u64) || tag == 45u64 || tag == 46u64 -> 4u64,
+        tag == 10u64 || tag == 11u64 || (tag >= 55u64 && tag <= 57u64) || (tag >= 73u64 && tag <= 75u64) -> 5u64,
+        tag == 12u64 -> 6u64,
+        tag == 8u64 || tag == 51u64 || tag == 52u64 || tag == 64u64 || tag == 65u64 || tag == 76u64 -> 7u64,
         _ -> 3u64
-    }
+    };
+    code
 }
 
 machine phase_name_for_code(
@@ -738,13 +601,10 @@ machine applicability_for_tag(
 ) -> @[u8]
     reaches none
 {
-    let outcome: @[u8] = match tag == 8u64 || tag == 12u64 || tag == 48u64 || tag == 51u64 || tag == 52u64 {
-        true -> "x86-64",
-        false ->
-            match tag >= 58u64 && tag <= 61u64 {
-                true -> "x86-64 and AArch64",
-                false -> "Target-independent"
-            }
+    let outcome: @[u8] = match {
+        tag == 8u64 || tag == 12u64 || tag == 48u64 || tag == 51u64 || tag == 52u64 -> "x86-64",
+        tag >= 58u64 && tag <= 61u64 -> "x86-64 and AArch64",
+        _ -> "Target-independent"
     };
     outcome
 }
@@ -754,533 +614,424 @@ machine psi_tag_for_tag(
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match tag <= 6u64 {
-        true -> tag,
-        false ->
-            match tag {
-                34u64 -> 7u64,
-                35u64 -> 8u64,
-                44u64 -> 9u64,
-                _ -> 0u64
-            }
+    let outcome: u64 = match {
+        tag <= 6u64 -> tag,
+        tag == 34u64 -> 7u64,
+        tag == 35u64 -> 8u64,
+        tag == 44u64 -> 9u64,
+        _ -> 0u64
     };
     outcome
 }
 
-machine append_u64_decimal(
-    buffer: @mutable |byte_buffers|::DynamicBytes,
-    value: u64
-) -> bool8
-    reaches none
-{
-    mutable digits: [u8; 24];
-    let count: u64 = |byte_buffers|::format_u64(value, @mutable digits[..]);
-    |byte_buffers|::buffer_write_bytes(buffer, @digits[0..count])
-}
-
 machine append_uppercase_constant_name(
-    buffer: @mutable |byte_buffers|::DynamicBytes,
+    buffer: @mutable |byte_buffer|::ByteBuffer,
     variant_name: @[u8],
     position: u64
-) -> bool8
+)
     requires position <= variant_name.length
-    reaches none
     terminates by variant_name.length - position
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match position < variant_name.length {
-        false -> true,
+    match position < variant_name.length {
+        false -> {},
         true -> {
             let current_byte: u8 = variant_name[position];
-            let is_upper: bool8 = current_byte >= 65u8 && current_byte <= 90u8;
-            let wrote_sep: bool8 = match position > 0u64 && is_upper {
-                true -> |byte_buffers|::buffer_write_byte(buffer, 95u8),
-                false -> true
+            match position > 0u64 && current_byte >= 65u8 && current_byte <= 90u8 {
+                true -> |byte_buffer|::buffer_append_byte(buffer, 95u8),
+                false -> {}
             };
             let upper_byte: u8 = match current_byte >= 97u8 && current_byte <= 122u8 {
                 true -> current_byte - 32u8,
                 false -> current_byte
             };
-            let wrote_char: bool8 = wrote_sep && |byte_buffers|::buffer_write_byte(buffer, upper_byte);
-            match wrote_char {
-                true -> append_uppercase_constant_name(buffer, variant_name, position + 1u64),
-                false -> false
-            }
+            |byte_buffer|::buffer_append_byte(buffer, upper_byte);
         }
     };
-    outcome
+    transition position < variant_name.length {
+        false -> {},
+        true -> append_uppercase_constant_name(buffer, variant_name, position + 1u64)
+    }
 }
 
 machine append_rust_fixture(
-    buffer: @mutable |byte_buffers|::DynamicBytes
-) -> bool8
-    terminates?
-    reaches none
+    buffer: @mutable |byte_buffer|::ByteBuffer
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
 {
-    let header_ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, "optimization_vocabulary! {\n    77;\n");
-    let vocab_ok: bool8 = header_ok && append_vocab_entries(buffer, 1u64);
-    let default_header_ok: bool8 = vocab_ok && |byte_buffers|::buffer_write_bytes(buffer, "}\npub const DEFAULT_ENABLED: &[Self] = &[\n");
-    let defaults_ok: bool8 = default_header_ok && append_default_entries(buffer, 1u64);
-    defaults_ok && |byte_buffers|::buffer_write_bytes(
+    |byte_buffer|::buffer_append_bytes(buffer, "optimization_vocabulary! {\n    77;\n");
+    append_vocab_entries(buffer, 1u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "}\npub const DEFAULT_ENABLED: &[Self] = &[\n");
+    append_default_entries(buffer, 1u64);
+    |byte_buffer|::buffer_append_bytes(
         buffer,
         "];\nimpl From<PsiOptimization> for Optimization {\n    fn from(value: PsiOptimization) -> Self {\n        match value {\n            PsiOptimization::ControlFlowCleanup => Self::ControlFlowCleanup,\n            PsiOptimization::SparseConditionalConstantPropagation => Self::SparseConditionalConstantPropagation,\n            PsiOptimization::CopyPropagation => Self::CopyPropagation,\n            PsiOptimization::GlobalValueNumbering => Self::GlobalValueNumbering,\n            PsiOptimization::DeadPureScalarElimination => Self::DeadPureScalarElimination,\n            PsiOptimization::ProofCheckElision => Self::ProofCheckElision,\n            PsiOptimization::StateSpecialization => Self::StateSpecialization,\n            PsiOptimization::RepresentationSpecialization => Self::RepresentationSpecialization,\n            PsiOptimization::LoopInvariantScalarMotion => Self::LoopInvariantScalarMotion,\n        }\n    }\n}\n"
-    )
+    );
 
     machine append_vocab_entries(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
+        match tag <= 77u64 {
+            false -> {},
             true -> {
-                let name: @[u8] = |optimization_inventory|::expected_variant_name(tag);
-                let phase_name: @[u8] = phase_name_for_code(phase_code_for_tag(tag));
-                let ok: bool8 = |byte_buffers|::buffer_write_joined2(buffer, "    ", name) && |byte_buffers|::buffer_write_bytes(buffer, " = ")
-                    && append_u64_decimal(buffer, tag) && |byte_buffers|::buffer_write_joined3(buffer, " => ", phase_name, ",\n");
-                match ok {
-                    true -> append_vocab_entries(buffer, tag + 1u64),
-                    false -> false
-                }
+                |byte_buffer|::buffer_append_bytes(buffer, "    ");
+                |byte_buffer|::buffer_append_bytes(buffer, |optimization_inventory|::expected_variant_name(tag));
+                |byte_buffer|::buffer_append_bytes(buffer, " = ");
+                |byte_buffer|::buffer_append_u64(buffer, tag);
+                |byte_buffer|::buffer_append_bytes(buffer, " => ");
+                |byte_buffer|::buffer_append_bytes(buffer, phase_name_for_code(phase_code_for_tag(tag)));
+                |byte_buffer|::buffer_append_bytes(buffer, ",\n");
             }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_vocab_entries(buffer, tag + 1u64)
+        }
     }
 
     machine append_default_entries(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
-            true -> {
-                let ok: bool8 = match |optimization_inventory|::expected_default_enabled(tag) {
-                    false -> true,
-                    true -> |byte_buffers|::buffer_write_joined3(buffer, "    Self::", |optimization_inventory|::expected_variant_name(tag), ",\n")
-                };
-                match ok {
-                    true -> append_default_entries(buffer, tag + 1u64),
-                    false -> false
+        match tag <= 77u64 {
+            false -> {},
+            true ->
+                match |optimization_inventory|::expected_default_enabled(tag) {
+                    true -> {
+                        let parts: [@[u8]; 3] = [
+                            "    Self::",
+                            |optimization_inventory|::expected_variant_name(tag),
+                            ",\n"
+                        ];
+                        |support|::buffer_append_parts(buffer, @parts[..]);
+                    },
+                    false -> {}
                 }
-            }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_default_entries(buffer, tag + 1u64)
+        }
     }
 }
 
 machine append_rules_fixture(
-    buffer: @mutable |byte_buffers|::DynamicBytes,
+    buffer: @mutable |byte_buffer|::ByteBuffer,
     swap_first_two: bool8
-) -> bool8
-    terminates?
-    reaches none
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
 {
-    let header_ok: bool8 = |byte_buffers|::buffer_write_bytes(
+    |byte_buffer|::buffer_append_bytes(
         buffer,
         "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n"
     );
-    header_ok && append_rule_rows(buffer, 1u64, swap_first_two)
+    append_rule_rows(buffer, 1u64, swap_first_two);
 
     machine append_rule_rows(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         row_index: u64,
         swap_first_two: bool8
-    ) -> bool8
+    )
         requires row_index >= 1u64 && row_index <= 78u64
         terminates by 78u64 - row_index
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match row_index <= 77u64 {
-            false -> true,
+        match row_index <= 77u64 {
+            false -> {},
             true -> {
-                let tag: u64 = match swap_first_two && row_index == 1u64 {
-                    true -> 2u64,
-                    false ->
-                        match swap_first_two && row_index == 2u64 {
-                            true -> 1u64,
-                            false -> row_index
-                        }
+                let tag: u64 = match {
+                    swap_first_two && row_index == 1u64 -> 2u64,
+                    swap_first_two && row_index == 2u64 -> 1u64,
+                    _ -> row_index
                 };
                 let name: @[u8] = |optimization_inventory|::expected_variant_name(tag);
-                let phase_name: @[u8] = phase_name_for_code(phase_code_for_tag(tag));
-                let applicability: @[u8] = applicability_for_tag(tag);
                 let status: @[u8] = match |optimization_inventory|::expected_default_enabled(tag) {
                     true -> "Default",
                     false -> "Experimental"
                 };
-                let ok: bool8 = |byte_buffers|::buffer_write_joined3(buffer, "| `", name, "` | ") && |byte_buffers|::buffer_write_joined3(
-                    buffer,
-                    phase_name,
-                    " | ",
-                    applicability
-                ) && |byte_buffers|::buffer_write_joined3(buffer, " | ", status, " | `--disable-optimization ") && |byte_buffers|::buffer_write_joined2(
-                    buffer,
+                let parts: [@[u8]; 10] = [
+                    "| `",
                     name,
-                    "` | Required |\n"
-                );
-                match ok {
-                    true -> append_rule_rows(buffer, row_index + 1u64, swap_first_two),
-                    false -> false
-                }
+                    "` | ",
+                    phase_name_for_code(phase_code_for_tag(tag)),
+                    " | ",
+                    applicability_for_tag(tag),
+                    " | ",
+                    status,
+                    " | `--disable-optimization ",
+                    name
+                ];
+                |support|::buffer_append_parts(buffer, @parts[..]);
+                |byte_buffer|::buffer_append_bytes(buffer, "` | Required |\n");
             }
         };
-        outcome
+        transition row_index <= 77u64 {
+            false -> {},
+            true -> append_rule_rows(buffer, row_index + 1u64, swap_first_two)
+        }
     }
 }
 
 machine append_catalog_fixture(
-    buffer: @mutable |byte_buffers|::DynamicBytes,
+    buffer: @mutable |byte_buffer|::ByteBuffer,
     override_kind: u64
-) -> bool8
-    terminates?
-    reaches none
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
 {
     let opt_count_line: @[u8] = match override_kind {
         8u64 -> "public const OPT_COUNT: u64 = 77u64 + 1u64;\n",
         9u64 -> "public const OPT_COUNT: u64 = 77u8;\n",
         _ -> "public const OPT_COUNT: u64 = 77u64;\n"
     };
-    let count_preamble_ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, opt_count_line);
-    let scalar_preamble_ok: bool8 = count_preamble_ok && |byte_buffers|::buffer_write_bytes(
+    |byte_buffer|::buffer_append_bytes(buffer, opt_count_line);
+    |byte_buffer|::buffer_append_bytes(
         buffer,
         "public const OPT_ALL_MASK: u128 = 302231454903657293676542u128;\npublic const OPT_DEFAULT_ENABLED_MASK: u128 = 141667249338430458429566u128;\npublic const OPT_NONE: u8 = 0u8;\npublic const OPT_PHASE_PSI: u8 = 0u8;\npublic const OPT_PHASE_TARGET_OPERATIONS: u8 = 2u8;\npublic const OPT_PHASE_SELECTED_LOWERING: u8 = 3u8;\npublic const OPT_PHASE_PRE_ALLOCATION: u8 = 4u8;\npublic const OPT_PHASE_ALLOCATION_RECOVERY: u8 = 5u8;\npublic const OPT_PHASE_POST_ALLOCATION_MACHINE: u8 = 6u8;\npublic const OPT_PHASE_FUNCTION_RELATIVE_LAYOUT: u8 = 7u8;\npublic const OPT_PHASE_MASK_PSI: u128 = 17643725652094u128;\npublic const OPT_PHASE_MASK_TARGET_OPERATIONS: u128 = 9310994493417361244160u128;\npublic const OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 151193866594230565069440u128;\npublic const OPT_PHASE_MASK_PRE_ALLOCATION: u128 = 123076582834176u128;\npublic const OPT_PHASE_MASK_ALLOCATION_RECOVERY: u128 = 66113382961754165742592u128;\npublic const OPT_PHASE_MASK_POST_ALLOCATION_MACHINE: u128 = 4096u128;\npublic const OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT: u128 = 75613210713534893129984u128;\npublic const OPT_POST_TERMINAL_MASK: u128 = 302231454886013568024448u128;\n"
     );
-    let tags_ok: bool8 = scalar_preamble_ok && append_tag_constants(buffer, 1u64);
-    let pool_header_ok: bool8 = tags_ok && |byte_buffers|::buffer_write_bytes(
-        buffer,
-        "const OPT_NAME_POOL_LEN: u64 = 2531u64;\nconst OPT_NAME_POOL: [u8; 2531] = \""
-    );
-    let pool_ok: bool8 = pool_header_ok && append_name_pool(buffer, 1u64) && |byte_buffers|::buffer_write_bytes(buffer, "\";\n");
-    let start_shadow_ok: bool8 = pool_ok && match override_kind == 1u64 {
-        true -> |byte_buffers|::buffer_write_bytes(buffer, "// const OPT_NAME_START: [u16; 78] = [0u16];\n"),
-        false -> true
+    append_tag_constants(buffer, 1u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "const OPT_NAME_POOL_LEN: u64 = 2531u64;\nconst OPT_NAME_POOL: [u8; 2531] = \"");
+    append_name_pool(buffer, 1u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "\";\n");
+    match override_kind == 1u64 {
+        true -> |byte_buffer|::buffer_append_bytes(buffer, "// const OPT_NAME_START: [u16; 78] = [0u16];\n"),
+        false -> {}
     };
-    let start_ok: bool8 = start_shadow_ok && |byte_buffers|::buffer_write_bytes(buffer, "const OPT_NAME_START: [u16; 78] = [0u16") && append_name_starts(
-        buffer,
-        1u64,
-        0u64,
-        override_kind == 1u64
-    ) && |byte_buffers|::buffer_write_bytes(buffer, "];\n");
-    let len_shadow_ok: bool8 = start_ok && match override_kind == 2u64 {
-        true -> |byte_buffers|::buffer_write_bytes(buffer, "// const OPT_NAME_LEN: [u16; 78] = [0u16];\n"),
-        false -> true
+    |byte_buffer|::buffer_append_bytes(buffer, "const OPT_NAME_START: [u16; 78] = [0u16");
+    append_name_starts(buffer, 1u64, 0u64, override_kind == 1u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "];\n");
+    match override_kind == 2u64 {
+        true -> |byte_buffer|::buffer_append_bytes(buffer, "// const OPT_NAME_LEN: [u16; 78] = [0u16];\n"),
+        false -> {}
     };
-    let len_ok: bool8 = len_shadow_ok && |byte_buffers|::buffer_write_bytes(buffer, "const OPT_NAME_LEN: [u16; 78] = [0u16") && append_name_lengths(
-        buffer,
-        1u64,
-        override_kind == 2u64
-    ) && |byte_buffers|::buffer_write_bytes(buffer, "];\n");
-    let phase_shadow_ok: bool8 = len_ok && match override_kind == 3u64 {
-        true -> |byte_buffers|::buffer_write_bytes(buffer, "// const OPT_PHASE_TABLE: [u8; 78] = [0u8];\n"),
-        false -> true
+    |byte_buffer|::buffer_append_bytes(buffer, "const OPT_NAME_LEN: [u16; 78] = [0u16");
+    append_name_lengths(buffer, 1u64, override_kind == 2u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "];\n");
+    match override_kind == 3u64 {
+        true -> |byte_buffer|::buffer_append_bytes(buffer, "// const OPT_PHASE_TABLE: [u8; 78] = [0u8];\n"),
+        false -> {}
     };
-    let phase_ok: bool8 = phase_shadow_ok && |byte_buffers|::buffer_write_bytes(buffer, "const OPT_PHASE_TABLE: [u8; 78] = [0u8") && append_phase_entries(
-        buffer,
-        1u64,
-        override_kind == 3u64
-    ) && |byte_buffers|::buffer_write_bytes(buffer, "];\n");
-    let psi_shadow_ok: bool8 = phase_ok && match override_kind == 4u64 {
-        true -> |byte_buffers|::buffer_write_bytes(buffer, "// const OPT_PSI_TAG_TABLE: [u8; 78] = [0u8];\n"),
-        false -> true
+    |byte_buffer|::buffer_append_bytes(buffer, "const OPT_PHASE_TABLE: [u8; 78] = [0u8");
+    append_phase_entries(buffer, 1u64, override_kind == 3u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "];\n");
+    match override_kind == 4u64 {
+        true -> |byte_buffer|::buffer_append_bytes(buffer, "// const OPT_PSI_TAG_TABLE: [u8; 78] = [0u8];\n"),
+        false -> {}
     };
-    let psi_ok: bool8 = psi_shadow_ok && |byte_buffers|::buffer_write_bytes(buffer, "const OPT_PSI_TAG_TABLE: [u8; 78] = [0u8") && append_psi_tag_entries(
-        buffer,
-        1u64,
-        override_kind == 4u64
-    ) && |byte_buffers|::buffer_write_bytes(buffer, "];\n");
-    let psi_to_opt_shadow_ok: bool8 = psi_ok && match override_kind == 5u64 {
-        true -> |byte_buffers|::buffer_write_bytes(buffer, "// const PSI_TO_OPT_TABLE: [u8; 10] = [0u8];\n"),
-        false -> true
+    |byte_buffer|::buffer_append_bytes(buffer, "const OPT_PSI_TAG_TABLE: [u8; 78] = [0u8");
+    append_psi_tag_entries(buffer, 1u64, override_kind == 4u64);
+    |byte_buffer|::buffer_append_bytes(buffer, "];\n");
+    match override_kind == 5u64 {
+        true -> |byte_buffer|::buffer_append_bytes(buffer, "// const PSI_TO_OPT_TABLE: [u8; 10] = [0u8];\n"),
+        false -> {}
     };
     let psi_to_opt_line: @[u8] = match override_kind {
         5u64 -> "const PSI_TO_OPT_TABLE: [u8; 10] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 34u8, 35u8, 43u8];\n",
         10u64 -> "const PSI_TO_OPT_TABLE: [u8; 10] = [0u8 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 34u8, 35u8, 44u8];\n",
         _ -> "const PSI_TO_OPT_TABLE: [u8; 10] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 34u8, 35u8, 44u8];\n"
     };
-    psi_to_opt_shadow_ok && |byte_buffers|::buffer_write_bytes(buffer, psi_to_opt_line) && |byte_buffers|::buffer_write_bytes(
-        buffer,
-        "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 {\n    1u128 <<% (tag as u128)\n}\n"
-    )
+    |byte_buffer|::buffer_append_bytes(buffer, psi_to_opt_line);
+    |byte_buffer|::buffer_append_bytes(buffer, "public machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8 {\n    1u128 <<% (tag as u128)\n}\n");
 
     machine append_tag_constants(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
+        match tag <= 77u64 {
+            false -> {},
             true -> {
-                let name: @[u8] = |optimization_inventory|::expected_variant_name(tag);
-                let ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, "public const OPT_") && append_uppercase_constant_name(buffer, name, 0u64)
-                    && |byte_buffers|::buffer_write_bytes(buffer, ": u8 = ") && append_u64_decimal(buffer, tag) && |byte_buffers|::buffer_write_bytes(
-                    buffer,
-                    "u8;\n"
-                );
-                match ok {
-                    true -> append_tag_constants(buffer, tag + 1u64),
-                    false -> false
-                }
+                |byte_buffer|::buffer_append_bytes(buffer, "public const OPT_");
+                append_uppercase_constant_name(buffer, |optimization_inventory|::expected_variant_name(tag), 0u64);
+                |byte_buffer|::buffer_append_bytes(buffer, ": u8 = ");
+                |byte_buffer|::buffer_append_u64(buffer, tag);
+                |byte_buffer|::buffer_append_bytes(buffer, "u8;\n");
             }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_tag_constants(buffer, tag + 1u64)
+        }
     }
 
     machine append_name_pool(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
-            true ->
-                match |byte_buffers|::buffer_write_bytes(buffer, |optimization_inventory|::expected_variant_name(tag)) {
-                    true -> append_name_pool(buffer, tag + 1u64),
-                    false -> false
-                }
+        match tag <= 77u64 {
+            false -> {},
+            true -> |byte_buffer|::buffer_append_bytes(buffer, |optimization_inventory|::expected_variant_name(tag))
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_name_pool(buffer, tag + 1u64)
+        }
     }
 
     machine append_name_starts(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64,
         offset: u64,
         mutate_first: bool8
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
+        let next_offset: u64 = match tag <= 77u64 {
+            false -> offset,
             true -> {
                 let name_length: u64 = |optimization_inventory|::expected_variant_name(tag).length;
-                let written_value: u64 = match mutate_first && tag == 1u64 {
+                let written: u64 = match mutate_first && tag == 1u64 {
                     true -> 1u64,
                     false -> offset
                 };
-                let ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, ", ") && append_u64_decimal(buffer, written_value) && |byte_buffers|::buffer_write_bytes(
-                    buffer,
-                    "u16"
-                );
-                match ok {
-                    true -> append_name_starts(buffer, tag + 1u64, offset +| name_length, mutate_first),
-                    false -> false
-                }
+                |byte_buffer|::buffer_append_bytes(buffer, ", ");
+                |byte_buffer|::buffer_append_u64(buffer, written);
+                |byte_buffer|::buffer_append_bytes(buffer, "u16");
+                offset +| name_length
             }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_name_starts(buffer, tag + 1u64, next_offset, mutate_first)
+        }
     }
 
     machine append_name_lengths(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64,
         mutate_first: bool8
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
+        match tag <= 77u64 {
+            false -> {},
             true -> {
                 let name_length: u64 = |optimization_inventory|::expected_variant_name(tag).length;
-                let written_value: u64 = match mutate_first && tag == 1u64 {
+                let written: u64 = match mutate_first && tag == 1u64 {
                     true -> name_length -| 1u64,
                     false -> name_length
                 };
-                let ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, ", ") && append_u64_decimal(buffer, written_value) && |byte_buffers|::buffer_write_bytes(
-                    buffer,
-                    "u16"
-                );
-                match ok {
-                    true -> append_name_lengths(buffer, tag + 1u64, mutate_first),
-                    false -> false
-                }
+                |byte_buffer|::buffer_append_bytes(buffer, ", ");
+                |byte_buffer|::buffer_append_u64(buffer, written);
+                |byte_buffer|::buffer_append_bytes(buffer, "u16");
             }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_name_lengths(buffer, tag + 1u64, mutate_first)
+        }
     }
 
     machine append_phase_entries(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64,
         mutate_tag_seven: bool8
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
+        match tag <= 77u64 {
+            false -> {},
             true -> {
                 let phase_code: u64 = match mutate_tag_seven && tag == 7u64 {
                     true -> 2u64,
                     false -> phase_code_for_tag(tag)
                 };
-                let ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, ", ") && append_u64_decimal(buffer, phase_code) && |byte_buffers|::buffer_write_bytes(
-                    buffer,
-                    "u8"
-                );
-                match ok {
-                    true -> append_phase_entries(buffer, tag + 1u64, mutate_tag_seven),
-                    false -> false
-                }
+                |byte_buffer|::buffer_append_bytes(buffer, ", ");
+                |byte_buffer|::buffer_append_u64(buffer, phase_code);
+                |byte_buffer|::buffer_append_bytes(buffer, "u8");
             }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_phase_entries(buffer, tag + 1u64, mutate_tag_seven)
+        }
     }
 
     machine append_psi_tag_entries(
-        buffer: @mutable |byte_buffers|::DynamicBytes,
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         tag: u64,
         mutate_first: bool8
-    ) -> bool8
+    )
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
-        reaches none
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match tag <= 77u64 {
-            false -> true,
+        match tag <= 77u64 {
+            false -> {},
             true -> {
                 let psi_tag: u64 = match mutate_first && tag == 1u64 {
                     true -> 0u64,
                     false -> psi_tag_for_tag(tag)
                 };
-                let ok: bool8 = |byte_buffers|::buffer_write_bytes(buffer, ", ") && append_u64_decimal(buffer, psi_tag) && |byte_buffers|::buffer_write_bytes(
-                    buffer,
-                    "u8"
-                );
-                match ok {
-                    true -> append_psi_tag_entries(buffer, tag + 1u64, mutate_first),
-                    false -> false
-                }
+                |byte_buffer|::buffer_append_bytes(buffer, ", ");
+                |byte_buffer|::buffer_append_u64(buffer, psi_tag);
+                |byte_buffer|::buffer_append_bytes(buffer, "u8");
             }
         };
-        outcome
+        transition tag <= 77u64 {
+            false -> {},
+            true -> append_psi_tag_entries(buffer, tag + 1u64, mutate_first)
+        }
     }
 }
 
 machine run_generated_inventory_fixture(
     override_kind: u64
-) -> |dependencies|::ViolationList
+) -> |text_list|::TextList
     crashes? Trap
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dependencies|::ViolationList = match |byte_buffers|::buffer_allocate(16384u64) {
-        |byte_buffers|::BufferCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |byte_buffers|::BufferCreateOutcome::Ok { buffer as catalog_init } ->
-            match |byte_buffers|::buffer_allocate(16384u64) {
-                |byte_buffers|::BufferCreateOutcome::Failed -> {
-                    |byte_buffers|::buffer_release(move catalog_init);
-                    crash Trap;
-                },
-                |byte_buffers|::BufferCreateOutcome::Ok { buffer as rules_init } ->
-                    match |byte_buffers|::buffer_allocate(8192u64) {
-                        |byte_buffers|::BufferCreateOutcome::Failed -> {
-                            |byte_buffers|::buffer_release(move catalog_init);
-                            |byte_buffers|::buffer_release(move rules_init);
-                            crash Trap;
-                        },
-                        |byte_buffers|::BufferCreateOutcome::Ok { buffer as rust_init } -> {
-                            mutable catalog_buffer: |byte_buffers|::DynamicBytes = move catalog_init;
-                            mutable rules_buffer: |byte_buffers|::DynamicBytes = move rules_init;
-                            mutable rust_buffer: |byte_buffers|::DynamicBytes = move rust_init;
-                            let catalog_ok: bool8 = append_catalog_fixture(@mutable catalog_buffer, override_kind);
-                            let rules_ok: bool8 = append_rules_fixture(@mutable rules_buffer, override_kind == 6u64);
-                            let rust_ok: bool8 = append_rust_fixture(@mutable rust_buffer);
-                            let built_ok: bool8 = catalog_ok && rules_ok && rust_ok;
-                            match built_ok {
-                                false -> {
-                                    |byte_buffers|::buffer_release(move catalog_buffer);
-                                    |byte_buffers|::buffer_release(move rules_buffer);
-                                    |byte_buffers|::buffer_release(move rust_buffer);
-                                    crash Trap;
-                                },
-                                true -> {
-                                    let catalog_backing: @[u8] = |pages|::as_slice::<u8>(@catalog_buffer.run);
-                                    let rules_backing: @[u8] = |pages|::as_slice::<u8>(@rules_buffer.run);
-                                    let rust_backing: @[u8] = |pages|::as_slice::<u8>(@rust_buffer.run);
-                                    let violations: |dependencies|::ViolationList = run_check_contents(
-                                        @catalog_backing[0..|byte_buffers|::min_u64(catalog_buffer.length, catalog_backing.length)],
-                                        @rules_backing[0..|byte_buffers|::min_u64(rules_buffer.length, rules_backing.length)],
-                                        @rust_backing[0..|byte_buffers|::min_u64(rust_buffer.length, rust_backing.length)]
-                                    );
-                                    |byte_buffers|::buffer_release(move catalog_buffer);
-                                    |byte_buffers|::buffer_release(move rules_buffer);
-                                    |byte_buffers|::buffer_release(move rust_buffer);
-                                    violations
-                                }
-                            }
-                        }
-                    }
-            }
-    };
-    outcome
-}
-
-machine run_check_contents(
-    catalog_bytes: @[u8],
-    rules_bytes: @[u8],
-    rust_bytes: @[u8]
-) -> |dependencies|::ViolationList
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-{
-    let shared_violations: |shared_text_list|::TextList = |optimization_inventory|::audit_canonical_contents(catalog_bytes, rules_bytes, rust_bytes);
-    let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
-        |dependencies|::ViolationCreateOutcome::Failed -> {
-            |shared_text_list|::text_list_release(move shared_violations);
-            crash Trap;
-        },
-        |dependencies|::ViolationCreateOutcome::Ok { list } ->
-            copy_shared_violations(@shared_violations, 0u64, |shared_text_list|::text_list_count(@shared_violations), move list)
-    };
-    |shared_text_list|::text_list_release(move shared_violations);
-    move outcome
-
-    machine copy_shared_violations(
-        source: @|shared_text_list|::TextList,
-        entry_index: u64,
-        total_count: u64,
-        destination: |dependencies|::ViolationList
-    ) -> |dependencies|::ViolationList
-        requires entry_index <= total_count
-        terminates?
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let copied: |dependencies|::ViolationList = match entry_index >= total_count {
-            true -> move destination,
-            false -> {
-                let pushed: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependencies|::violations_push(
-                    move destination,
-                    |shared_text_list|::text_list_at(source, entry_index)
-                ));
-                copy_shared_violations(source, entry_index + 1u64, total_count, move pushed)
-            }
-        };
-        move copied
-    }
+    mutable catalog_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(16384u64);
+    mutable rules_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(16384u64);
+    mutable rust_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(8192u64);
+    append_catalog_fixture(@mutable catalog_buffer, override_kind);
+    append_rules_fixture(@mutable rules_buffer, override_kind == 6u64);
+    append_rust_fixture(@mutable rust_buffer);
+    let violations: |text_list|::TextList = |optimization_inventory|::audit_canonical_contents(
+        |byte_buffer|::buffer_as_bytes(@catalog_buffer),
+        |byte_buffer|::buffer_as_bytes(@rules_buffer),
+        |byte_buffer|::buffer_as_bytes(@rust_buffer)
+    );
+    |byte_buffer|::buffer_release(move catalog_buffer);
+    |byte_buffer|::buffer_release(move rules_buffer);
+    |byte_buffer|::buffer_release(move rust_buffer);
+    violations
 }
 
 public machine run_evaluated_tsv_tests()
@@ -1291,16 +1042,7 @@ public machine run_evaluated_tsv_tests()
     reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
 {
     let single_arguments: [@[u8]; 1] = ["a/build.omg"];
-    let single_options: |evaluated|::EvaluatedOptions = match |evaluated|::options_parse_slice(@single_arguments[..]) {
-        |evaluated|::OptionsParseOutcome::Ok { options } -> move options,
-        |evaluated|::OptionsParseOutcome::Error { message } -> {
-            match move message {
-                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                |byte_buffers|::BufferCreateOutcome::Failed -> {}
-            };
-            crash Trap;
-        }
-    };
+    let single_options: |evaluated|::EvaluatedOptions = parse_options_unwrap(@single_arguments[..]);
     let clean_tsv: @[u8] = "TARGETS\t1\nTARGET\ta/build.omg\nSUBJECT_BEGIN\t0\ta/build.omg\nTARGET_BEGIN\ta/build.omg\ta/build.omg\nCLOSURE_BEGIN\tmain\nNODE\t0\t0\tsource/subsystems/interpreter/memory/memory-extents\t1\tinterpreter_memory_extents\nVALIDATION\tsource/subsystems/interpreter\tomega_interpreter\tnormal\t0\nCLOSURE_END\nTARGET_END\nSUBJECT_END\t0\nENTRY_END\t0\t3\n";
     let clean_matched: bool8 = check_tsv_completed(@single_options, clean_tsv, 0u64, 3u64, 1u64, 0u64, "");
 
@@ -1309,56 +1051,41 @@ public machine run_evaluated_tsv_tests()
     |evaluated|::options_release(move single_options);
 
     let multiple_arguments: [@[u8]; 2] = ["a/build.omg", "b/build.omg"];
-    let multiple_options: |evaluated|::EvaluatedOptions = match |evaluated|::options_parse_slice(@multiple_arguments[..]) {
-        |evaluated|::OptionsParseOutcome::Ok { options } -> move options,
-        |evaluated|::OptionsParseOutcome::Error { message } -> {
-            match move message {
-                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                |byte_buffers|::BufferCreateOutcome::Failed -> {}
-            };
-            crash Trap;
+    let multiple_options: |evaluated|::EvaluatedOptions = parse_options_unwrap(@multiple_arguments[..]);
+    let reset_tsv: @[u8] = "ENTRY_OPEN_ERR\t0\ta/build.omg\tsyntax\\terror\nENTRY_END\t0\t2\n";
+    mutable reset_violations: |text_list|::TextList = |text_list|::text_list_create();
+    let reset_matched: bool8 = match |evaluated|::process_tsv_output(reset_tsv, @multiple_options, 0u64, 5u64, 1u64, @mutable reset_violations) {
+        |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index, reused_total, target_count } ->
+            next_entry_index == 1u64 && reused_total == 7u64 && target_count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                @reset_violations,
+                "a/build.omg: syntax\terror"
+            ) == 1u64,
+        |evaluated|::BatchParseResult::Completed { reused_total as _, target_count as _ } -> false,
+        |evaluated|::BatchParseResult::OperationalError { message } -> {
+            |byte_buffer|::buffer_release(move message);
+            false
         }
     };
-    let reset_tsv: @[u8] = "ENTRY_OPEN_ERR\t0\ta/build.omg\tsyntax\\terror\nENTRY_END\t0\t2\n";
-    let reset_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
-        |dependencies|::ViolationCreateOutcome::Failed -> {
-            |evaluated|::options_release(move multiple_options);
-            crash Trap;
-        },
-        |dependencies|::ViolationCreateOutcome::Ok { list } -> move list
-    };
-    let reset_matched: bool8 = verify_reset_outcome(|evaluated|::process_tsv_output(reset_tsv, @multiple_options, 0u64, 5u64, 1u64, move reset_violations));
+    |text_list|::text_list_release(move reset_violations);
     |evaluated|::options_release(move multiple_options);
     |x4_tests_helpers|::require_true(clean_matched && error_matched && reset_matched);
 
-    machine verify_reset_outcome(
-        outcome: |evaluated|::BatchParseResult
-    ) -> bool8
+    machine parse_options_unwrap(
+        arguments: @[@[u8]]
+    ) -> |evaluated|::EvaluatedOptions
         crashes? Trap
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let selected_outcome: bool8 = match outcome {
-            |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index, reused_total, target_count, violations } -> {
-                let text_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@violations, "a/build.omg: syntax\terror") == 1u64;
-                |dependencies|::violations_release(move violations);
-                next_entry_index == 1u64 && reused_total == 7u64 && target_count == 1u64 && text_matched
-            },
-            |evaluated|::BatchParseResult::Completed { reused_total as _, target_count as _, violations } -> {
-                |dependencies|::violations_release(move violations);
-                false
-            },
-            |evaluated|::BatchParseResult::OperationalError { message, violations } -> {
-                |dependencies|::violations_release(move violations);
-                match message {
-                    |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                    |byte_buffers|::BufferCreateOutcome::Failed -> {}
-                };
-                false
+        let outcome: |evaluated|::EvaluatedOptions = match |evaluated|::options_parse_slice(arguments) {
+            |evaluated|::OptionsParseOutcome::Ok { options } -> move options,
+            |evaluated|::OptionsParseOutcome::Error { message } -> {
+                |byte_buffer|::buffer_release(move message);
+                crash Trap;
             }
         };
-        selected_outcome
+        outcome
     }
 
     machine check_tsv_completed(
@@ -1370,38 +1097,22 @@ public machine run_evaluated_tsv_tests()
         expected_violation_count: u64,
         expected_substring: @[u8]
     ) -> bool8
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match |dependencies|::violations_create() {
-            |dependencies|::ViolationCreateOutcome::Failed -> false,
-            |dependencies|::ViolationCreateOutcome::Ok { list } ->
-                match |evaluated|::process_tsv_output(tsv_bytes, options, start_entry_index, 0u64, 0u64, move list) {
-                    |evaluated|::BatchParseResult::Completed { reused_total, target_count, violations } -> {
-                        let counts_match: bool8 = reused_total == expected_reused && target_count == expected_targets && violations.entries.count == expected_violation_count;
-                        let text_match: bool8 = expected_substring.length == 0u64 || |x4_tests_helpers|::violations_count_matching(
-                            @violations,
-                            expected_substring
-                        ) >= 1u64;
-                        |dependencies|::violations_release(move violations);
-                        counts_match && text_match
-                    },
-                    |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index as _, reused_total as _, target_count as _, violations } -> {
-                        |dependencies|::violations_release(move violations);
-                        false
-                    },
-                    |evaluated|::BatchParseResult::OperationalError { message, violations } -> {
-                        |dependencies|::violations_release(move violations);
-                        match message {
-                            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
-                            |byte_buffers|::BufferCreateOutcome::Failed -> {}
-                        };
-                        false
-                    }
-                }
+        mutable violations: |text_list|::TextList = |text_list|::text_list_create();
+        let outcome: bool8 = match |evaluated|::process_tsv_output(tsv_bytes, options, start_entry_index, 0u64, 0u64, @mutable violations) {
+            |evaluated|::BatchParseResult::Completed { reused_total, target_count } ->
+                reused_total == expected_reused && target_count == expected_targets && |text_list|::text_list_count(@violations) == expected_violation_count
+                    && (expected_substring.length == 0u64 || |x4_tests_helpers|::violations_count_matching(@violations, expected_substring) >= 1u64),
+            |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index as _, reused_total as _, target_count as _ } -> false,
+            |evaluated|::BatchParseResult::OperationalError { message } -> {
+                |byte_buffer|::buffer_release(move message);
+                false
+            }
         };
+        |text_list|::text_list_release(move violations);
         outcome
     }
 }
@@ -1416,14 +1127,17 @@ public machine stage06_and_stage07_forbid_syntax_trees_and_source_symbol_table()
     let source_symbol_table: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
     let checked_program: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/checked-program";
     let published_source_invocation: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation";
-    let stage06_forbids_syntax: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(6u64), |paths|::frontend_at(3u64));
-    let stage06_forbids_symbol_table: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(6u64), source_symbol_table);
-    let stage07_forbids_syntax: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), |paths|::frontend_at(3u64));
-    let stage07_forbids_symbol_table: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), source_symbol_table);
-    let stage07_allows_checked: bool8 = !|linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), checked_program);
-    let stage07_allows_published: bool8 = !|linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), published_source_invocation);
-    |x4_tests_helpers|::require_true(stage06_forbids_syntax && stage06_forbids_symbol_table && stage07_forbids_syntax && stage07_forbids_symbol_table
-        && stage07_allows_checked && stage07_allows_published);
+    let matched: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(6u64), |paths|::frontend_at(3u64)) && |linear_pipeline|::forbidden_frontend(
+        |paths|::psi_stage_at(6u64),
+        source_symbol_table
+    ) && |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), |paths|::frontend_at(3u64)) && |linear_pipeline|::forbidden_frontend(
+        |paths|::psi_stage_at(7u64),
+        source_symbol_table
+    ) && !|linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), checked_program) && !|linear_pipeline|::forbidden_frontend(
+        |paths|::psi_stage_at(7u64),
+        published_source_invocation
+    );
+    |x4_tests_helpers|::require_true(matched);
 }
 
 public machine stage_representation_boundaries_lock_source_and_native_stages()
@@ -1443,93 +1157,58 @@ public machine stage_representation_boundaries_lock_source_and_native_stages()
     let forbidden_typed_trees: @[u8] = "source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices";
     let forbidden_tokens: @[u8] = "source/subsystems/compiler/source-to-psi/representations/tokens";
 
-    let source_initial: |dependencies|::ViolationList = create_violations();
-    let source_step_one: |dependencies|::ViolationList = check_import_unwrap(stage06, 1u64, forbidden_syntax_trees, move source_initial);
-    let source_step_two: |dependencies|::ViolationList = check_import_unwrap(stage06, 1u64, forbidden_symbol_table, move source_step_one);
-    let source_step_three: |dependencies|::ViolationList = check_import_unwrap(stage06, 1u64, forbidden_typed_trees, move source_step_two);
-    let source_step_four: |dependencies|::ViolationList = check_import_unwrap(stage06, 1u64, forbidden_tokens, move source_step_three);
-    let source_step_five: |dependencies|::ViolationList = check_import_unwrap(stage07, 1u64, forbidden_syntax_trees, move source_step_four);
-    let source_step_six: |dependencies|::ViolationList = check_import_unwrap(stage07, 1u64, forbidden_symbol_table, move source_step_five);
-    let source_step_seven: |dependencies|::ViolationList = check_import_unwrap(stage07, 1u64, forbidden_typed_trees, move source_step_six);
-    let source_violations: |dependencies|::ViolationList = check_import_unwrap(stage07, 1u64, forbidden_tokens, move source_step_seven);
-    let source_matched: bool8 = source_violations.entries.count == 8u64;
-    |dependencies|::violations_release(move source_violations);
+    mutable source_violations: |text_list|::TextList = |text_list|::text_list_create();
+    |source_pipeline|::check_package_import(stage06, 1u64, forbidden_syntax_trees, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage06, 1u64, forbidden_symbol_table, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage06, 1u64, forbidden_typed_trees, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage06, 1u64, forbidden_tokens, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage07, 1u64, forbidden_syntax_trees, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage07, 1u64, forbidden_symbol_table, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage07, 1u64, forbidden_typed_trees, @mutable source_violations);
+    |source_pipeline|::check_package_import(stage07, 1u64, forbidden_tokens, @mutable source_violations);
+    let source_matched: bool8 = |text_list|::text_list_count(@source_violations) == 8u64;
+    |text_list|::text_list_release(move source_violations);
 
-    let stage02_initial: |dependencies|::ViolationList = create_violations();
-    let stage02_step_one: |dependencies|::ViolationList = check_import_unwrap(
-        native_stage02,
-        1u64,
-        "source/subsystems/compiler/psi/artifact/wire",
-        move stage02_initial
-    );
-    let stage02_violations: |dependencies|::ViolationList = check_import_unwrap(
+    mutable stage02_violations: |text_list|::TextList = |text_list|::text_list_create();
+    |source_pipeline|::check_package_import(native_stage02, 1u64, "source/subsystems/compiler/psi/artifact/wire", @mutable stage02_violations);
+    |source_pipeline|::check_package_import(
         native_stage02,
         2u64,
         "source/subsystems/compiler/psi-to-code/representations/selected-instructions",
-        move stage02_step_one
+        @mutable stage02_violations
     );
-    let stage02_matched: bool8 = stage02_violations.entries.count == 1u64 && |x4_tests_helpers|::violation_text_contains(
+    let stage02_matched: bool8 = |text_list|::text_list_count(@stage02_violations) == 1u64 && |x4_tests_helpers|::violation_text_contains(
         @stage02_violations,
         0u64,
         "source/subsystems/compiler/psi"
     );
-    |dependencies|::violations_release(move stage02_violations);
+    |text_list|::text_list_release(move stage02_violations);
 
-    let stage04_initial: |dependencies|::ViolationList = create_violations();
-    let stage04_step_one: |dependencies|::ViolationList = check_import_unwrap(
+    mutable stage04_violations: |text_list|::TextList = |text_list|::text_list_create();
+    |source_pipeline|::check_package_import(
         native_stage04,
         1u64,
         "source/subsystems/compiler/psi-to-code/representations/selected-instructions",
-        move stage04_initial
+        @mutable stage04_violations
     );
-    let stage04_step_two: |dependencies|::ViolationList = check_import_unwrap(
+    |source_pipeline|::check_package_import(
         native_stage04,
         2u64,
         "source/subsystems/compiler/psi-to-code/representations/target-vocabulary",
-        move stage04_step_one
+        @mutable stage04_violations
     );
-    let stage04_violations: |dependencies|::ViolationList = check_import_unwrap(
+    |source_pipeline|::check_package_import(
         native_stage04,
         3u64,
         "source/subsystems/compiler/psi-to-code/representations/bound-framed-machine",
-        move stage04_step_two
+        @mutable stage04_violations
     );
-    let stage04_matched: bool8 = stage04_violations.entries.count == 2u64 && |x4_tests_helpers|::violation_text_contains(
+    let stage04_matched: bool8 = |text_list|::text_list_count(@stage04_violations) == 2u64 && |x4_tests_helpers|::violation_text_contains(
         @stage04_violations,
         0u64,
         "representations/selected-instructions"
     ) && |x4_tests_helpers|::violation_text_contains(@stage04_violations, 1u64, "representations/target-vocabulary");
-    |dependencies|::violations_release(move stage04_violations);
+    |text_list|::text_list_release(move stage04_violations);
 
     |x4_tests_helpers|::require_true(source_matched && stage02_matched && stage04_matched);
-
-    machine create_violations(
-    ) -> |dependencies|::ViolationList
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
-            |dependencies|::ViolationCreateOutcome::Failed -> {
-                crash Trap;
-            },
-            |dependencies|::ViolationCreateOutcome::Ok { list } -> move list
-        };
-        outcome
-    }
-
-    machine check_import_unwrap(
-        file: @[u8],
-        line: u64,
-        provider_directory: @[u8],
-        violations: |dependencies|::ViolationList
-    ) -> |dependencies|::ViolationList
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        |x4_tests_helpers|::require_ok_violations(|source_pipeline|::check_package_import(file, line, provider_directory, move violations))
-    }
 }

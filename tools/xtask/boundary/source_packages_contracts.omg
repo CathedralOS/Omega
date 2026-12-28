@@ -2,255 +2,65 @@
 // file- and module-scoped cross-subsystem import contracts for Omega packages;
 // a registration grants only the listed modules, never siblings or callers.
 
-use byte_buffers.omg;
+use support.omg;
+use {xtask_shared}/byte_buffer.omg;
 
-machine lowering_body_path(
-) -> @[u8]
+machine reads_any(
+    has_imported: bool8,
+    imported: @[u8],
+    allowed_modules: @[u8]
+) -> bool8
     reaches none
 {
-    "source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/body"
-}
-
-machine inhabitation_path(
-) -> @[u8]
-    reaches none
-{
-    "psi/semantics/proofs/claims/inhabitation"
-}
-
-machine compiler_prefix_path(
-) -> @[u8]
-    reaches none
-{
-    "source/subsystems/compiler/"
-}
-
-machine execution_inputs_path(
-) -> @[u8]
-    reaches none
-{
-    "build/inputs/build_execution/build-execution-inputs"
-}
-
-machine symbols_path(
-) -> @[u8]
-    reaches none
-{
-    "source-to-psi/representations/symbol-resolved-trees/symbol-table"
-}
-
-machine type_analysis_path(
-) -> @[u8]
-    reaches none
-{
-    "source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
-}
-
-machine host_results_path(
-) -> @[u8]
-    reaches none
-{
-    "build/evaluation/host/results"
-}
-
-machine services_path(
-) -> @[u8]
-    reaches none
-{
-    "codecs/sections/contracts/service_reach_catalog.omg"
-}
-
-machine build_result_path(
-) -> @[u8]
-    reaches none
-{
-    "build/evaluation/result"
-}
-
-machine selection_path(
-) -> @[u8]
-    reaches none
-{
-    "build/inputs/package/selection-and-generated"
-}
-
-machine publish_path(
-) -> @[u8]
-    reaches none
-{
-    "source-to-psi/pipeline/03_check/07_checked-program-to-psi"
-}
-
-machine native_path(
-) -> @[u8]
-    reaches none
-{
-    "psi-to-code/driver/canonical_native_pipeline"
-}
-
-machine wasm_path(
-) -> @[u8]
-    reaches none
-{
-    "psi-to-code/targets/wasm"
-}
-
-machine admit_native_path(
-) -> @[u8]
-    reaches none
-{
-    "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline"
-}
-
-machine emit_native_path(
-) -> @[u8]
-    reaches none
-{
-    "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image"
-}
-
-machine hosted_abi_path(
-) -> @[u8]
-    reaches none
-{
-    "psi-to-code/targets/runtime-abi"
-}
-
-machine codec_path(
-) -> @[u8]
-    reaches none
-{
-    "psi/artifact/codec"
-}
-
-machine scalars_path(
-) -> @[u8]
-    reaches none
-{
-    "psi/semantics/scalars/proof-bearing-scalar"
-}
-
-machine wire_path(
-) -> @[u8]
-    reaches none
-{
-    "psi/artifact/wire"
-}
-
-machine arena_table_path(
-) -> @[u8]
-    reaches none
-{
-    "tables/fnv_table.omg"
-}
-
-machine passes_path(
-) -> @[u8]
-    reaches none
-{
-    "source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes"
+    !has_imported || |support|::pipe_contains(allowed_modules, imported)
 }
 
 machine reads_one(
     has_imported: bool8,
     imported: @[u8],
-    allowed: @[u8]
+    allowed_module: @[u8]
 ) -> bool8
     reaches none
 {
-    !has_imported || |byte_buffers|::slice_equal(imported, allowed)
+    !has_imported || |byte_buffer|::bytes_equal(imported, allowed_module)
 }
 
-machine reads_two(
+machine fixture_reads(
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8],
-    first: @[u8],
-    second: @[u8]
+    allowed_modules: @[u8]
 ) -> bool8
     reaches none
 {
-    !has_imported || |byte_buffers|::slice_equal(imported, first) || |byte_buffers|::slice_equal(imported, second)
+    !has_imported || (|byte_buffer|::bytes_ends_with(file_path, "_test.omg") && |support|::pipe_contains(allowed_modules, imported))
 }
 
-machine reads_three(
-    has_imported: bool8,
-    imported: @[u8],
-    first: @[u8],
-    second: @[u8],
-    third: @[u8]
-) -> bool8
-    reaches none
-{
-    !has_imported || |byte_buffers|::slice_equal(imported, first) || |byte_buffers|::slice_equal(imported, second) || |byte_buffers|::slice_equal(
-        imported,
-        third
-    )
-}
-
-machine fixture_one(
-    file: @[u8],
-    has_imported: bool8,
-    imported: @[u8],
-    first: @[u8]
-) -> bool8
-    reaches none
-{
-    !has_imported || (|byte_buffers|::ends_with(file, "_test.omg") && reads_one(true, imported, first))
-}
-
-machine fixture_two(
-    file: @[u8],
-    has_imported: bool8,
-    imported: @[u8],
-    first: @[u8],
-    second: @[u8]
-) -> bool8
-    reaches none
-{
-    !has_imported || (|byte_buffers|::ends_with(file, "_test.omg") && reads_two(true, imported, first, second))
-}
-
-machine fixture_three(
-    file: @[u8],
-    has_imported: bool8,
-    imported: @[u8],
-    first: @[u8],
-    second: @[u8],
-    third: @[u8]
-) -> bool8
-    reaches none
-{
-    !has_imported || (|byte_buffers|::ends_with(file, "_test.omg") && reads_three(true, imported, first, second, third))
-}
-
-machine file_tail_equals(
+machine file_tail<'view>(
     owner: @[u8],
-    file: @[u8],
-    expected_consumer: @[u8]
-) -> bool8
+    file_path: @'view [u8]
+) -> @'view [u8]
     reaches none
 {
-    let outcome: bool8 = match file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
-        true -> |byte_buffers|::slice_equal(@file[owner.length..file.length], expected_consumer),
-        false -> |byte_buffers|::slice_equal(@file[file.length..file.length], expected_consumer)
+    let tail: @'view [u8] = match file_path.length >= owner.length && |byte_buffer|::bytes_starts_with(file_path, owner) {
+        true -> @file_path[owner.length..file_path.length],
+        false -> @file_path[file_path.length..file_path.length]
     };
-    outcome
+    tail
 }
 
 machine reads_from(
     owner: @[u8],
-    file: @[u8],
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8],
-    expected_consumer: @[u8],
-    expected_module: @[u8]
+    allowed_tails: @[u8],
+    allowed_modules: @[u8]
 ) -> bool8
     reaches none
 {
-    !has_imported || (|byte_buffers|::starts_with(file, owner) && file_tail_equals(owner, file, expected_consumer) && |byte_buffers|::slice_equal(
-        imported,
-        expected_module
-    ))
+    !has_imported || (|byte_buffer|::bytes_starts_with(file_path, owner) && |support|::pipe_contains(allowed_tails, file_tail(owner, file_path))
+        && |support|::pipe_contains(allowed_modules, imported))
 }
 
 machine counts_output(
@@ -258,34 +68,22 @@ machine counts_output(
 ) -> bool8
     reaches none
 {
-    let direct_match: bool8 = |byte_buffers|::slice_equal(consumer, passes_path()) || |byte_buffers|::slice_equal(
-        consumer,
-        "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks"
-    ) || |byte_buffers|::slice_equal(consumer, "source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply") || |byte_buffers|::slice_equal(
-        consumer,
-        "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph"
+    let passes_prefix: @[u8] = "source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes";
+    let direct: bool8 = |support|::pipe_contains(
+        "|source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes|source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks|source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph|",
+        consumer
     );
-    let outcome: bool8 = match direct_match {
+    let outcome: bool8 = match direct {
         true -> true,
-        false -> {
-            let passes_prefix: @[u8] = passes_path();
-            match consumer.length >= passes_prefix.length && |byte_buffers|::starts_with(consumer, passes_prefix) {
+        false ->
+            match consumer.length >= passes_prefix.length && |byte_buffer|::bytes_starts_with(consumer, passes_prefix) {
                 false -> false,
-                true -> {
-                    let suffix: @[u8] = @consumer[passes_prefix.length..consumer.length];
-                    |byte_buffers|::slice_equal(suffix, "/applications/applied_conformances") || |byte_buffers|::slice_equal(
-                        suffix,
-                        "/applications/applied_implementation_args"
-                    ) || |byte_buffers|::slice_equal(suffix, "/applications/call_sites") || |byte_buffers|::slice_equal(
-                        suffix,
-                        "/applications/domain_applications"
-                    ) || |byte_buffers|::slice_equal(suffix, "/applications/type_expression_sites") || |byte_buffers|::slice_equal(
-                        suffix,
-                        "/specialization/quotients_and_integer_families"
-                    ) || |byte_buffers|::slice_equal(suffix, "/specialization/specialization_index")
-                }
+                true ->
+                    |support|::pipe_contains(
+                        "|/applications/applied_conformances|/applications/applied_implementation_args|/applications/call_sites|/applications/domain_applications|/applications/type_expression_sites|/specialization/quotients_and_integer_families|/specialization/specialization_index|",
+                        @consumer[passes_prefix.length..consumer.length]
+                    )
             }
-        }
     };
     outcome
 }
@@ -293,808 +91,582 @@ machine counts_output(
 machine permits_arena(
     consumer: @[u8],
     owner: @[u8],
-    file: @[u8],
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    let type_prefix: @[u8] = type_analysis_path();
-    let outcome: bool8 = match consumer.length >= type_prefix.length && |byte_buffers|::starts_with(consumer, type_prefix) {
+    let type_prefix: @[u8] = "source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees";
+    let outcome: bool8 = match consumer.length >= type_prefix.length && |byte_buffer|::bytes_starts_with(consumer, type_prefix) {
         false -> false,
         true -> {
             let suffix: @[u8] = @consumer[type_prefix.length..consumer.length];
-            match suffix.length == 0u64 {
-                true ->
-                    reads_from(owner, file, has_imported, imported, "/type_syntax_entrypoints.omg", arena_table_path()) || reads_from(
+            match {
+                suffix.length == 0u64 ->
+                    reads_from(
                         owner,
-                        file,
+                        file_path,
                         has_imported,
                         imported,
-                        "/types/side_table_fnv_lookups.omg",
-                        arena_table_path()
-                    ) || reads_from(owner, file, has_imported, imported, "/side_table_fnv_lookups_test.omg", arena_table_path()),
-                false ->
-                    match |byte_buffers|::slice_equal(suffix, "/statements") {
-                        true -> reads_from(owner, file, has_imported, imported, "/local_types.omg", arena_table_path()),
-                        false -> false
-                    }
+                        "|/type_syntax_entrypoints.omg|/types/side_table_fnv_lookups.omg|/side_table_fnv_lookups_test.omg|",
+                        "|tables/fnv_table.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(suffix, "/statements") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/local_types.omg|", "|tables/fnv_table.omg|"),
+                _ -> false
             }
         }
     };
     outcome
 }
 
-machine is_codec_portable_propositions_consumer(
-    owner: @[u8],
-    file: @[u8],
-    has_imported: bool8,
-    imported: @[u8]
-) -> bool8
-    reaches none
-{
-    reads_from(owner, file, has_imported, imported, "/publication/sections/contracts/contract_digest.omg", "integer_comparisons.omg")
-}
-
 machine permits_interpreter_owner(
     owner: @[u8],
     provider: @[u8],
-    file: @[u8],
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") {
-        true ->
-            |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/structural/projections") && reads_one(
+    let projections: @[u8] = "source/subsystems/compiler/psi/semantics/structural/projections";
+    let outcome: bool8 = match {
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/memory/memory-custody") ->
+            |byte_buffer|::bytes_equal(provider, projections) && reads_one(has_imported, imported, "static_path.omg"),
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/memory/memory-references") ->
+            |byte_buffer|::bytes_equal(provider, projections) && reads_from(
+                owner,
+                file_path,
                 has_imported,
                 imported,
-                "static_path.omg"
+                "|/placed/placed_transfer.omg|/memory_references_test.omg|/memory_references_extra_test.omg|",
+                "|static_path.omg|"
             ),
-        false ->
-            match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-references") {
-                true ->
-                    |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/structural/projections") && (reads_from(
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/instructions/structural/structural-copy-observe") ->
+            match {
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/interpreter/memory/memory-references") ->
+                    reads_any(has_imported, imported, "|views/capture.omg|views/reference_returns.omg|views/origin_backings.omg|"),
+                |byte_buffer|::bytes_equal(provider, projections) ->
+                    reads_from(
                         owner,
-                        file,
+                        file_path,
                         has_imported,
                         imported,
-                        "/placed/placed_transfer.omg",
-                        "static_path.omg"
-                    ) || reads_from(owner, file, has_imported, imported, "/memory_references_test.omg", "static_path.omg") || reads_from(
-                        owner,
-                        file,
-                        has_imported,
-                        imported,
-                        "/memory_references_extra_test.omg",
-                        "static_path.omg"
-                    )),
-                false ->
-                    match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/instructions/structural/structural-copy-observe") {
-                        true ->
-                            match |byte_buffers|::slice_equal(provider, "source/subsystems/interpreter/memory/memory-references") {
-                                true -> reads_three(has_imported, imported, "views/capture.omg", "views/reference_returns.omg", "views/origin_backings.omg"),
-                                false ->
-                                    match |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/structural/projections") {
-                                        true ->
-                                            reads_from(owner, file, has_imported, imported, "/structural_observations.omg", "static_path.omg")
-                                                || reads_from(owner, file, has_imported, imported, "/structural_copy_observe_test.omg", "static_path.omg"),
-                                        false ->
-                                            match |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/structural/shared-mutation") {
-                                                true -> reads_one(has_imported, imported, "decoded_record.omg"),
-                                                false -> false
-                                            }
-                                    }
-                            },
-                        false ->
-                            match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter") {
-                                true ->
-                                    |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/work") && reads_two(
-                                        has_imported,
-                                        imported,
-                                        "meter.omg",
-                                        "schedule.omg"
-                                    ),
-                                false -> false
-                            }
-                    }
-            }
+                        "|/structural_observations.omg|/structural_copy_observe_test.omg|",
+                        "|static_path.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi/semantics/structural/shared-mutation") ->
+                    reads_one(has_imported, imported, "decoded_record.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter") ->
+            |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi/semantics/work") && reads_any(
+                has_imported,
+                imported,
+                "|meter.omg|schedule.omg|"
+            ),
+        _ -> false
     };
     outcome
-}
-
-// Only the native packages that own a hosted slab may import its allocator.
-machine uses_page_slab(
-    consumer: @[u8]
-) -> bool8
-    reaches none
-{
-    |byte_buffers|::slice_equal(consumer, native_path()) || |byte_buffers|::slice_equal(consumer, "psi-to-code/driver/alpha_native_pipeline")
-        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline")
-        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline")
-        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline")
-        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment")
 }
 
 machine permits_non_compiler_provider(
     consumer: @[u8],
     owner: @[u8],
     provider: @[u8],
-    file: @[u8],
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/geometry") && |byte_buffers|::slice_equal(
-            provider,
-            "source/subsystems/source/analysis"
-        ) {
-        true -> reads_one(has_imported, imported, "layout/ordering.omg"),
-        false ->
-            match |byte_buffers|::slice_equal(consumer, "source-to-psi") && |byte_buffers|::slice_equal(provider, "source/subsystems/source/complexity") {
-                true ->
-                    reads_from(owner, file, has_imported, imported, "/driver/source_batch/complexity.omg", "inputs_and_estimate.omg") || reads_from(
-                        owner,
-                        file,
-                        has_imported,
-                        imported,
-                        "/driver/source_batch/complexity.omg",
-                        "lengths_and_summaries.omg"
-                    ) || reads_from(owner, file, has_imported, imported, "/driver/source_batch/complexity.omg", "paths.omg") || reads_from(
-                        owner,
-                        file,
-                        has_imported,
-                        imported,
-                        "/driver/source_batch/complexity.omg",
-                        "report.omg"
-                    ),
-                false ->
-                    match |byte_buffers|::slice_equal(provider, "source/subsystems/source/rewrite") {
-                        true ->
-                            match |byte_buffers|::slice_equal(consumer, "source-to-psi") {
-                                true ->
-                                    !has_imported || (file.length >= owner.length && |byte_buffers|::starts_with(file, owner) && |byte_buffers|::starts_with(
-                                        @file[owner.length..file.length],
-                                        "/driver/source_batch/rewrite/"
-                                    ) && reads_three(has_imported, imported, "plan.omg", "rules.omg", "tokens.omg")),
-                                false ->
-                                    match |byte_buffers|::slice_equal(consumer, "facade") {
-                                        true -> reads_from(owner, file, has_imported, imported, "/rewrite.omg", "plan.omg"),
-                                        false -> false
-                                    }
-                            },
-                        false ->
-                            |byte_buffers|::slice_equal(provider, "source/foundation/page-slab") && reads_one(has_imported, imported, "page_slab.omg")
-                                && uses_page_slab(consumer)
-                    }
-            }
-    };
-    outcome || (|byte_buffers|::slice_equal(provider, "source/library/hardware") && encoder_lane_import(consumer, has_imported, imported))
-}
-
-// The hosted batch and both ISA encoders share word lanes. Only x86-64
-// uses the four-lane register fields of the variable-length copy template.
-machine encoder_lane_import(
-    consumer: @[u8],
-    has_imported: bool8,
-    imported: @[u8]
-) -> bool8
-    reaches none
-{
-    let allowed: bool8 = match {
-        |byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-x86_64") ->
-            reads_three(has_imported, imported, "simd/simd.omg", "simd/u32x16.omg", "simd/u32x4.omg"),
-        |byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-aarch64") || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") ->
-            reads_two(has_imported, imported, "simd/simd.omg", "simd/u32x16.omg"),
+    let outcome: bool8 = match {
+        |byte_buffer|::bytes_equal(consumer, "facade/geometry") && |byte_buffer|::bytes_equal(provider, "source/subsystems/source/analysis") ->
+            reads_one(has_imported, imported, "layout/ordering.omg"),
+        |byte_buffer|::bytes_equal(consumer, "source-to-psi") && |byte_buffer|::bytes_equal(provider, "source/subsystems/source/complexity") ->
+            reads_from(
+                owner,
+                file_path,
+                has_imported,
+                imported,
+                "|/driver/source_batch/complexity.omg|",
+                "|inputs_and_estimate.omg|lengths_and_summaries.omg|paths.omg|report.omg|"
+            ),
+        |byte_buffer|::bytes_equal(provider, "source/subsystems/source/rewrite") ->
+            match {
+                |byte_buffer|::bytes_equal(consumer, "source-to-psi") ->
+                    !has_imported || (|byte_buffer|::bytes_starts_with(file_path, owner) && |byte_buffer|::bytes_starts_with(
+                        file_tail(owner, file_path),
+                        "/driver/source_batch/rewrite/"
+                    ) && reads_any(has_imported, imported, "|plan.omg|rules.omg|tokens.omg|")),
+                |byte_buffer|::bytes_equal(consumer, "facade") -> reads_from(owner, file_path, has_imported, imported, "|/rewrite.omg|", "|plan.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(provider, "source/foundation/page-slab") ->
+            reads_one(has_imported, imported, "page_slab.omg") && |support|::pipe_contains(
+                "|psi-to-code/driver/canonical_native_pipeline|psi-to-code/driver/alpha_native_pipeline|psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment|",
+                consumer
+            ),
+        |byte_buffer|::bytes_equal(provider, "source/library/hardware") ->
+            match {
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-x86_64") ->
+                    reads_any(has_imported, imported, "|simd/simd.omg|simd/u32x16.omg|simd/u32x4.omg|"),
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-aarch64") || |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") ->
+                    reads_any(has_imported, imported, "|simd/simd.omg|simd/u32x16.omg|"),
+                _ -> false
+            },
         _ -> false
     };
-    allowed
+    outcome
 }
 
-machine permits_facade_modular_proof_pipeline(
+machine permits_facade_contracts(
     consumer: @[u8],
     input: @[u8],
     owner: @[u8],
-    file: @[u8],
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    false
-}
-
-machine permits_facade_installed_entry(
-    consumer: @[u8],
-    input: @[u8],
-    has_imported: bool8,
-    imported: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/installed_entry") {
-        false -> false,
-        true ->
-            match |byte_buffers|::slice_equal(input, "source-to-psi") {
-                true ->
-                    !has_imported || |byte_buffers|::slice_equal(imported, "source-syntax/source_syntax.omg") || |byte_buffers|::slice_equal(
+    let exec_inputs: @[u8] = "build/inputs/build_execution/build-execution-inputs";
+    let outcome: bool8 = match {
+        |byte_buffer|::bytes_equal(consumer, "facade/installed_entry") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi") ->
+                    reads_any(
+                        has_imported,
                         imported,
-                        "driver/source_batch/entry/entry_calling.omg"
-                    ) || |byte_buffers|::slice_equal(imported, "driver/source_batch/entry/entry_candidates.omg") || |byte_buffers|::slice_equal(
+                        "|source-syntax/source_syntax.omg|driver/source_batch/entry/entry_calling.omg|driver/source_batch/entry/entry_candidates.omg|driver/source_batch/entry/entry_methods.omg|driver/source_batch/entry/entry_plan.omg|driver/source_batch/entry/entry_policy.omg|driver/source_batch/entry/entry_projection.omg|driver/source_batch/entry/entry_realization.omg|driver/source_batch/entry/entry_sources.omg|driver/source_batch/entry/entry_storage.omg|driver/source_batch/entry/entry_vocabulary.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") ->
+                    reads_one(has_imported, imported, "source_targets.omg"),
+                |byte_buffer|::bytes_equal(input, "foundation") -> reads_one(has_imported, imported, "source-provenance/source_provenance.omg"),
+                |byte_buffer|::bytes_equal(input, exec_inputs) -> reads_any(has_imported, imported, "|build_imports.omg|installed/installed_core.omg|"),
+                |byte_buffer|::bytes_equal(input, "build/inputs/source/import-resolution") -> reads_one(has_imported, imported, "file_imports.omg"),
+                |byte_buffer|::bytes_equal(input, "build/inputs/package/selection-and-generated") ->
+                    reads_any(has_imported, imported, "|entry_contract_seed.omg|package_selection_and_contracts.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/identities/applications") -> reads_one(has_imported, imported, "encoding.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/interfaces/service-surface") -> reads_any(has_imported, imported, "|identities.omg|service_surface.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/providers/service_schema_wire") ->
+                    reads_any(
+                        has_imported,
                         imported,
-                        "driver/source_batch/entry/entry_methods.omg"
-                    ) || |byte_buffers|::slice_equal(imported, "driver/source_batch/entry/entry_plan.omg") || |byte_buffers|::slice_equal(
-                        imported,
-                        "driver/source_batch/entry/entry_policy.omg"
-                    ) || |byte_buffers|::slice_equal(imported, "driver/source_batch/entry/entry_projection.omg") || |byte_buffers|::slice_equal(
-                        imported,
-                        "driver/source_batch/entry/entry_realization.omg"
-                    ) || |byte_buffers|::slice_equal(imported, "driver/source_batch/entry/entry_sources.omg") || |byte_buffers|::slice_equal(
-                        imported,
-                        "driver/source_batch/entry/entry_storage.omg"
-                    ) || |byte_buffers|::slice_equal(imported, "driver/source_batch/entry/entry_vocabulary.omg"),
-                false ->
-                    match |byte_buffers|::slice_equal(input, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") {
-                        true -> reads_one(has_imported, imported, "source_targets.omg"),
-                        false ->
-                            match |byte_buffers|::slice_equal(input, "foundation") {
-                                true -> reads_one(has_imported, imported, "source-provenance/source_provenance.omg"),
-                                false ->
-                                    match |byte_buffers|::slice_equal(input, execution_inputs_path()) {
-                                        true -> reads_two(has_imported, imported, "build_imports.omg", "installed/installed_core.omg"),
-                                        false ->
-                                            match |byte_buffers|::slice_equal(input, "build/inputs/source/import-resolution") {
-                                                true -> reads_one(has_imported, imported, "file_imports.omg"),
-                                                false ->
-                                                    match |byte_buffers|::slice_equal(input, selection_path()) {
-                                                        true ->
-                                                            reads_two(has_imported, imported, "entry_contract_seed.omg", "package_selection_and_contracts.omg"),
-                                                        false ->
-                                                            match |byte_buffers|::slice_equal(input, "psi/identities/applications") {
-                                                                true -> reads_one(has_imported, imported, "encoding.omg"),
-                                                                false ->
-                                                                    match |byte_buffers|::slice_equal(input, "psi/interfaces/service-surface") {
-                                                                        true -> reads_two(has_imported, imported, "identities.omg", "service_surface.omg"),
-                                                                        false ->
-                                                                            match |byte_buffers|::slice_equal(
-                                                                                    input,
-                                                                                    "psi/artifact/wire/codecs/providers/service_schema_wire"
-                                                                                ) {
-                                                                                true ->
-                                                                                    !has_imported || |byte_buffers|::slice_equal(
-                                                                                        imported,
-                                                                                        "service_schema_wire.omg"
-                                                                                    ) || |byte_buffers|::slice_equal(imported, "schema/schema_header.omg")
-                                                                                        || |byte_buffers|::slice_equal(imported, "methods/receiver.omg")
-                                                                                        || |byte_buffers|::slice_equal(imported, "methods/service_method.omg")
-                                                                                        || |byte_buffers|::slice_equal(imported, "methods/method_body.omg"),
-                                                                                false -> false
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-machine permits_facade_geometry_and_test_support(
-    consumer: @[u8],
-    input: @[u8],
-    has_imported: bool8,
-    imported: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/test_support") {
-        true ->
-            match |byte_buffers|::slice_equal(input, "source-to-psi") {
-                true -> reads_one(has_imported, imported, "driver/source_batch/entry/test_entry.omg"),
-                false ->
-                    match |byte_buffers|::slice_equal(input, "source-to-psi/representations/checked-program") || |byte_buffers|::slice_equal(
-                            input,
-                            "source-to-psi/representations/lowered-program"
-                        ) {
-                        true -> !has_imported,
-                        false -> false
-                    }
+                        "|service_schema_wire.omg|schema/schema_header.omg|methods/receiver.omg|methods/service_method.omg|methods/method_body.omg|"
+                    ),
+                _ -> false
             },
-        false ->
-            match |byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(input, "psi-to-code") {
-                true -> reads_one(has_imported, imported, "driver/psi_to_native.omg"),
-                false ->
-                    match |byte_buffers|::slice_equal(consumer, "facade/build_entry") {
-                        true ->
-                            match |byte_buffers|::slice_equal(input, execution_inputs_path()) {
-                                true -> reads_one(has_imported, imported, "execution_and_snapshot.omg"),
-                                false ->
-                                    match |byte_buffers|::slice_equal(input, "source-to-psi/representations/syntax-trees") {
-                                        true -> reads_one(has_imported, imported, "storage/relocation.omg"),
-                                        false -> false
-                                    }
-                            },
-                        false ->
-                            match |byte_buffers|::slice_equal(consumer, "facade/geometry") {
-                                true ->
-                                    match |byte_buffers|::slice_equal(input, "psi-to-code/targets/calling-conventions") {
-                                        true -> reads_two(has_imported, imported, "vocabulary.omg", "layout/terminal_layout.omg"),
-                                        false ->
-                                            match |byte_buffers|::slice_equal(input, "psi/artifact/declaration-encoding") {
-                                                true ->
-                                                    !has_imported || |byte_buffers|::slice_equal(imported, "declarations/places.omg") || |byte_buffers|::slice_equal(
-                                                        imported,
-                                                        "error.omg"
-                                                    ) || |byte_buffers|::slice_equal(imported, "tags.omg") || |byte_buffers|::slice_equal(
-                                                        imported,
-                                                        "terms/integer_values.omg"
-                                                    ) || |byte_buffers|::slice_equal(imported, "wire.omg"),
-                                                false ->
-                                                    match |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/structural/field_wire") {
-                                                        true -> reads_one(has_imported, imported, "structural_field_wire.omg"),
-                                                        false ->
-                                                            match |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/structural/type_wire") {
-                                                                true -> reads_one(has_imported, imported, "structural_type_wire.omg"),
-                                                                false -> false
-                                                            }
-                                                    }
-                                            }
-                                    },
-                                false -> false
-                            }
-                    }
-            }
+        |byte_buffer|::bytes_equal(consumer, "facade/test_support") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi") -> reads_one(has_imported, imported, "driver/source_batch/entry/test_entry.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/checked-program") || |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->
+                    !has_imported,
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "facade") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi") ->
+                    reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/rewrite.omg|",
+                        "|source_to_psi_envelope.omg|driver/source_batch/rewrite/analysis.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "psi-to-code") -> reads_one(has_imported, imported, "driver/psi_to_native.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/driver/canonical_native_pipeline") ->
+                    reads_any(has_imported, imported, "|canonical_native_pipeline.omg|psiart_to_canonical_native.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "facade/build_entry") ->
+            match {
+                |byte_buffer|::bytes_equal(input, exec_inputs) -> reads_one(has_imported, imported, "execution_and_snapshot.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/syntax-trees") -> reads_one(has_imported, imported, "storage/relocation.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/symbol-resolved-trees/symbol-table") ->
+                    reads_any(has_imported, imported, "|resolved_syntax_side_table.omg|source_selection.omg|"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/typed-trees/type_records/type_system_indices") ->
+                    reads_one(has_imported, imported, "typed_syntax_side_table.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "facade/build_inputs") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/symbol-resolved-trees/symbol-table") ->
+                    reads_any(has_imported, imported, "|resolved_syntax_side_table.omg|source_selection.omg|"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/syntax-trees") ->
+                    reads_any(has_imported, imported, "|names/identifiers.omg|storage/relocation.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "facade/geometry") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi-to-code/targets/calling-conventions") ->
+                    reads_any(has_imported, imported, "|vocabulary.omg|layout/terminal_layout.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/declaration-encoding") ->
+                    reads_any(has_imported, imported, "|declarations/places.omg|error.omg|tags.omg|terms/integer_values.omg|wire.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/structural/field_wire") ->
+                    reads_one(has_imported, imported, "structural_field_wire.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/structural/type_wire") ->
+                    reads_one(has_imported, imported, "structural_type_wire.omg"),
+                _ -> false
+            },
+        _ -> false
     };
     outcome
 }
 
-// Terminal provider admission checks the candidate against its own artifact.
-// Only component admission observes token waits. Conservation is independent
-// of installation, component state and synchronization.
-machine reads_provider_contract(
+machine permits_psi_and_provider_contracts(
     consumer: @[u8],
     input: @[u8],
+    owner: @[u8],
+    file_path: @[u8],
     tail: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    let selections: bool8 = |byte_buffers|::slice_equal(consumer, "psi/execution-inputs/providers");
-    let component: bool8 = selections && (!has_imported || |byte_buffers|::slice_equal(tail, "/bindings/component.omg") || |byte_buffers|::slice_equal(
-        tail,
-        "/providers_test.omg"
+    let selections: bool8 = |byte_buffer|::bytes_equal(consumer, "psi/execution-inputs/providers");
+    let component: bool8 = selections && (!has_imported || |support|::pipe_contains("|/bindings/component.omg|/providers_test.omg|", tail));
+    let admission: bool8 = component || (selections && |byte_buffer|::bytes_equal(tail, "/providers.omg"));
+    let conservation: bool8 = |byte_buffer|::bytes_equal(consumer, "psi/semantics/supply/logical-providers") && (!has_imported || |support|::pipe_contains(
+        "|/conservation.omg|/logical_providers_test.omg|",
+        tail
     ));
-    let admission: bool8 = component || (selections && |byte_buffers|::slice_equal(tail, "/providers.omg"));
-    let conservation: bool8 = |byte_buffers|::slice_equal(consumer, "psi/semantics/supply/logical-providers") && (!has_imported || |byte_buffers|::slice_equal(
-        tail,
-        "/conservation.omg"
-    ) || |byte_buffers|::slice_equal(tail, "/logical_providers_test.omg"));
     let outcome: bool8 = match {
-        |byte_buffers|::slice_equal(input, "psi/interfaces/provider-contracts") ->
+        |byte_buffer|::bytes_equal(input, "psi/interfaces/provider-contracts") ->
             (admission || conservation) && reads_one(has_imported, imported, "providers.omg"),
-        |byte_buffers|::slice_equal(input, "psi/semantics/structural/content_transformations/forwarding-and-shape") ->
+        |byte_buffer|::bytes_equal(input, "psi/semantics/structural/content_transformations/forwarding-and-shape") ->
             (admission || conservation) && reads_one(has_imported, imported, "content_forwarding.omg"),
-        |byte_buffers|::slice_equal(input, "psi/semantics/supply/logical-providers") -> admission && reads_one(has_imported, imported, "conservation.omg"),
-        |byte_buffers|::slice_equal(input, "psi/semantics/storage/synchronization/model") -> component && reads_one(has_imported, imported, "token_wait.omg"),
-        |byte_buffers|::slice_equal(input, "psi/semantics/storage/synchronization/linear") ->
-            component && (reads_one(has_imported, imported, "linear.omg") || (|byte_buffers|::slice_equal(tail, "/providers_test.omg") && |byte_buffers|::slice_equal(
+        |byte_buffer|::bytes_equal(input, "psi/semantics/supply/logical-providers") && admission -> reads_one(has_imported, imported, "conservation.omg"),
+        |byte_buffer|::bytes_equal(input, "psi/semantics/storage/synchronization/model") -> component && reads_one(has_imported, imported, "token_wait.omg"),
+        |byte_buffer|::bytes_equal(input, "psi/semantics/storage/synchronization/linear") ->
+            component && (reads_one(has_imported, imported, "linear.omg") || (|byte_buffer|::bytes_equal(tail, "/providers_test.omg") && |byte_buffer|::bytes_equal(
                 imported,
                 "verdict.omg"
             ))),
+        |byte_buffer|::bytes_equal(consumer, "psi/artifact/wire") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi/semantics/proofs/bounded") ->
+                    reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/verification/proofs/equality_and_order.omg|",
+                        "|kernel/equality_and_order_rules.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "psi/semantics/scalars/proof-bearing-scalar") -> reads_one(has_imported, imported, "proof_bearing_scalar.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "psi/artifact/codec") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi/semantics/scalars/proof-bearing-scalar") -> reads_one(has_imported, imported, "canonical_goal.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/semantics/invocations/calls/callable-reachable") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/inspection/callable_inputs.omg|", "|callable_reachable.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/semantics/supply/logical-providers") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/inspection/selected_providers.omg|", "|logical_providers.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/interfaces/service-surface") ->
+                    reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/publication/providers/provider_surface.omg|",
+                        "|commitment.omg|identities.omg|service_surface.omg|"
+                    ) || reads_from(owner, file_path, has_imported, imported, "|/publication/providers/provider_selections_test.omg|", "|commitment.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/types/portable-propositions") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/publication/sections/contracts/contract_digest.omg|", "|integer_comparisons.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/semantics/structural/projections") ->
+                    reads_one(has_imported, imported, "primitive_place.omg") || fixture_reads(file_path, has_imported, imported, "|static_path.omg|"),
+                |byte_buffer|::bytes_equal(input, "foundation") ->
+                    reads_one(has_imported, imported, "semantic-records/source/identity.omg") || fixture_reads(
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|numerics/integer_carrier.omg|semantic-records/scalars/integer_types.omg|"
+                    ),
+                _ -> false
+            },
         _ -> false
     };
     outcome
 }
 
-// Native admission and structural queries use the same PSI view contracts
-// as terminal-semantics. Keep the allowed files and modules explicit.
-machine reads_view_contract(
+machine permits_source_and_build_contracts(
     consumer: @[u8],
     input: @[u8],
+    owner: @[u8],
+    file_path: @[u8],
     tail: @[u8],
     has_imported: bool8,
-    imported: @[u8]
+    imported: @[u8],
+    publication_input: bool8
 ) -> bool8
     reaches none
 {
-    let lifecycles: bool8 = |byte_buffers|::slice_equal(input, "psi/semantics/access/lifecycles");
+    let exec_inputs: @[u8] = "build/inputs/build_execution/build-execution-inputs";
+    let selection: @[u8] = "build/inputs/package/selection-and-generated";
+    let publish: @[u8] = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
+    let wire: @[u8] = "psi/artifact/wire";
+    let services: @[u8] = "codecs/sections/contracts/service_reach_catalog.omg";
     let outcome: bool8 = match {
-        |byte_buffers|::slice_equal(consumer, "psi-to-code/representations/structural-storage/queries") ->
-            (!has_imported || |byte_buffers|::slice_equal(tail, "/access_reference_validation.omg") || |byte_buffers|::slice_equal(tail, "/queries_test.omg"))
-                && ((lifecycles && reads_one(has_imported, imported, "result_contract.omg")) || (|byte_buffers|::slice_equal(
+        |byte_buffer|::bytes_equal(consumer, "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans") ->
+            (!has_imported || |support|::pipe_contains("|/loans_verification.omg|/loans_verification_test.omg|", tail)) && ((|byte_buffer|::bytes_equal(
                 input,
-                "psi/semantics/access/view-plans"
-            ) && reads_one(has_imported, imported, "access_view_plans.omg"))),
+                "psi/types/structural/queries"
+            ) && reads_any(has_imported, imported, "|fields.omg|queries.omg|")) || (|byte_buffer|::bytes_equal(input, "psi/semantics/supply/module-analyses")
+                && reads_any(has_imported, imported, "|machine_slots.omg|module_analyses.omg|"))),
+        |byte_buffer|::bytes_equal(consumer, "source-to-psi") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi/identities/applications") ->
+                    reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/driver/source_batch/entry/entry_policy.omg|/driver/source_batch/entry/entry_methods.omg|",
+                        "|encoding.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "psi/interfaces/service-surface") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/driver/source_batch/entry/entry_methods.omg|", "|commitment.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/body") ->
+            |byte_buffer|::bytes_equal(input, "psi/semantics/proofs/claims/inhabitation") && reads_from(
+                owner,
+                file_path,
+                has_imported,
+                imported,
+                "|/inhabitation.omg|/body_test.omg|",
+                "|inhabitation.omg|"
+            ),
+        |byte_buffer|::bytes_equal(consumer, "build") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
+                |byte_buffer|::bytes_equal(input, "facade/build_inputs") -> reads_one(has_imported, imported, "selection.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, exec_inputs) ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
+                |byte_buffer|::bytes_equal(input, "facade/build_inputs") -> reads_any(has_imported, imported, "|selection.omg|imports.omg|"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/bundled-declarations") ->
+                    reads_one(has_imported, imported, "hardware.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, selection) ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") ->
+                    reads_one(has_imported, imported, "source_targets.omg") || fixture_reads(file_path, has_imported, imported, "|entry_contracts.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "build/evaluation/result") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "facade/build_inputs") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/executed_bindings.omg|/executed_bindings_test.omg|", "|binding_names.omg|"),
+                |byte_buffer|::bytes_equal(input, wire) ->
+                    !has_imported || (|byte_buffer|::bytes_starts_with(file_path, owner) && |byte_buffer|::bytes_equal(tail, "/executed_bindings_test.omg")
+                        && fixture_reads(file_path, has_imported, imported, "|codecs/sections/contracts/service_reach_catalog.omg|")),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "build/evaluation/host/results") ->
+            |byte_buffer|::bytes_equal(input, wire) && (!has_imported || (|byte_buffer|::bytes_starts_with(file_path, owner) && |support|::pipe_contains(
+                "|/service_catalog.omg|/binding_tickets_test.omg|",
+                tail
+            ) && reads_one(has_imported, imported, services))),
+        |byte_buffer|::bytes_equal(consumer, "build/evaluation/activation") ->
+            match {
+                |byte_buffer|::bytes_equal(input, wire) ->
+                    reads_any(has_imported, imported, "|codecs/sections/structure/structural_catalog.omg|codecs/values/semantic_prefix.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/declaration-encoding") ->
+                    reads_one(has_imported, imported, "declarations/places.omg") || fixture_reads(
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|declarations/structural_fields.omg|error.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/structural/field_wire") ->
+                    reads_one(has_imported, imported, "structural_field_wire.omg"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "build/planning/package-review") ->
+            |byte_buffer|::bytes_equal(input, "source-to-psi/representations/syntax-trees") && (!has_imported || |support|::pipe_contains(
+                "|/declaration-review/contract_operands.omg|/declaration-review/contract_operands_test.omg|",
+                tail
+            )) && reads_any(has_imported, imported, "|expressions/values.omg|storage/relocation.omg|"),
+        |byte_buffer|::bytes_equal(consumer, "build/planning/package-review/provider-review") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/provider-choice-inputs") ->
+                    reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/bindings/unused_generic_import.omg|/provider_review_test.omg|",
+                        "|provider_choice_inputs.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/bindings/unused_generic_import.omg|/provider_review_test.omg|", "|custody.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, publish) ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/structural/field_wire") ->
+                    reads_one(has_imported, imported, "structural_field_wire.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/identities/applications") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/production/boundary_identity.omg|", "|encoding.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/structural/type_wire") ->
+                    reads_one(has_imported, imported, "structural_type_wire.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/machines/block_wire") -> reads_one(has_imported, imported, "block_wire.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/storage/storage_operations") ->
+                    reads_one(has_imported, imported, "storage_operations.omg"),
+                _ -> false
+            },
+        publication_input ->
+            (|byte_buffer|::bytes_equal(input, "psi/artifact/authorization") && reads_any(has_imported, imported, "|authorization.omg|selection_questions.omg|"))
+                || (|byte_buffer|::bytes_equal(input, "psi/artifact/publication") && reads_any(
+                has_imported,
+                imported,
+                "|machine_provenance.omg|published_entry.omg|"
+            )),
         _ -> false
     };
     outcome
 }
 
-// Native binding admission shares the execution and caller-stack vocabulary
-// with target operations. The representation of target operations stays private.
-machine reads_native_binding_contract(
+machine permits_native_contracts(
     consumer: @[u8],
     input: @[u8],
+    owner: @[u8],
+    file_path: @[u8],
     tail: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    |byte_buffers|::slice_equal(consumer, "psi-to-code/verification/native-bindings") && |byte_buffers|::slice_equal(
-        input,
-        "psi-to-code/representations/target-operations/target-vocabulary"
-    ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/bindings.omg") || |byte_buffers|::slice_equal(tail, "/realization.omg")) && reads_one(
-        has_imported,
-        imported,
-        "calling/boundary.omg"
-    )
-}
-
-machine permits_compiler_pair_part_one(
-    consumer: @[u8],
-    input: @[u8],
-    owner: @[u8],
-    file: @[u8],
-    has_imported: bool8,
-    imported: @[u8],
-    publication_input: bool8
-) -> bool8
-    reaches none
-{
-    let is_build_execution_or_selection: bool8 = |byte_buffers|::slice_equal(consumer, "build") || |byte_buffers|::slice_equal(
-        consumer,
-        execution_inputs_path()
-    ) || |byte_buffers|::slice_equal(consumer, selection_path());
-    let tail: @[u8] = match file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
-        true -> @file[owner.length..file.length],
-        false -> @file[file.length..file.length]
+    let hosted_abi: @[u8] = "psi-to-code/targets/runtime-abi";
+    let outcome: bool8 = match {
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/representations/structural-storage/queries") ->
+            (!has_imported || |support|::pipe_contains("|/access_reference_validation.omg|/queries_test.omg|", tail)) && ((|byte_buffer|::bytes_equal(
+                input,
+                "psi/semantics/access/lifecycles"
+            ) && reads_one(has_imported, imported, "result_contract.omg")) || (|byte_buffer|::bytes_equal(input, "psi/semantics/access/view-plans")
+                && reads_one(has_imported, imported, "access_view_plans.omg"))),
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/verification/native-bindings") ->
+            |byte_buffer|::bytes_equal(input, "psi-to-code/representations/target-operations/target-vocabulary") && (!has_imported || |support|::pipe_contains(
+                "|/bindings.omg|/realization.omg|",
+                tail
+            )) && reads_one(has_imported, imported, "calling/boundary.omg"),
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/wasm") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/function-identity") -> !has_imported,
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/abstract-operations") ->
+                    reads_one(has_imported, imported, "abstract_operation_program.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/operation-operands") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/integer_arithmetic.omg|", "|integer_arithmetic.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/selected-instructions/analyses") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/lowering/vectorize/vectorize_schedule.omg|", "|simd_cost.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/machine-forms") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/emit.omg|", "|entry.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-alpha") ->
+            |byte_buffer|::bytes_equal(input, "psi-to-code/representations/machine-forms") && (reads_any(has_imported, imported, "|arithmetic.omg|opcodes.omg|")
+                || reads_from(owner, file_path, has_imported, imported, "|/encoding.omg|/lowering/frame_test.omg|", "|literals.omg|")),
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-aarch64") ->
+            |byte_buffer|::bytes_equal(input, "psi-to-code/representations/machine-forms") && reads_from(
+                owner,
+                file_path,
+                has_imported,
+                imported,
+                "|/encoding/scalar_float_and_system_forms.omg|",
+                "|aarch64_logical_immediate.omg|"
+            ),
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/driver/canonical_native_pipeline") ->
+            |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/machines/block_wire") && fixture_reads(
+                file_path,
+                has_imported,
+                imported,
+                "|block_wire.omg|"
+            ),
+        |byte_buffer|::bytes_equal(input, hosted_abi) ->
+            match {
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline") ->
+                    reads_one(has_imported, imported, "hosted_imports.omg"),
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/representations/machine-forms") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/entry.omg|", "|hosted_imports.omg|"),
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image") ->
+                    fixture_reads(file_path, has_imported, imported, "|hosted_imports.omg|"),
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") ->
+                    fixture_reads(file_path, has_imported, imported, "|hosted_imports.omg|") || reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/image/container.omg|",
+                        "|hosted_imports.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho") ->
+                    reads_one(has_imported, imported, "hosted_imports.omg"),
+                _ -> false
+            },
+        _ -> false
     };
-    let verifies_loans: bool8 = |byte_buffers|::slice_equal(
-        consumer,
-        "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans"
-    ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/loans_verification.omg") || |byte_buffers|::slice_equal(tail, "/loans_verification_test.omg"));
-    reads_native_binding_contract(consumer, input, tail, has_imported, imported) || reads_provider_contract(consumer, input, tail, has_imported, imported)
-        || reads_view_contract(consumer, input, tail, has_imported, imported) || (verifies_loans && ((|byte_buffers|::slice_equal(
-        input,
-        "psi/types/structural/queries"
-    ) && reads_two(has_imported, imported, "fields.omg", "queries.omg")) || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses")
-        && reads_two(has_imported, imported, "machine_slots.omg", "module_analyses.omg")))) || permits_facade_modular_proof_pipeline(
-        consumer,
-        input,
-        owner,
-        file,
-        has_imported,
-        imported
-    ) || permits_facade_installed_entry(consumer, input, has_imported, imported) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(
-        input,
-        "source-to-psi"
-    ) && (reads_from(owner, file, has_imported, imported, "/rewrite.omg", "source_to_psi_envelope.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/rewrite.omg",
-        "driver/source_batch/rewrite/analysis.omg"
-    ))) || (|byte_buffers|::slice_equal(consumer, "source-to-psi") && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/driver/source_batch/entry/entry_policy.omg",
-        "encoding.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/driver/source_batch/entry/entry_methods.omg", "encoding.omg"))) || (|byte_buffers|::slice_equal(
-        consumer,
-        "source-to-psi"
-    ) && |byte_buffers|::slice_equal(input, "psi/interfaces/service-surface") && reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/driver/source_batch/entry/entry_methods.omg",
-        "commitment.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, lowering_body_path()) && |byte_buffers|::slice_equal(input, inhabitation_path()) && (reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/inhabitation.omg",
-        "inhabitation.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/body_test.omg", "inhabitation.omg"))) || (|byte_buffers|::slice_equal(consumer, wasm_path())
-        && ((|byte_buffers|::slice_equal(input, "psi-to-code/representations/function-identity") && !has_imported) || (|byte_buffers|::slice_equal(
-        input,
-        "psi-to-code/representations/abstract-operations"
-    ) && reads_one(has_imported, imported, "abstract_operation_program.omg")) || (|byte_buffers|::slice_equal(
-        input,
-        "psi-to-code/representations/operation-operands"
-    ) && reads_from(owner, file, has_imported, imported, "/integer_arithmetic.omg", "integer_arithmetic.omg")) || (|byte_buffers|::slice_equal(
-        input,
-        "psi-to-code/representations/selected-instructions/analyses"
-    ) && reads_from(owner, file, has_imported, imported, "/lowering/vectorize/vectorize_schedule.omg", "simd_cost.omg")) || (|byte_buffers|::slice_equal(
-        input,
-        "psi-to-code/representations/machine-forms"
-    ) && reads_from(owner, file, has_imported, imported, "/emit.omg", "entry.omg")))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-alpha")
-        && |byte_buffers|::slice_equal(input, "psi-to-code/representations/machine-forms") && (reads_two(
-        has_imported,
-        imported,
-        "arithmetic.omg",
-        "opcodes.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/encoding.omg", "literals.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/lowering/frame_test.omg",
-        "literals.omg"
-    ))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-aarch64") && |byte_buffers|::slice_equal(
-        input,
-        "psi-to-code/representations/machine-forms"
-    ) && reads_from(owner, file, has_imported, imported, "/encoding/scalar_float_and_system_forms.omg", "aarch64_logical_immediate.omg")) || (is_build_execution_or_selection
-        && |byte_buffers|::slice_equal(input, "source-to-psi/representations/source-files/custody") && reads_one(has_imported, imported, "custody.omg"))
-        || (|byte_buffers|::slice_equal(consumer, "build") && |byte_buffers|::slice_equal(input, "facade/build_inputs") && reads_one(
-        has_imported,
-        imported,
-        "selection.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, execution_inputs_path()) && |byte_buffers|::slice_equal(input, "facade/build_inputs") && reads_two(
-        has_imported,
-        imported,
-        "selection.omg",
-        "imports.omg"
-    )) || ((|byte_buffers|::slice_equal(consumer, "facade/build_inputs") || |byte_buffers|::slice_equal(consumer, "facade/build_entry")) && |byte_buffers|::slice_equal(
-        input,
-        symbols_path()
-    ) && reads_two(has_imported, imported, "resolved_syntax_side_table.omg", "source_selection.omg")) || (|byte_buffers|::slice_equal(
-        consumer,
-        build_result_path()
-    ) && |byte_buffers|::slice_equal(input, "facade/build_inputs") && (!has_imported || (|byte_buffers|::starts_with(file, owner) && (|byte_buffers|::slice_equal(
-        tail,
-        "/executed_bindings.omg"
-    ) || |byte_buffers|::slice_equal(tail, "/executed_bindings_test.omg")) && reads_one(has_imported, imported, "binding_names.omg")))) || (|byte_buffers|::slice_equal(
-        consumer,
-        "facade/build_entry"
-    ) && |byte_buffers|::slice_equal(input, "source-to-psi/representations/typed-trees/type_records/type_system_indices") && reads_one(
-        has_imported,
-        imported,
-        "typed_syntax_side_table.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, "facade/build_inputs") && |byte_buffers|::slice_equal(input, "source-to-psi/representations/syntax-trees")
-        && reads_two(has_imported, imported, "names/identifiers.omg", "storage/relocation.omg")) || (|byte_buffers|::slice_equal(
-        consumer,
-        execution_inputs_path()
-    ) && |byte_buffers|::slice_equal(input, "source-to-psi/representations/source-files/bundled-declarations") && reads_one(
-        has_imported,
-        imported,
-        "hardware.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, selection_path()) && |byte_buffers|::slice_equal(
-        input,
-        "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts"
-    ) && (reads_one(has_imported, imported, "source_targets.omg") || fixture_one(file, has_imported, imported, "entry_contracts.omg")))
-}
-
-machine permits_compiler_pair_part_two(
-    consumer: @[u8],
-    input: @[u8],
-    owner: @[u8],
-    file: @[u8],
-    has_imported: bool8,
-    imported: @[u8],
-    publication_input: bool8
-) -> bool8
-    reaches none
-{
-    let tail: @[u8] = match file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
-        true -> @file[owner.length..file.length],
-        false -> @file[file.length..file.length]
-    };
-    let review_syntax: bool8 = |byte_buffers|::slice_equal(consumer, "build/planning/package-review") && |byte_buffers|::slice_equal(
-        input,
-        "source-to-psi/representations/syntax-trees"
-    ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/declaration-review/contract_operands.omg") || |byte_buffers|::slice_equal(
-        tail,
-        "/declaration-review/contract_operands_test.omg"
-    )) && reads_two(has_imported, imported, "expressions/values.omg", "storage/relocation.omg");
-    let permits_publish_or_activation_field_wire: bool8 = (|byte_buffers|::slice_equal(consumer, "build/evaluation/activation") || |byte_buffers|::slice_equal(
-        consumer,
-        publish_path()
-    )) && |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/structural/field_wire") && reads_one(has_imported, imported, "structural_field_wire.omg");
-    review_syntax || (|byte_buffers|::slice_equal(consumer, host_results_path()) && |byte_buffers|::slice_equal(input, wire_path()) && (!has_imported
-        || (|byte_buffers|::starts_with(file, owner) && (|byte_buffers|::slice_equal(tail, "/service_catalog.omg") || |byte_buffers|::slice_equal(
-        tail,
-        "/binding_tickets_test.omg"
-    )) && reads_one(has_imported, imported, services_path())))) || (|byte_buffers|::slice_equal(consumer, build_result_path()) && |byte_buffers|::slice_equal(
-        input,
-        wire_path()
-    ) && (!has_imported || (|byte_buffers|::starts_with(file, owner) && |byte_buffers|::slice_equal(tail, "/executed_bindings_test.omg") && fixture_one(
-        file,
-        has_imported,
-        imported,
-        services_path()
-    )))) || (|byte_buffers|::slice_equal(consumer, "build/evaluation/activation") && ((|byte_buffers|::slice_equal(input, wire_path()) && reads_two(
-        has_imported,
-        imported,
-        "codecs/sections/structure/structural_catalog.omg",
-        "codecs/values/semantic_prefix.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi/artifact/declaration-encoding") && (reads_one(has_imported, imported, "declarations/places.omg")
-        || fixture_two(file, has_imported, imported, "declarations/structural_fields.omg", "error.omg"))))) || permits_publish_or_activation_field_wire
-        || (|byte_buffers|::slice_equal(consumer, "build/planning/package-review/provider-review") && ((|byte_buffers|::slice_equal(
-        input,
-        "source-to-psi/representations/provider-choice-inputs"
-    ) && (reads_from(owner, file, has_imported, imported, "/bindings/unused_generic_import.omg", "provider_choice_inputs.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/provider_review_test.omg",
-        "provider_choice_inputs.omg"
-    ))) || (|byte_buffers|::slice_equal(input, "source-to-psi/representations/source-files/custody") && (reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/bindings/unused_generic_import.omg",
-        "custody.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/provider_review_test.omg", "custody.omg"))))) || (|byte_buffers|::slice_equal(
-        consumer,
-        publish_path()
-    ) && ((|byte_buffers|::slice_equal(input, "psi/identities/applications") && reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/production/boundary_identity.omg",
-        "encoding.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/structural/type_wire") && reads_one(has_imported, imported, "structural_type_wire.omg"))
-        || (|byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/machines/block_wire") && reads_one(has_imported, imported, "block_wire.omg"))
-        || (|byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/storage/storage_operations") && reads_one(
-        has_imported,
-        imported,
-        "storage_operations.omg"
-    )))) || (publication_input && ((|byte_buffers|::slice_equal(input, "psi/artifact/authorization") && reads_two(
-        has_imported,
-        imported,
-        "authorization.omg",
-        "selection_questions.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi/artifact/publication") && reads_two(has_imported, imported, "machine_provenance.omg", "published_entry.omg"))))
-        || (|byte_buffers|::slice_equal(consumer, wire_path()) && ((|byte_buffers|::slice_equal(input, "psi/semantics/proofs/bounded") && (!has_imported
-        || (|byte_buffers|::starts_with(file, owner) && |byte_buffers|::slice_equal(tail, "/verification/proofs/equality_and_order.omg") && |byte_buffers|::slice_equal(
-        imported,
-        "kernel/equality_and_order_rules.omg"
-    )))) || (|byte_buffers|::slice_equal(input, scalars_path()) && reads_one(has_imported, imported, "proof_bearing_scalar.omg")))) || (|byte_buffers|::slice_equal(
-        consumer,
-        codec_path()
-    ) && ((|byte_buffers|::slice_equal(input, scalars_path()) && reads_one(has_imported, imported, "canonical_goal.omg")) || (|byte_buffers|::slice_equal(
-        input,
-        "psi/semantics/invocations/calls/callable-reachable"
-    ) && reads_from(owner, file, has_imported, imported, "/inspection/callable_inputs.omg", "callable_reachable.omg")) || (|byte_buffers|::slice_equal(
-        input,
-        "psi/semantics/supply/logical-providers"
-    ) && reads_from(owner, file, has_imported, imported, "/inspection/selected_providers.omg", "logical_providers.omg")) || (|byte_buffers|::slice_equal(
-        input,
-        "psi/interfaces/service-surface"
-    ) && (reads_from(owner, file, has_imported, imported, "/publication/providers/provider_surface.omg", "commitment.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/publication/providers/provider_surface.omg",
-        "identities.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/publication/providers/provider_surface.omg", "service_surface.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/publication/providers/provider_selections_test.omg",
-        "commitment.omg"
-    ))) || (|byte_buffers|::slice_equal(input, "psi/types/portable-propositions") && is_codec_portable_propositions_consumer(
-        owner,
-        file,
-        has_imported,
-        imported
-    )) || (|byte_buffers|::slice_equal(input, "psi/semantics/structural/projections") && (reads_one(has_imported, imported, "primitive_place.omg")
-        || fixture_one(file, has_imported, imported, "static_path.omg"))) || (|byte_buffers|::slice_equal(input, "foundation") && (reads_one(
-        has_imported,
-        imported,
-        "semantic-records/source/identity.omg"
-    ) || fixture_two(file, has_imported, imported, "numerics/integer_carrier.omg", "semantic-records/scalars/integer_types.omg"))))) || permits_facade_geometry_and_test_support(
-        consumer,
-        input,
-        has_imported,
-        imported
-    ) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(input, native_path()) && reads_two(
-        has_imported,
-        imported,
-        "canonical_native_pipeline.omg",
-        "psiart_to_canonical_native.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, native_path()) && |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/machines/block_wire")
-        && fixture_one(file, has_imported, imported, "block_wire.omg")) || (|byte_buffers|::slice_equal(consumer, admit_native_path()) && |byte_buffers|::slice_equal(
-        input,
-        hosted_abi_path()
-    ) && reads_one(has_imported, imported, "hosted_imports.omg")) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/representations/machine-forms")
-        && |byte_buffers|::slice_equal(input, hosted_abi_path()) && reads_from(owner, file, has_imported, imported, "/entry.omg", "hosted_imports.omg"))
-        || (|byte_buffers|::slice_equal(consumer, emit_native_path()) && |byte_buffers|::slice_equal(input, hosted_abi_path()) && fixture_one(
-        file,
-        has_imported,
-        imported,
-        "hosted_imports.omg"
-    )) || (|byte_buffers|::slice_equal(input, hosted_abi_path()) && ((|byte_buffers|::slice_equal(
-        consumer,
-        "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline"
-    ) && (fixture_one(file, has_imported, imported, "hosted_imports.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/image/container.omg",
-        "hosted_imports.omg"
-    ))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho") && reads_one(
-        has_imported,
-        imported,
-        "hosted_imports.omg"
-    ))))
+    outcome
 }
 
 public machine permits(
     owner: @[u8],
     provider: @[u8],
-    file: @[u8],
+    file_path: @[u8],
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") || |byte_buffers|::slice_equal(
-            owner,
-            "source/subsystems/interpreter/memory/memory-references"
-        ) || |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/instructions/structural/structural-copy-observe") || |byte_buffers|::slice_equal(
-            owner,
-            "source/subsystems/interpreter"
+    let compiler_prefix: @[u8] = "source/subsystems/compiler/";
+    let outcome: bool8 = match |support|::pipe_contains(
+            "|source/subsystems/interpreter/memory/memory-custody|source/subsystems/interpreter/memory/memory-references|source/subsystems/interpreter/instructions/structural/structural-copy-observe|source/subsystems/interpreter|",
+            owner
         ) {
-        true -> permits_interpreter_owner(owner, provider, file, has_imported, imported),
-        false -> {
-            let compiler_prefix: @[u8] = compiler_prefix_path();
-            let publish_prefix: @[u8] = publish_path();
-            match owner.length >= compiler_prefix.length && |byte_buffers|::starts_with(owner, compiler_prefix) {
+        true -> permits_interpreter_owner(owner, provider, file_path, has_imported, imported),
+        false ->
+            match owner.length >= compiler_prefix.length && |byte_buffer|::bytes_starts_with(owner, compiler_prefix) {
                 false -> false,
                 true -> {
                     let consumer: @[u8] = @owner[compiler_prefix.length..owner.length];
-                    let publication_input: bool8 = consumer.length >= publish_prefix.length && |byte_buffers|::starts_with(consumer, publish_prefix)
-                        && |byte_buffers|::slice_equal(@consumer[publish_prefix.length..consumer.length], "/source");
-                    match |byte_buffers|::slice_equal(provider, "source/foundation/record-storage") {
-                        true -> publication_input && fixture_three(file, has_imported, imported, "limits.omg", "reader.omg", "writer.omg"),
-                        false ->
-                            match |byte_buffers|::slice_equal(provider, "source/foundation/arena") {
-                                true -> permits_arena(consumer, owner, file, has_imported, imported),
+                    let publication_input: bool8 = |byte_buffer|::bytes_equal(consumer, "source-to-psi/pipeline/03_check/07_checked-program-to-psi/source");
+                    match {
+                        |byte_buffer|::bytes_equal(provider, "source/foundation/record-storage") ->
+                            publication_input && fixture_reads(file_path, has_imported, imported, "|limits.omg|reader.omg|writer.omg|"),
+                        |byte_buffer|::bytes_equal(provider, "source/foundation/arena") -> permits_arena(consumer, owner, file_path, has_imported, imported),
+                        !(provider.length >= compiler_prefix.length && |byte_buffer|::bytes_starts_with(provider, compiler_prefix)) ->
+                            permits_non_compiler_provider(consumer, owner, provider, file_path, has_imported, imported),
+                        _ -> {
+                            let input: @[u8] = @provider[compiler_prefix.length..provider.length];
+                            let tail: @[u8] = file_tail(owner, file_path);
+                            match |byte_buffer|::bytes_equal(input, "foundation/checked-output") {
+                                true -> counts_output(consumer) && reads_one(has_imported, imported, "counts.omg"),
                                 false ->
-                                    match provider.length >= compiler_prefix.length && |byte_buffers|::starts_with(provider, compiler_prefix) {
-                                        false -> permits_non_compiler_provider(consumer, owner, provider, file, has_imported, imported),
-                                        true -> {
-                                            let input: @[u8] = @provider[compiler_prefix.length..provider.length];
-                                            match |byte_buffers|::slice_equal(input, "foundation/checked-output") {
-                                                true -> counts_output(consumer) && reads_one(has_imported, imported, "counts.omg"),
-                                                false ->
-                                                    permits_compiler_pair_part_one(consumer, input, owner, file, has_imported, imported, publication_input)
-                                                        || permits_compiler_pair_part_two(
-                                                        consumer,
-                                                        input,
-                                                        owner,
-                                                        file,
-                                                        has_imported,
-                                                        imported,
-                                                        publication_input
-                                                    )
-                                            }
-                                        }
-                                    }
+                                    permits_facade_contracts(consumer, input, owner, file_path, has_imported, imported) || permits_psi_and_provider_contracts(
+                                        consumer,
+                                        input,
+                                        owner,
+                                        file_path,
+                                        tail,
+                                        has_imported,
+                                        imported
+                                    ) || permits_source_and_build_contracts(consumer, input, owner, file_path, tail, has_imported, imported, publication_input)
+                                        || permits_native_contracts(consumer, input, owner, file_path, tail, has_imported, imported)
                             }
+                        }
                     }
                 }
             }
-        }
     };
     outcome
 }

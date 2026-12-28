@@ -1,47 +1,12 @@
 // Composition grants belong to the exact assembling package. A registered
 // child never inherits the grant of a parent directory.
 
-use byte_buffers.omg;
-use runtime.omg;
+use support.omg;
+use {xtask_shared}/byte_buffer.omg;
 
 public const GRANT_UNLISTED: u64 = 0u64;
 public const GRANT_PERMITTED: u64 = 1u64;
 public const GRANT_DENIED: u64 = 2u64;
-
-machine psi_root(
-) -> @[u8]
-    reaches none
-{
-    "source/subsystems/compiler/psi"
-}
-
-machine semantics_root(
-) -> @[u8]
-    reaches none
-{
-    "source/subsystems/compiler/psi/semantics"
-}
-
-machine wire_root(
-) -> @[u8]
-    reaches none
-{
-    "source/subsystems/compiler/psi/artifact/wire"
-}
-
-machine codec_root(
-) -> @[u8]
-    reaches none
-{
-    "source/subsystems/compiler/psi/artifact/codec"
-}
-
-machine interpreter_root(
-) -> @[u8]
-    reaches none
-{
-    "source/subsystems/interpreter"
-}
 
 machine bool_to_grant(
     permitted: bool8
@@ -54,66 +19,13 @@ machine bool_to_grant(
     }
 }
 
-machine check_children(
+machine check_strict_children(
     root: @[u8],
     dependency: @[u8]
 ) -> u64
     reaches none
 {
-    bool_to_grant(!|byte_buffers|::slice_equal(dependency, root) && |runtime|::under(dependency, root))
-}
-
-machine is_interpreter_extra_package(
-    dependency: @[u8]
-) -> bool8
-    reaches none
-{
-    |byte_buffers|::slice_equal(dependency, codec_root()) || |byte_buffers|::slice_equal(dependency, wire_root()) || |byte_buffers|::slice_equal(
-        dependency,
-        "source/subsystems/compiler/psi/artifact/declaration-encoding"
-    ) || |byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/artifact/wire/codecs/calls/call_operations") || |byte_buffers|::slice_equal(
-        dependency,
-        "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire"
-    ) || |byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire")
-}
-
-machine is_own_tree_listed(
-    owner: @[u8]
-) -> bool8
-    reaches none
-{
-    |byte_buffers|::slice_equal(owner, psi_root()) || |byte_buffers|::slice_equal(owner, semantics_root()) || |byte_buffers|::slice_equal(
-        owner,
-        "source/subsystems/compiler/psi/semantics/proofs"
-    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/package-manager") || |byte_buffers|::slice_equal(owner, "source/subsystems/source")
-}
-
-machine is_verifier_owner(
-    owner: @[u8]
-) -> bool8
-    reaches none
-{
-    |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier") || |byte_buffers|::slice_equal(
-        owner,
-        "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier"
-    )
-}
-
-machine is_native_codec_owner(
-    owner: @[u8]
-) -> bool8
-    reaches none
-{
-    |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code") || |byte_buffers|::slice_equal(
-        owner,
-        "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline"
-    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline") || |byte_buffers|::slice_equal(
-        owner,
-        "source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input"
-    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native") || |byte_buffers|::slice_equal(
-        owner,
-        "source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier"
-    )
+    bool_to_grant(!|byte_buffer|::bytes_equal(dependency, root) && |support|::under(dependency, root))
 }
 
 // Only unlisted owners may fall back to direct Build registrations.
@@ -123,45 +35,29 @@ public machine permits(
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match is_own_tree_listed(owner) {
-        true -> bool_to_grant(|runtime|::under(dependency, owner)),
-        false ->
-            match |byte_buffers|::slice_equal(owner, wire_root()) || |byte_buffers|::slice_equal(owner, codec_root()) {
-                true -> check_children(wire_root(), dependency),
-                false ->
-                    match |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/verify") {
-                        true -> check_children(psi_root(), dependency),
-                        false ->
-                            match is_verifier_owner(owner) {
-                                true -> check_children(semantics_root(), dependency),
-                                false ->
-                                    match |byte_buffers|::slice_equal(owner, interpreter_root()) {
-                                        true -> bool_to_grant(|runtime|::under(dependency, interpreter_root()) || is_interpreter_extra_package(dependency)),
-                                        false ->
-                                            match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/facade") {
-                                                true -> check_children(interpreter_root(), dependency),
-                                                false ->
-                                                    match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-providers") {
-                                                        true ->
-                                                            bool_to_grant(|byte_buffers|::slice_equal(
-                                                                dependency,
-                                                                "source/subsystems/interpreter/memory/memory-materialization"
-                                                            )),
-                                                        false ->
-                                                            match is_native_codec_owner(owner) {
-                                                                true ->
-                                                                    bool_to_grant(|byte_buffers|::slice_equal(dependency, codec_root()) || |byte_buffers|::slice_equal(
-                                                                        dependency,
-                                                                        wire_root()
-                                                                    )),
-                                                                false -> GRANT_UNLISTED
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let psi_root: @[u8] = "source/subsystems/compiler/psi";
+    let semantics_root: @[u8] = "source/subsystems/compiler/psi/semantics";
+    let wire_root: @[u8] = "source/subsystems/compiler/psi/artifact/wire";
+    let codec_root: @[u8] = "source/subsystems/compiler/psi/artifact/codec";
+    let interpreter_root: @[u8] = "source/subsystems/interpreter";
+    let outcome: u64 = match {
+        |support|::pipe_contains("|source/subsystems/compiler/psi|source/subsystems/compiler/psi/semantics|source/subsystems/compiler/psi/semantics/proofs|source/subsystems/package-manager|source/subsystems/source|", owner) ->
+            bool_to_grant(|support|::under(dependency, owner)),
+        |byte_buffer|::bytes_equal(owner, wire_root) || |byte_buffer|::bytes_equal(owner, codec_root) -> check_strict_children(wire_root, dependency),
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/compiler/psi/verify") -> check_strict_children(psi_root, dependency),
+        |support|::pipe_contains("|source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier|source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier|", owner) ->
+            check_strict_children(semantics_root, dependency),
+        |byte_buffer|::bytes_equal(owner, interpreter_root) ->
+            bool_to_grant(|support|::under(dependency, interpreter_root) || |support|::pipe_contains(
+                "|source/subsystems/compiler/psi/artifact/codec|source/subsystems/compiler/psi/artifact/wire|source/subsystems/compiler/psi/artifact/declaration-encoding|source/subsystems/compiler/psi/artifact/wire/codecs/calls/call_operations|source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire|source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire|",
+                dependency
+            )),
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/facade") -> check_strict_children(interpreter_root, dependency),
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/memory/memory-providers") ->
+            bool_to_grant(|byte_buffer|::bytes_equal(dependency, "source/subsystems/interpreter/memory/memory-materialization")),
+        |support|::pipe_contains("|source/subsystems/compiler/psi-to-code|source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline|source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline|source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input|source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native|source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier|", owner) ->
+            bool_to_grant(|byte_buffer|::bytes_equal(dependency, codec_root) || |byte_buffer|::bytes_equal(dependency, wire_root)),
+        _ -> GRANT_UNLISTED
     };
     outcome
 }

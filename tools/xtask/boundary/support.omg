@@ -1,0 +1,2337 @@
+// Package-private abort-on-OOM support helpers for `tools/xtask/boundary/`.
+// Delegates byte buffers, string collections, file I/O, and path joins to
+// `{xtask_shared}` while preserving boundary-specific lexical path rules,
+// directory-error diagnostics, canonicalization, and typed dynamic vectors.
+
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {system}/arguments/arguments.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+public const ENTRY_OTHER: u8 = 0u8;
+public const ENTRY_FILE: u8 = 1u8;
+public const ENTRY_DIR: u8 = 2u8;
+
+public data IndexLookup [copy] {
+    case Missing;
+    case Found(index: u64);
+}
+
+public data TextSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data CliArgumentsOutcome {
+    case Failed;
+    case Ok(arguments: |text_list|::TextList);
+}
+
+public data EnvReadOutcome {
+    case Missing;
+    case Failed;
+    case Ok(value: |byte_buffer|::ByteBuffer);
+}
+
+public data CanonicalPathOutcome {
+    case Failed;
+    case Ok(path: |byte_buffer|::ByteBuffer);
+}
+
+public data WorkspaceRootOutcome {
+    case Ok(path: |byte_buffer|::ByteBuffer);
+    case NotWorkspace(message: |byte_buffer|::ByteBuffer);
+    case Failed;
+}
+
+public data ImmediateEntries [linear] {
+    names: |text_list|::TextList;
+    kinds: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data ImmediateEntriesOutcome {
+    case OpenFailed;
+    case ReadFailed(entries: ImmediateEntries);
+    case Ok(entries: ImmediateEntries);
+}
+
+data WalkStep [copy] {
+    case Failed;
+    case Found(length: u64);
+    case NotWorkspaceGit(length: u64);
+    case NotWorkspaceMissing;
+    case Parent(next_length: u64);
+}
+
+// --- Abort-on-OOM typed vector helpers over DynamicBuffer<T> ---
+
+public machine vec_create<T [copy]>(
+    initial_capacity: u64
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let capacity: u64 = |byte_buffer|::max_u64(initial_capacity, 8u64);
+    let allocated: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate::<T>(capacity);
+    transition move allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+public machine vec_zeroed<T [copy]>(
+    element_count: u64
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let allocated: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate_zeroed::<T>(element_count);
+    transition move allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+public machine vec_push<T [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    element: T
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let pushed: bool8 = |dynamic_buffer|::push_in_place::<T>(buffer, element);
+    transition pushed {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine vec_resize_zeroed<T [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    new_length: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<T>(buffer, new_length);
+    transition resized {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine vec_release<T [copy]>(
+    buffer: |dynamic_buffer|::DynamicBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::release::<T>(move buffer);
+}
+
+// --- Contiguous text arena and string-to-u64 map helpers ---
+
+public machine arena_push(
+    arena: @mutable |byte_buffer|::ByteBuffer,
+    text: @[u8]
+) -> TextSpan
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let start_offset: u64 = |byte_buffer|::buffer_length(arena);
+    |byte_buffer|::buffer_append_bytes(arena, text);
+    TextSpan { offset: start_offset, length: text.length }
+}
+
+public machine arena_slice<'view>(
+    arena: @'view |byte_buffer|::ByteBuffer,
+    span: TextSpan
+) -> @'view [u8]
+    reaches none
+{
+    let bytes: @'view [u8] = |byte_buffer|::buffer_as_bytes(arena);
+    let clamped_end: u64 = |byte_buffer|::min_u64(span.offset +| span.length, bytes.length);
+    let clamped_start: u64 = |byte_buffer|::min_u64(span.offset, clamped_end);
+    @bytes[clamped_start..clamped_end]
+}
+
+public machine u64_map_set(
+    map: @mutable |text_list|::StringMap,
+    key: @[u8],
+    value: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let encoded: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    |text_list|::string_map_set(map, key, @encoded[..]);
+}
+
+public machine u64_map_get(
+    map: @|text_list|::StringMap,
+    key: @[u8]
+) -> IndexLookup
+    reaches none
+{
+    let lookup: |text_list|::StringMapLookup = |text_list|::string_map_get(map, key);
+    let outcome: IndexLookup = match lookup {
+        |text_list|::StringMapLookup::Missing -> IndexLookup::Missing,
+        |text_list|::StringMapLookup::Found { value } ->
+            match value.length >= 8u64 {
+                false -> IndexLookup::Missing,
+                true -> {
+                    let decoded: u64 = (value[0] as u64) | ((value[1] as u64) << 8u64) | ((value[2] as u64) << 16u64) | ((value[3] as u64) << 24u64) | ((value[4] as u64) << 32u64) | ((value[5] as u64) << 40u64) | ((value[6] as u64) << 48u64) | ((value[7] as u64) << 56u64);
+                    IndexLookup::Found { index: decoded }
+                }
+            }
+    };
+    outcome
+}
+
+// --- Violation formatting helpers ---
+
+public machine buffer_append_parts(
+    buffer: @mutable |byte_buffer|::ByteBuffer,
+    parts: @[@[u8]]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    append_step(buffer, parts, 0u64);
+
+    machine append_step(
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        segments: @[@[u8]],
+        part_index: u64
+    )
+        requires part_index <= segments.length
+        terminates by segments.length - part_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match part_index >= segments.length {
+            true -> {},
+            false -> |byte_buffer|::buffer_append_bytes(destination, segments[part_index])
+        };
+        transition part_index >= segments.length {
+            true -> {},
+            false -> append_step(destination, segments, part_index + 1u64)
+        }
+    }
+}
+
+public machine push_violation(
+    violations: @mutable |text_list|::TextList,
+    message: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    |text_list|::text_list_append(violations, message);
+}
+
+public machine push_violation_parts(
+    violations: @mutable |text_list|::TextList,
+    parts: @[@[u8]]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(128u64);
+    buffer_append_parts(@mutable message, parts);
+    |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@message));
+    |byte_buffer|::buffer_release(move message);
+}
+
+public machine push_violation_line(
+    violations: @mutable |text_list|::TextList,
+    file_path: @[u8],
+    line_number: u64,
+    parts: @[@[u8]]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(file_path.length +| 128u64);
+    |byte_buffer|::buffer_append_bytes(@mutable message, file_path);
+    |byte_buffer|::buffer_append_byte(@mutable message, 58u8);
+    |byte_buffer|::buffer_append_u64(@mutable message, line_number);
+    |byte_buffer|::buffer_append_bytes(@mutable message, ": ");
+    buffer_append_parts(@mutable message, parts);
+    |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@message));
+    |byte_buffer|::buffer_release(move message);
+}
+
+// --- Pure byte, path, and pipe-delimited table helpers ---
+
+public machine clamp_u64(
+    value: u64,
+    minimum: u64,
+    maximum: u64
+) -> u64
+    requires minimum <= maximum
+    ensures result >= minimum && result <= maximum
+    reaches none
+{
+    let clamped: u64 = match {
+        value < minimum -> minimum,
+        value > maximum -> maximum,
+        _ -> value
+    };
+    clamped
+}
+
+public machine saturating_end(
+    start: u64,
+    count: u64
+) -> u64
+    ensures result >= start
+    reaches none
+{
+    let candidate: u64 = start +| count;
+    transition candidate >= start {
+        true -> candidate,
+        false -> start
+    }
+}
+
+public machine is_path_separator(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    byte_value == 47u8 || byte_value == 92u8
+}
+
+public machine is_ascii_letter(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8)
+}
+
+public machine under(
+    relative: @[u8],
+    owner: @[u8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match owner.length == 0u64 || |byte_buffer|::bytes_equal(relative, owner) {
+        true -> true,
+        false -> relative.length > owner.length && |byte_buffer|::bytes_starts_with(relative, owner) && relative[owner.length] == 47u8
+    };
+    outcome
+}
+
+public machine under_any(
+    relative: @[u8],
+    owners: @[@[u8]]
+) -> bool8
+    reaches none
+{
+    scan(relative, owners, 0u64)
+
+    machine scan(
+        path: @[u8],
+        roots: @[@[u8]],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= roots.length
+        terminates by roots.length - entry_index
+        reaches none
+    {
+        let matched: bool8 = match entry_index >= roots.length {
+            true -> false,
+            false ->
+                match under(path, roots[entry_index]) {
+                    true -> true,
+                    false -> scan(path, roots, entry_index + 1u64)
+                }
+        };
+        matched
+    }
+}
+
+public machine equals_any(
+    candidate: @[u8],
+    items: @[@[u8]]
+) -> bool8
+    reaches none
+{
+    scan(candidate, items, 0u64)
+
+    machine scan(
+        target: @[u8],
+        values: @[@[u8]],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= values.length
+        terminates by values.length - entry_index
+        reaches none
+    {
+        let matched: bool8 = match entry_index >= values.length {
+            true -> false,
+            false ->
+                match |byte_buffer|::bytes_equal(target, values[entry_index]) {
+                    true -> true,
+                    false -> scan(target, values, entry_index + 1u64)
+                }
+        };
+        matched
+    }
+}
+
+// Pipe-delimited table helpers expect tables formatted as "|entry0|entry1|...|".
+
+public machine pipe_lookup_index(
+    table: @[u8],
+    needle: @[u8]
+) -> IndexLookup
+    reaches none
+{
+    transition table.length < 2u64 || table[0] != 124u8 {
+        true -> IndexLookup::Missing,
+        false -> scan_entry(table, needle, 1u64, 0u64)
+    }
+
+    machine scan_entry(
+        source: @[u8],
+        target: @[u8],
+        cursor: u64,
+        entry_index: u64
+    ) -> IndexLookup
+        requires cursor <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let outcome: IndexLookup = match cursor >= source.length {
+            true -> IndexLookup::Missing,
+            false -> {
+                let end_offset: u64 = |byte_buffer|::find_byte_from(source, 124u8, cursor);
+                let entry: @[u8] = @source[cursor..end_offset];
+                match |byte_buffer|::bytes_equal(entry, target) {
+                    true -> IndexLookup::Found { index: entry_index },
+                    false ->
+                        match end_offset >= source.length {
+                            true -> IndexLookup::Missing,
+                            false -> scan_entry(source, target, end_offset + 1u64, entry_index +| 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine pipe_contains(
+    table: @[u8],
+    needle: @[u8]
+) -> bool8
+    reaches none
+{
+    let lookup: IndexLookup = pipe_lookup_index(table, needle);
+    transition lookup {
+        IndexLookup::Found { index as _ } -> true,
+        IndexLookup::Missing -> false
+    }
+}
+
+public machine pipe_entry_at<'view>(
+    table: @'view [u8],
+    target_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    let empty: @'view [u8] = @table[0..0];
+    let outcome: @'view [u8] = match table.length < 2u64 || table[0] != 124u8 {
+        true -> empty,
+        false -> scan_at(table, 1u64, 0u64, target_index)
+    };
+    outcome
+
+    machine scan_at<'slice_view>(
+        source: @'slice_view [u8],
+        cursor: u64,
+        entry_index: u64,
+        wanted_index: u64
+    ) -> @'slice_view [u8]
+        requires cursor <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let found: @'slice_view [u8] = match cursor >= source.length {
+            true -> @source[0..0],
+            false -> {
+                let end_offset: u64 = |byte_buffer|::find_byte_from(source, 124u8, cursor);
+                match entry_index == wanted_index {
+                    true -> @source[cursor..end_offset],
+                    false ->
+                        match end_offset >= source.length {
+                            true -> @source[0..0],
+                            false -> scan_at(source, end_offset + 1u64, entry_index +| 1u64, wanted_index)
+                        }
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine pipe_under_any(
+    relative: @[u8],
+    table: @[u8]
+) -> bool8
+    reaches none
+{
+    transition table.length < 2u64 || table[0] != 124u8 {
+        true -> false,
+        false -> scan_root(relative, table, 1u64)
+    }
+
+    machine scan_root(
+        path: @[u8],
+        source: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let matched: bool8 = match cursor >= source.length {
+            true -> false,
+            false -> {
+                let end_offset: u64 = |byte_buffer|::find_byte_from(source, 124u8, cursor);
+                match under(path, @source[cursor..end_offset]) {
+                    true -> true,
+                    false ->
+                        match end_offset >= source.length {
+                            true -> false,
+                            false -> scan_root(path, source, end_offset + 1u64)
+                        }
+                }
+            }
+        };
+        matched
+    }
+}
+
+public machine pipe_starts_with_any(
+    text: @[u8],
+    table: @[u8]
+) -> bool8
+    reaches none
+{
+    transition table.length < 2u64 || table[0] != 124u8 {
+        true -> false,
+        false -> scan_prefix(text, table, 1u64)
+    }
+
+    machine scan_prefix(
+        haystack: @[u8],
+        source: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let matched: bool8 = match cursor >= source.length {
+            true -> false,
+            false -> {
+                let end_offset: u64 = |byte_buffer|::find_byte_from(source, 124u8, cursor);
+                match |byte_buffer|::bytes_starts_with(haystack, @source[cursor..end_offset]) {
+                    true -> true,
+                    false ->
+                        match end_offset >= source.length {
+                            true -> false,
+                            false -> scan_prefix(haystack, source, end_offset + 1u64)
+                        }
+                }
+            }
+        };
+        matched
+    }
+}
+
+public machine path_last_component<'view>(
+    path: @'view [u8]
+) -> @'view [u8]
+    reaches none
+{
+    let slash_index: u64 = |byte_buffer|::rfind_byte(path, 47u8);
+    let component: @'view [u8] = match slash_index >= path.length {
+        true -> path,
+        false -> @path[slash_index + 1u64..path.length]
+    };
+    component
+}
+
+public machine path_parent_slash<'view>(
+    path: @'view [u8]
+) -> @'view [u8]
+    reaches none
+{
+    let slash_index: u64 = |byte_buffer|::rfind_byte(path, 47u8);
+    let parent: @'view [u8] = match slash_index >= path.length {
+        true -> @path[0..0],
+        false -> @path[0..slash_index]
+    };
+    parent
+}
+
+public machine path_parent_separator<'view>(
+    path: @'view [u8]
+) -> @'view [u8]
+    reaches none
+{
+    let slash_index: u64 = |byte_buffer|::rfind_byte(path, 47u8);
+    let backslash_index: u64 = |byte_buffer|::rfind_byte(path, 92u8);
+    let effective_slash: u64 = match slash_index < path.length {
+        true -> slash_index,
+        false -> 0u64
+    };
+    let effective_backslash: u64 = match backslash_index < path.length {
+        true -> backslash_index,
+        false -> 0u64
+    };
+    let parent_end: u64 = match effective_slash >= effective_backslash {
+        true -> effective_slash,
+        false -> effective_backslash
+    };
+    @path[0..parent_end]
+}
+
+public machine path_looks_windows(
+    path: @[u8]
+) -> bool8
+    reaches none
+{
+    let has_drive: bool8 = path.length >= 2u64 && is_ascii_letter(path[0]) && path[1] == 58u8;
+    let has_verbatim: bool8 = path.length >= 4u64 && path[0] == 92u8 && path[1] == 92u8 && (path[2] == 63u8 || path[2] == 46u8) && path[3] == 92u8;
+    let has_backslash: bool8 = |byte_buffer|::find_byte(path, 92u8) < path.length;
+    has_drive || has_verbatim || has_backslash
+}
+
+public machine strip_relative_prefix(
+    root_path: @[u8],
+    target_path: @[u8]
+) -> IndexLookup
+    reaches none
+{
+    let trimmed_length: u64 = strip_trailing_separators(root_path, root_path.length);
+    let trimmed_root: @[u8] = @root_path[0..trimmed_length];
+    let outcome: IndexLookup = match trimmed_root.length == 0u64 {
+        true -> IndexLookup::Found { index: 0u64 },
+        false ->
+            match target_path.length < trimmed_root.length || !prefix_matches_os(target_path, trimmed_root, 0u64) {
+                true -> IndexLookup::Missing,
+                false ->
+                    match target_path.length == trimmed_root.length {
+                        true -> IndexLookup::Found { index: target_path.length },
+                        false ->
+                            match is_path_separator(target_path[trimmed_root.length]) {
+                                true -> IndexLookup::Found { index: trimmed_root.length + 1u64 },
+                                false -> IndexLookup::Missing
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine strip_trailing_separators(
+        source: @[u8],
+        end_offset: u64
+    ) -> u64
+        requires end_offset <= source.length
+        ensures result <= source.length
+        terminates by end_offset
+        reaches none
+    {
+        let is_sep: bool8 = end_offset > 0u64 && is_path_separator(source[end_offset - 1u64]);
+        transition is_sep {
+            true -> strip_trailing_separators(source, end_offset - 1u64),
+            false -> end_offset
+        }
+    }
+
+    machine prefix_matches_os(
+        target: @[u8],
+        prefix: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= prefix.length && target.length >= prefix.length
+        terminates by prefix.length - position
+        reaches none
+    {
+        let matched: bool8 = match position >= prefix.length {
+            true -> true,
+            false -> {
+                let left_byte: u8 = match target [position] == 92u8 {
+                    true -> 47u8,
+                    false -> target [position]
+                };
+                let right_byte: u8 = match prefix[position] == 92u8 {
+                    true -> 47u8,
+                    false -> prefix[position]
+                };
+                match left_byte == right_byte {
+                    true -> prefix_matches_os(target, prefix, position + 1u64),
+                    false -> false
+                }
+            }
+        };
+        matched
+    }
+}
+
+public machine buffer_append_posix_slashes(
+    buffer: @mutable |byte_buffer|::ByteBuffer,
+    source_path: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    copy_step(buffer, source_path, 0u64);
+
+    machine copy_step(
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match byte_index >= bytes.length {
+            true -> {},
+            false -> {
+                let mapped: u8 = match bytes[byte_index] == 92u8 {
+                    true -> 47u8,
+                    false -> bytes[byte_index]
+                };
+                |byte_buffer|::buffer_append_byte(destination, mapped);
+            }
+        };
+        transition byte_index >= bytes.length {
+            true -> {},
+            false -> copy_step(destination, bytes, byte_index + 1u64)
+        }
+    }
+}
+
+public machine to_posix_slashes(
+    source_path: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(source_path.length +| 8u64);
+    buffer_append_posix_slashes(@mutable output, source_path);
+    move output
+}
+
+// Lexically normalize a path using `/` separators, dropping `.`/empty segments,
+// popping `..`, and normalizing POSIX, Windows drive, verbatim (`\\?\`), and UNC paths.
+public machine normalize_lexical_path(
+    source_path: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let is_verbatim_unc: bool8 = source_path.length >= 8u64 && has_verbatim_unc_prefix(source_path);
+    let is_verbatim_drive: bool8 = !is_verbatim_unc && source_path.length >= 6u64 && has_verbatim_prefix(source_path) && source_path[5] == 58u8
+        && is_ascii_letter(source_path[4]);
+    let effective_source: @[u8] = match is_verbatim_unc {
+        true -> @source_path[8..source_path.length],
+        false ->
+            match is_verbatim_drive {
+                true -> @source_path[4..source_path.length],
+                false -> source_path
+            }
+    };
+    let is_standard_unc: bool8 = !is_verbatim_unc && !is_verbatim_drive && source_path.length >= 2u64 && is_path_separator(source_path[0]) && is_path_separator(source_path[1])
+        && (source_path.length == 2u64 || !is_path_separator(source_path[2]));
+    let is_unc_path: bool8 = is_verbatim_unc || is_standard_unc;
+    let unc_source: @[u8] = match is_verbatim_unc {
+        true -> effective_source,
+        false ->
+            match is_standard_unc {
+                true -> @source_path[2..source_path.length],
+                false -> @source_path[0..0]
+            }
+    };
+    let unc_server_end: u64 = match is_unc_path {
+        true -> find_next_separator(unc_source, 0u64),
+        false -> 0u64
+    };
+    let unc_share_start: u64 = skip_separators(unc_source, unc_server_end);
+    let unc_share_end: u64 = match is_unc_path {
+        true -> find_next_separator(unc_source, unc_share_start),
+        false -> 0u64
+    };
+    let unc_has_trailing_root_slash: bool8 = is_unc_path && unc_share_end < unc_source.length && is_path_separator(unc_source[unc_share_end]);
+    let has_drive_prefix: bool8 = !is_unc_path && effective_source.length >= 2u64 && is_ascii_letter(effective_source[0]) && effective_source[1] == 58u8;
+    let has_drive_root_slash: bool8 = has_drive_prefix && effective_source.length >= 3u64 && is_path_separator(effective_source[2]);
+    let preserve_leading_slash: bool8 = !is_unc_path && !has_drive_prefix && effective_source.length > 0u64 && is_path_separator(effective_source[0]);
+    let components_source: @[u8] = match is_unc_path {
+        true -> @unc_source[skip_separators(unc_source, unc_share_end)..unc_source.length],
+        false ->
+            match has_drive_prefix {
+                true ->
+                    match has_drive_root_slash {
+                        true -> @effective_source[3..effective_source.length],
+                        false -> @effective_source[2..effective_source.length]
+                    },
+                false -> effective_source
+            }
+    };
+    mutable segments: |text_list|::TextList = |text_list|::text_list_create();
+    collect_segments(components_source, 0u64, @mutable segments);
+    let segment_count: u64 = |text_list|::text_list_count(@segments);
+    mutable output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(source_path.length +| 8u64);
+    match is_unc_path {
+        true -> {
+            |byte_buffer|::buffer_append_bytes(@mutable output, "//");
+            |byte_buffer|::buffer_append_bytes(@mutable output, @unc_source[0..unc_server_end]);
+            match unc_share_end > unc_share_start {
+                false -> {},
+                true -> {
+                    |byte_buffer|::buffer_append_byte(@mutable output, 47u8);
+                    |byte_buffer|::buffer_append_bytes(@mutable output, @unc_source[unc_share_start..unc_share_end]);
+                    match segment_count > 0u64 || unc_has_trailing_root_slash {
+                        true -> |byte_buffer|::buffer_append_byte(@mutable output, 47u8),
+                        false -> {}
+                    };
+                }
+            };
+        },
+        false ->
+            match has_drive_prefix {
+                true -> {
+                    |byte_buffer|::buffer_append_bytes(@mutable output, @effective_source[0..|byte_buffer|::min_u64(2u64, effective_source.length)]);
+                    match has_drive_root_slash {
+                        true -> |byte_buffer|::buffer_append_byte(@mutable output, 47u8),
+                        false -> {}
+                    };
+                },
+                false ->
+                    match preserve_leading_slash {
+                        true -> |byte_buffer|::buffer_append_byte(@mutable output, 47u8),
+                        false -> {}
+                    }
+            }
+    };
+    append_segments(@segments, @mutable output, 0u64, segment_count);
+    |text_list|::text_list_release(move segments);
+    move output
+
+    machine has_verbatim_prefix(
+        path: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        path.length >= 4u64 && is_path_separator(path[0]) && is_path_separator(path[1]) && path[2] == 63u8 && is_path_separator(path[3])
+    }
+
+    machine has_verbatim_unc_prefix(
+        path: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        has_verbatim_prefix(path) && path.length >= 8u64 && (path[4] == 85u8 || path[4] == 117u8) && (path[5] == 78u8 || path[5] == 110u8) && (path[6] == 67u8
+            || path[6] == 99u8) && is_path_separator(path[7])
+    }
+
+    machine skip_separators(
+        path: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= path.length
+        ensures result >= position && result <= path.length
+        terminates by path.length - position
+        reaches none
+    {
+        let advance: bool8 = position < path.length && is_path_separator(path[position]);
+        transition advance {
+            true -> skip_separators(path, position + 1u64),
+            false -> position
+        }
+    }
+
+    machine find_next_separator(
+        path: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= path.length
+        ensures result >= position && result <= path.length
+        terminates by path.length - position
+        reaches none
+    {
+        let advance: bool8 = position < path.length && !is_path_separator(path[position]);
+        transition advance {
+            true -> find_next_separator(path, position + 1u64),
+            false -> position
+        }
+    }
+
+    machine collect_segments(
+        source: @[u8],
+        cursor: u64,
+        segments: @mutable |text_list|::TextList
+    )
+        requires cursor <= source.length
+        terminates by source.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let next_cursor: u64 = match cursor >= source.length {
+            true -> source.length,
+            false -> {
+                let next_separator: u64 = find_next_separator(source, cursor);
+                let segment: @[u8] = @source[cursor..next_separator];
+                match segment.length == 0u64 || |byte_buffer|::bytes_equal(segment, ".") {
+                    true -> {},
+                    false ->
+                        match |byte_buffer|::bytes_equal(segment, "..") {
+                            true -> |text_list|::text_list_pop(segments),
+                            false -> |text_list|::text_list_append(segments, segment)
+                        }
+                };
+                match next_separator < source.length {
+                    true -> next_separator + 1u64,
+                    false -> source.length
+                }
+            }
+        };
+        let clamped_next: u64 = clamp_u64(next_cursor, cursor, source.length);
+        transition clamped_next > cursor {
+            false -> {},
+            true -> collect_segments(source, clamped_next, segments)
+        }
+    }
+
+    machine append_segments(
+        source: @|text_list|::TextList,
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        entry_index: u64,
+        total_count: u64
+    )
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match entry_index >= total_count {
+            true -> {},
+            false -> {
+                match entry_index > 0u64 {
+                    true -> |byte_buffer|::buffer_append_byte(destination, 47u8),
+                    false -> {}
+                };
+                |byte_buffer|::buffer_append_bytes(destination, |text_list|::text_list_at(source, entry_index));
+            }
+        };
+        transition entry_index >= total_count {
+            true -> {},
+            false -> append_segments(source, destination, entry_index + 1u64, total_count)
+        }
+    }
+}
+
+public machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    check_at(bytes, 0u64)
+
+    machine check_at(
+        source: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= source.length
+        terminates by source.length - position
+        reaches none
+    {
+        let outcome: bool8 = match position >= source.length {
+            true -> true,
+            false -> {
+                let lead: u8 = source[position];
+                match lead < 128u8 {
+                    true -> check_at(source, position + 1u64),
+                    false ->
+                        match (lead & 224u8) == 192u8 {
+                            true ->
+                                match source.length >= 2u64 && position <= source.length - 2u64 && lead >= 194u8 && (source[position + 1u64] & 192u8) == 128u8 {
+                                    true -> check_at(source, position + 2u64),
+                                    false -> false
+                                },
+                            false ->
+                                match (lead & 240u8) == 224u8 {
+                                    true ->
+                                        match source.length >= 3u64 && position <= source.length - 3u64 && (source[position + 1u64] & 192u8) == 128u8
+                                                && (source[position + 2u64] & 192u8) == 128u8 && !(lead == 224u8 && source[position + 1u64] < 160u8)
+                                                && !(lead == 237u8 && source[position + 1u64] >= 160u8) {
+                                            true -> check_at(source, position + 3u64),
+                                            false -> false
+                                        },
+                                    false ->
+                                        match (lead & 248u8) == 240u8 {
+                                            true ->
+                                                match source.length >= 4u64 && position <= source.length - 4u64 && lead <= 244u8 && (source[position + 1u64] & 192u8) == 128u8
+                                                        && (source[position + 2u64] & 192u8) == 128u8 && (source[position + 3u64] & 192u8) == 128u8
+                                                        && !(lead == 240u8 && source[position + 1u64] < 144u8) && !(lead == 244u8 && source[position + 1u64] >= 144u8) {
+                                                    true -> check_at(source, position + 4u64),
+                                                    false -> false
+                                                },
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine line_number_at_offset(
+    source: @[u8],
+    target_offset: u64
+) -> u64
+    reaches none
+{
+    let limit: u64 = |byte_buffer|::min_u64(target_offset, source.length);
+    count_newlines(source, 0u64, limit, 1u64)
+
+    machine count_newlines(
+        bytes: @[u8],
+        cursor: u64,
+        limit: u64,
+        line_number: u64
+    ) -> u64
+        requires cursor <= limit && limit <= bytes.length
+        terminates by limit - cursor
+        reaches none
+    {
+        let result_line: u64 = match cursor >= limit {
+            true -> line_number,
+            false -> {
+                let next_newline: u64 = |byte_buffer|::find_byte_from(bytes, 10u8, cursor);
+                match next_newline >= limit {
+                    true -> line_number,
+                    false -> count_newlines(bytes, next_newline + 1u64, limit, line_number +| 1u64)
+                }
+            }
+        };
+        result_line
+    }
+}
+
+// --- Console, CLI arguments, environment variables, canonicalization, and directory walks ---
+
+public machine write_stdout_line(
+    text: @[u8]
+)
+    reaches |process_authority|::StandardOutput
+{
+    |console|::Console::write_line(text);
+}
+
+public machine write_stdout_bytes(
+    text: @[u8]
+)
+    reaches |process_authority|::StandardOutput
+{
+    |console|::Console::write(text);
+}
+
+public machine write_stderr_line(
+    text: @[u8]
+)
+    reaches |process_authority|::StandardError
+{
+    |stderr|::ErrorConsole::write_line(text);
+}
+
+public machine write_stderr_bytes(
+    text: @[u8]
+)
+    reaches |process_authority|::StandardError
+{
+    |stderr|::ErrorConsole::write(text);
+}
+
+public machine collect_cli_arguments(
+) -> CliArgumentsOutcome
+    terminates?
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable collected: |text_list|::TextList = |text_list|::text_list_create();
+    mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = vec_zeroed::<u8>(4096u64);
+    let succeeded: bool8 = read_loop(1u64, @mutable collected, @mutable scratch);
+    vec_release::<u8>(move scratch);
+    let outcome: CliArgumentsOutcome = match succeeded {
+        true -> CliArgumentsOutcome::Ok { arguments: move collected },
+        false -> {
+            |text_list|::text_list_release(move collected);
+            CliArgumentsOutcome::Failed
+        }
+    };
+    move outcome
+
+    machine read_loop(
+        argument_index: u64,
+        destination: @mutable |text_list|::TextList,
+        scratch: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        terminates?
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let first_try: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(
+            argument_index,
+            |dynamic_buffer|::as_mut_slice::<u8>(scratch)
+        );
+        let action: u8 = match first_try {
+            |arguments|::ArgumentRead::End -> 0u8,
+            |arguments|::ArgumentRead::Ok { length } -> {
+                let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(scratch);
+                |text_list|::text_list_append(destination, @bytes[0..|byte_buffer|::min_u64(length, bytes.length)]);
+                2u8
+            },
+            |arguments|::ArgumentRead::InsufficientStorage { required } ->
+                match required < U64_MAX {
+                    false -> 1u8,
+                    true -> {
+                        vec_resize_zeroed::<u8>(scratch, required + 1u64);
+                        match |arguments|::ProcessArgumentReader::read_argument(argument_index, |dynamic_buffer|::as_mut_slice::<u8>(scratch)) {
+                            |arguments|::ArgumentRead::Ok { length } -> {
+                                let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(scratch);
+                                |text_list|::text_list_append(destination, @bytes[0..|byte_buffer|::min_u64(length, bytes.length)]);
+                                2u8
+                            },
+                            |arguments|::ArgumentRead::End -> 0u8,
+                            |arguments|::ArgumentRead::InsufficientStorage { required as _ } -> 1u8,
+                            |arguments|::ArgumentRead::InvalidEncoding { index as _ } -> 1u8,
+                            |arguments|::ArgumentRead::Error -> 1u8
+                        }
+                    }
+                },
+            |arguments|::ArgumentRead::InvalidEncoding { index as _ } -> 1u8,
+            |arguments|::ArgumentRead::Error -> 1u8
+        };
+        transition action {
+            0u8 -> true,
+            1u8 -> false,
+            _ -> read_loop(argument_index +| 1u64, destination, scratch)
+        }
+    }
+}
+
+public machine read_env_var(
+    variable_name: @[u8]
+) -> EnvReadOutcome
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = vec_zeroed::<u8>(4096u64);
+    let outcome: EnvReadOutcome = read_with_scratch(variable_name, @mutable scratch);
+    vec_release::<u8>(move scratch);
+    move outcome
+
+    machine read_with_scratch(
+        name: @[u8],
+        buffer: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> EnvReadOutcome
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let first_read: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable(name, |dynamic_buffer|::as_mut_slice::<u8>(buffer));
+        let outcome: EnvReadOutcome = match first_read {
+            |arguments|::EnvironmentRead::Missing -> EnvReadOutcome::Missing,
+            |arguments|::EnvironmentRead::Ok { length } -> {
+                let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(buffer);
+                EnvReadOutcome::Ok {
+                    value: |byte_buffer|::buffer_from_bytes(@bytes[0..|byte_buffer|::min_u64(length, bytes.length)])
+                }
+            },
+            |arguments|::EnvironmentRead::InsufficientStorage { required } ->
+                match required < U64_MAX {
+                    false -> EnvReadOutcome::Failed,
+                    true -> {
+                        vec_resize_zeroed::<u8>(buffer, required + 1u64);
+                        let retry_read: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable(
+                            name,
+                            |dynamic_buffer|::as_mut_slice::<u8>(buffer)
+                        );
+                        match retry_read {
+                            |arguments|::EnvironmentRead::Ok { length } -> {
+                                let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(buffer);
+                                EnvReadOutcome::Ok {
+                                    value: |byte_buffer|::buffer_from_bytes(@bytes[0..|byte_buffer|::min_u64(length, bytes.length)])
+                                }
+                            },
+                            |arguments|::EnvironmentRead::Missing -> EnvReadOutcome::Missing,
+                            |arguments|::EnvironmentRead::InsufficientStorage { required as _ } -> EnvReadOutcome::Failed,
+                            |arguments|::EnvironmentRead::InvalidEncoding -> EnvReadOutcome::Failed,
+                            |arguments|::EnvironmentRead::Unsupported -> EnvReadOutcome::Failed
+                        }
+                    }
+                },
+            |arguments|::EnvironmentRead::InvalidEncoding -> EnvReadOutcome::Failed,
+            |arguments|::EnvironmentRead::Unsupported -> EnvReadOutcome::Failed
+        };
+        move outcome
+    }
+}
+
+public machine canonicalize_path(
+    target_path: @[u8]
+) -> CanonicalPathOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let valid_input: bool8 = |byte_observation|::no_nul(target_path) && target_path.length > 0u64;
+    transition valid_input {
+        false -> CanonicalPathOutcome::Failed,
+        true -> blocks? start_canonicalize(target_path)
+    }
+
+    machine start_canonicalize(
+        valid_path: @[u8]
+    ) -> CanonicalPathOutcome
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let initial_scratch: |dynamic_buffer|::DynamicBuffer<u8> = vec_zeroed::<u8>(4096u64);
+        blocks? try_expanding(valid_path, move initial_scratch, 4096u64)
+    }
+
+    machine try_expanding(
+        valid_path: @[u8],
+        scratch_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
+        capacity: u64
+    ) -> CanonicalPathOutcome
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move scratch_buffer;
+        let status: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(
+            valid_path as + |filesystem_host|::Path,
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch)
+        );
+        transition status {
+            |filesystem|::UnitResult::Ok -> blocks? handle_ok(valid_path, move scratch, capacity),
+            |filesystem|::UnitResult::Error { kind } -> blocks? handle_error(valid_path, move scratch, capacity, kind)
+        }
+    }
+
+    machine handle_ok(
+        valid_path: @[u8],
+        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+        capacity: u64
+    ) -> CanonicalPathOutcome
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch);
+        let nul_index: u64 = |byte_buffer|::find_byte(bytes, 0u8);
+        let has_nul: bool8 = nul_index < bytes.length;
+        transition has_nul {
+            false -> blocks? retry_larger(valid_path, move scratch, capacity, false),
+            true -> finish_ok(move scratch, nul_index)
+        }
+    }
+
+    machine finish_ok(
+        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+        nul_index: u64
+    ) -> CanonicalPathOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition nul_index > 0u64 {
+            false -> fail_with_scratch(move scratch),
+            true -> extract_ok(move scratch, nul_index)
+        }
+    }
+
+    machine extract_ok(
+        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+        nul_index: u64
+    ) -> CanonicalPathOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch);
+        let resolved: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@bytes[0..|byte_buffer|::min_u64(nul_index, bytes.length)]);
+        vec_release::<u8>(move scratch);
+        CanonicalPathOutcome::Ok { path: move resolved }
+    }
+
+    machine fail_with_scratch(
+        scratch: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> CanonicalPathOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        vec_release::<u8>(move scratch);
+        CanonicalPathOutcome::Failed
+    }
+
+    machine handle_error(
+        valid_path: @[u8],
+        scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+        capacity: u64,
+        kind: |filesystem|::ErrorKind
+    ) -> CanonicalPathOutcome
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let should_retry: bool8 = match kind {
+            |filesystem|::ErrorKind::Other -> true,
+            |filesystem|::ErrorKind::InvalidInput -> true,
+            |filesystem|::ErrorKind::NotFound -> false,
+            |filesystem|::ErrorKind::PermissionDenied -> false,
+            |filesystem|::ErrorKind::AlreadyExists -> false,
+            |filesystem|::ErrorKind::BadDescriptor -> false,
+            |filesystem|::ErrorKind::IsADirectory -> false,
+            |filesystem|::ErrorKind::WouldBlock -> false,
+            |filesystem|::ErrorKind::Unsupported -> false,
+            |filesystem|::ErrorKind::WriteZero -> false,
+            |filesystem|::ErrorKind::BrokenPipe -> false,
+            |filesystem|::ErrorKind::Interrupted -> false
+        };
+        transition should_retry {
+            true -> blocks? retry_larger(valid_path, move scratch, capacity, true),
+            false -> fail_with_scratch(move scratch)
+        }
+    }
+
+    machine retry_larger(
+        valid_path: @[u8],
+        scratch_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
+        capacity: u64,
+        check_exists: bool8
+    ) -> CanonicalPathOutcome
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let can_grow: bool8 = capacity > 0u64 && capacity <= (U64_MAX / 2u64);
+        let exists_ok: bool8 = match can_grow && check_exists {
+            false -> can_grow,
+            true ->
+                match blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path) {
+                    |filesystem|::MetadataResult::Ok { meta as _ } -> true,
+                    |filesystem|::MetadataResult::Error { kind as _ } -> false
+                }
+        };
+        transition exists_ok {
+            false -> fail_with_scratch(move scratch_buffer),
+            true -> blocks? grow_and_retry(valid_path, move scratch_buffer, capacity)
+        }
+    }
+
+    machine grow_and_retry(
+        valid_path: @[u8],
+        scratch_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
+        capacity: u64
+    ) -> CanonicalPathOutcome
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let next_capacity: u64 = capacity *| 2u64;
+        mutable enlarged: |dynamic_buffer|::DynamicBuffer<u8> = move scratch_buffer;
+        vec_resize_zeroed::<u8>(@mutable enlarged, next_capacity);
+        blocks? try_expanding(valid_path, move enlarged, next_capacity)
+    }
+}
+
+public machine immediate_entries_count(
+    entries: @ImmediateEntries
+) -> u64
+    reaches none
+{
+    |text_list|::text_list_count(@entries.names)
+}
+
+public machine immediate_entries_name<'view>(
+    entries: @'view ImmediateEntries,
+    entry_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    |text_list|::text_list_at(@entries.names, entry_index)
+}
+
+public machine immediate_entries_kind(
+    entries: @ImmediateEntries,
+    entry_index: u64
+) -> u8
+    reaches none
+{
+    let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@entries.kinds);
+    transition entry_index < kinds.length {
+        true -> kinds[entry_index],
+        false -> ENTRY_OTHER
+    }
+}
+
+public machine immediate_entries_release(
+    entries: ImmediateEntries
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ImmediateEntries { names, kinds } = move entries;
+    |text_list|::text_list_release(move names);
+    vec_release::<u8>(move kinds);
+}
+
+public machine list_immediate_entries(
+    directory: @[u8]
+) -> ImmediateEntriesOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let valid_directory: bool8 = |byte_observation|::no_nul(directory);
+    transition valid_directory {
+        false -> ImmediateEntriesOutcome::OpenFailed,
+        true -> blocks? open_and_list(directory)
+    }
+
+    machine open_and_list(
+        valid_directory: @[u8]
+    ) -> ImmediateEntriesOutcome
+        requires |byte_observation|::no_nul(valid_directory)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir(valid_directory as + |filesystem_host|::Path);
+        transition move opened {
+            |filesystem|::OpenDirResult::Error { kind as _ } -> ImmediateEntriesOutcome::OpenFailed,
+            |filesystem|::OpenDirResult::Ok { directory as handle } -> blocks? drain_and_finish(valid_directory, move handle)
+        }
+    }
+
+    machine drain_and_finish(
+        valid_directory: @[u8],
+        handle: |filesystem|::ReadDir
+    ) -> ImmediateEntriesOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable cursor: |filesystem|::ReadDir = move handle;
+        mutable names: |text_list|::TextList = |text_list|::text_list_create();
+        mutable kinds: |dynamic_buffer|::DynamicBuffer<u8> = vec_create::<u8>(32u64);
+        let read_ok: bool8 = blocks? drain_immediate(valid_directory, @mutable cursor, @mutable names, @mutable kinds);
+        _ = blocks? |filesystem|::Filesystem::close_dir(move cursor);
+        let collected: ImmediateEntries = ImmediateEntries { names: move names, kinds: move kinds };
+        transition read_ok {
+            true -> ImmediateEntriesOutcome::Ok { entries: move collected },
+            false -> ImmediateEntriesOutcome::ReadFailed { entries: move collected }
+        }
+    }
+
+    machine drain_immediate(
+        parent_directory: @[u8],
+        cursor: @mutable |filesystem|::ReadDir,
+        names: @mutable |text_list|::TextList,
+        kinds: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let action: u8 = match blocks? |filesystem|::Filesystem::read_dir_next(cursor) {
+            |filesystem|::DirEntryResult::Error { kind as _ } -> 0u8,
+            |filesystem|::DirEntryResult::End -> 1u8,
+            |filesystem|::DirEntryResult::Ok { entry } -> {
+                let entry_name: @[u8] = @entry.name[0..|byte_buffer|::min_u64(entry.name_len, entry.name.length)];
+                match |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..") {
+                    true -> {},
+                    false -> {
+                        let entry_kind: u8 = match entry.is_dir {
+                            true -> ENTRY_DIR,
+                            false ->
+                                match entry.is_file {
+                                    true -> ENTRY_FILE,
+                                    false -> blocks? resolve_unknown_entry_kind(parent_directory, entry_name)
+                                }
+                        };
+                        |text_list|::text_list_append(names, entry_name);
+                        vec_push::<u8>(kinds, entry_kind);
+                    }
+                };
+                2u8
+            }
+        };
+        transition action {
+            0u8 -> false,
+            1u8 -> true,
+            _ -> blocks? drain_immediate(parent_directory, cursor, names, kinds)
+        }
+    }
+
+    machine resolve_unknown_entry_kind(
+        parent_directory: @[u8],
+        entry_name: @[u8]
+    ) -> u8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let child_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(parent_directory, entry_name);
+        let resolved: u8 = blocks? stat_entry_kind(|byte_buffer|::buffer_as_bytes(@child_path));
+        |byte_buffer|::buffer_release(move child_path);
+        resolved
+
+        machine stat_entry_kind(
+            target_path: @[u8]
+        ) -> u8
+            blocks?
+            reaches |filesystem_authority|::FilesystemMetadataQuery
+        {
+            let valid_path: bool8 = |byte_observation|::no_nul(target_path);
+            transition valid_path {
+                false -> ENTRY_OTHER,
+                true -> blocks? stat_validated_entry_kind(target_path)
+            }
+        }
+
+        machine stat_validated_entry_kind(
+            valid_path: @[u8]
+        ) -> u8
+            requires |byte_observation|::no_nul(valid_path)
+            blocks?
+            reaches |filesystem_authority|::FilesystemMetadataQuery
+        {
+            let outcome: u8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path) {
+                |filesystem|::MetadataResult::Error { kind as _ } -> ENTRY_OTHER,
+                |filesystem|::MetadataResult::Ok { meta } ->
+                    match |filesystem|::metadata_is_dir(@meta) {
+                        true -> ENTRY_DIR,
+                        false -> ENTRY_FILE
+                    }
+            };
+            outcome
+        }
+    }
+}
+
+// Recursive DFS file collector matching `boundary/files.rs`: skips `_recycling`,
+// resolves symlinks/unknown d_type via `metadata_path`, sorts per-directory
+// entries lexicographically, and records unreadable directory diagnostics.
+public machine collect_files_with_ext(
+    directory: @[u8],
+    extension: @[u8],
+    files: @mutable |text_list|::TextList,
+    violations: @mutable |text_list|::TextList
+)
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable pending_directories: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable pending_directories, directory);
+    blocks? drain_stack(extension, @mutable pending_directories, files, violations);
+    |text_list|::text_list_release(move pending_directories);
+
+    machine has_extension(
+        file_name: @[u8],
+        target_extension: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        let needed: u64 = target_extension.length +| 1u64;
+        let matched: bool8 = match file_name.length >= needed {
+            false -> false,
+            true -> file_name[file_name.length - needed] == 46u8 && |byte_buffer|::bytes_ends_with(file_name, target_extension)
+        };
+        matched
+    }
+
+    machine drain_stack(
+        target_extension: @[u8],
+        stack: @mutable |text_list|::TextList,
+        output_files: @mutable |text_list|::TextList,
+        violations: @mutable |text_list|::TextList
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let remaining: u64 = |text_list|::text_list_count(stack);
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let current_directory: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(stack, remaining - 1u64));
+                |text_list|::text_list_pop(stack);
+                blocks? visit_directory(|byte_buffer|::buffer_as_bytes(@current_directory), target_extension, stack, output_files, violations);
+                |byte_buffer|::buffer_release(move current_directory);
+            }
+        };
+        transition remaining == 0u64 {
+            true -> {},
+            false -> blocks? drain_stack(target_extension, stack, output_files, violations)
+        }
+    }
+
+    machine visit_directory(
+        current_directory: @[u8],
+        target_extension: @[u8],
+        stack: @mutable |text_list|::TextList,
+        output_files: @mutable |text_list|::TextList,
+        violations: @mutable |text_list|::TextList
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let valid_path: bool8 = |byte_observation|::no_nul(current_directory);
+        transition valid_path {
+            false -> record_unreadable_directory(current_directory, violations),
+            true -> blocks? open_and_visit_directory(current_directory, target_extension, stack, output_files, violations)
+        }
+    }
+
+    machine record_unreadable_directory(
+        current_directory: @[u8],
+        violations: @mutable |text_list|::TextList
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let parts: [@[u8]; 2] = [current_directory, ": cannot read directory"];
+        push_violation_parts(violations, @parts[..]);
+    }
+
+    machine open_and_visit_directory(
+        current_directory: @[u8],
+        target_extension: @[u8],
+        stack: @mutable |text_list|::TextList,
+        output_files: @mutable |text_list|::TextList,
+        violations: @mutable |text_list|::TextList
+    )
+        requires |byte_observation|::no_nul(current_directory)
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let open_outcome: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir(current_directory as + |filesystem_host|::Path);
+        transition move open_outcome {
+            |filesystem|::OpenDirResult::Error { kind as _ } -> record_unreadable_directory(current_directory, violations),
+            |filesystem|::OpenDirResult::Ok { directory as handle } ->
+                blocks? drain_visited_directory(current_directory, target_extension, move handle, stack, output_files, violations)
+        }
+    }
+
+    machine drain_visited_directory(
+        current_directory: @[u8],
+        target_extension: @[u8],
+        handle: |filesystem|::ReadDir,
+        stack: @mutable |text_list|::TextList,
+        output_files: @mutable |text_list|::TextList,
+        violations: @mutable |text_list|::TextList
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable cursor: |filesystem|::ReadDir = move handle;
+        mutable subdirectories: |text_list|::TextList = |text_list|::text_list_create();
+        mutable local_files: |text_list|::TextList = |text_list|::text_list_create();
+        let read_ok: bool8 = blocks? read_entries(current_directory, target_extension, @mutable cursor, @mutable subdirectories, @mutable local_files);
+        _ = blocks? |filesystem|::Filesystem::close_dir(move cursor);
+        match read_ok {
+            true -> {},
+            false -> {
+                let parts: [@[u8]; 2] = [current_directory, ": failed to read directory entry"];
+                push_violation_parts(violations, @parts[..]);
+            }
+        };
+        let sorted_subdirs: |text_list|::TextList = |text_list|::text_list_sort(move subdirectories);
+        let sorted_files: |text_list|::TextList = |text_list|::text_list_sort(move local_files);
+        append_forward(@sorted_files, output_files, 0u64, |text_list|::text_list_count(@sorted_files));
+        push_reversed(@sorted_subdirs, stack, |text_list|::text_list_count(@sorted_subdirs));
+        |text_list|::text_list_release(move sorted_subdirs);
+        |text_list|::text_list_release(move sorted_files);
+    }
+
+    machine read_entries(
+        parent_directory: @[u8],
+        target_extension: @[u8],
+        cursor: @mutable |filesystem|::ReadDir,
+        subdirectories: @mutable |text_list|::TextList,
+        local_files: @mutable |text_list|::TextList
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let action: u8 = match blocks? |filesystem|::Filesystem::read_dir_next(cursor) {
+            |filesystem|::DirEntryResult::Error { kind as _ } -> 0u8,
+            |filesystem|::DirEntryResult::End -> 1u8,
+            |filesystem|::DirEntryResult::Ok { entry } -> {
+                let entry_name: @[u8] = @entry.name[0..|byte_buffer|::min_u64(entry.name_len, entry.name.length)];
+                match |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..") {
+                    true -> {},
+                    false -> {
+                        let child_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(parent_directory, entry_name);
+                        let child_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@child_path);
+                        let is_directory: bool8 = match entry.is_dir {
+                            true -> true,
+                            false ->
+                                match entry.is_file {
+                                    true -> false,
+                                    false -> blocks? |host_io|::path_is_directory(child_slice)
+                                }
+                        };
+                        match is_directory {
+                            true ->
+                                match |byte_buffer|::bytes_equal(entry_name, "_recycling") {
+                                    true -> {},
+                                    false -> |text_list|::text_list_append(subdirectories, child_slice)
+                                },
+                            false ->
+                                match has_extension(entry_name, target_extension) {
+                                    true -> |text_list|::text_list_append(local_files, child_slice),
+                                    false -> {}
+                                }
+                        };
+                        |byte_buffer|::buffer_release(move child_path);
+                    }
+                };
+                2u8
+            }
+        };
+        transition action {
+            0u8 -> false,
+            1u8 -> true,
+            _ -> blocks? read_entries(parent_directory, target_extension, cursor, subdirectories, local_files)
+        }
+    }
+
+    machine append_forward(
+        source: @|text_list|::TextList,
+        destination: @mutable |text_list|::TextList,
+        entry_index: u64,
+        total_count: u64
+    )
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match entry_index >= total_count {
+            true -> {},
+            false -> |text_list|::text_list_append(destination, |text_list|::text_list_at(source, entry_index))
+        };
+        transition entry_index >= total_count {
+            true -> {},
+            false -> append_forward(source, destination, entry_index + 1u64, total_count)
+        }
+    }
+
+    machine push_reversed(
+        source: @|text_list|::TextList,
+        destination: @mutable |text_list|::TextList,
+        remaining: u64
+    )
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> |text_list|::text_list_append(destination, |text_list|::text_list_at(source, remaining - 1u64))
+        };
+        transition remaining == 0u64 {
+            true -> {},
+            false -> push_reversed(source, destination, remaining - 1u64)
+        }
+    }
+}
+
+public machine discover_workspace_root(
+) -> WorkspaceRootOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let canonical: CanonicalPathOutcome = blocks? canonicalize_path(".");
+    transition move canonical {
+        CanonicalPathOutcome::Failed -> WorkspaceRootOutcome::Failed,
+        CanonicalPathOutcome::Ok { path as initial_directory } -> blocks? start_walk(move initial_directory)
+    }
+
+    machine start_walk(
+        initial_directory: |byte_buffer|::ByteBuffer
+    ) -> WorkspaceRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let initial_length: u64 = |byte_buffer|::buffer_length(@initial_directory);
+        blocks? walk_ancestors(move initial_directory, initial_length)
+    }
+
+    machine probe_entry(
+        directory: @[u8],
+        leaf: @[u8],
+        require_regular_file: bool8
+    ) -> u8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory, leaf);
+        let status: u8 = blocks? probe_path_target(|byte_buffer|::buffer_as_bytes(@joined), require_regular_file);
+        |byte_buffer|::buffer_release(move joined);
+        status
+
+        machine probe_path_target(
+            target: @[u8],
+            require_file: bool8
+        ) -> u8
+            blocks?
+            reaches |filesystem_authority|::FilesystemMetadataQuery
+        {
+            let valid_path: bool8 = |byte_observation|::no_nul(target);
+            transition valid_path {
+                false -> 2u8,
+                true -> blocks? probe_validated_target(target, require_file)
+            }
+        }
+
+        machine probe_validated_target(
+            valid_target: @[u8],
+            require_file: bool8
+        ) -> u8
+            requires |byte_observation|::no_nul(valid_target)
+            blocks?
+            reaches |filesystem_authority|::FilesystemMetadataQuery
+        {
+            let outcome: u8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_target as + |filesystem_host|::Path) {
+                |filesystem|::MetadataResult::Ok { meta } ->
+                    match !require_file || |filesystem|::metadata_is_file(@meta) {
+                        true -> 1u8,
+                        false -> 0u8
+                    },
+                |filesystem|::MetadataResult::Error { kind } ->
+                    match kind {
+                        |filesystem|::ErrorKind::NotFound -> 0u8,
+                        |filesystem|::ErrorKind::Other -> 2u8,
+                        |filesystem|::ErrorKind::PermissionDenied -> 2u8,
+                        |filesystem|::ErrorKind::AlreadyExists -> 2u8,
+                        |filesystem|::ErrorKind::BadDescriptor -> 2u8,
+                        |filesystem|::ErrorKind::IsADirectory -> 2u8,
+                        |filesystem|::ErrorKind::WouldBlock -> 2u8,
+                        |filesystem|::ErrorKind::Unsupported -> 2u8,
+                        |filesystem|::ErrorKind::InvalidInput -> 2u8,
+                        |filesystem|::ErrorKind::WriteZero -> 2u8,
+                        |filesystem|::ErrorKind::BrokenPipe -> 2u8,
+                        |filesystem|::ErrorKind::Interrupted -> 2u8
+                    }
+            };
+            outcome
+        }
+    }
+
+    machine classify_ancestor(
+        full_slice: @[u8],
+        active_length: u64
+    ) -> WalkStep
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let bounded_length: u64 = |byte_buffer|::min_u64(active_length, full_slice.length);
+        let candidate_directory: @[u8] = @full_slice[0..bounded_length];
+        let cargo_status: u8 = blocks? probe_entry(candidate_directory, "Cargo.toml", true);
+        let workspace_status: u8 = match cargo_status == 1u8 {
+            false -> cargo_status,
+            true -> {
+                let xtask_status: u8 = blocks? probe_entry(candidate_directory, "tools/xtask/build.omg", true);
+                match xtask_status == 1u8 {
+                    false -> xtask_status,
+                    true -> blocks? probe_entry(candidate_directory, "build.omg", true)
+                }
+            }
+        };
+        let step: WalkStep = match workspace_status == 2u8 {
+            true -> WalkStep::Failed,
+            false ->
+                match workspace_status == 1u8 {
+                    true -> WalkStep::Found { length: bounded_length },
+                    false -> {
+                        let git_status: u8 = blocks? probe_entry(candidate_directory, ".git", false);
+                        match git_status == 2u8 {
+                            true -> WalkStep::Failed,
+                            false ->
+                                match git_status == 1u8 {
+                                    true -> WalkStep::NotWorkspaceGit { length: bounded_length },
+                                    false -> {
+                                        let next_length: u64 = parent_length_of(candidate_directory);
+                                        match next_length == 0u64 || next_length >= active_length {
+                                            true -> WalkStep::NotWorkspaceMissing,
+                                            false -> WalkStep::Parent { next_length: next_length }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        step
+    }
+
+    machine walk_ancestors(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        active_length: u64
+    ) -> WorkspaceRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let step: WalkStep = blocks? classify_ancestor(|byte_buffer|::buffer_as_bytes(@candidate_buffer), active_length);
+        transition step {
+            WalkStep::Failed -> fail_walk(move candidate_buffer),
+            WalkStep::Found { length } -> succeed_walk(move candidate_buffer, length),
+            WalkStep::NotWorkspaceGit { length } -> not_workspace_git(move candidate_buffer, length),
+            WalkStep::NotWorkspaceMissing -> not_workspace_missing(move candidate_buffer),
+            WalkStep::Parent { next_length } -> blocks? walk_ancestors(move candidate_buffer, next_length)
+        }
+    }
+
+    machine fail_walk(
+        candidate_buffer: |byte_buffer|::ByteBuffer
+    ) -> WorkspaceRootOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        WorkspaceRootOutcome::Failed
+    }
+
+    machine succeed_walk(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        matched_length: u64
+    ) -> WorkspaceRootOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable matched: |byte_buffer|::ByteBuffer = move candidate_buffer;
+        let clamped: u64 = |byte_buffer|::min_u64(matched_length, |byte_buffer|::buffer_length(@matched));
+        |byte_buffer|::buffer_truncate(@mutable matched, clamped);
+        WorkspaceRootOutcome::Ok { path: move matched }
+    }
+
+    machine not_workspace_git(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        matched_length: u64
+    ) -> WorkspaceRootOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let full_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@candidate_buffer);
+        let bounded: u64 = |byte_buffer|::min_u64(matched_length, full_slice.length);
+        let message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("xtask: Git checkout ", @full_slice[0..bounded], " is not an Omega workspace");
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        WorkspaceRootOutcome::NotWorkspace { message: move message }
+    }
+
+    machine not_workspace_missing(
+        candidate_buffer: |byte_buffer|::ByteBuffer
+    ) -> WorkspaceRootOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(
+            "xtask: no Omega workspace contains ",
+            |byte_buffer|::buffer_as_bytes(@candidate_buffer),
+            "; run from the intended checkout or use --root"
+        );
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        WorkspaceRootOutcome::NotWorkspace { message: move message }
+    }
+
+    machine parent_length_of(
+        path: @[u8]
+    ) -> u64
+        reaches none
+    {
+        let trimmed: u64 = strip_trailing(path, path.length);
+        let is_single_root: bool8 = trimmed == 1u64 && path.length >= 1u64 && is_path_separator(path[0]);
+        let is_bare_drive: bool8 = trimmed == 2u64 && path.length >= 2u64 && path[1] == 58u8 && is_ascii_letter(path[0]);
+        let is_drive_root: bool8 = trimmed == 3u64 && path.length >= 3u64 && path[1] == 58u8 && is_ascii_letter(path[0]) && is_path_separator(path[2]);
+        let is_verbatim_root: bool8 = trimmed == 7u64 && path.length >= 7u64 && has_verbatim_prefix(path) && path[5] == 58u8 && is_ascii_letter(path[4])
+            && is_path_separator(path[6]);
+        let is_unc_root: bool8 = is_unc_root_length(path, trimmed);
+        let outcome: u64 = match trimmed == 0u64 || is_single_root || is_bare_drive || is_drive_root || is_verbatim_root || is_unc_root {
+            true -> 0u64,
+            false -> {
+                let bounded: u64 = |byte_buffer|::min_u64(trimmed, path.length);
+                let last_sep: u64 = find_last_separator(path, bounded);
+                match last_sep >= bounded {
+                    true -> 0u64,
+                    false ->
+                        match last_sep == 0u64 {
+                            true -> 1u64,
+                            false ->
+                                match last_sep == 2u64 && path.length >= 3u64 && path[1] == 58u8 && is_ascii_letter(path[0]) {
+                                    true -> 3u64,
+                                    false ->
+                                        match last_sep == 6u64 && path.length >= 7u64 && has_verbatim_prefix(path) && path[5] == 58u8 && is_ascii_letter(path[4]) {
+                                            true -> 7u64,
+                                            false -> last_sep
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine has_verbatim_prefix(
+            source: @[u8]
+        ) -> bool8
+            reaches none
+        {
+            source.length >= 4u64 && is_path_separator(source[0]) && is_path_separator(source[1]) && source[2] == 63u8 && is_path_separator(source[3])
+        }
+
+        machine has_verbatim_unc(
+            source: @[u8]
+        ) -> bool8
+            reaches none
+        {
+            has_verbatim_prefix(source) && source.length >= 8u64 && (source[4] == 85u8 || source[4] == 117u8) && (source[5] == 78u8 || source[5] == 110u8)
+                && (source[6] == 67u8 || source[6] == 99u8) && is_path_separator(source[7])
+        }
+
+        machine is_unc_root_length(
+            source: @[u8],
+            trimmed_end: u64
+        ) -> bool8
+            reaches none
+        {
+            let safe_end: u64 = |byte_buffer|::min_u64(trimmed_end, source.length);
+            let outcome: bool8 = match has_verbatim_unc(source) && safe_end >= 8u64 {
+                true -> count_segments(source, 8u64, safe_end, false, 0u64) <= 2u64,
+                false ->
+                    match !has_verbatim_prefix(source) && safe_end >= 2u64 && is_path_separator(source[0]) && is_path_separator(source[1]) && (safe_end == 2u64
+                            || !is_path_separator(source[2])) {
+                        true -> count_segments(source, 2u64, safe_end, false, 0u64) <= 2u64,
+                        false -> false
+                    }
+            };
+            outcome
+        }
+
+        machine count_segments(
+            source: @[u8],
+            position: u64,
+            limit: u64,
+            in_segment: bool8,
+            segment_count: u64
+        ) -> u64
+            requires limit <= source.length && position <= limit
+            terminates by limit - position
+            reaches none
+        {
+            let outcome: u64 = match position >= limit {
+                true -> segment_count,
+                false ->
+                    match is_path_separator(source[position]) {
+                        true -> count_segments(source, position + 1u64, limit, false, segment_count),
+                        false ->
+                            match in_segment {
+                                true -> count_segments(source, position + 1u64, limit, true, segment_count),
+                                false -> count_segments(source, position + 1u64, limit, true, segment_count +| 1u64)
+                            }
+                    }
+            };
+            outcome
+        }
+
+        machine strip_trailing(
+            source: @[u8],
+            end_offset: u64
+        ) -> u64
+            requires end_offset <= source.length
+            ensures result <= source.length
+            terminates by end_offset
+            reaches none
+        {
+            let is_drive_root: bool8 = end_offset == 3u64 && source[1] == 58u8 && is_path_separator(source[2]);
+            let is_verbatim_root: bool8 = end_offset == 7u64 && has_verbatim_prefix(source) && source[5] == 58u8 && is_path_separator(source[6]);
+            let is_double_prefix: bool8 = end_offset == 2u64 && is_path_separator(source[0]) && is_path_separator(source[1]);
+            let trim_more: bool8 = end_offset > 1u64 && !is_drive_root && !is_verbatim_root && !is_double_prefix && is_path_separator(source[end_offset - 1u64]);
+            transition trim_more {
+                true -> strip_trailing(source, end_offset - 1u64),
+                false -> end_offset
+            }
+        }
+
+        machine find_last_separator(
+            source: @[u8],
+            limit: u64
+        ) -> u64
+            requires limit <= source.length
+            terminates by limit
+            reaches none
+        {
+            let outcome: u64 = match limit == 0u64 {
+                true -> source.length,
+                false -> {
+                    let candidate: u64 = limit - 1u64;
+                    match is_path_separator(source[candidate]) {
+                        true -> candidate,
+                        false -> find_last_separator(source, candidate)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+public machine text_list_sort_in_place(
+    list: @mutable |text_list|::TextList
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |text_list|::text_list_count(list);
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            mutable copy_list: |text_list|::TextList = |text_list|::text_list_create();
+            copy_entries(list, @mutable copy_list, 0u64, count);
+            let sorted: |text_list|::TextList = |text_list|::text_list_sort(move copy_list);
+            |text_list|::text_list_clear(list);
+            copy_entries(@sorted, list, 0u64, |text_list|::text_list_count(@sorted));
+            |text_list|::text_list_release(move sorted);
+        }
+    };
+
+    machine copy_entries(
+        source: @|text_list|::TextList,
+        destination: @mutable |text_list|::TextList,
+        entry_index: u64,
+        total_count: u64
+    )
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match entry_index < total_count {
+            false -> {},
+            true -> |text_list|::text_list_append(destination, |text_list|::text_list_at(source, entry_index))
+        };
+        transition entry_index < total_count {
+            false -> {},
+            true -> copy_entries(source, destination, entry_index + 1u64, total_count)
+        }
+    }
+}
+
+public machine resolve_executable_path(
+    program_name: @[u8],
+    reference_directory: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    blocks?
+    terminates?
+    crashes? Abort
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let has_separator: bool8 = |byte_buffer|::find_byte_from(program_name, 47u8, 0u64) < program_name.length || |byte_buffer|::find_byte_from(
+        program_name,
+        92u8,
+        0u64
+    ) < program_name.length;
+    let resolved: |byte_buffer|::ByteBuffer = match has_separator {
+        true -> |byte_buffer|::buffer_from_bytes(program_name),
+        false ->
+            match read_env_var("PATH") {
+                EnvReadOutcome::Missing -> |byte_buffer|::buffer_from_bytes(program_name),
+                EnvReadOutcome::Failed -> |byte_buffer|::buffer_from_bytes(program_name),
+                EnvReadOutcome::Ok { value as path_env } -> {
+                    let path_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@path_env);
+                    let is_windows: bool8 = detect_windows_host(path_bytes, reference_directory);
+                    let separator: u8 = match is_windows {
+                        true -> 59u8,
+                        false -> 58u8
+                    };
+                    let found: |byte_buffer|::ByteBuffer = blocks? scan_path_segments(program_name, path_bytes, separator, is_windows, 0u64);
+                    |byte_buffer|::buffer_release(move path_env);
+                    move found
+                }
+            }
+    };
+    move resolved
+
+    machine detect_windows_host(
+        path_bytes: @[u8],
+        fallback_directory: @[u8]
+    ) -> bool8
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+    {
+        let from_os_env: bool8 = match read_env_var("OS") {
+            EnvReadOutcome::Missing -> false,
+            EnvReadOutcome::Failed -> false,
+            EnvReadOutcome::Ok { value as os_value } -> {
+                let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@os_value), "Windows_NT");
+                |byte_buffer|::buffer_release(move os_value);
+                matched
+            }
+        };
+        let outcome: bool8 = match from_os_env {
+            true -> true,
+            false -> |byte_buffer|::find_byte_from(path_bytes, 59u8, 0u64) < path_bytes.length || path_looks_windows(fallback_directory)
+        };
+        outcome
+    }
+
+    machine probe_candidate(
+        directory: @[u8],
+        executable_name: @[u8],
+        append_exe: bool8
+    ) -> CanonicalPathOutcome
+        blocks?
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory, executable_name);
+        let candidate: |byte_buffer|::ByteBuffer = match append_exe {
+            true -> |byte_buffer|::buffer_push_bytes(move joined, ".exe"),
+            false -> move joined
+        };
+        let is_file: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@candidate));
+        let outcome: CanonicalPathOutcome = match is_file {
+            true -> CanonicalPathOutcome::Ok { path: move candidate },
+            false -> {
+                |byte_buffer|::buffer_release(move candidate);
+                CanonicalPathOutcome::Failed
+            }
+        };
+        move outcome
+    }
+
+    machine scan_path_segments(
+        executable_name: @[u8],
+        path_bytes: @[u8],
+        separator: u8,
+        is_windows: bool8,
+        segment_start: u64
+    ) -> |byte_buffer|::ByteBuffer
+        requires segment_start <= path_bytes.length
+        terminates by path_bytes.length - segment_start
+        blocks?
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let segment_end: u64 = |byte_buffer|::find_byte_from(path_bytes, separator, segment_start);
+        let outcome: |byte_buffer|::ByteBuffer = match segment_start >= segment_end {
+            true ->
+                match segment_end < path_bytes.length {
+                    true -> blocks? scan_path_segments(executable_name, path_bytes, separator, is_windows, segment_end + 1u64),
+                    false -> |byte_buffer|::buffer_from_bytes(executable_name)
+                },
+            false -> {
+                let candidate_directory: @[u8] = @path_bytes[segment_start..segment_end];
+                match blocks? probe_candidate(candidate_directory, executable_name, false) {
+                    CanonicalPathOutcome::Ok { path } -> move path,
+                    CanonicalPathOutcome::Failed -> {
+                        let try_exe: bool8 = is_windows && !|byte_buffer|::bytes_ends_with(executable_name, ".exe") && !|byte_buffer|::bytes_ends_with(
+                            executable_name,
+                            ".EXE"
+                        );
+                        match try_exe {
+                            true ->
+                                match blocks? probe_candidate(candidate_directory, executable_name, true) {
+                                    CanonicalPathOutcome::Ok { path } -> move path,
+                                    CanonicalPathOutcome::Failed ->
+                                        match segment_end < path_bytes.length {
+                                            true -> blocks? scan_path_segments(executable_name, path_bytes, separator, is_windows, segment_end + 1u64),
+                                            false -> |byte_buffer|::buffer_from_bytes(executable_name)
+                                        }
+                                },
+                            false ->
+                                match segment_end < path_bytes.length {
+                                    true -> blocks? scan_path_segments(executable_name, path_bytes, separator, is_windows, segment_end + 1u64),
+                                    false -> |byte_buffer|::buffer_from_bytes(executable_name)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        move outcome
+    }
+}
