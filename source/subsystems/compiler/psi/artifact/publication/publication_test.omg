@@ -3,6 +3,7 @@
 // checked program-entry receipt roundtrip, published entry declaration/relocation
 // validation, and canonical record-storage empty/extension wire compatibility.
 
+use {omega_arena}/direct_probe.omg;
 use {omega_record_storage}/limits.omg as rlim;
 use {omega_record_storage}/reader.omg;
 use {omega_record_storage}/writer.omg;
@@ -60,6 +61,20 @@ machine require_true(
         crashes? Trap
     {
         crash Trap;
+    }
+}
+
+machine require_checked(
+    ok: bool8
+)
+    ensures ok
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
     }
 }
 
@@ -1604,4 +1619,658 @@ public machine test_publication_provenance_known_machines_and_retained_edges(
             crash Trap;
         }
     };
+}
+
+// Positive + negative twin tests proving unbounded caller-slice publication APIs exceed every legacy cap:
+// - Receipt name: 300 B (> RECEIPT_MAX_NAME = 256)
+// - Provenance BFS & wire: 600 behavior edges (> removed PROV_MAX_EDGES = 512)
+// - PublishedEntry: 300 owners (> 256), 530 locations (> 512 inline fast path & > 256 old cap, exercising
+//   unbounded in-place stable merge sort spill with first-wins deduplication), 72 exports & 72 machines (> 64),
+//   300 relocations (> 256), and > 20,000 pool bytes (> 16,384).
+public machine test_unbounded_publication_slices_past_legacy_caps_twins(
+    buffers: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    test_unbounded_receipt_and_provenance(buffers);
+    test_unbounded_published_entry_and_merge_spill(buffers);
+
+    machine fill_ascii_pattern(
+        out: @mutable [u8],
+        index: u64
+    )
+        requires index <= out.length
+        terminates by out.length - index
+    {
+        match index < out.length {
+            true -> {
+                out[index] = (97u64 + (index % 26u64)) as u8;
+                fill_ascii_pattern(out, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine test_unbounded_receipt_and_provenance(
+        buffers: @mutable PublicationTestBufs
+    )
+        crashes? Trap
+    {
+        let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+        let sig: [u8; 32] = make_digest(5u8);
+        let fp: [u8; 32] = make_digest(11u8);
+
+        // 1. Receipt with 300-byte name (> RECEIPT_MAX_NAME = 256).
+        mutable long_name: [u8; 300];
+        fill_ascii_pattern(@mutable long_name[..], 0u64);
+        mutable stored_name: [u8; 320];
+        mutable decoded_name: [u8; 320];
+        mutable meta_in: |checked_program_entry|::CheckedProgramEntryReceiptMeta;
+        mutable meta_out: |checked_program_entry|::CheckedProgramEntryReceiptMeta;
+
+        // Negative twin: 256-byte caller buffer refuses 300-byte name.
+        require_true(!|checked_program_entry|::receipt_meta_new(sig, @long_name[..], 9u32, fp, 17u64, @mutable stored_name[0u64..256u64], @mutable meta_in));
+        // Positive twin: 320-byte caller buffer accepts & round-trips 300-byte name.
+        require_true(|checked_program_entry|::receipt_meta_new(sig, @long_name[..], 9u32, fp, 17u64, @mutable stored_name[..], @mutable meta_in));
+        |writer|::rw_init(@mutable buffers.writer, limits);
+        require_true(|checked_program_entry|::receipt_write_slices(@meta_in, @stored_name[..], @mutable buffers.writer, @mutable buffers.wire_a[..]).code == |rlim|::REC_OK);
+        let rcpt_len: u64 = buffers.writer.pos;
+        require_checked(rcpt_len > 300u64 && rcpt_len <= buffers.wire_a.length);
+        require_true(|reader|::rr_init(@mutable buffers.reader, rcpt_len, limits).code == |rlim|::REC_OK);
+        require_true(|checked_program_entry|::receipt_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..rcpt_len],
+            @mutable decoded_name[..],
+            @mutable meta_out
+        ).code == |rlim|::REC_OK);
+        require_true(meta_out.source_machine_name_len == 300u64 && meta_out.declaration == 9u32 && meta_out.terminal_entry == 17u64);
+        require_true(bytes_eq_slice(@long_name[..], @decoded_name[0u64..300u64]));
+        // Negative twin: decode into 256-byte buffer fails closed with REC_ERR_BUFFER_CAP.
+        require_true(|reader|::rr_init(@mutable buffers.reader, rcpt_len, limits).code == |rlim|::REC_OK);
+        require_true(|checked_program_entry|::receipt_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..rcpt_len],
+            @mutable decoded_name[0u64..256u64],
+            @mutable meta_out
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        // 2. Provenance BFS + wire with 600 behavior edges (> removed PROV_MAX_EDGES = 512).
+        mutable edges: [|machine_provenance|::BehaviorEdge; 600];
+        fill_chain_edges(@mutable edges[..], 0u64);
+        mutable no_providers: [|machine_provenance|::ProviderCandidateEdge; 0] = [];
+        let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(3u64), |source_text|::span_new(1u64, 9u64));
+
+        mutable bfs_hdr: |machine_provenance|::ProvBfsScratchHeader;
+        mutable queue: [u64; 608];
+        mutable visited_marks: [u32; 608];
+        mutable ext_slots: [|direct_probe|::DirectProbeSlotU64U32; 16];
+        mutable first_edge: [u64; 608];
+        mutable edge_end: [u64; 608];
+
+        mutable prov_hdr: |machine_provenance|::ProvenanceHeader;
+        mutable prov_machines: [|machine_provenance|::MachineNameEntry; 4];
+        mutable prov_callers: [|machine_provenance|::CallerEdge; 608];
+        mutable prov_strings: [u8; 64];
+
+        // Negative twin: undersized 512-slot caller slice fails closed (returns false, resets caller_count).
+        |machine_provenance|::prov_header_init(@mutable prov_hdr);
+        require_true(!|machine_provenance|::prov_for_root_in_place_slices(
+            @edges[..],
+            @no_providers[..],
+            1u64,
+            true,
+            "root_entry",
+            true,
+            zero_span,
+            @mutable bfs_hdr,
+            @mutable queue[..],
+            @mutable visited_marks[..],
+            @mutable ext_slots[..],
+            @mutable first_edge[..],
+            @mutable edge_end[..],
+            @mutable prov_hdr,
+            @mutable prov_machines[..],
+            @mutable prov_callers[0u64..512u64],
+            @mutable prov_strings[..]
+        ));
+        require_true(prov_hdr.caller_count == 0u64);
+
+        // Positive twin: 608-slot caller slice attributes all 600 edges and resolves node 601 -> root 1.
+        |machine_provenance|::prov_header_init(@mutable prov_hdr);
+        require_true(|machine_provenance|::prov_for_root_in_place_slices(
+            @edges[..],
+            @no_providers[..],
+            1u64,
+            true,
+            "root_entry",
+            true,
+            zero_span,
+            @mutable bfs_hdr,
+            @mutable queue[..],
+            @mutable visited_marks[..],
+            @mutable ext_slots[..],
+            @mutable first_edge[..],
+            @mutable edge_end[..],
+            @mutable prov_hdr,
+            @mutable prov_machines[..],
+            @mutable prov_callers[..],
+            @mutable prov_strings[..]
+        ));
+        require_true(prov_hdr.machine_count == 1u64 && prov_hdr.caller_count == 600u64);
+        let anc_601: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+            @prov_hdr,
+            @prov_machines[..],
+            @prov_callers[..],
+            601u64
+        );
+        require_true(anc_601.found && anc_601.machine == 1u64 && anc_601.name.len == 10u32);
+
+        |writer|::rw_init(@mutable buffers.writer, limits);
+        require_true(|machine_provenance|::prov_write_slices(
+            @prov_hdr,
+            @prov_machines[..],
+            @prov_callers[..],
+            @prov_strings[..],
+            @mutable buffers.writer,
+            @mutable buffers.wire_a[..]
+        ).code == |rlim|::REC_OK);
+        let prov_len: u64 = buffers.writer.pos;
+        require_checked(prov_len > 0u64 && prov_len <= buffers.wire_a.length);
+
+        mutable dec_hdr: |machine_provenance|::ProvenanceHeader;
+        mutable dec_machines: [|machine_provenance|::MachineNameEntry; 4];
+        mutable dec_callers: [|machine_provenance|::CallerEdge; 608];
+        mutable dec_strings: [u8; 64];
+        require_true(|reader|::rr_init(@mutable buffers.reader, prov_len, limits).code == |rlim|::REC_OK);
+        require_true(|machine_provenance|::prov_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..prov_len],
+            @mutable dec_hdr,
+            @mutable dec_machines[..],
+            @mutable dec_callers[..],
+            @mutable dec_strings[..]
+        ).code == |rlim|::REC_OK);
+        require_true(dec_hdr.caller_count == 600u64 && dec_callers[599u64].machine == 601u64 && dec_callers[599u64].caller == 600u64);
+
+        // Negative twin: decode 600 caller edges into 512-slot slice fails closed with REC_ERR_BUFFER_CAP.
+        require_true(|reader|::rr_init(@mutable buffers.reader, prov_len, limits).code == |rlim|::REC_OK);
+        require_true(|machine_provenance|::prov_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..prov_len],
+            @mutable dec_hdr,
+            @mutable dec_machines[..],
+            @mutable dec_callers[0u64..512u64],
+            @mutable dec_strings[..]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        machine fill_chain_edges(
+            out: @mutable [|machine_provenance|::BehaviorEdge],
+            index: u64
+        )
+            requires index <= out.length && out.length <= 1024u64
+            terminates by out.length - index
+        {
+            match index < out.length {
+                true -> {
+                    out[index] = |machine_provenance|::BehaviorEdge {
+                        machine: index + 1u64,
+                        kind: |machine_provenance|::EDGE_DIRECT,
+                        target: index + 2u64
+                    };
+                    fill_chain_edges(out, index + 1u64)
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine test_unbounded_published_entry_and_merge_spill(
+        buffers: @mutable PublicationTestBufs
+    )
+        crashes? Trap
+    {
+        let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+        mutable hdr: |pe|::PublishedEntryHeader;
+        |pe|::pub_header_init(@mutable hdr, false);
+
+        mutable prov_m: [|machine_provenance|::MachineNameEntry; 2];
+        mutable prov_c: [|machine_provenance|::CallerEdge; 2];
+        mutable prov_s: [u8; 32];
+        mutable entry_cust: [|pe|::DeclarationOwnerRow; 300];
+        mutable calling_cust: [|pe|::DeclarationOwnerRow; 530];
+        mutable calling_locs: [|pe|::CallingLocationRow; 530];
+        mutable exp_data: [|pe|::ExportedDataObject; 72];
+        mutable exp_mach: [|pe|::ExportedMachine; 72];
+        mutable relocs: [|pe|::ExportedDataRelocation; 300];
+        mutable pool: [u8; 40960];
+
+        let target_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable hdr, @mutable pool[..], "linux_x86_64");
+        let path_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable hdr, @mutable pool[..], "wide/source.omg");
+
+        // Push 300 entry owners (> 256), 529 calling owners (> 256), and 530 reverse-ordered calling locations
+        // (> 512 inline fast path, with duplicate declaration 42 appended after original to test in-place merge sort stability).
+        require_true(push_entry_owners(@mutable hdr, @mutable entry_cust[..], 0u64, 300u64));
+        require_true(push_calling_owners_and_locs(@mutable hdr, @mutable calling_cust[..], @mutable calling_locs[..], path_span, 0u64, 529u64));
+        require_true(|pe|::pub_push_calling_location_slice(
+            @mutable hdr,
+            @mutable calling_locs[..],
+            |pe|::CallingLocationRow {
+                declaration: 42u32,
+                location: |pe|::CallingRelationshipLocation { path: path_span, line: 99999u32, column: 9u32 }
+            }
+        ));
+        require_true(hdr.calling_location_count == 530u64);
+
+        // Push 2,400-byte zero payload for export 0 (hosting 300 8-byte relocations = 2,400 bytes > PUB_MAX_RELOCS = 256),
+        // plus 71 additional 260-byte payloads -> total pool > 20,800 bytes (> PUB_MAX_BYTES = 16,384) and 72 exports (> 64).
+        mutable zero_2400: [u8; 2400];
+        let zero_2400_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable hdr, @mutable pool[..], @zero_2400[..]);
+        require_true(zero_2400_span.len == 2400u32);
+        require_true(push_relocs(@mutable hdr, @mutable relocs[..], 0u64, 300u64));
+        mutable pad_260: [u8; 260];
+        fill_ascii_pattern(@mutable pad_260[..], 0u64);
+        require_true(push_exports(@mutable hdr, @mutable exp_data[..], @mutable pool[..], target_span, zero_2400_span, @pad_260[..], 0u64, 72u64));
+        // Push 72 exported machines (> PUB_MAX_MACHINES = 64) with disjoint declaration paths.
+        require_true(push_exported_machines(@mutable hdr, @mutable exp_mach[..], @mutable pool[..], target_span, 0u64, 72u64));
+        require_true(hdr.pool_len > 20000u64);
+
+        // Canonicalize with empty scratch -> forces > 512 in-place stable merge sort spill for calling_locations!
+        mutable empty_scratch: [u64; 0] = [];
+        |pe|::pub_canonicalize_slices(
+            @mutable hdr,
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[..],
+            @mutable exp_mach[..],
+            @mutable relocs[..],
+            @pool[..],
+            @mutable empty_scratch[..]
+        );
+        require_true(hdr.calling_location_count == 529u64);
+        verify_locations_sorted(@calling_locs[..], 0u64, 529u64);
+        let loc_42: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(@hdr, @calling_locs[..], 42u32);
+        require_true(loc_42.found && loc_42.location.line == 42u32 && loc_42.location.column == 1u32);
+        let mach_71: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine_slices(@hdr, @exp_mach[..], @pool[..], "linux_x86_64", "mach_71");
+        require_true(mach_71.found && mach_71.machine == 1u64);
+
+        // Validate against expected declarations and known machine 1.
+        mutable exp_entry_ids: [u32; 300];
+        mutable exp_call_ids: [u32; 529];
+        fill_seq_u32(@mutable exp_entry_ids[..], 0u64);
+        fill_seq_u32(@mutable exp_call_ids[..], 0u64);
+        let known_1: [u64; 1] = [1u64];
+        require_true(|pe|::pub_validate_declarations_slices(
+            @hdr,
+            @prov_m[..],
+            @prov_c[..],
+            @entry_cust[..],
+            @calling_cust[..],
+            @calling_locs[..],
+            @exp_data[..],
+            @exp_mach[..],
+            @relocs[..],
+            @pool[..],
+            @exp_entry_ids[..],
+            @exp_call_ids[..],
+            @known_1[..]
+        ));
+
+        // Canonical wire round-trip past every PUB_MAX_* ceiling.
+        |writer|::rw_init(@mutable buffers.writer, limits);
+        require_true(|pe|::pub_write_slices(
+            @hdr,
+            @prov_m[..],
+            @prov_c[..],
+            @prov_s[..],
+            @entry_cust[..],
+            @calling_cust[..],
+            @calling_locs[..],
+            @exp_data[..],
+            @exp_mach[..],
+            @relocs[..],
+            @pool[..],
+            @mutable buffers.writer,
+            @mutable buffers.wire_a[..]
+        ).code == |rlim|::REC_OK);
+        let wire_len: u64 = buffers.writer.pos;
+        require_checked(wire_len > 20000u64 && wire_len <= buffers.wire_a.length);
+
+        // Positive twin: decode into full-sized slices and validate.
+        mutable dec_hdr: |pe|::PublishedEntryHeader;
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[..],
+            @mutable exp_mach[..],
+            @mutable relocs[..],
+            @mutable pool[..]
+        ).code == |rlim|::REC_OK);
+        require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..wire_len]).code == |rlim|::REC_OK);
+        require_true(dec_hdr.entry_custody_count == 300u64 && dec_hdr.calling_location_count == 529u64 && dec_hdr.exported_data_count == 72u64
+            && dec_hdr.exported_machine_count == 72u64 && dec_hdr.reloc_count == 300u64 && dec_hdr.pool_len > 20000u64);
+
+        // Negative twins: undersized caller slices at each legacy PUB_MAX_* ceiling fail closed with REC_ERR_BUFFER_CAP.
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[0u64..256u64],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[..],
+            @mutable exp_mach[..],
+            @mutable relocs[..],
+            @mutable pool[..]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[0u64..256u64],
+            @mutable exp_data[..],
+            @mutable exp_mach[..],
+            @mutable relocs[..],
+            @mutable pool[..]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[0u64..64u64],
+            @mutable exp_mach[..],
+            @mutable relocs[..],
+            @mutable pool[..]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[..],
+            @mutable exp_mach[0u64..64u64],
+            @mutable relocs[..],
+            @mutable pool[..]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[..],
+            @mutable exp_mach[..],
+            @mutable relocs[0u64..256u64],
+            @mutable pool[..]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        require_true(|reader|::rr_init(@mutable buffers.reader, wire_len, limits).code == |rlim|::REC_OK);
+        require_true(|pe|::pub_read_slices(
+            @mutable buffers.reader,
+            @buffers.wire_a[0u64..wire_len],
+            @mutable dec_hdr,
+            @mutable prov_m[..],
+            @mutable prov_c[..],
+            @mutable prov_s[..],
+            @mutable entry_cust[..],
+            @mutable calling_cust[..],
+            @mutable calling_locs[..],
+            @mutable exp_data[..],
+            @mutable exp_mach[..],
+            @mutable relocs[..],
+            @mutable pool[0u64..16384u64]
+        ).code == |rlim|::REC_ERR_BUFFER_CAP);
+
+        machine fill_seq_u32(
+            out: @mutable [u32],
+            index: u64
+        )
+            requires index <= out.length && out.length <= 1024u64
+            terminates by out.length - index
+        {
+            match index < out.length {
+                true -> {
+                    out[index] = (index + 1u64) as u32;
+                    fill_seq_u32(out, index + 1u64)
+                },
+                false -> {}
+            };
+        }
+
+        machine push_entry_owners(
+            hdr: @mutable |pe|::PublishedEntryHeader,
+            rows: @mutable [|pe|::DeclarationOwnerRow],
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count && count <= 1024u64
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
+                false -> true,
+                true -> {
+                    let decl: u32 = (count - index) as u32;
+                    match |pe|::pub_push_entry_custody_slice(
+                            hdr,
+                            rows,
+                            |pe|::DeclarationOwnerRow {
+                                declaration: decl,
+                                is_ok: true,
+                                custody: |pe|::custody_simple(|pe|::CUSTODY_TOOLCHAIN),
+                                err_msg: |machine_provenance|::text_span_empty()
+                            }
+                        ) {
+                        true -> push_entry_owners(hdr, rows, index + 1u64, count),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine push_calling_owners_and_locs(
+            hdr: @mutable |pe|::PublishedEntryHeader,
+            owners: @mutable [|pe|::DeclarationOwnerRow],
+            locs: @mutable [|pe|::CallingLocationRow],
+            path_sp: |machine_provenance|::TextSpan,
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count && count <= 1024u64
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
+                false -> true,
+                true -> {
+                    let decl: u32 = (count - index) as u32;
+                    let ok_o: bool8 = |pe|::pub_push_calling_custody_slice(
+                        hdr,
+                        owners,
+                        |pe|::DeclarationOwnerRow {
+                            declaration: decl,
+                            is_ok: true,
+                            custody: |pe|::custody_simple(|pe|::CUSTODY_TOOLCHAIN),
+                            err_msg: |machine_provenance|::text_span_empty()
+                        }
+                    );
+                    let ok_l: bool8 = |pe|::pub_push_calling_location_slice(
+                        hdr,
+                        locs,
+                        |pe|::CallingLocationRow {
+                            declaration: decl,
+                            location: |pe|::CallingRelationshipLocation { path: path_sp, line: decl, column: 1u32 }
+                        }
+                    );
+                    match ok_o && ok_l {
+                        true -> push_calling_owners_and_locs(hdr, owners, locs, path_sp, index + 1u64, count),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine push_relocs(
+            hdr: @mutable |pe|::PublishedEntryHeader,
+            relocs: @mutable [|pe|::ExportedDataRelocation],
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count && count <= 1024u64
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
+                false -> true,
+                true -> {
+                    let rev: u64 = (count - 1u64) - index;
+                    match |pe|::pub_push_reloc_slice(hdr, relocs, |pe|::ExportedDataRelocation { offset: rev * 8u64, target_machine: 1u64 }) {
+                        true -> push_relocs(hdr, relocs, index + 1u64, count),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine push_exports(
+            hdr: @mutable |pe|::PublishedEntryHeader,
+            exports: @mutable [|pe|::ExportedDataObject],
+            pool: @mutable [u8],
+            target_sp: |machine_provenance|::TextSpan,
+            zero_sp: |machine_provenance|::TextSpan,
+            pad: @[u8],
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count && count <= 99u64
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
+                false -> true,
+                true -> {
+                    let rev: u64 = (count - 1u64) - index;
+                    let tens: u8 = (48u64 + (rev / 10u64)) as u8;
+                    let ones: u8 = (48u64 + (rev % 10u64)) as u8;
+                    let name_buf: [u8; 7] = [100u8, 97u8, 116u8, 97u8, 95u8, tens, ones];
+                    let name_sp: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(hdr, pool, @name_buf[..]);
+                    let pay_sp: |machine_provenance|::TextSpan = match index == 0u64 {
+                        true -> zero_sp,
+                        false -> |pe|::pub_push_bytes_slice(hdr, pool, pad)
+                    };
+                    let rlen: u32 = match index == 0u64 {
+                        true -> 300u32,
+                        false -> 0u32
+                    };
+                    match name_sp.len == 7u32 && pay_sp.len > 0u32 && |pe|::pub_push_export_slice(
+                            hdr,
+                            exports,
+                            |pe|::ExportedDataObject {
+                                target: target_sp,
+                                declaration_path: name_sp,
+                                bytes: pay_sp,
+                                align: 8u64,
+                                reloc_start: 0u32,
+                                reloc_len: rlen
+                            }
+                        ) {
+                        true -> push_exports(hdr, exports, pool, target_sp, zero_sp, pad, index + 1u64, count),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine push_exported_machines(
+            hdr: @mutable |pe|::PublishedEntryHeader,
+            machines: @mutable [|pe|::ExportedMachine],
+            pool: @mutable [u8],
+            target_sp: |machine_provenance|::TextSpan,
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count && count <= 99u64
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
+                false -> true,
+                true -> {
+                    let rev: u64 = (count - 1u64) - index;
+                    let tens: u8 = (48u64 + (rev / 10u64)) as u8;
+                    let ones: u8 = (48u64 + (rev % 10u64)) as u8;
+                    let name_buf: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 95u8, tens, ones];
+                    let name_sp: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(hdr, pool, @name_buf[..]);
+                    match name_sp.len == 7u32 && |pe|::pub_push_exported_machine_slice(
+                            hdr,
+                            machines,
+                            |pe|::ExportedMachine { target: target_sp, declaration_path: name_sp, machine: 1u64 }
+                        ) {
+                        true -> push_exported_machines(hdr, machines, pool, target_sp, index + 1u64, count),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine verify_locations_sorted(
+            locs: @[|pe|::CallingLocationRow],
+            index: u64,
+            count: u64
+        )
+            requires index <= count && count <= locs.length && count <= 1024u64
+            terminates by count - index
+            crashes? Trap
+        {
+            match index < count {
+                false -> {},
+                true -> {
+                    let expected: u32 = (index + 1u64) as u32;
+                    require_true(locs[index].declaration == expected && locs[index].location.line == expected);
+                    verify_locations_sorted(locs, index + 1u64, count)
+                }
+            };
+        }
+    }
 }

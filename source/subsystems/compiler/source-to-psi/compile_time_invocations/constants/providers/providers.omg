@@ -942,22 +942,10 @@ machine merge_reached_with_slots(
     }
 }
 
-machine merge_reached_wide(
-    reached: @[ProviderSelectionRow],
-    reached_count: u64,
-    supplied: @mutable [ProviderSelectionRow],
-    supplied_count: u64
-) -> u64
-    requires reached_count <= reached.length && supplied_count <= supplied.length && supplied.length <= 2048u64
-    ensures result <= supplied.length && supplied_count <= result
-    reaches none
-{
-    mutable slots: [u16; 4096];
-    merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 4095u64)
-}
-
 /// Merge newly reached selections into `supplied` and report whether the
 /// fixed-point closure grew (`true` -> continue binding, `false` -> converged).
+/// Uses a single <= 4 KiB inline stack probe table (2048 x u16 = 4,096 B) up to
+/// 1,024 entries and falls back cleanly for larger slices.
 public machine merge_reached_selections(
     reached: @[ProviderSelectionRow],
     reached_count: u64,
@@ -967,16 +955,12 @@ public machine merge_reached_selections(
     requires reached_count <= reached.length && supplied_count <= supplied.length
     ensures result <= supplied.length && supplied_count <= result
 {
-    let outcome: u64 = match reached_count > 12u64 && supplied.length > 12u64 && supplied.length <= 256u64 {
+    let outcome: u64 = match reached_count > 12u64 && supplied.length > 12u64 && supplied.length <= 1024u64 {
         true -> {
-            mutable slots: [u16; 512];
-            merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 511u64)
+            mutable slots: [u16; 2048];
+            merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 2047u64)
         },
-        false ->
-            match reached_count > 12u64 && supplied.length > 256u64 && supplied.length <= 2048u64 {
-                true -> merge_reached_wide(reached, reached_count, supplied, supplied_count),
-                false -> merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
-            }
+        false -> merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
     };
     outcome
 

@@ -1,13 +1,16 @@
 // Published entry metadata, declaration custody, calling locations, exported
 // data objects with relocations, validation, and canonical record-storage codec.
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/publication/published_entry.rs`
-// in the self-host Omega subset with zero heap allocations.
+// in the self-host Omega subset over pure caller-owned unbounded slices, with
+// compatibility wrappers for legacy `PublishedEntryMetadata`.
 
 use {omega_record_storage}/limits.omg as record_limits;
 use {omega_record_storage}/reader.omg as record_reader;
 use {omega_record_storage}/writer.omg as record_writer;
 use machine_provenance.omg;
 
+// Compatibility sizing constants for legacy `PublishedEntryMetadata` wrappers.
+// Core `pub_*_slices` routines have no fixed-capacity ceilings and operate on any caller slice length.
 public const PUB_MAX_OWNERS: u64 = 256u64;
 public const PUB_MAX_LOCATIONS: u64 = 256u64;
 public const PUB_MAX_EXPORTS: u64 = 64u64;
@@ -72,6 +75,20 @@ public data ExportedMachineLookup [copy] {
     found: bool8;
 
     machine: u64;
+}
+
+public data PublishedEntryHeader [copy] {
+    provenance: |machine_provenance|::ProvenanceHeader;
+    has_bound_applications: bool8;
+    entry_custody_count: u64;
+    calling_custody_ok: bool8;
+    calling_custody_err: |machine_provenance|::TextSpan;
+    calling_custody_count: u64;
+    calling_location_count: u64;
+    exported_data_count: u64;
+    exported_machine_count: u64;
+    reloc_count: u64;
+    pool_len: u64;
 }
 
 public data PublishedEntryMetadata {
@@ -149,32 +166,34 @@ public machine digest_is_nonzero(
     }
 }
 
-public machine pub_init(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_header_init(
+    header: @mutable PublishedEntryHeader,
     has_bound_applications: bool8
 ) {
-    |machine_provenance|::prov_init(@mutable entry.provenance);
-    entry.has_bound_applications = has_bound_applications;
-    entry.entry_custody_count = 0u64;
-    entry.calling_custody_ok = true;
-    entry.calling_custody_err = |machine_provenance|::text_span_empty();
-    entry.calling_custody_count = 0u64;
-    entry.calling_location_count = 0u64;
-    entry.exported_data_count = 0u64;
-    entry.exported_machine_count = 0u64;
-    entry.reloc_count = 0u64;
-    entry.pool_len = 0u64;
+    |machine_provenance|::prov_header_init(@mutable header.provenance);
+    header.has_bound_applications = has_bound_applications;
+    header.entry_custody_count = 0u64;
+    header.calling_custody_ok = true;
+    header.calling_custody_err = |machine_provenance|::text_span_empty();
+    header.calling_custody_count = 0u64;
+    header.calling_location_count = 0u64;
+    header.exported_data_count = 0u64;
+    header.exported_machine_count = 0u64;
+    header.reloc_count = 0u64;
+    header.pool_len = 0u64;
 }
 
-public machine pub_push_bytes(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_bytes_slice(
+    header: @mutable PublishedEntryHeader,
+    pool: @mutable [u8],
     bytes: @[u8]
 ) -> |machine_provenance|::TextSpan {
-    let pool_length: u64 = entry.pool_len;
-    let outcome: |machine_provenance|::TextSpan = match pool_length <= PUB_MAX_BYTES && bytes.length <= PUB_MAX_BYTES - pool_length {
+    let pool_length: u64 = header.pool_len;
+    let outcome: |machine_provenance|::TextSpan = match pool_length <= pool.length && bytes.length <= pool.length - pool_length && pool_length <= 4294967295u64
+            && bytes.length <= 4294967295u64 {
         true -> {
-            copy_pool_bytes(entry, pool_length, bytes, 0u64);
-            entry.pool_len = pool_length + bytes.length;
+            copy_pool_bytes(pool, pool_length, bytes, 0u64);
+            header.pool_len = pool_length + bytes.length;
             |machine_provenance|::TextSpan { start: pool_length as u32, len: bytes.length as u32 }
         },
         false -> |machine_provenance|::text_span_empty()
@@ -182,33 +201,34 @@ public machine pub_push_bytes(
     outcome
 
     machine copy_pool_bytes(
-        entry: @mutable PublishedEntryMetadata,
+        pool: @mutable [u8],
         base: u64,
         bytes: @[u8],
         byte_index: u64
     )
-        requires byte_index <= bytes.length && base <= PUB_MAX_BYTES && bytes.length <= PUB_MAX_BYTES - base
+        requires byte_index <= bytes.length && base <= pool.length && bytes.length <= pool.length - base
         terminates by bytes.length - byte_index
     {
         match byte_index < bytes.length {
             true -> {
-                entry.pool[base + byte_index] = bytes[byte_index];
-                copy_pool_bytes(entry, base, bytes, byte_index + 1u64)
+                pool[base + byte_index] = bytes[byte_index];
+                copy_pool_bytes(pool, base, bytes, byte_index + 1u64)
             },
             false -> {}
         };
     }
 }
 
-public machine pub_push_entry_custody(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_entry_custody_slice(
+    header: @mutable PublishedEntryHeader,
+    entry_custody: @mutable [DeclarationOwnerRow],
     row: DeclarationOwnerRow
 ) -> bool8 {
-    let custody: u64 = entry.entry_custody_count;
-    let outcome: bool8 = match custody < PUB_MAX_OWNERS {
+    let custody: u64 = header.entry_custody_count;
+    let outcome: bool8 = match custody < entry_custody.length {
         true -> {
-            entry.entry_custody[custody] = row;
-            entry.entry_custody_count = custody + 1u64;
+            entry_custody[custody] = row;
+            header.entry_custody_count = custody + 1u64;
             true
         },
         false -> false
@@ -216,15 +236,16 @@ public machine pub_push_entry_custody(
     outcome
 }
 
-public machine pub_push_calling_custody(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_calling_custody_slice(
+    header: @mutable PublishedEntryHeader,
+    calling_custody: @mutable [DeclarationOwnerRow],
     row: DeclarationOwnerRow
 ) -> bool8 {
-    let custody: u64 = entry.calling_custody_count;
-    let outcome: bool8 = match custody < PUB_MAX_OWNERS {
+    let custody: u64 = header.calling_custody_count;
+    let outcome: bool8 = match custody < calling_custody.length {
         true -> {
-            entry.calling_custody[custody] = row;
-            entry.calling_custody_count = custody + 1u64;
+            calling_custody[custody] = row;
+            header.calling_custody_count = custody + 1u64;
             true
         },
         false -> false
@@ -232,15 +253,16 @@ public machine pub_push_calling_custody(
     outcome
 }
 
-public machine pub_push_calling_location(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_calling_location_slice(
+    header: @mutable PublishedEntryHeader,
+    calling_locations: @mutable [CallingLocationRow],
     row: CallingLocationRow
 ) -> bool8 {
-    let custody: u64 = entry.calling_location_count;
-    let outcome: bool8 = match custody < PUB_MAX_LOCATIONS {
+    let custody: u64 = header.calling_location_count;
+    let outcome: bool8 = match custody < calling_locations.length {
         true -> {
-            entry.calling_locations[custody] = row;
-            entry.calling_location_count = custody + 1u64;
+            calling_locations[custody] = row;
+            header.calling_location_count = custody + 1u64;
             true
         },
         false -> false
@@ -248,15 +270,16 @@ public machine pub_push_calling_location(
     outcome
 }
 
-public machine pub_push_reloc(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_reloc_slice(
+    header: @mutable PublishedEntryHeader,
+    relocs: @mutable [ExportedDataRelocation],
     relocation: ExportedDataRelocation
 ) -> bool8 {
-    let custody: u64 = entry.reloc_count;
-    let outcome: bool8 = match custody < PUB_MAX_RELOCS {
+    let custody: u64 = header.reloc_count;
+    let outcome: bool8 = match custody < relocs.length {
         true -> {
-            entry.relocs[custody] = relocation;
-            entry.reloc_count = custody + 1u64;
+            relocs[custody] = relocation;
+            header.reloc_count = custody + 1u64;
             true
         },
         false -> false
@@ -264,15 +287,16 @@ public machine pub_push_reloc(
     outcome
 }
 
-public machine pub_push_export(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_export_slice(
+    header: @mutable PublishedEntryHeader,
+    exported_data: @mutable [ExportedDataObject],
     object_row: ExportedDataObject
 ) -> bool8 {
-    let custody: u64 = entry.exported_data_count;
-    let outcome: bool8 = match custody < PUB_MAX_EXPORTS {
+    let custody: u64 = header.exported_data_count;
+    let outcome: bool8 = match custody < exported_data.length {
         true -> {
-            entry.exported_data[custody] = object_row;
-            entry.exported_data_count = custody + 1u64;
+            exported_data[custody] = object_row;
+            header.exported_data_count = custody + 1u64;
             true
         },
         false -> false
@@ -280,15 +304,16 @@ public machine pub_push_export(
     outcome
 }
 
-public machine pub_push_exported_machine(
-    entry: @mutable PublishedEntryMetadata,
+public machine pub_push_exported_machine_slice(
+    header: @mutable PublishedEntryHeader,
+    exported_machines: @mutable [ExportedMachine],
     machine_row: ExportedMachine
 ) -> bool8 {
-    let machine_count: u64 = entry.exported_machine_count;
-    let outcome: bool8 = match machine_count < PUB_MAX_MACHINES {
+    let machine_count: u64 = header.exported_machine_count;
+    let outcome: bool8 = match machine_count < exported_machines.length {
         true -> {
-            entry.exported_machines[machine_count] = machine_row;
-            entry.exported_machine_count = machine_count + 1u64;
+            exported_machines[machine_count] = machine_row;
+            header.exported_machine_count = machine_count + 1u64;
             true
         },
         false -> false
@@ -303,11 +328,12 @@ data PoolSpanCmp [copy] {
 
 machine span_in_pool(
     pool_length: u64,
+    pool_capacity: u64,
     pool_span: |machine_provenance|::TextSpan
 ) -> bool8 {
     let span_start: u64 = pool_span.start as u64;
     let span_length: u64 = pool_span.len as u64;
-    pool_length <= PUB_MAX_BYTES && span_start <= pool_length && span_length <= pool_length - span_start
+    pool_length <= pool_capacity && span_start <= pool_length && span_length <= pool_length - span_start
 }
 
 machine compare_byte_ranges(
@@ -434,42 +460,52 @@ machine relocation_less_than(
     left_relocation.offset < right_relocation.offset || (left_relocation.offset == right_relocation.offset && left_relocation.target_machine < right_relocation.target_machine)
 }
 
-// Canonicalize sorted tables and deduplicate calling locations (matches Rust `new` + `with_exported_data` + `with_exported_machines`).
-public machine pub_canonicalize(
-    entry: @mutable PublishedEntryMetadata
+// Canonicalize sorted tables and deduplicate calling locations over caller-owned unbounded slices.
+// `location_order_scratch` may be empty; when smaller than `calling_location_count`, uses a single
+// `<= 4 KiB` inline stack fast path (`[u64; 512]`) and spills to unbounded in-place stable merge sort.
+public machine pub_canonicalize_slices(
+    header: @mutable PublishedEntryHeader,
+    entry_custody: @mutable [DeclarationOwnerRow],
+    calling_custody: @mutable [DeclarationOwnerRow],
+    calling_locations: @mutable [CallingLocationRow],
+    exported_data: @mutable [ExportedDataObject],
+    exported_machines: @mutable [ExportedMachine],
+    relocs: @mutable [ExportedDataRelocation],
+    pool: @[u8],
+    location_order_scratch: @mutable [u64]
 ) {
-    let entry_count: u64 = entry.entry_custody_count;
-    match entry_count > 1u64 && entry_count <= PUB_MAX_OWNERS {
-        true -> sort_owner_rows(@mutable entry.entry_custody[..], entry_count),
+    let entry_count: u64 = header.entry_custody_count;
+    match entry_count > 1u64 && entry_count <= entry_custody.length {
+        true -> sort_owner_rows(entry_custody, entry_count),
         false -> {}
     };
-    let calling_count: u64 = entry.calling_custody_count;
-    match entry.calling_custody_ok && calling_count > 1u64 && calling_count <= PUB_MAX_OWNERS {
-        true -> sort_owner_rows(@mutable entry.calling_custody[..], calling_count),
+    let calling_count: u64 = header.calling_custody_count;
+    match header.calling_custody_ok && calling_count > 1u64 && calling_count <= calling_custody.length {
+        true -> sort_owner_rows(calling_custody, calling_count),
         false -> {}
     };
-    let location_count: u64 = entry.calling_location_count;
-    match location_count > 1u64 && location_count <= PUB_MAX_LOCATIONS {
+    let location_count: u64 = header.calling_location_count;
+    match location_count > 1u64 && location_count <= calling_locations.length {
         true -> {
-            sort_locations_stable(@mutable entry.calling_locations[..], location_count);
-            entry.calling_location_count = deduplicate_locations(entry, location_count, 1u64, 1u64);
+            sort_locations_stable(calling_locations, location_count, location_order_scratch);
+            header.calling_location_count = deduplicate_locations(calling_locations, location_count, 1u64, 1u64);
         },
         false -> {}
     };
-    let export_count: u64 = entry.exported_data_count;
-    match export_count <= PUB_MAX_EXPORTS {
+    let export_count: u64 = header.exported_data_count;
+    match export_count <= exported_data.length {
         true -> {
-            sort_all_export_relocations(entry, export_count, 0u64);
+            sort_all_export_relocations(exported_data, relocs, export_count, 0u64);
             match export_count > 1u64 {
-                true -> sort_exports(@mutable entry.exported_data[..], @entry.pool[..], entry.pool_len, export_count),
+                true -> sort_exports(exported_data, pool, header.pool_len, export_count),
                 false -> {}
             };
         },
         false -> {}
     };
-    let machine_count: u64 = entry.exported_machine_count;
-    match machine_count > 1u64 && machine_count <= PUB_MAX_MACHINES {
-        true -> sort_exported_machines(@mutable entry.exported_machines[..], @entry.pool[..], entry.pool_len, machine_count),
+    let machine_count: u64 = header.exported_machine_count;
+    match machine_count > 1u64 && machine_count <= exported_machines.length {
+        true -> sort_exported_machines(exported_machines, pool, header.pool_len, machine_count),
         false -> {}
     };
 
@@ -563,21 +599,191 @@ public machine pub_canonicalize(
 
     machine sort_locations_stable(
         locations: @mutable [CallingLocationRow],
-        row_count: u64
+        row_count: u64,
+        order_scratch: @mutable [u64]
     )
-        requires row_count <= locations.length && row_count <= PUB_MAX_LOCATIONS
+        requires row_count <= locations.length
     {
-        match row_count > 1u64 {
-            false -> {},
-            true -> {
-                mutable order: [u64; 256];
-                init_location_order(@mutable order[..], row_count, 0u64);
-                let last_parent: u64 = (row_count - 2u64) / 2u64;
-                build_location_order_heap(@locations[..], @mutable order[..], row_count, last_parent);
-                drain_location_order_heap(@locations[..], @mutable order[..], row_count);
-                apply_location_permutation(locations, @mutable order[..], row_count, 0u64, row_count);
-            }
+        match {
+            row_count <= 1u64 -> {},
+            row_count <= order_scratch.length -> sort_locations_with_order(locations, row_count, order_scratch),
+            row_count <= 512u64 -> {
+                // Single <= 4 KiB inline stack fast path (512 * 8 = 4,096 B).
+                mutable inline_order: [u64; 512];
+                sort_locations_with_order(locations, row_count, @mutable inline_order[..]);
+            },
+            _ -> merge_sort_locations_bottom_up(locations, row_count, 1u64)
         };
+
+        machine sort_locations_with_order(
+            rows: @mutable [CallingLocationRow],
+            count: u64,
+            order: @mutable [u64]
+        )
+            requires count > 1u64 && count <= rows.length && count <= order.length
+        {
+            init_location_order(order, count, 0u64);
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_location_order_heap(@rows[..], order, count, last_parent);
+            drain_location_order_heap(@rows[..], order, count);
+            apply_location_permutation(rows, order, count, 0u64, count);
+        }
+
+        machine reverse_locations(
+            rows: @mutable [CallingLocationRow],
+            lo: u64,
+            hi: u64
+        )
+            requires lo <= hi && hi <= rows.length
+            terminates by hi - lo
+        {
+            match lo < hi {
+                false -> {},
+                true -> {
+                    let right_idx: u64 = hi - 1u64;
+                    match lo < right_idx {
+                        false -> {},
+                        true -> {
+                            let tmp: CallingLocationRow = rows[lo];
+                            rows[lo] = rows[right_idx];
+                            rows[right_idx] = tmp;
+                            reverse_locations(rows, lo + 1u64, right_idx)
+                        }
+                    }
+                }
+            };
+        }
+
+        machine rotate_locations(
+            rows: @mutable [CallingLocationRow],
+            lo: u64,
+            mid: u64,
+            hi: u64
+        )
+            requires lo <= mid && mid <= hi && hi <= rows.length
+        {
+            reverse_locations(rows, lo, mid);
+            reverse_locations(rows, mid, hi);
+            reverse_locations(rows, lo, hi);
+        }
+
+        machine find_first_ge_location(
+            rows: @[CallingLocationRow],
+            lo: u64,
+            hi: u64,
+            pivot_decl: u32
+        ) -> u64
+            requires lo <= hi && hi <= rows.length
+            ensures lo <= result && result <= hi
+            terminates by hi - lo
+        {
+            let outcome: u64 = match lo < hi {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    match rows[mid].declaration < pivot_decl {
+                        true -> find_first_ge_location(rows, mid + 1u64, hi, pivot_decl),
+                        false -> find_first_ge_location(rows, lo, mid, pivot_decl)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine merge_locations_in_place(
+            rows: @mutable [CallingLocationRow],
+            lo: u64,
+            mid: u64,
+            hi: u64
+        )
+            requires lo <= mid && mid <= hi && hi <= rows.length
+            terminates by hi - lo
+        {
+            match lo < mid && mid < hi {
+                false -> {},
+                true ->
+                    match rows[lo].declaration <= rows[mid].declaration {
+                        true -> merge_locations_in_place(rows, lo + 1u64, mid, hi),
+                        false -> {
+                            let pivot: u32 = rows[lo].declaration;
+                            let right_end: u64 = find_first_ge_location(@rows[..], mid, hi, pivot);
+                            match right_end > mid {
+                                true -> {
+                                    rotate_locations(rows, lo, mid, right_end);
+                                    let left_len: u64 = mid - lo;
+                                    let pivot_final: u64 = right_end - left_len;
+                                    match pivot_final >= lo && pivot_final < right_end {
+                                        true -> {
+                                            let next_lo: u64 = pivot_final + 1u64;
+                                            match hi - next_lo < hi - lo {
+                                                true -> merge_locations_in_place(rows, next_lo, right_end, hi),
+                                                false -> {}
+                                            }
+                                        },
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+            };
+        }
+
+        machine merge_runs_at_width(
+            rows: @mutable [CallingLocationRow],
+            count: u64,
+            run_width: u64,
+            start: u64
+        )
+            requires count <= rows.length && run_width >= 1u64 && start <= count
+            terminates by count - start
+        {
+            match run_width < count - start {
+                false -> {},
+                true -> {
+                    let mid: u64 = start + run_width;
+                    let rem: u64 = (count - start) - run_width;
+                    match run_width <= rem {
+                        true -> {
+                            let tail_rem: u64 = rem - run_width;
+                            let hi: u64 = count - tail_rem;
+                            match mid <= hi && count - hi < count - start {
+                                true -> {
+                                    merge_locations_in_place(rows, start, mid, hi);
+                                    merge_runs_at_width(rows, count, run_width, hi)
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {
+                            merge_locations_in_place(rows, start, mid, count);
+                        }
+                    }
+                }
+            };
+        }
+
+        machine merge_sort_locations_bottom_up(
+            rows: @mutable [CallingLocationRow],
+            count: u64,
+            run_width: u64
+        )
+            requires count <= rows.length && run_width >= 1u64 && run_width <= count
+            terminates by count - run_width
+        {
+            match run_width < count {
+                false -> {},
+                true -> {
+                    merge_runs_at_width(rows, count, run_width, 0u64);
+                    let next_width: u64 = match run_width <= count - run_width {
+                        true -> run_width + run_width,
+                        false -> count
+                    };
+                    merge_sort_locations_bottom_up(rows, count, next_width)
+                }
+            };
+        }
 
         machine location_index_less(
             rows: @[CallingLocationRow],
@@ -762,23 +968,23 @@ public machine pub_canonicalize(
     }
 
     machine deduplicate_locations(
-        entry: @mutable PublishedEntryMetadata,
+        calling_locations: @mutable [CallingLocationRow],
         row_count: u64,
         read_index: u64,
         write_index: u64
     ) -> u64
-        requires read_index <= row_count && write_index <= read_index && write_index >= 1u64 && row_count <= PUB_MAX_LOCATIONS
+        requires read_index <= row_count && write_index <= read_index && write_index >= 1u64 && row_count <= calling_locations.length
         terminates by row_count - read_index
     {
         let outcome: u64 = match read_index < row_count {
             true -> {
-                let current_row: CallingLocationRow = entry.calling_locations[read_index];
-                match current_row.declaration != entry.calling_locations[write_index - 1u64].declaration {
+                let current_row: CallingLocationRow = calling_locations[read_index];
+                match current_row.declaration != calling_locations[write_index - 1u64].declaration {
                     true -> {
-                        entry.calling_locations[write_index] = current_row;
-                        deduplicate_locations(entry, row_count, read_index + 1u64, write_index + 1u64)
+                        calling_locations[write_index] = current_row;
+                        deduplicate_locations(calling_locations, row_count, read_index + 1u64, write_index + 1u64)
                     },
-                    false -> deduplicate_locations(entry, row_count, read_index + 1u64, write_index)
+                    false -> deduplicate_locations(calling_locations, row_count, read_index + 1u64, write_index)
                 }
             },
             false -> write_index
@@ -787,22 +993,23 @@ public machine pub_canonicalize(
     }
 
     machine sort_all_export_relocations(
-        entry: @mutable PublishedEntryMetadata,
+        exported_data: @[ExportedDataObject],
+        relocs: @mutable [ExportedDataRelocation],
         export_count: u64,
         export_index: u64
     )
-        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
+        requires export_index <= export_count && export_count <= exported_data.length
         terminates by export_count - export_index
     {
         match export_index < export_count {
             true -> {
-                let relocation_start: u64 = entry.exported_data[export_index].reloc_start as u64;
-                let relocation_count: u64 = entry.exported_data[export_index].reloc_len as u64;
-                match relocation_count > 1u64 && relocation_start <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - relocation_start {
-                    true -> sort_relocation_slice(@mutable entry.relocs[relocation_start..relocation_start + relocation_count], relocation_count),
+                let relocation_start: u64 = exported_data[export_index].reloc_start as u64;
+                let relocation_count: u64 = exported_data[export_index].reloc_len as u64;
+                match relocation_count > 1u64 && relocation_start <= relocs.length && relocation_count <= relocs.length - relocation_start {
+                    true -> sort_relocation_slice(@mutable relocs[relocation_start..relocation_start + relocation_count], relocation_count),
                     false -> {}
                 };
-                sort_all_export_relocations(entry, export_count, export_index + 1u64)
+                sort_all_export_relocations(exported_data, relocs, export_count, export_index + 1u64)
             },
             false -> {}
         };
@@ -1109,28 +1316,31 @@ public machine pub_canonicalize(
     }
 }
 
-public machine pub_exported_machine(
-    entry: @PublishedEntryMetadata,
+public machine pub_exported_machine_slices(
+    header: @PublishedEntryHeader,
+    exported_machines: @[ExportedMachine],
+    pool: @[u8],
     target: @[u8],
     declaration_path: @[u8]
 ) -> ExportedMachineLookup {
     let missing: ExportedMachineLookup = ExportedMachineLookup { found: false, machine: 0u64 };
-    let machine_count: u64 = entry.exported_machine_count;
-    let pool_len: u64 = entry.pool_len;
-    transition machine_count == 0u64 || machine_count > PUB_MAX_MACHINES || pool_len > PUB_MAX_BYTES {
+    let machine_count: u64 = header.exported_machine_count;
+    let pool_len: u64 = header.pool_len;
+    transition machine_count == 0u64 || machine_count > exported_machines.length || pool_len > pool.length {
         true -> missing,
-        false -> search_exported_machine(entry, pool_len, target, declaration_path, 0u64, machine_count)
+        false -> search_exported_machine(exported_machines, pool, pool_len, target, declaration_path, 0u64, machine_count)
     }
 
     machine search_exported_machine(
-        entry: @PublishedEntryMetadata,
+        exported_machines: @[ExportedMachine],
+        pool: @[u8],
         pool_len: u64,
         target: @[u8],
         declaration_path: @[u8],
         low_index: u64,
         remaining_span: u64
     ) -> ExportedMachineLookup
-        requires low_index <= PUB_MAX_MACHINES && remaining_span <= PUB_MAX_MACHINES - low_index && pool_len <= PUB_MAX_BYTES
+        requires low_index <= exported_machines.length && remaining_span <= exported_machines.length - low_index && pool_len <= pool.length
         terminates by remaining_span
     {
         let missing: ExportedMachineLookup = ExportedMachineLookup { found: false, machine: 0u64 };
@@ -1138,14 +1348,14 @@ public machine pub_exported_machine(
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
-                match half_span < remaining_span && half_span <= PUB_MAX_MACHINES - low_index && tail_span >= 1u64 {
+                match half_span < remaining_span && half_span <= exported_machines.length - low_index && tail_span >= 1u64 {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
-                        let candidate: ExportedMachine = entry.exported_machines[middle_index];
-                        let target_cmp: PoolSpanCmp = compare_pool_span_to_slice(@entry.pool[..], pool_len, candidate.target, target);
+                        let candidate: ExportedMachine = exported_machines[middle_index];
+                        let target_cmp: PoolSpanCmp = compare_pool_span_to_slice(pool, pool_len, candidate.target, target);
                         let key_cmp: PoolSpanCmp = match !target_cmp.valid || target_cmp.ord != 0i8 {
                             true -> target_cmp,
-                            false -> compare_pool_span_to_slice(@entry.pool[..], pool_len, candidate.declaration_path, declaration_path)
+                            false -> compare_pool_span_to_slice(pool, pool_len, candidate.declaration_path, declaration_path)
                         };
                         match {
                             !key_cmp.valid -> missing,
@@ -1153,12 +1363,12 @@ public machine pub_exported_machine(
                             key_cmp.ord < 0i8 -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = tail_span - 1u64;
-                                match next_low <= PUB_MAX_MACHINES && next_span <= PUB_MAX_MACHINES - next_low {
-                                    true -> search_exported_machine(entry, pool_len, target, declaration_path, next_low, next_span),
+                                match next_low <= exported_machines.length && next_span <= exported_machines.length - next_low {
+                                    true -> search_exported_machine(exported_machines, pool, pool_len, target, declaration_path, next_low, next_span),
                                     false -> missing
                                 }
                             },
-                            _ -> search_exported_machine(entry, pool_len, target, declaration_path, low_index, half_span)
+                            _ -> search_exported_machine(exported_machines, pool, pool_len, target, declaration_path, low_index, half_span)
                         }
                     },
                     false -> missing
@@ -1262,13 +1472,14 @@ machine find_owner_row(
     }
 }
 
-public machine pub_entry_schema_custody(
-    entry: @PublishedEntryMetadata,
+public machine pub_entry_schema_custody_slices(
+    header: @PublishedEntryHeader,
+    entry_custody: @[DeclarationOwnerRow],
     declaration: u32
 ) -> CustodyLookup {
-    let entry_count: u64 = entry.entry_custody_count;
-    let outcome: CustodyLookup = match entry_count <= PUB_MAX_OWNERS {
-        true -> find_owner_row(@entry.entry_custody[..], entry_count, declaration),
+    let entry_count: u64 = header.entry_custody_count;
+    let outcome: CustodyLookup = match entry_count <= entry_custody.length {
+        true -> find_owner_row(entry_custody, entry_count, declaration),
         false -> CustodyLookup {
                 found: false,
                 is_ok: false,
@@ -1279,25 +1490,27 @@ public machine pub_entry_schema_custody(
     outcome
 }
 
-public machine pub_calling_schema_custody(
-    entry: @PublishedEntryMetadata,
+public machine pub_calling_schema_custody_slices(
+    header: @PublishedEntryHeader,
+    calling_custody: @[DeclarationOwnerRow],
     declaration: u32
 ) -> CustodyLookup {
-    let calling_count: u64 = entry.calling_custody_count;
-    let outcome: CustodyLookup = match entry.calling_custody_ok && calling_count <= PUB_MAX_OWNERS {
-        true -> find_owner_row(@entry.calling_custody[..], calling_count, declaration),
+    let calling_count: u64 = header.calling_custody_count;
+    let outcome: CustodyLookup = match header.calling_custody_ok && calling_count <= calling_custody.length {
+        true -> find_owner_row(calling_custody, calling_count, declaration),
         false -> CustodyLookup {
                 found: false,
                 is_ok: false,
                 custody: custody_simple(CUSTODY_MISSING),
-                err_msg: entry.calling_custody_err
+                err_msg: header.calling_custody_err
             }
     };
     outcome
 }
 
-public machine pub_calling_relationship_location(
-    entry: @PublishedEntryMetadata,
+public machine pub_calling_relationship_location_slices(
+    header: @PublishedEntryHeader,
+    calling_locations: @[CallingLocationRow],
     declaration: u32
 ) -> LocationLookup {
     let missing: LocationLookup = LocationLookup {
@@ -1308,13 +1521,13 @@ public machine pub_calling_relationship_location(
             column: 0u32
         }
     };
-    let location_count: u64 = entry.calling_location_count;
-    let outcome: LocationLookup = match location_count == 0u64 || location_count > PUB_MAX_LOCATIONS {
+    let location_count: u64 = header.calling_location_count;
+    let outcome: LocationLookup = match location_count == 0u64 || location_count > calling_locations.length {
         true -> missing,
         false -> {
-            let first: CallingLocationRow = entry.calling_locations[0u64];
+            let first: CallingLocationRow = calling_locations[0u64];
             let last_index: u64 = location_count - 1u64;
-            let last: CallingLocationRow = entry.calling_locations[last_index];
+            let last: CallingLocationRow = calling_locations[last_index];
             match {
                 declaration < first.declaration -> missing,
                 declaration == first.declaration -> LocationLookup { found: true, location: first.location },
@@ -1323,17 +1536,14 @@ public machine pub_calling_relationship_location(
                 last_index <= 1u64 -> missing,
                 _ -> {
                     let offset: u64 = (declaration - first.declaration) as u64;
-                    match offset < location_count && offset < PUB_MAX_LOCATIONS && entry.calling_locations[offset].declaration == declaration {
-                        true -> LocationLookup {
-                                found: true,
-                                location: entry.calling_locations[offset].location
-                            },
+                    match offset < location_count && offset < calling_locations.length && calling_locations[offset].declaration == declaration {
+                        true -> LocationLookup { found: true, location: calling_locations[offset].location },
                         false -> {
-                            let slot_index: u64 = lower_bound_location_row(entry, declaration, 1u64, last_index - 1u64);
-                            match slot_index < location_count && slot_index < PUB_MAX_LOCATIONS && entry.calling_locations[slot_index].declaration == declaration {
+                            let slot_index: u64 = lower_bound_location_row(calling_locations, declaration, 1u64, last_index - 1u64);
+                            match slot_index < location_count && slot_index < calling_locations.length && calling_locations[slot_index].declaration == declaration {
                                 true -> LocationLookup {
                                         found: true,
-                                        location: entry.calling_locations[slot_index].location
+                                        location: calling_locations[slot_index].location
                                     },
                                 false -> missing
                             }
@@ -1346,32 +1556,32 @@ public machine pub_calling_relationship_location(
     outcome
 
     machine lower_bound_location_row(
-        entry: @PublishedEntryMetadata,
+        calling_locations: @[CallingLocationRow],
         declaration: u32,
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        requires low_index <= PUB_MAX_LOCATIONS && remaining_span <= PUB_MAX_LOCATIONS - low_index
-        ensures result <= PUB_MAX_LOCATIONS
+        requires low_index <= calling_locations.length && remaining_span <= calling_locations.length - low_index
+        ensures result <= calling_locations.length
         terminates by remaining_span
     {
         let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
-                match half_span < remaining_span && half_span <= PUB_MAX_LOCATIONS - low_index && tail_span >= 1u64 {
+                match half_span < remaining_span && half_span <= calling_locations.length - low_index && tail_span >= 1u64 {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
-                        match entry.calling_locations[middle_index].declaration < declaration {
+                        match calling_locations[middle_index].declaration < declaration {
                             true -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = tail_span - 1u64;
-                                match next_low <= PUB_MAX_LOCATIONS && next_span <= PUB_MAX_LOCATIONS - next_low {
-                                    true -> lower_bound_location_row(entry, declaration, next_low, next_span),
+                                match next_low <= calling_locations.length && next_span <= calling_locations.length - next_low {
+                                    true -> lower_bound_location_row(calling_locations, declaration, next_low, next_span),
                                     false -> low_index
                                 }
                             },
-                            false -> lower_bound_location_row(entry, declaration, low_index, half_span)
+                            false -> lower_bound_location_row(calling_locations, declaration, low_index, half_span)
                         }
                     },
                     false -> low_index
@@ -1449,38 +1659,40 @@ machine eight_zero_bytes(
     outcome
 }
 
-machine exported_data_contains_key(
-    entry: @PublishedEntryMetadata,
+machine exported_data_contains_key_slices(
+    exported_data: @[ExportedDataObject],
+    pool: @[u8],
     pool_len: u64,
     export_count: u64,
     target_span: |machine_provenance|::TextSpan,
     path_span: |machine_provenance|::TextSpan
 ) -> bool8
-    requires export_count <= PUB_MAX_EXPORTS && pool_len <= PUB_MAX_BYTES
+    requires export_count <= exported_data.length && pool_len <= pool.length
 {
-    search_exported_data(entry, pool_len, target_span, path_span, 0u64, export_count)
+    search_exported_data(exported_data, pool, pool_len, target_span, path_span, 0u64, export_count)
 
     machine search_exported_data(
-        entry: @PublishedEntryMetadata,
+        exported_data: @[ExportedDataObject],
+        pool: @[u8],
         pool_len: u64,
         target_span: |machine_provenance|::TextSpan,
         path_span: |machine_provenance|::TextSpan,
         low_index: u64,
         remaining_span: u64
     ) -> bool8
-        requires low_index <= PUB_MAX_EXPORTS && remaining_span <= PUB_MAX_EXPORTS - low_index && pool_len <= PUB_MAX_BYTES
+        requires low_index <= exported_data.length && remaining_span <= exported_data.length - low_index && pool_len <= pool.length
         terminates by remaining_span
     {
         let outcome: bool8 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
-                match half_span < remaining_span && half_span <= PUB_MAX_EXPORTS - low_index && tail_span >= 1u64 {
+                match half_span < remaining_span && half_span <= exported_data.length - low_index && tail_span >= 1u64 {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
-                        let candidate: ExportedDataObject = entry.exported_data[middle_index];
+                        let candidate: ExportedDataObject = exported_data[middle_index];
                         let key_cmp: PoolSpanCmp = compare_target_and_path_keys(
-                            @entry.pool[..],
+                            pool,
                             pool_len,
                             candidate.target,
                             candidate.declaration_path,
@@ -1493,12 +1705,12 @@ machine exported_data_contains_key(
                             key_cmp.ord < 0i8 -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = tail_span - 1u64;
-                                match next_low <= PUB_MAX_EXPORTS && next_span <= PUB_MAX_EXPORTS - next_low {
-                                    true -> search_exported_data(entry, pool_len, target_span, path_span, next_low, next_span),
+                                match next_low <= exported_data.length && next_span <= exported_data.length - next_low {
+                                    true -> search_exported_data(exported_data, pool, pool_len, target_span, path_span, next_low, next_span),
                                     false -> false
                                 }
                             },
-                            _ -> search_exported_data(entry, pool_len, target_span, path_span, low_index, half_span)
+                            _ -> search_exported_data(exported_data, pool, pool_len, target_span, path_span, low_index, half_span)
                         }
                     },
                     false -> false
@@ -1510,8 +1722,9 @@ machine exported_data_contains_key(
     }
 }
 
-machine check_relocations_structure(
-    entry: @PublishedEntryMetadata,
+machine check_relocations_structure_slices(
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8],
     byte_start: u64,
     byte_length: u64,
     relocation_start: u64,
@@ -1520,22 +1733,23 @@ machine check_relocations_structure(
     previous_end: u64
 ) -> bool8
     requires relocation_index <= relocation_length
-        && relocation_start <= PUB_MAX_RELOCS
-        && relocation_length <= PUB_MAX_RELOCS - relocation_start
-        && byte_start <= PUB_MAX_BYTES
-        && byte_length <= PUB_MAX_BYTES - byte_start
+        && relocation_start <= relocs.length
+        && relocation_length <= relocs.length - relocation_start
+        && byte_start <= pool.length
+        && byte_length <= pool.length - byte_start
     terminates by relocation_length - relocation_index
 {
     let outcome: bool8 = match relocation_index < relocation_length {
         true -> {
-            let relocation: ExportedDataRelocation = entry.relocs[relocation_start + relocation_index];
+            let relocation: ExportedDataRelocation = relocs[relocation_start + relocation_index];
             match relocation.offset >= previous_end && relocation.offset <= byte_length && 8u64 <= byte_length - relocation.offset {
                 true -> {
                     let abs_off: u64 = byte_start + relocation.offset;
-                    match abs_off <= PUB_MAX_BYTES && 8u64 <= PUB_MAX_BYTES - abs_off && eight_zero_bytes(@entry.pool[..], abs_off, 0u64) {
+                    match abs_off <= pool.length && 8u64 <= pool.length - abs_off && eight_zero_bytes(pool, abs_off, 0u64) {
                         true ->
-                            check_relocations_structure(
-                                entry,
+                            check_relocations_structure_slices(
+                                relocs,
+                                pool,
                                 byte_start,
                                 byte_length,
                                 relocation_start,
@@ -1554,22 +1768,24 @@ machine check_relocations_structure(
     outcome
 }
 
-machine exports_structure_valid(
-    entry: @PublishedEntryMetadata,
+machine exports_structure_valid_slices(
+    exported_data: @[ExportedDataObject],
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8],
     export_count: u64,
     pool_length: u64,
     reloc_count: u64,
     export_index: u64
 ) -> bool8
-    requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS && pool_length <= PUB_MAX_BYTES && reloc_count <= PUB_MAX_RELOCS
+    requires export_index <= export_count && export_count <= exported_data.length && pool_length <= pool.length && reloc_count <= relocs.length
     terminates by export_count - export_index
 {
     let outcome: bool8 = match export_index < export_count {
         true -> {
-            let object_row: ExportedDataObject = entry.exported_data[export_index];
+            let object_row: ExportedDataObject = exported_data[export_index];
             let ordered: bool8 = match export_index > 0u64 {
                 true -> {
-                    let key_comparison: PoolSpanCmp = compare_export_keys(@entry.pool[..], pool_length, entry.exported_data[export_index - 1u64], object_row);
+                    let key_comparison: PoolSpanCmp = compare_export_keys(pool, pool_length, exported_data[export_index - 1u64], object_row);
                     key_comparison.valid && key_comparison.ord < 0i8
                 },
                 false -> true
@@ -1578,13 +1794,16 @@ machine exports_structure_valid(
             let bytes_length: u64 = object_row.bytes.len as u64;
             let relocation_start: u64 = object_row.reloc_start as u64;
             let relocation_length: u64 = object_row.reloc_len as u64;
-            let spans_ok: bool8 = span_in_pool(pool_length, object_row.target) && span_in_pool(pool_length, object_row.declaration_path) && bytes_start <= pool_length
-                && bytes_length <= pool_length - bytes_start && relocation_start <= reloc_count && relocation_length <= reloc_count - relocation_start;
+            let spans_ok: bool8 = span_in_pool(pool_length, pool.length, object_row.target) && span_in_pool(
+                pool_length,
+                pool.length,
+                object_row.declaration_path
+            ) && bytes_start <= pool_length && bytes_length <= pool_length - bytes_start && relocation_start <= reloc_count && relocation_length <= reloc_count - relocation_start;
             match ordered && spans_ok && object_row.target.len > 0u32 && object_row.declaration_path.len > 0u32 && bytes_length > 0u64 && is_power_of_two(object_row.align)
-                    && bytes_start <= PUB_MAX_BYTES && bytes_length <= PUB_MAX_BYTES - bytes_start && relocation_start <= PUB_MAX_RELOCS && relocation_length <= PUB_MAX_RELOCS - relocation_start {
+                    && bytes_start <= pool.length && bytes_length <= pool.length - bytes_start && relocation_start <= relocs.length && relocation_length <= relocs.length - relocation_start {
                 true ->
-                    match check_relocations_structure(entry, bytes_start, bytes_length, relocation_start, relocation_length, 0u64, 0u64) {
-                        true -> exports_structure_valid(entry, export_count, pool_length, reloc_count, export_index + 1u64),
+                    match check_relocations_structure_slices(relocs, pool, bytes_start, bytes_length, relocation_start, relocation_length, 0u64, 0u64) {
+                        true -> exports_structure_valid_slices(exported_data, relocs, pool, export_count, pool_length, reloc_count, export_index + 1u64),
                         false -> false
                     },
                 false -> false
@@ -1595,44 +1814,55 @@ machine exports_structure_valid(
     outcome
 }
 
-machine exported_machines_structure_valid(
-    entry: @PublishedEntryMetadata,
+machine exported_machines_structure_valid_slices(
+    exported_data: @[ExportedDataObject],
+    exported_machines: @[ExportedMachine],
+    pool: @[u8],
     machine_count: u64,
     export_count: u64,
     pool_length: u64,
     machine_index: u64
 ) -> bool8
-    requires machine_index <= machine_count && machine_count <= PUB_MAX_MACHINES && export_count <= PUB_MAX_EXPORTS && pool_length <= PUB_MAX_BYTES
+    requires machine_index <= machine_count && machine_count <= exported_machines.length && export_count <= exported_data.length && pool_length <= pool.length
     terminates by machine_count - machine_index
 {
     let outcome: bool8 = match machine_index < machine_count {
         true -> {
-            let machine_row: ExportedMachine = entry.exported_machines[machine_index];
+            let machine_row: ExportedMachine = exported_machines[machine_index];
             let ordered: bool8 = match machine_index > 0u64 {
                 true -> {
-                    let key_comparison: PoolSpanCmp = compare_exported_machine_keys(
-                        @entry.pool[..],
-                        pool_length,
-                        entry.exported_machines[machine_index - 1u64],
-                        machine_row
-                    );
+                    let key_comparison: PoolSpanCmp = compare_exported_machine_keys(pool, pool_length, exported_machines[machine_index - 1u64], machine_row);
                     key_comparison.valid && key_comparison.ord < 0i8
                 },
                 false -> true
             };
-            let spans_ok: bool8 = span_in_pool(pool_length, machine_row.target) && span_in_pool(pool_length, machine_row.declaration_path);
+            let spans_ok: bool8 = span_in_pool(pool_length, pool.length, machine_row.target) && span_in_pool(
+                pool_length,
+                pool.length,
+                machine_row.declaration_path
+            );
             let non_empty: bool8 = machine_row.target.len > 0u32 && machine_row.declaration_path.len > 0u32 && machine_row.
 
             machine != 0u64;
 
-            match ordered && spans_ok && non_empty && !exported_data_contains_key(
-                    entry,
+            match ordered && spans_ok && non_empty && !exported_data_contains_key_slices(
+                    exported_data,
+                    pool,
                     pool_length,
                     export_count,
                     machine_row.target,
                     machine_row.declaration_path
                 ) {
-                true -> exported_machines_structure_valid(entry, machine_count, export_count, pool_length, machine_index + 1u64),
+                true ->
+                    exported_machines_structure_valid_slices(
+                        exported_data,
+                        exported_machines,
+                        pool,
+                        machine_count,
+                        export_count,
+                        pool_length,
+                        machine_index + 1u64
+                    ),
                 false -> false
             }
         },
@@ -1641,17 +1871,24 @@ machine exported_machines_structure_valid(
     outcome
 }
 
-machine exported_tables_structure_valid(
-    entry: @PublishedEntryMetadata
+machine exported_tables_structure_valid_slices(
+    header: @PublishedEntryHeader,
+    exported_data: @[ExportedDataObject],
+    exported_machines: @[ExportedMachine],
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8]
 ) -> bool8 {
-    let export_count: u64 = entry.exported_data_count;
-    let machine_count: u64 = entry.exported_machine_count;
-    let pool_length: u64 = entry.pool_len;
-    let reloc_count: u64 = entry.reloc_count;
-    let outcome: bool8 = match export_count <= PUB_MAX_EXPORTS && machine_count <= PUB_MAX_MACHINES && pool_length <= PUB_MAX_BYTES && reloc_count <= PUB_MAX_RELOCS {
+    let export_count: u64 = header.exported_data_count;
+    let machine_count: u64 = header.exported_machine_count;
+    let pool_length: u64 = header.pool_len;
+    let reloc_count: u64 = header.reloc_count;
+    let outcome: bool8 = match export_count <= exported_data.length && machine_count <= exported_machines.length && pool_length <= pool.length
+            && reloc_count <= relocs.length {
         true ->
-            exports_structure_valid(entry, export_count, pool_length, reloc_count, 0u64) && exported_machines_structure_valid(
-                entry,
+            exports_structure_valid_slices(exported_data, relocs, pool, export_count, pool_length, reloc_count, 0u64) && exported_machines_structure_valid_slices(
+                exported_data,
+                exported_machines,
+                pool,
                 machine_count,
                 export_count,
                 pool_length,
@@ -1662,45 +1899,82 @@ machine exported_tables_structure_valid(
     outcome
 }
 
-// Validate provenance machine references, declaration custody, calling locations, exported data relocations, and exported machines.
-// `expected_entry_decls`, `expected_calling_decls`, and `known_machines` are sorted, deduplicated slices.
-public machine pub_validate_declarations(
-    entry: @PublishedEntryMetadata,
+// Validate declaration custody, provenance, calling locations, exported data relocations, and exported machines
+// over caller-owned unbounded slices.
+public machine pub_validate_declarations_slices(
+    header: @PublishedEntryHeader,
+    prov_machines: @[|machine_provenance|::MachineNameEntry],
+    prov_callers: @[|machine_provenance|::CallerEdge],
+    entry_custody: @[DeclarationOwnerRow],
+    calling_custody: @[DeclarationOwnerRow],
+    calling_locations: @[CallingLocationRow],
+    exported_data: @[ExportedDataObject],
+    exported_machines: @[ExportedMachine],
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8],
     expected_entry_declarations: @[u32],
     expected_calling_declarations: @[u32],
     known_machines: @[u64]
 ) -> bool8 {
     let empty_retained: [u64; 0] = [];
-    pub_validate_declarations_with_retained(entry, expected_entry_declarations, expected_calling_declarations, known_machines, @empty_retained[..])
+    pub_validate_declarations_with_retained_slices(
+        header,
+        prov_machines,
+        prov_callers,
+        entry_custody,
+        calling_custody,
+        calling_locations,
+        exported_data,
+        exported_machines,
+        relocs,
+        pool,
+        expected_entry_declarations,
+        expected_calling_declarations,
+        known_machines,
+        @empty_retained[..]
+    )
 }
 
-// Validate declaration custody and metadata with a sorted, deduplicated `retained_machines`
-// slice for inlined machines surviving only in retained unoptimized behavior tables.
-public machine pub_validate_declarations_with_retained(
-    entry: @PublishedEntryMetadata,
+public machine pub_validate_declarations_with_retained_slices(
+    header: @PublishedEntryHeader,
+    prov_machines: @[|machine_provenance|::MachineNameEntry],
+    prov_callers: @[|machine_provenance|::CallerEdge],
+    entry_custody: @[DeclarationOwnerRow],
+    calling_custody: @[DeclarationOwnerRow],
+    calling_locations: @[CallingLocationRow],
+    exported_data: @[ExportedDataObject],
+    exported_machines: @[ExportedMachine],
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8],
     expected_entry_decls: @[u32],
     expected_calling_decls: @[u32],
     known_machines: @[u64],
     retained_machines: @[u64]
 ) -> bool8 {
-    let entry_count: u64 = entry.entry_custody_count;
-    let calling_count: u64 = entry.calling_custody_count;
-    let location_count: u64 = entry.calling_location_count;
-    let export_count: u64 = entry.exported_data_count;
-    let machine_count: u64 = entry.exported_machine_count;
-    let outcome: bool8 = match entry_count <= PUB_MAX_OWNERS && calling_count <= PUB_MAX_OWNERS && location_count <= PUB_MAX_LOCATIONS && export_count <= PUB_MAX_EXPORTS
-            && machine_count <= PUB_MAX_MACHINES && entry.pool_len <= PUB_MAX_BYTES && entry.reloc_count <= PUB_MAX_RELOCS {
+    let entry_count: u64 = header.entry_custody_count;
+    let calling_count: u64 = header.calling_custody_count;
+    let location_count: u64 = header.calling_location_count;
+    let export_count: u64 = header.exported_data_count;
+    let machine_count: u64 = header.exported_machine_count;
+    let outcome: bool8 = match entry_count <= entry_custody.length && calling_count <= calling_custody.length && location_count <= calling_locations.length
+            && export_count <= exported_data.length && machine_count <= exported_machines.length && header.pool_len <= pool.length && header.reloc_count <= relocs.length {
         true -> {
-            let provenance_ok: bool8 = |machine_provenance|::prov_references_known_machines(@entry.provenance, known_machines, retained_machines);
-            let entry_ok: bool8 = entry_count == expected_entry_decls.length && owners_match_slice(@entry.entry_custody[..], expected_entry_decls, 0u64);
-            let calling_ok: bool8 = match entry.calling_custody_ok {
-                true -> calling_count == expected_calling_decls.length && owners_match_slice(@entry.calling_custody[..], expected_calling_decls, 0u64),
+            let provenance_ok: bool8 = |machine_provenance|::prov_references_known_machines_slices(
+                @header.provenance,
+                prov_machines,
+                prov_callers,
+                known_machines,
+                retained_machines
+            );
+            let entry_ok: bool8 = entry_count == expected_entry_decls.length && owners_match_slice(entry_custody, expected_entry_decls, 0u64);
+            let calling_ok: bool8 = match header.calling_custody_ok {
+                true -> calling_count == expected_calling_decls.length && owners_match_slice(calling_custody, expected_calling_decls, 0u64),
                 false -> true
             };
-            let locs_ok: bool8 = locations_sorted_and_known(entry, location_count, expected_calling_decls, 0u64, 0u64);
-            let tables_ok: bool8 = exported_tables_structure_valid(entry);
-            let relocs_known: bool8 = export_relocs_known(entry, export_count, entry.reloc_count, known_machines, 0u64);
-            let machines_known: bool8 = exported_machines_known(entry, machine_count, known_machines, 0u64);
+            let locs_ok: bool8 = locations_sorted_and_known(calling_locations, location_count, expected_calling_decls, 0u64, 0u64);
+            let tables_ok: bool8 = exported_tables_structure_valid_slices(header, exported_data, exported_machines, relocs, pool);
+            let relocs_known: bool8 = export_relocs_known(exported_data, relocs, export_count, header.reloc_count, known_machines, 0u64);
+            let machines_known: bool8 = exported_machines_known(exported_machines, machine_count, known_machines, 0u64);
             provenance_ok && entry_ok && calling_ok && locs_ok && tables_ok && relocs_known && machines_known
         },
         false -> false
@@ -1747,27 +2021,27 @@ public machine pub_validate_declarations_with_retained(
     }
 
     machine locations_sorted_and_known(
-        entry: @PublishedEntryMetadata,
+        calling_locations: @[CallingLocationRow],
         location_count: u64,
         expected_calling: @[u32],
         location_index: u64,
         calling_cursor: u64
     ) -> bool8
-        requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS && calling_cursor <= expected_calling.length
+        requires location_index <= location_count && location_count <= calling_locations.length && calling_cursor <= expected_calling.length
         terminates by location_count - location_index
     {
         let outcome: bool8 = match location_index < location_count {
             true -> {
-                let declaration: u32 = entry.calling_locations[location_index].declaration;
+                let declaration: u32 = calling_locations[location_index].declaration;
                 let ordered: bool8 = match location_index > 0u64 {
-                    true -> entry.calling_locations[location_index - 1u64].declaration < declaration,
+                    true -> calling_locations[location_index - 1u64].declaration < declaration,
                     false -> true
                 };
                 match ordered {
                     true -> {
                         let next_cursor: u64 = advance_expected_calling(expected_calling, declaration, calling_cursor);
                         match next_cursor < expected_calling.length && expected_calling[next_cursor] == declaration {
-                            true -> locations_sorted_and_known(entry, location_count, expected_calling, location_index + 1u64, next_cursor + 1u64),
+                            true -> locations_sorted_and_known(calling_locations, location_count, expected_calling, location_index + 1u64, next_cursor + 1u64),
                             false -> false
                         }
                     },
@@ -1780,20 +2054,20 @@ public machine pub_validate_declarations_with_retained(
     }
 
     machine check_relocations_known(
-        entry: @PublishedEntryMetadata,
+        relocs: @[ExportedDataRelocation],
         relocation_start: u64,
         relocation_length: u64,
         known_machines: @[u64],
         relocation_index: u64
     ) -> bool8
-        requires relocation_index <= relocation_length && relocation_start <= PUB_MAX_RELOCS && relocation_length <= PUB_MAX_RELOCS - relocation_start
+        requires relocation_index <= relocation_length && relocation_start <= relocs.length && relocation_length <= relocs.length - relocation_start
         terminates by relocation_length - relocation_index
     {
         let outcome: bool8 = match relocation_index < relocation_length {
             true -> {
-                let relocation: ExportedDataRelocation = entry.relocs[relocation_start + relocation_index];
+                let relocation: ExportedDataRelocation = relocs[relocation_start + relocation_index];
                 match slice_contains_u64(known_machines, relocation.target_machine, 0u64, known_machines.length) {
-                    true -> check_relocations_known(entry, relocation_start, relocation_length, known_machines, relocation_index + 1u64),
+                    true -> check_relocations_known(relocs, relocation_start, relocation_length, known_machines, relocation_index + 1u64),
                     false -> false
                 }
             },
@@ -1803,25 +2077,26 @@ public machine pub_validate_declarations_with_retained(
     }
 
     machine export_relocs_known(
-        entry: @PublishedEntryMetadata,
+        exported_data: @[ExportedDataObject],
+        relocs: @[ExportedDataRelocation],
         export_count: u64,
         reloc_count: u64,
         known_machines: @[u64],
         export_index: u64
     ) -> bool8
-        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS && reloc_count <= PUB_MAX_RELOCS
+        requires export_index <= export_count && export_count <= exported_data.length && reloc_count <= relocs.length
         terminates by export_count - export_index
     {
         let outcome: bool8 = match export_index < export_count {
             true -> {
-                let object_row: ExportedDataObject = entry.exported_data[export_index];
+                let object_row: ExportedDataObject = exported_data[export_index];
                 let relocation_start: u64 = object_row.reloc_start as u64;
                 let relocation_length: u64 = object_row.reloc_len as u64;
-                match relocation_start <= reloc_count && relocation_length <= reloc_count - relocation_start && relocation_start <= PUB_MAX_RELOCS
-                        && relocation_length <= PUB_MAX_RELOCS - relocation_start {
+                match relocation_start <= reloc_count && relocation_length <= reloc_count - relocation_start && relocation_start <= relocs.length
+                        && relocation_length <= relocs.length - relocation_start {
                     true ->
-                        match check_relocations_known(entry, relocation_start, relocation_length, known_machines, 0u64) {
-                            true -> export_relocs_known(entry, export_count, reloc_count, known_machines, export_index + 1u64),
+                        match check_relocations_known(relocs, relocation_start, relocation_length, known_machines, 0u64) {
+                            true -> export_relocs_known(exported_data, relocs, export_count, reloc_count, known_machines, export_index + 1u64),
                             false -> false
                         },
                     false -> false
@@ -1833,19 +2108,19 @@ public machine pub_validate_declarations_with_retained(
     }
 
     machine exported_machines_known(
-        entry: @PublishedEntryMetadata,
+        exported_machines: @[ExportedMachine],
         machine_count: u64,
         known_machines: @[u64],
         machine_index: u64
     ) -> bool8
-        requires machine_index <= machine_count && machine_count <= PUB_MAX_MACHINES
+        requires machine_index <= machine_count && machine_count <= exported_machines.length
         terminates by machine_count - machine_index
     {
         let outcome: bool8 = match machine_index < machine_count {
             true -> {
-                let machine_row: ExportedMachine = entry.exported_machines[machine_index];
+                let machine_row: ExportedMachine = exported_machines[machine_index];
                 match slice_contains_u64(known_machines, machine_row.machine, 0u64, known_machines.length) {
-                    true -> exported_machines_known(entry, machine_count, known_machines, machine_index + 1u64),
+                    true -> exported_machines_known(exported_machines, machine_count, known_machines, machine_index + 1u64),
                     false -> false
                 }
             },
@@ -1855,56 +2130,80 @@ public machine pub_validate_declarations_with_retained(
     }
 }
 
-// Canonical `record_storage` encoder for `PublishedEntryMetadata`.
-// Omits trailing extension tags 1 and 2 when their respective tables are empty.
-public machine pub_write(
-    entry: @PublishedEntryMetadata,
+// Canonical `record_storage` encoder over caller-owned unbounded slices.
+public machine pub_write_slices(
+    header: @PublishedEntryHeader,
+    prov_machines: @[|machine_provenance|::MachineNameEntry],
+    prov_callers: @[|machine_provenance|::CallerEdge],
+    prov_strings: @[u8],
+    entry_custody: @[DeclarationOwnerRow],
+    calling_custody: @[DeclarationOwnerRow],
+    calling_locations: @[CallingLocationRow],
+    exported_data: @[ExportedDataObject],
+    exported_machines: @[ExportedMachine],
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8],
     writer: @mutable |record_writer|::RecordWriter,
     output: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
-    let status_step_0: |record_limits|::RecordStatus = |machine_provenance|::prov_write(@entry.provenance, writer, output);
+    let status_step_0: |record_limits|::RecordStatus = |machine_provenance|::prov_write_slices(
+        @header.provenance,
+        prov_machines,
+        prov_callers,
+        prov_strings,
+        writer,
+        output
+    );
     transition status_step_0.code != |record_limits|::REC_OK {
         true -> status_step_0,
-        false -> write_declarations(entry, writer, output)
+        false ->
+            write_declarations_slices(header, entry_custody, calling_custody, calling_locations, exported_data, exported_machines, relocs, pool, writer, output)
     }
 }
 
-machine write_declarations(
-    entry: @PublishedEntryMetadata,
+machine write_declarations_slices(
+    header: @PublishedEntryHeader,
+    entry_custody: @[DeclarationOwnerRow],
+    calling_custody: @[DeclarationOwnerRow],
+    calling_locations: @[CallingLocationRow],
+    exported_data: @[ExportedDataObject],
+    exported_machines: @[ExportedMachine],
+    relocs: @[ExportedDataRelocation],
+    pool: @[u8],
     writer: @mutable |record_writer|::RecordWriter,
     output: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
-    let st_1: |record_limits|::RecordStatus = |record_writer|::rw_write_bool(writer, output, entry.has_bound_applications);
+    let st_1: |record_limits|::RecordStatus = |record_writer|::rw_write_bool(writer, output, header.has_bound_applications);
     let st_2: |record_limits|::RecordStatus = match st_1.code == |record_limits|::REC_OK {
         false -> st_1,
-        true -> write_owner_vec(@entry.entry_custody[..], entry.entry_custody_count, @entry.pool[..], writer, output)
+        true -> write_owner_vec(entry_custody, header.entry_custody_count, pool, writer, output)
     };
     let st_3: |record_limits|::RecordStatus = match st_2.code == |record_limits|::REC_OK {
         false -> st_2,
-        true -> write_calling_custody(entry, writer, output)
+        true -> write_calling_custody(header, calling_custody, pool, writer, output)
     };
     let st_4: |record_limits|::RecordStatus = match st_3.code == |record_limits|::REC_OK {
         false -> st_3,
-        true -> write_locations(entry, writer, output)
+        true -> write_locations(header, calling_locations, pool, writer, output)
     };
     let exported_data_extension_tag_write_status: |record_limits|::RecordStatus = match {
         st_4.code != |record_limits|::REC_OK -> st_4,
-        entry.exported_data_count > 0u64 -> {
+        header.exported_data_count > 0u64 -> {
             let st_tag_data: |record_limits|::RecordStatus = |record_writer|::rw_write_u8(writer, output, EXPORTED_DATA_EXTENSION_TAG);
             match st_tag_data.code != |record_limits|::REC_OK {
                 true -> st_tag_data,
-                false -> write_exports(entry, writer, output)
+                false -> write_exports(header, exported_data, relocs, pool, writer, output)
             }
         },
         _ -> |record_limits|::status_ok(writer.pos)
     };
     let outcome: |record_limits|::RecordStatus = match {
         exported_data_extension_tag_write_status.code != |record_limits|::REC_OK -> exported_data_extension_tag_write_status,
-        entry.exported_machine_count > 0u64 -> {
+        header.exported_machine_count > 0u64 -> {
             let st_tag_machine: |record_limits|::RecordStatus = |record_writer|::rw_write_u8(writer, output, EXPORTED_MACHINE_EXTENSION_TAG);
             match st_tag_machine.code != |record_limits|::REC_OK {
                 true -> st_tag_machine,
-                false -> write_exported_machines(entry, writer, output)
+                false -> write_exported_machines(header, exported_machines, pool, writer, output)
             }
         },
         _ -> |record_limits|::status_ok(writer.pos)
@@ -1955,7 +2254,6 @@ machine write_declarations(
         let outcome: |record_limits|::RecordStatus = match {
             status_kind.code != |record_limits|::REC_OK -> status_kind,
             custody.kind == CUSTODY_PACKAGE ->
-                // PackageKeyIdentity delegates to Record for [u8; 32].
                 match digest_is_nonzero(@custody.package_digest) {
                     false -> |record_limits|::status_err(|record_limits|::REC_ERR_ZERO_NONZERO, writer.pos),
                     true -> {
@@ -2030,23 +2328,25 @@ machine write_declarations(
     }
 
     machine write_calling_custody(
-        entry: @PublishedEntryMetadata,
+        header: @PublishedEntryHeader,
+        calling_custody: @[DeclarationOwnerRow],
+        pool: @[u8],
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
-        let outcome: |record_limits|::RecordStatus = match entry.calling_custody_ok {
+        let outcome: |record_limits|::RecordStatus = match header.calling_custody_ok {
             true -> {
                 let status_tag: |record_limits|::RecordStatus = |record_writer|::rw_write_u8(writer, output, 0u8);
                 match status_tag.code != |record_limits|::REC_OK {
                     true -> status_tag,
-                    false -> write_owner_vec(@entry.calling_custody[..], entry.calling_custody_count, @entry.pool[..], writer, output)
+                    false -> write_owner_vec(calling_custody, header.calling_custody_count, pool, writer, output)
                 }
             },
             false -> {
                 let status_tag: |record_limits|::RecordStatus = |record_writer|::rw_write_u8(writer, output, 1u8);
                 match status_tag.code != |record_limits|::REC_OK {
                     true -> status_tag,
-                    false -> write_pool_string(@entry.pool[..], entry.calling_custody_err, writer, output)
+                    false -> write_pool_string(pool, header.calling_custody_err, writer, output)
                 }
             }
         };
@@ -2054,17 +2354,19 @@ machine write_declarations(
     }
 
     machine write_locations(
-        entry: @PublishedEntryMetadata,
+        header: @PublishedEntryHeader,
+        calling_locations: @[CallingLocationRow],
+        pool: @[u8],
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
-        let location_count: u64 = entry.calling_location_count;
-        let outcome: |record_limits|::RecordStatus = match location_count <= PUB_MAX_LOCATIONS {
+        let location_count: u64 = header.calling_location_count;
+        let outcome: |record_limits|::RecordStatus = match location_count <= calling_locations.length {
             true -> {
                 let st_seq: |record_limits|::RecordStatus = |record_writer|::rw_sequence(writer, output, location_count);
                 match st_seq.code != |record_limits|::REC_OK {
                     true -> st_seq,
-                    false -> write_locations_loop(entry, location_count, writer, output, 0u64)
+                    false -> write_locations_loop(calling_locations, pool, location_count, writer, output, 0u64)
                 }
             },
             false -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, writer.pos)
@@ -2073,22 +2375,23 @@ machine write_declarations(
     }
 
     machine write_locations_loop(
-        entry: @PublishedEntryMetadata,
+        calling_locations: @[CallingLocationRow],
+        pool: @[u8],
         location_count: u64,
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8],
         location_index: u64
     ) -> |record_limits|::RecordStatus
-        requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS
+        requires location_index <= location_count && location_count <= calling_locations.length
         terminates by location_count - location_index
     {
         let outcome: |record_limits|::RecordStatus = match location_index < location_count {
             true -> {
-                let row: CallingLocationRow = entry.calling_locations[location_index];
+                let row: CallingLocationRow = calling_locations[location_index];
                 let st_0: |record_limits|::RecordStatus = |record_writer|::rw_write_u32(writer, output, row.declaration);
                 let st_1: |record_limits|::RecordStatus = match st_0.code == |record_limits|::REC_OK {
                     false -> st_0,
-                    true -> write_pool_string(@entry.pool[..], row.location.path, writer, output)
+                    true -> write_pool_string(pool, row.location.path, writer, output)
                 };
                 let st_2: |record_limits|::RecordStatus = match st_1.code == |record_limits|::REC_OK {
                     false -> st_1,
@@ -2100,7 +2403,7 @@ machine write_declarations(
                 };
                 match st_3.code != |record_limits|::REC_OK {
                     true -> st_3,
-                    false -> write_locations_loop(entry, location_count, writer, output, location_index + 1u64)
+                    false -> write_locations_loop(calling_locations, pool, location_count, writer, output, location_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(writer.pos)
@@ -2109,17 +2412,20 @@ machine write_declarations(
     }
 
     machine write_exports(
-        entry: @PublishedEntryMetadata,
+        header: @PublishedEntryHeader,
+        exported_data: @[ExportedDataObject],
+        relocs: @[ExportedDataRelocation],
+        pool: @[u8],
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
-        let export_count: u64 = entry.exported_data_count;
-        let outcome: |record_limits|::RecordStatus = match export_count <= PUB_MAX_EXPORTS {
+        let export_count: u64 = header.exported_data_count;
+        let outcome: |record_limits|::RecordStatus = match export_count <= exported_data.length {
             true -> {
                 let st_seq: |record_limits|::RecordStatus = |record_writer|::rw_sequence(writer, output, export_count);
                 match st_seq.code != |record_limits|::REC_OK {
                     true -> st_seq,
-                    false -> write_exports_loop(entry, export_count, writer, output, 0u64)
+                    false -> write_exports_loop(exported_data, relocs, pool, export_count, writer, output, 0u64)
                 }
             },
             false -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, writer.pos)
@@ -2128,19 +2434,20 @@ machine write_declarations(
     }
 
     machine write_one_export(
-        entry: @PublishedEntryMetadata,
+        relocs: @[ExportedDataRelocation],
+        pool: @[u8],
         object_row: ExportedDataObject,
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
-        let st_0: |record_limits|::RecordStatus = write_pool_string(@entry.pool[..], object_row.target, writer, output);
+        let st_0: |record_limits|::RecordStatus = write_pool_string(pool, object_row.target, writer, output);
         let st_1: |record_limits|::RecordStatus = match st_0.code == |record_limits|::REC_OK {
             false -> st_0,
-            true -> write_pool_string(@entry.pool[..], object_row.declaration_path, writer, output)
+            true -> write_pool_string(pool, object_row.declaration_path, writer, output)
         };
         let st_2: |record_limits|::RecordStatus = match st_1.code == |record_limits|::REC_OK {
             false -> st_1,
-            true -> write_pool_bytes(@entry.pool[..], object_row.bytes, writer, output)
+            true -> write_pool_bytes(pool, object_row.bytes, writer, output)
         };
         let st_3: |record_limits|::RecordStatus = match st_2.code == |record_limits|::REC_OK {
             false -> st_2,
@@ -2150,13 +2457,13 @@ machine write_declarations(
         let relocation_length: u64 = object_row.reloc_len as u64;
         let outcome: |record_limits|::RecordStatus = match {
             st_3.code != |record_limits|::REC_OK -> st_3,
-            !(relocation_start <= PUB_MAX_RELOCS && relocation_length <= PUB_MAX_RELOCS - relocation_start) ->
+            !(relocation_start <= relocs.length && relocation_length <= relocs.length - relocation_start) ->
                 |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, writer.pos),
             _ -> {
                 let st_4: |record_limits|::RecordStatus = |record_writer|::rw_sequence(writer, output, relocation_length);
                 match st_4.code != |record_limits|::REC_OK {
                     true -> st_4,
-                    false -> write_relocations_loop(entry, relocation_start, relocation_length, writer, output, 0u64)
+                    false -> write_relocations_loop(relocs, relocation_start, relocation_length, writer, output, 0u64)
                 }
             }
         };
@@ -2164,21 +2471,23 @@ machine write_declarations(
     }
 
     machine write_exports_loop(
-        entry: @PublishedEntryMetadata,
+        exported_data: @[ExportedDataObject],
+        relocs: @[ExportedDataRelocation],
+        pool: @[u8],
         export_count: u64,
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8],
         export_index: u64
     ) -> |record_limits|::RecordStatus
-        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
+        requires export_index <= export_count && export_count <= exported_data.length
         terminates by export_count - export_index
     {
         let outcome: |record_limits|::RecordStatus = match export_index < export_count {
             true -> {
-                let st: |record_limits|::RecordStatus = write_one_export(entry, entry.exported_data[export_index], writer, output);
+                let st: |record_limits|::RecordStatus = write_one_export(relocs, pool, exported_data[export_index], writer, output);
                 match st.code != |record_limits|::REC_OK {
                     true -> st,
-                    false -> write_exports_loop(entry, export_count, writer, output, export_index + 1u64)
+                    false -> write_exports_loop(exported_data, relocs, pool, export_count, writer, output, export_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(writer.pos)
@@ -2187,19 +2496,19 @@ machine write_declarations(
     }
 
     machine write_relocations_loop(
-        entry: @PublishedEntryMetadata,
+        relocs: @[ExportedDataRelocation],
         relocation_start: u64,
         relocation_count: u64,
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8],
         relocation_index: u64
     ) -> |record_limits|::RecordStatus
-        requires relocation_index <= relocation_count && relocation_start <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - relocation_start
+        requires relocation_index <= relocation_count && relocation_start <= relocs.length && relocation_count <= relocs.length - relocation_start
         terminates by relocation_count - relocation_index
     {
         let outcome: |record_limits|::RecordStatus = match relocation_index < relocation_count {
             true -> {
-                let relocation: ExportedDataRelocation = entry.relocs[relocation_start + relocation_index];
+                let relocation: ExportedDataRelocation = relocs[relocation_start + relocation_index];
                 let st_0: |record_limits|::RecordStatus = |record_writer|::rw_write_u64(writer, output, relocation.offset);
                 let st_1: |record_limits|::RecordStatus = match st_0.code == |record_limits|::REC_OK {
                     false -> st_0,
@@ -2207,7 +2516,7 @@ machine write_declarations(
                 };
                 match st_1.code != |record_limits|::REC_OK {
                     true -> st_1,
-                    false -> write_relocations_loop(entry, relocation_start, relocation_count, writer, output, relocation_index + 1u64)
+                    false -> write_relocations_loop(relocs, relocation_start, relocation_count, writer, output, relocation_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(writer.pos)
@@ -2216,17 +2525,19 @@ machine write_declarations(
     }
 
     machine write_exported_machines(
-        entry: @PublishedEntryMetadata,
+        header: @PublishedEntryHeader,
+        exported_machines: @[ExportedMachine],
+        pool: @[u8],
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
-        let machine_count: u64 = entry.exported_machine_count;
-        let outcome: |record_limits|::RecordStatus = match machine_count <= PUB_MAX_MACHINES {
+        let machine_count: u64 = header.exported_machine_count;
+        let outcome: |record_limits|::RecordStatus = match machine_count <= exported_machines.length {
             true -> {
                 let st_seq: |record_limits|::RecordStatus = |record_writer|::rw_sequence(writer, output, machine_count);
                 match st_seq.code != |record_limits|::REC_OK {
                     true -> st_seq,
-                    false -> write_exported_machines_loop(entry, machine_count, writer, output, 0u64)
+                    false -> write_exported_machines_loop(exported_machines, pool, machine_count, writer, output, 0u64)
                 }
             },
             false -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, writer.pos)
@@ -2235,15 +2546,15 @@ machine write_declarations(
     }
 
     machine write_one_exported_machine(
-        entry: @PublishedEntryMetadata,
+        pool: @[u8],
         machine_row: ExportedMachine,
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
-        let st_0: |record_limits|::RecordStatus = write_pool_string(@entry.pool[..], machine_row.target, writer, output);
+        let st_0: |record_limits|::RecordStatus = write_pool_string(pool, machine_row.target, writer, output);
         let st_1: |record_limits|::RecordStatus = match st_0.code == |record_limits|::REC_OK {
             false -> st_0,
-            true -> write_pool_string(@entry.pool[..], machine_row.declaration_path, writer, output)
+            true -> write_pool_string(pool, machine_row.declaration_path, writer, output)
         };
         transition st_1.code == |record_limits|::REC_OK {
             false -> st_1,
@@ -2252,21 +2563,22 @@ machine write_declarations(
     }
 
     machine write_exported_machines_loop(
-        entry: @PublishedEntryMetadata,
+        exported_machines: @[ExportedMachine],
+        pool: @[u8],
         machine_count: u64,
         writer: @mutable |record_writer|::RecordWriter,
         output: @mutable [u8],
         machine_index: u64
     ) -> |record_limits|::RecordStatus
-        requires machine_index <= machine_count && machine_count <= PUB_MAX_MACHINES
+        requires machine_index <= machine_count && machine_count <= exported_machines.length
         terminates by machine_count - machine_index
     {
         let outcome: |record_limits|::RecordStatus = match machine_index < machine_count {
             true -> {
-                let st: |record_limits|::RecordStatus = write_one_exported_machine(entry, entry.exported_machines[machine_index], writer, output);
+                let st: |record_limits|::RecordStatus = write_one_exported_machine(pool, exported_machines[machine_index], writer, output);
                 match st.code != |record_limits|::REC_OK {
                     true -> st,
-                    false -> write_exported_machines_loop(entry, machine_count, writer, output, machine_index + 1u64)
+                    false -> write_exported_machines_loop(exported_machines, pool, machine_count, writer, output, machine_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(writer.pos)
@@ -2275,21 +2587,49 @@ machine write_declarations(
     }
 }
 
-// Canonical `record_storage` decoder for `PublishedEntryMetadata`.
-// Rejects non-canonical empty trailing extensions (tag 1 or 2 + length 0), out-of-order/colliding tables, and unknown extension tags.
-public machine pub_read(
+// Canonical `record_storage` decoder into caller-owned unbounded slices.
+public machine pub_read_slices(
     reader: @mutable |record_reader|::RecordReader,
     bytes: @[u8],
-    output: @mutable PublishedEntryMetadata
+    header: @mutable PublishedEntryHeader,
+    prov_machines: @mutable [|machine_provenance|::MachineNameEntry],
+    prov_callers: @mutable [|machine_provenance|::CallerEdge],
+    prov_strings: @mutable [u8],
+    entry_custody: @mutable [DeclarationOwnerRow],
+    calling_custody: @mutable [DeclarationOwnerRow],
+    calling_locations: @mutable [CallingLocationRow],
+    exported_data: @mutable [ExportedDataObject],
+    exported_machines: @mutable [ExportedMachine],
+    relocs: @mutable [ExportedDataRelocation],
+    pool: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
-    pub_init(output, false);
+    pub_header_init(header, false);
     let st_rec: |record_limits|::RecordStatus = |record_reader|::rr_enter_record(reader);
     let outcome: |record_limits|::RecordStatus = match st_rec.code != |record_limits|::REC_OK {
         true -> st_rec,
         false -> {
-            let status_step_0: |record_limits|::RecordStatus = |machine_provenance|::prov_read(reader, bytes, @mutable output.provenance);
+            let status_step_0: |record_limits|::RecordStatus = |machine_provenance|::prov_read_slices(
+                reader,
+                bytes,
+                @mutable header.provenance,
+                prov_machines,
+                prov_callers,
+                prov_strings
+            );
             let status: |record_limits|::RecordStatus = match status_step_0.code == |record_limits|::REC_OK {
-                true -> read_declarations(reader, bytes, output),
+                true ->
+                    read_declarations_slices(
+                        reader,
+                        bytes,
+                        header,
+                        entry_custody,
+                        calling_custody,
+                        calling_locations,
+                        exported_data,
+                        exported_machines,
+                        relocs,
+                        pool
+                    ),
                 false -> status_step_0
             };
             |record_reader|::rr_leave_record(reader);
@@ -2299,17 +2639,21 @@ public machine pub_read(
     outcome
 }
 
-// Inspection retains only the declaration fields. Provenance stays in the
-// original publication slice and is replayed into the same canonical output.
-// The caller must check exhaustion and compare the entire output with bytes.
-public machine pub_replay_declarations(
+public machine pub_replay_declarations_slices(
     reader: @mutable |record_reader|::RecordReader,
     bytes: @[u8],
     writer: @mutable |record_writer|::RecordWriter,
     output: @mutable [u8],
-    declarations: @mutable PublishedEntryMetadata
+    header: @mutable PublishedEntryHeader,
+    entry_custody: @mutable [DeclarationOwnerRow],
+    calling_custody: @mutable [DeclarationOwnerRow],
+    calling_locations: @mutable [CallingLocationRow],
+    exported_data: @mutable [ExportedDataObject],
+    exported_machines: @mutable [ExportedMachine],
+    relocs: @mutable [ExportedDataRelocation],
+    pool: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
-    pub_init(declarations, false);
+    pub_header_init(header, false);
     let opened: |record_limits|::RecordStatus = |record_reader|::rr_enter_record(reader);
     let outcome: |record_limits|::RecordStatus = match opened.code == |record_limits|::REC_OK {
         false -> opened,
@@ -2317,36 +2661,67 @@ public machine pub_replay_declarations(
             let provenance: |record_limits|::RecordStatus = |machine_provenance|::prov_replay(reader, bytes, writer, output);
             let status: |record_limits|::RecordStatus = match provenance.code == |record_limits|::REC_OK {
                 false -> provenance,
-                true -> read_declarations(reader, bytes, declarations)
+                true ->
+                    read_declarations_slices(
+                        reader,
+                        bytes,
+                        header,
+                        entry_custody,
+                        calling_custody,
+                        calling_locations,
+                        exported_data,
+                        exported_machines,
+                        relocs,
+                        pool
+                    )
             };
             |record_reader|::rr_leave_record(reader);
             match status.code == |record_limits|::REC_OK {
                 false -> status,
-                true -> write_declarations(declarations, writer, output)
+                true ->
+                    write_declarations_slices(
+                        header,
+                        entry_custody,
+                        calling_custody,
+                        calling_locations,
+                        exported_data,
+                        exported_machines,
+                        relocs,
+                        pool,
+                        writer,
+                        output
+                    )
             }
         }
     };
     outcome
 }
 
-machine read_declarations(
+machine read_declarations_slices(
     reader: @mutable |record_reader|::RecordReader,
     bytes: @[u8],
-    output: @mutable PublishedEntryMetadata
+    header: @mutable PublishedEntryHeader,
+    entry_custody: @mutable [DeclarationOwnerRow],
+    calling_custody: @mutable [DeclarationOwnerRow],
+    calling_locations: @mutable [CallingLocationRow],
+    exported_data: @mutable [ExportedDataObject],
+    exported_machines: @mutable [ExportedMachine],
+    relocs: @mutable [ExportedDataRelocation],
+    pool: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
     let bound: |record_reader|::ReadBoolRes = |record_reader|::rr_read_bool(reader, bytes);
     let outcome: |record_limits|::RecordStatus = match bound.status.code == |record_limits|::REC_OK {
         false -> bound.status,
         true -> {
-            output.has_bound_applications = bound.value;
-            let entries: |record_limits|::RecordStatus = read_entry_owners(reader, bytes, output);
+            header.has_bound_applications = bound.value;
+            let entries: |record_limits|::RecordStatus = read_entry_owners(reader, bytes, header, entry_custody, pool);
             let calling: |record_limits|::RecordStatus = match entries.code == |record_limits|::REC_OK {
                 false -> entries,
-                true -> read_calling_custody(reader, bytes, output)
+                true -> read_calling_custody(reader, bytes, header, calling_custody, pool)
             };
             let locations: |record_limits|::RecordStatus = match calling.code == |record_limits|::REC_OK {
                 false -> calling,
-                true -> read_locations(reader, bytes, output)
+                true -> read_locations(reader, bytes, header, calling_locations, pool)
             };
             let extension_status: |record_limits|::RecordStatus = match {
                 locations.code != |record_limits|::REC_OK -> locations,
@@ -2356,22 +2731,22 @@ machine read_declarations(
                     match {
                         extension.status.code != |record_limits|::REC_OK -> extension.status,
                         extension.value == EXPORTED_DATA_EXTENSION_TAG -> {
-                            let exports_status: |record_limits|::RecordStatus = read_exports(reader, bytes, output);
+                            let exports_status: |record_limits|::RecordStatus = read_exports(reader, bytes, header, exported_data, relocs, pool);
                             match {
                                 exports_status.code != |record_limits|::REC_OK -> exports_status,
                                 reader.position == bytes.length -> |record_limits|::status_ok(reader.position),
-                                _ -> read_optional_exported_machines_tag(reader, bytes, output)
+                                _ -> read_optional_exported_machines_tag(reader, bytes, header, exported_machines, pool)
                             }
                         },
-                        extension.value == EXPORTED_MACHINE_EXTENSION_TAG -> read_exported_machines(reader, bytes, output),
+                        extension.value == EXPORTED_MACHINE_EXTENSION_TAG -> read_exported_machines(reader, bytes, header, exported_machines, pool),
                         _ -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position)
                     }
                 }
             };
-            match extension_status.code == |record_limits|::REC_OK && (output.exported_data_count > 0u64 || output.exported_machine_count > 0u64) {
+            match extension_status.code == |record_limits|::REC_OK && (header.exported_data_count > 0u64 || header.exported_machine_count > 0u64) {
                 false -> extension_status,
                 true ->
-                    match exported_tables_structure_valid(output) {
+                    match exported_tables_structure_valid_slices(header, exported_data, exported_machines, relocs, pool) {
                         true -> extension_status,
                         false -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position)
                     }
@@ -2383,7 +2758,8 @@ machine read_declarations(
     machine read_pooled_str_into(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        pool: @mutable [u8],
         out_span: @mutable |machine_provenance|::TextSpan
     ) -> |record_limits|::RecordStatus {
         let token: |record_reader|::TakeResult = |record_reader|::rr_read_str(reader, bytes);
@@ -2391,7 +2767,7 @@ machine read_declarations(
             token.status.code != |record_limits|::REC_OK -> token.status,
             !(token.start <= token.end && token.end <= bytes.length) -> |record_limits|::status_err(|record_limits|::REC_ERR_TRUNCATED, reader.position),
             _ -> {
-                let pushed: |machine_provenance|::TextSpan = pub_push_bytes(entry, @bytes[token.start..token.end]);
+                let pushed: |machine_provenance|::TextSpan = pub_push_bytes_slice(header, pool, @bytes[token.start..token.end]);
                 match pushed.len as u64 == token.end - token.start {
                     true -> {
                         out_span.start = pushed.start;
@@ -2408,7 +2784,8 @@ machine read_declarations(
     machine read_pooled_bytes_into(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        pool: @mutable [u8],
         out_span: @mutable |machine_provenance|::TextSpan
     ) -> |record_limits|::RecordStatus {
         let seq: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 1u64);
@@ -2420,7 +2797,7 @@ machine read_declarations(
                     token.status.code != |record_limits|::REC_OK -> token.status,
                     !(token.start <= token.end && token.end <= bytes.length) -> |record_limits|::status_err(|record_limits|::REC_ERR_TRUNCATED, reader.position),
                     _ -> {
-                        let pushed: |machine_provenance|::TextSpan = pub_push_bytes(entry, @bytes[token.start..token.end]);
+                        let pushed: |machine_provenance|::TextSpan = pub_push_bytes_slice(header, pool, @bytes[token.start..token.end]);
                         match pushed.len as u64 == token.end - token.start {
                             true -> {
                                 out_span.start = pushed.start;
@@ -2508,7 +2885,8 @@ machine read_declarations(
     machine read_one_owner(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        pool: @mutable [u8],
         row_out: @mutable DeclarationOwnerRow
     ) -> |record_limits|::RecordStatus {
         let declaration_id: |record_reader|::ReadU32Res = |record_reader|::rr_read_u32(reader, bytes);
@@ -2534,7 +2912,7 @@ machine read_declarations(
                     },
                     tag.value == 1u8 -> {
                         mutable err_span: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
-                        let st_err: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, entry, @mutable err_span);
+                        let st_err: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, header, pool, @mutable err_span);
                         match st_err.code != |record_limits|::REC_OK {
                             true -> st_err,
                             false -> {
@@ -2556,12 +2934,14 @@ machine read_declarations(
     machine read_entry_owners(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata
+        header: @mutable PublishedEntryHeader,
+        entry_custody: @mutable [DeclarationOwnerRow],
+        pool: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
         let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 48u64);
         transition {
             sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-            sequence_header.value <= PUB_MAX_OWNERS -> read_entry_owners_loop(reader, bytes, entry, sequence_header.value, 0u64),
+            sequence_header.value <= entry_custody.length -> read_entry_owners_loop(reader, bytes, header, entry_custody, pool, sequence_header.value, 0u64),
             _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
         }
     }
@@ -2569,23 +2949,25 @@ machine read_declarations(
     machine read_entry_owners_loop(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        entry_custody: @mutable [DeclarationOwnerRow],
+        pool: @mutable [u8],
         row_count: u64,
         row_index: u64
     ) -> |record_limits|::RecordStatus
-        requires row_index <= row_count && row_count <= PUB_MAX_OWNERS
+        requires row_index <= row_count && row_count <= entry_custody.length
         terminates by row_count - row_index
     {
         let outcome: |record_limits|::RecordStatus = match row_index < row_count {
             true -> {
                 mutable row: DeclarationOwnerRow;
-                let status_code: |record_limits|::RecordStatus = read_one_owner(reader, bytes, entry, @mutable row);
+                let status_code: |record_limits|::RecordStatus = read_one_owner(reader, bytes, header, pool, @mutable row);
                 match status_code.code != |record_limits|::REC_OK {
                     true -> status_code,
                     false -> {
-                        entry.entry_custody[row_index] = row;
-                        entry.entry_custody_count = row_index + 1u64;
-                        read_entry_owners_loop(reader, bytes, entry, row_count, row_index + 1u64)
+                        entry_custody[row_index] = row;
+                        header.entry_custody_count = row_index + 1u64;
+                        read_entry_owners_loop(reader, bytes, header, entry_custody, pool, row_count, row_index + 1u64)
                     }
                 }
             },
@@ -2597,28 +2979,31 @@ machine read_declarations(
     machine read_calling_custody(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata
+        header: @mutable PublishedEntryHeader,
+        calling_custody: @mutable [DeclarationOwnerRow],
+        pool: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
         let tag: |record_reader|::ReadU8Res = |record_reader|::rr_read_u8(reader, bytes);
         let outcome: |record_limits|::RecordStatus = match {
             tag.status.code != |record_limits|::REC_OK -> tag.status,
             tag.value == 0u8 -> {
-                entry.calling_custody_ok = true;
+                header.calling_custody_ok = true;
                 let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 48u64);
                 match {
                     sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-                    sequence_header.value <= PUB_MAX_OWNERS -> read_calling_custody_loop(reader, bytes, entry, sequence_header.value, 0u64),
+                    sequence_header.value <= calling_custody.length ->
+                        read_calling_custody_loop(reader, bytes, header, calling_custody, pool, sequence_header.value, 0u64),
                     _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
                 }
             },
             tag.value == 1u8 -> {
-                entry.calling_custody_ok = false;
+                header.calling_custody_ok = false;
                 mutable err_span: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
-                let st_err: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, entry, @mutable err_span);
+                let st_err: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, header, pool, @mutable err_span);
                 match st_err.code != |record_limits|::REC_OK {
                     true -> st_err,
                     false -> {
-                        entry.calling_custody_err = err_span;
+                        header.calling_custody_err = err_span;
                         |record_limits|::status_ok(reader.position)
                     }
                 }
@@ -2631,23 +3016,25 @@ machine read_declarations(
     machine read_calling_custody_loop(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        calling_custody: @mutable [DeclarationOwnerRow],
+        pool: @mutable [u8],
         row_count: u64,
         row_index: u64
     ) -> |record_limits|::RecordStatus
-        requires row_index <= row_count && row_count <= PUB_MAX_OWNERS
+        requires row_index <= row_count && row_count <= calling_custody.length
         terminates by row_count - row_index
     {
         let outcome: |record_limits|::RecordStatus = match row_index < row_count {
             true -> {
                 mutable row: DeclarationOwnerRow;
-                let status_code: |record_limits|::RecordStatus = read_one_owner(reader, bytes, entry, @mutable row);
+                let status_code: |record_limits|::RecordStatus = read_one_owner(reader, bytes, header, pool, @mutable row);
                 match status_code.code != |record_limits|::REC_OK {
                     true -> status_code,
                     false -> {
-                        entry.calling_custody[row_index] = row;
-                        entry.calling_custody_count = row_index + 1u64;
-                        read_calling_custody_loop(reader, bytes, entry, row_count, row_index + 1u64)
+                        calling_custody[row_index] = row;
+                        header.calling_custody_count = row_index + 1u64;
+                        read_calling_custody_loop(reader, bytes, header, calling_custody, pool, row_count, row_index + 1u64)
                     }
                 }
             },
@@ -2659,12 +3046,15 @@ machine read_declarations(
     machine read_locations(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata
+        header: @mutable PublishedEntryHeader,
+        calling_locations: @mutable [CallingLocationRow],
+        pool: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
         let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 32u64);
         transition {
             sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-            sequence_header.value <= PUB_MAX_LOCATIONS -> read_locations_loop(reader, bytes, entry, sequence_header.value, 0u64),
+            sequence_header.value <= calling_locations.length ->
+                read_locations_loop(reader, bytes, header, calling_locations, pool, sequence_header.value, 0u64),
             _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
         }
     }
@@ -2672,16 +3062,18 @@ machine read_declarations(
     machine read_one_location(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        calling_locations: @mutable [CallingLocationRow],
+        pool: @mutable [u8],
         location_index: u64
     ) -> |record_limits|::RecordStatus
-        requires location_index < PUB_MAX_LOCATIONS
+        requires location_index < calling_locations.length
     {
         let declaration_id: |record_reader|::ReadU32Res = |record_reader|::rr_read_u32(reader, bytes);
         mutable path_span: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
         let st_path: |record_limits|::RecordStatus = match declaration_id.status.code == |record_limits|::REC_OK {
             false -> declaration_id.status,
-            true -> read_pooled_str_into(reader, bytes, entry, @mutable path_span)
+            true -> read_pooled_str_into(reader, bytes, header, pool, @mutable path_span)
         };
         let line: |record_reader|::ReadU32Res = match st_path.code == |record_limits|::REC_OK {
             false -> |record_reader|::ReadU32Res { status: st_path, value: 0u32 },
@@ -2694,7 +3086,7 @@ machine read_declarations(
         let outcome: |record_limits|::RecordStatus = match column_number.status.code != |record_limits|::REC_OK {
             true -> column_number.status,
             false -> {
-                entry.calling_locations[location_index] = CallingLocationRow {
+                calling_locations[location_index] = CallingLocationRow {
                     declaration: declaration_id.value,
                     location: CallingRelationshipLocation {
                         path: path_span,
@@ -2702,7 +3094,7 @@ machine read_declarations(
                         column: column_number.value
                     }
                 };
-                entry.calling_location_count = location_index + 1u64;
+                header.calling_location_count = location_index + 1u64;
                 |record_limits|::status_ok(reader.position)
             }
         };
@@ -2712,19 +3104,21 @@ machine read_declarations(
     machine read_locations_loop(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        calling_locations: @mutable [CallingLocationRow],
+        pool: @mutable [u8],
         location_count: u64,
         location_index: u64
     ) -> |record_limits|::RecordStatus
-        requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS
+        requires location_index <= location_count && location_count <= calling_locations.length
         terminates by location_count - location_index
     {
         let outcome: |record_limits|::RecordStatus = match location_index < location_count {
             true -> {
-                let st: |record_limits|::RecordStatus = read_one_location(reader, bytes, entry, location_index);
+                let st: |record_limits|::RecordStatus = read_one_location(reader, bytes, header, calling_locations, pool, location_index);
                 match st.code != |record_limits|::REC_OK {
                     true -> st,
-                    false -> read_locations_loop(reader, bytes, entry, location_count, location_index + 1u64)
+                    false -> read_locations_loop(reader, bytes, header, calling_locations, pool, location_count, location_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(reader.position)
@@ -2735,14 +3129,16 @@ machine read_declarations(
     machine read_exports(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata
+        header: @mutable PublishedEntryHeader,
+        exported_data: @mutable [ExportedDataObject],
+        relocs: @mutable [ExportedDataRelocation],
+        pool: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
         let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 64u64);
         transition {
             sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-            // Reject non-canonical empty trailing extension (tag 1 + length 0).
             sequence_header.value == 0u64 -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
-            sequence_header.value <= PUB_MAX_EXPORTS -> read_exports_loop(reader, bytes, entry, sequence_header.value, 0u64),
+            sequence_header.value <= exported_data.length -> read_exports_loop(reader, bytes, header, exported_data, relocs, pool, sequence_header.value, 0u64),
             _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
         }
     }
@@ -2750,22 +3146,25 @@ machine read_declarations(
     machine read_one_export(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        exported_data: @mutable [ExportedDataObject],
+        relocs: @mutable [ExportedDataRelocation],
+        pool: @mutable [u8],
         export_index: u64
     ) -> |record_limits|::RecordStatus
-        requires export_index < PUB_MAX_EXPORTS
+        requires export_index < exported_data.length
     {
         mutable target_machine: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
-        let st_target: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, entry, @mutable target_machine);
+        let st_target: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, header, pool, @mutable target_machine);
         mutable declaration_path: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
         let st_decl: |record_limits|::RecordStatus = match st_target.code == |record_limits|::REC_OK {
             false -> st_target,
-            true -> read_pooled_str_into(reader, bytes, entry, @mutable declaration_path)
+            true -> read_pooled_str_into(reader, bytes, header, pool, @mutable declaration_path)
         };
         mutable bytes_span: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
         let st_bytes: |record_limits|::RecordStatus = match st_decl.code == |record_limits|::REC_OK {
             false -> st_decl,
-            true -> read_pooled_bytes_into(reader, bytes, entry, @mutable bytes_span)
+            true -> read_pooled_bytes_into(reader, bytes, header, pool, @mutable bytes_span)
         };
         let alignment: |record_reader|::ReadU64Res = match st_bytes.code == |record_limits|::REC_OK {
             false -> |record_reader|::ReadU64Res { status: st_bytes, value: 0u64 },
@@ -2775,18 +3174,18 @@ machine read_declarations(
             false -> alignment,
             true -> |record_reader|::rr_sequence(reader, bytes, 16u64)
         };
-        let rstart: u64 = entry.reloc_count;
+        let rstart: u64 = header.reloc_count;
         let outcome: |record_limits|::RecordStatus = match {
             relocation_sequence.status.code != |record_limits|::REC_OK -> relocation_sequence.status,
-            !(rstart <= PUB_MAX_RELOCS && relocation_sequence.value <= PUB_MAX_RELOCS - rstart) ->
+            !(rstart <= relocs.length && relocation_sequence.value <= relocs.length - rstart && rstart <= 4294967295u64 && relocation_sequence.value <= 4294967295u64) ->
                 |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position),
             _ -> {
                 let relocation_end: u64 = rstart + relocation_sequence.value;
-                let status_relocations: |record_limits|::RecordStatus = read_relocations_loop(reader, bytes, entry, relocation_end, rstart);
+                let status_relocations: |record_limits|::RecordStatus = read_relocations_loop(reader, bytes, header, relocs, relocation_end, rstart);
                 match status_relocations.code != |record_limits|::REC_OK {
                     true -> status_relocations,
                     false -> {
-                        entry.exported_data[export_index] = ExportedDataObject {
+                        exported_data[export_index] = ExportedDataObject {
                             target: target_machine,
                             declaration_path: declaration_path,
                             bytes: bytes_span,
@@ -2794,7 +3193,7 @@ machine read_declarations(
                             reloc_start: rstart as u32,
                             reloc_len: relocation_sequence.value as u32
                         };
-                        entry.exported_data_count = export_index + 1u64;
+                        header.exported_data_count = export_index + 1u64;
                         |record_limits|::status_ok(reader.position)
                     }
                 }
@@ -2806,19 +3205,22 @@ machine read_declarations(
     machine read_exports_loop(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        exported_data: @mutable [ExportedDataObject],
+        relocs: @mutable [ExportedDataRelocation],
+        pool: @mutable [u8],
         export_count: u64,
         export_index: u64
     ) -> |record_limits|::RecordStatus
-        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
+        requires export_index <= export_count && export_count <= exported_data.length
         terminates by export_count - export_index
     {
         let outcome: |record_limits|::RecordStatus = match export_index < export_count {
             true -> {
-                let st: |record_limits|::RecordStatus = read_one_export(reader, bytes, entry, export_index);
+                let st: |record_limits|::RecordStatus = read_one_export(reader, bytes, header, exported_data, relocs, pool, export_index);
                 match st.code != |record_limits|::REC_OK {
                     true -> st,
-                    false -> read_exports_loop(reader, bytes, entry, export_count, export_index + 1u64)
+                    false -> read_exports_loop(reader, bytes, header, exported_data, relocs, pool, export_count, export_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(reader.position)
@@ -2829,11 +3231,12 @@ machine read_declarations(
     machine read_relocations_loop(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        relocs: @mutable [ExportedDataRelocation],
         relocation_end: u64,
         slot_index: u64
     ) -> |record_limits|::RecordStatus
-        requires slot_index <= relocation_end && relocation_end <= PUB_MAX_RELOCS
+        requires slot_index <= relocation_end && relocation_end <= relocs.length
         terminates by relocation_end - slot_index
     {
         let outcome: |record_limits|::RecordStatus = match slot_index < relocation_end {
@@ -2846,12 +3249,12 @@ machine read_declarations(
                 match target_machine.status.code != |record_limits|::REC_OK {
                     true -> target_machine.status,
                     false -> {
-                        entry.relocs[slot_index] = ExportedDataRelocation {
+                        relocs[slot_index] = ExportedDataRelocation {
                             offset: offset_value.value,
                             target_machine: target_machine.value
                         };
-                        entry.reloc_count = slot_index + 1u64;
-                        read_relocations_loop(reader, bytes, entry, relocation_end, slot_index + 1u64)
+                        header.reloc_count = slot_index + 1u64;
+                        read_relocations_loop(reader, bytes, header, relocs, relocation_end, slot_index + 1u64)
                     }
                 }
             },
@@ -2863,27 +3266,31 @@ machine read_declarations(
     machine read_optional_exported_machines_tag(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata
+        header: @mutable PublishedEntryHeader,
+        exported_machines: @mutable [ExportedMachine],
+        pool: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
         let second_tag: |record_reader|::ReadU8Res = |record_reader|::rr_read_u8(reader, bytes);
         transition {
             second_tag.status.code != |record_limits|::REC_OK -> second_tag.status,
             second_tag.value != EXPORTED_MACHINE_EXTENSION_TAG -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
-            _ -> read_exported_machines(reader, bytes, entry)
+            _ -> read_exported_machines(reader, bytes, header, exported_machines, pool)
         }
     }
 
     machine read_exported_machines(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata
+        header: @mutable PublishedEntryHeader,
+        exported_machines: @mutable [ExportedMachine],
+        pool: @mutable [u8]
     ) -> |record_limits|::RecordStatus {
         let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 56u64);
         transition {
             sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-            // Reject non-canonical empty extension (tag 2 + length 0).
             sequence_header.value == 0u64 -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
-            sequence_header.value <= PUB_MAX_MACHINES -> read_exported_machines_loop(reader, bytes, entry, sequence_header.value, 0u64),
+            sequence_header.value <= exported_machines.length ->
+                read_exported_machines_loop(reader, bytes, header, exported_machines, pool, sequence_header.value, 0u64),
             _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
         }
     }
@@ -2891,17 +3298,19 @@ machine read_declarations(
     machine read_one_exported_machine(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        exported_machines: @mutable [ExportedMachine],
+        pool: @mutable [u8],
         machine_index: u64
     ) -> |record_limits|::RecordStatus
-        requires machine_index < PUB_MAX_MACHINES
+        requires machine_index < exported_machines.length
     {
         mutable target_span: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
-        let st_target: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, entry, @mutable target_span);
+        let st_target: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, header, pool, @mutable target_span);
         mutable declaration_path: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
         let st_decl: |record_limits|::RecordStatus = match st_target.code == |record_limits|::REC_OK {
             false -> st_target,
-            true -> read_pooled_str_into(reader, bytes, entry, @mutable declaration_path)
+            true -> read_pooled_str_into(reader, bytes, header, pool, @mutable declaration_path)
         };
         let machine_id: |record_reader|::ReadU64Res = match st_decl.code == |record_limits|::REC_OK {
             false -> |record_reader|::ReadU64Res { status: st_decl, value: 0u64 },
@@ -2910,12 +3319,12 @@ machine read_declarations(
         let outcome: |record_limits|::RecordStatus = match machine_id.status.code != |record_limits|::REC_OK {
             true -> machine_id.status,
             false -> {
-                entry.exported_machines[machine_index] = ExportedMachine {
+                exported_machines[machine_index] = ExportedMachine {
                     target: target_span,
                     declaration_path: declaration_path,
                     machine: machine_id.value
                 };
-                entry.exported_machine_count = machine_index + 1u64;
+                header.exported_machine_count = machine_index + 1u64;
                 |record_limits|::status_ok(reader.position)
             }
         };
@@ -2925,23 +3334,311 @@ machine read_declarations(
     machine read_exported_machines_loop(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
-        entry: @mutable PublishedEntryMetadata,
+        header: @mutable PublishedEntryHeader,
+        exported_machines: @mutable [ExportedMachine],
+        pool: @mutable [u8],
         machine_count: u64,
         machine_index: u64
     ) -> |record_limits|::RecordStatus
-        requires machine_index <= machine_count && machine_count <= PUB_MAX_MACHINES
+        requires machine_index <= machine_count && machine_count <= exported_machines.length
         terminates by machine_count - machine_index
     {
         let outcome: |record_limits|::RecordStatus = match machine_index < machine_count {
             true -> {
-                let st: |record_limits|::RecordStatus = read_one_exported_machine(reader, bytes, entry, machine_index);
+                let st: |record_limits|::RecordStatus = read_one_exported_machine(reader, bytes, header, exported_machines, pool, machine_index);
                 match st.code != |record_limits|::REC_OK {
                     true -> st,
-                    false -> read_exported_machines_loop(reader, bytes, entry, machine_count, machine_index + 1u64)
+                    false -> read_exported_machines_loop(reader, bytes, header, exported_machines, pool, machine_count, machine_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(reader.position)
         };
         outcome
     }
+}
+
+// =========================================================================
+// Legacy compatibility wrappers delegating to the unbounded slice core.
+// =========================================================================
+
+machine pub_header_from(
+    entry: @PublishedEntryMetadata
+) -> PublishedEntryHeader {
+    PublishedEntryHeader {
+        provenance: |machine_provenance|::ProvenanceHeader {
+            machine_count: entry.provenance.machine_count,
+            caller_count: entry.provenance.caller_count,
+            string_len: entry.provenance.string_len
+        },
+        has_bound_applications: entry.has_bound_applications,
+        entry_custody_count: entry.entry_custody_count,
+        calling_custody_ok: entry.calling_custody_ok,
+        calling_custody_err: entry.calling_custody_err,
+        calling_custody_count: entry.calling_custody_count,
+        calling_location_count: entry.calling_location_count,
+        exported_data_count: entry.exported_data_count,
+        exported_machine_count: entry.exported_machine_count,
+        reloc_count: entry.reloc_count,
+        pool_len: entry.pool_len
+    }
+}
+
+machine pub_header_store(
+    entry: @mutable PublishedEntryMetadata,
+    header: PublishedEntryHeader
+) {
+    entry.provenance.machine_count = header.provenance.machine_count;
+    entry.provenance.caller_count = header.provenance.caller_count;
+    entry.provenance.string_len = header.provenance.string_len;
+    entry.has_bound_applications = header.has_bound_applications;
+    entry.entry_custody_count = header.entry_custody_count;
+    entry.calling_custody_ok = header.calling_custody_ok;
+    entry.calling_custody_err = header.calling_custody_err;
+    entry.calling_custody_count = header.calling_custody_count;
+    entry.calling_location_count = header.calling_location_count;
+    entry.exported_data_count = header.exported_data_count;
+    entry.exported_machine_count = header.exported_machine_count;
+    entry.reloc_count = header.reloc_count;
+    entry.pool_len = header.pool_len;
+}
+
+public machine pub_init(
+    entry: @mutable PublishedEntryMetadata,
+    has_bound_applications: bool8
+) {
+    mutable header: PublishedEntryHeader;
+    pub_header_init(@mutable header, has_bound_applications);
+    pub_header_store(entry, header);
+}
+
+public machine pub_push_bytes(
+    entry: @mutable PublishedEntryMetadata,
+    bytes: @[u8]
+) -> |machine_provenance|::TextSpan {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let span: |machine_provenance|::TextSpan = pub_push_bytes_slice(@mutable header, @mutable entry.pool[..], bytes);
+    pub_header_store(entry, header);
+    span
+}
+
+public machine pub_push_entry_custody(
+    entry: @mutable PublishedEntryMetadata,
+    row: DeclarationOwnerRow
+) -> bool8 {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let ok: bool8 = pub_push_entry_custody_slice(@mutable header, @mutable entry.entry_custody[..], row);
+    pub_header_store(entry, header);
+    ok
+}
+
+public machine pub_push_calling_custody(
+    entry: @mutable PublishedEntryMetadata,
+    row: DeclarationOwnerRow
+) -> bool8 {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let ok: bool8 = pub_push_calling_custody_slice(@mutable header, @mutable entry.calling_custody[..], row);
+    pub_header_store(entry, header);
+    ok
+}
+
+public machine pub_push_calling_location(
+    entry: @mutable PublishedEntryMetadata,
+    row: CallingLocationRow
+) -> bool8 {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let ok: bool8 = pub_push_calling_location_slice(@mutable header, @mutable entry.calling_locations[..], row);
+    pub_header_store(entry, header);
+    ok
+}
+
+public machine pub_push_reloc(
+    entry: @mutable PublishedEntryMetadata,
+    relocation: ExportedDataRelocation
+) -> bool8 {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let ok: bool8 = pub_push_reloc_slice(@mutable header, @mutable entry.relocs[..], relocation);
+    pub_header_store(entry, header);
+    ok
+}
+
+public machine pub_push_export(
+    entry: @mutable PublishedEntryMetadata,
+    object_row: ExportedDataObject
+) -> bool8 {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let ok: bool8 = pub_push_export_slice(@mutable header, @mutable entry.exported_data[..], object_row);
+    pub_header_store(entry, header);
+    ok
+}
+
+public machine pub_push_exported_machine(
+    entry: @mutable PublishedEntryMetadata,
+    machine_row: ExportedMachine
+) -> bool8 {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    let ok: bool8 = pub_push_exported_machine_slice(@mutable header, @mutable entry.exported_machines[..], machine_row);
+    pub_header_store(entry, header);
+    ok
+}
+
+public machine pub_canonicalize(
+    entry: @mutable PublishedEntryMetadata
+) {
+    mutable header: PublishedEntryHeader = pub_header_from(entry);
+    mutable empty_scratch: [u64; 0] = [];
+    pub_canonicalize_slices(
+        @mutable header,
+        @mutable entry.entry_custody[..],
+        @mutable entry.calling_custody[..],
+        @mutable entry.calling_locations[..],
+        @mutable entry.exported_data[..],
+        @mutable entry.exported_machines[..],
+        @mutable entry.relocs[..],
+        @entry.pool[..],
+        @mutable empty_scratch[..]
+    );
+    pub_header_store(entry, header);
+}
+
+public machine pub_exported_machine(
+    entry: @PublishedEntryMetadata,
+    target: @[u8],
+    declaration_path: @[u8]
+) -> ExportedMachineLookup {
+    let header: PublishedEntryHeader = pub_header_from(entry);
+    pub_exported_machine_slices(@header, @entry.exported_machines[..], @entry.pool[..], target, declaration_path)
+}
+
+public machine pub_entry_schema_custody(
+    entry: @PublishedEntryMetadata,
+    declaration: u32
+) -> CustodyLookup {
+    let header: PublishedEntryHeader = pub_header_from(entry);
+    pub_entry_schema_custody_slices(@header, @entry.entry_custody[..], declaration)
+}
+
+public machine pub_calling_schema_custody(
+    entry: @PublishedEntryMetadata,
+    declaration: u32
+) -> CustodyLookup {
+    let header: PublishedEntryHeader = pub_header_from(entry);
+    pub_calling_schema_custody_slices(@header, @entry.calling_custody[..], declaration)
+}
+
+public machine pub_calling_relationship_location(
+    entry: @PublishedEntryMetadata,
+    declaration: u32
+) -> LocationLookup {
+    let header: PublishedEntryHeader = pub_header_from(entry);
+    pub_calling_relationship_location_slices(@header, @entry.calling_locations[..], declaration)
+}
+
+public machine pub_validate_declarations(
+    entry: @PublishedEntryMetadata,
+    expected_entry_declarations: @[u32],
+    expected_calling_declarations: @[u32],
+    known_machines: @[u64]
+) -> bool8 {
+    let empty_retained: [u64; 0] = [];
+    pub_validate_declarations_with_retained(entry, expected_entry_declarations, expected_calling_declarations, known_machines, @empty_retained[..])
+}
+
+public machine pub_validate_declarations_with_retained(
+    entry: @PublishedEntryMetadata,
+    expected_entry_decls: @[u32],
+    expected_calling_decls: @[u32],
+    known_machines: @[u64],
+    retained_machines: @[u64]
+) -> bool8 {
+    let header: PublishedEntryHeader = pub_header_from(entry);
+    pub_validate_declarations_with_retained_slices(
+        @header,
+        @entry.provenance.machines[..],
+        @entry.provenance.callers[..],
+        @entry.entry_custody[..],
+        @entry.calling_custody[..],
+        @entry.calling_locations[..],
+        @entry.exported_data[..],
+        @entry.exported_machines[..],
+        @entry.relocs[..],
+        @entry.pool[..],
+        expected_entry_decls,
+        expected_calling_decls,
+        known_machines,
+        retained_machines
+    )
+}
+
+public machine pub_write(
+    entry: @PublishedEntryMetadata,
+    writer: @mutable |record_writer|::RecordWriter,
+    output: @mutable [u8]
+) -> |record_limits|::RecordStatus {
+    let header: PublishedEntryHeader = pub_header_from(entry);
+    pub_write_slices(
+        @header,
+        @entry.provenance.machines[..],
+        @entry.provenance.callers[..],
+        @entry.provenance.strings[..],
+        @entry.entry_custody[..],
+        @entry.calling_custody[..],
+        @entry.calling_locations[..],
+        @entry.exported_data[..],
+        @entry.exported_machines[..],
+        @entry.relocs[..],
+        @entry.pool[..],
+        writer,
+        output
+    )
+}
+
+public machine pub_read(
+    reader: @mutable |record_reader|::RecordReader,
+    bytes: @[u8],
+    output: @mutable PublishedEntryMetadata
+) -> |record_limits|::RecordStatus {
+    mutable header: PublishedEntryHeader;
+    let status: |record_limits|::RecordStatus = pub_read_slices(
+        reader,
+        bytes,
+        @mutable header,
+        @mutable output.provenance.machines[..],
+        @mutable output.provenance.callers[..],
+        @mutable output.provenance.strings[..],
+        @mutable output.entry_custody[..],
+        @mutable output.calling_custody[..],
+        @mutable output.calling_locations[..],
+        @mutable output.exported_data[..],
+        @mutable output.exported_machines[..],
+        @mutable output.relocs[..],
+        @mutable output.pool[..]
+    );
+    pub_header_store(output, header);
+    status
+}
+
+public machine pub_replay_declarations(
+    reader: @mutable |record_reader|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |record_writer|::RecordWriter,
+    output: @mutable [u8],
+    declarations: @mutable PublishedEntryMetadata
+) -> |record_limits|::RecordStatus {
+    mutable header: PublishedEntryHeader;
+    let status: |record_limits|::RecordStatus = pub_replay_declarations_slices(
+        reader,
+        bytes,
+        writer,
+        output,
+        @mutable header,
+        @mutable declarations.entry_custody[..],
+        @mutable declarations.calling_custody[..],
+        @mutable declarations.calling_locations[..],
+        @mutable declarations.exported_data[..],
+        @mutable declarations.exported_machines[..],
+        @mutable declarations.relocs[..],
+        @mutable declarations.pool[..]
+    );
+    pub_header_store(declarations, header);
+    status
 }

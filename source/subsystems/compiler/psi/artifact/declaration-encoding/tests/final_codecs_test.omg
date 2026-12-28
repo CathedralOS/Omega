@@ -11,15 +11,34 @@ use terms/integer_term_leaves.omg as leaf;
 use declarations/structural_requirements.omg as clauses;
 
 public data FinalCodecsTestBufs {
-    wire_a: [u8; 512];
-    wire_b: [u8; 512];
+    wire_a: [u8; 4096];
+    wire_b: [u8; 4096];
     field_in: [|structural_fields|::CanonicalStructuralSegment; 4];
     segments: [|structural_fields|::CanonicalStructuralSegment; 32];
     field_out: |structural_fields|::CanonicalStructuralField;
-    cat_in: |quotients|::QuotientCatalogWire;
-    cat_out: |quotients|::QuotientCatalogWire;
-    cp_in: |content_projections|::ContentProjectionExprWire;
-    cp_out: |content_projections|::ContentProjectionExprWire;
+    cat_in: |quotients|::QuotientCatalogHeader;
+    cat_reps_in: [|quotients|::QuotientRepresentationWire; 12];
+    cat_ops_in: [|quotients|::QuotientOperationWire; 12];
+    cat_adapts_in: [|quotients|::QuotientAdaptationWire; 12];
+    cat_pos_in: [|quotients|::QuotientPositionalWire; 40];
+    cat_text_in: [u8; 768];
+    cat_out: |quotients|::QuotientCatalogHeader;
+    cat_reps_out: [|quotients|::QuotientRepresentationWire; 12];
+    cat_ops_out: [|quotients|::QuotientOperationWire; 12];
+    cat_adapts_out: [|quotients|::QuotientAdaptationWire; 12];
+    cat_pos_out: [|quotients|::QuotientPositionalWire; 40];
+    cat_text_out: [u8; 768];
+    cp_in: |content_projections|::ContentProjectionExprHeader;
+    cp_iv_in: [|content_projections|::IntervalBoundsWire; 12];
+    cp_rows_in: [|content_projections|::CapacityRowWire; 48];
+    cp_strs_in: [|content_projections|::CpTextSpan; 48];
+    cp_text_in: [u8; 768];
+    cp_out: |content_projections|::ContentProjectionExprHeader;
+    cp_iv_out: [|content_projections|::IntervalBoundsWire; 12];
+    cp_rows_out: [|content_projections|::CapacityRowWire; 48];
+    cp_strs_out: [|content_projections|::CpTextSpan; 48];
+    cp_text_out: [u8; 768];
+    cp_stack: [u32; 48];
 }
 
 public trait FinalCodecsTests {
@@ -509,10 +528,10 @@ public machine test_quotient_catalog_round_trip_and_refusals()
     let t_qt: [u8; 2] = [81u8, 84u8];
     let t_ct: [u8; 2] = [67u8, 84u8];
     let t_rel: [u8; 3] = [114u8, 101u8, 108u8];
-    let r_decl: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @t_decl[..]);
-    let r_qt: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @t_qt[..]);
-    let r_ct: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @t_ct[..]);
-    let r_rel: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @t_rel[..]);
+    let r_decl: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @mutable bufs.cat_text_in[..], @t_decl[..]);
+    let r_qt: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @mutable bufs.cat_text_in[..], @t_qt[..]);
+    let r_ct: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @mutable bufs.cat_text_in[..], @t_ct[..]);
+    let r_rel: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @mutable bufs.cat_text_in[..], @t_rel[..]);
     let rel: |quotients|::QuotientRelationWire = |quotients|::QuotientRelationWire {
         quotient_declaration: r_decl,
         quotient_type: r_qt,
@@ -521,7 +540,7 @@ public machine test_quotient_catalog_round_trip_and_refusals()
     };
 
     bufs.cat_in.rep_len = 1u64;
-    bufs.cat_in.reps[0u64] = |quotients|::QuotientRepresentationWire {
+    bufs.cat_reps_in[0u64] = |quotients|::QuotientRepresentationWire {
         quotient: 10u64,
         carrier: 20u64,
         quotient_storage_identity: 1u32,
@@ -530,14 +549,14 @@ public machine test_quotient_catalog_round_trip_and_refusals()
     };
 
     bufs.cat_in.pos_pool_len = 1u64;
-    bufs.cat_in.pos_pool[0u64] = |quotients|::QuotientPositionalWire {
+    bufs.cat_pos_in[0u64] = |quotients|::QuotientPositionalWire {
         tag: |quotients|::QPOS_QUOTIENT,
         identity: rel,
         public_type: |quotients|::TextRange { start: 0u64, len: 0u64 },
         representative_type: |quotients|::TextRange { start: 0u64, len: 0u64 }
     };
     bufs.cat_in.op_len = 1u64;
-    bufs.cat_in.ops[0u64] = |quotients|::QuotientOperationWire {
+    bufs.cat_ops_in[0u64] = |quotients|::QuotientOperationWire {
         public_machine: 30u64,
         representative_machine: 31u64,
         call: 32u64,
@@ -552,7 +571,7 @@ public machine test_quotient_catalog_round_trip_and_refusals()
     };
 
     bufs.cat_in.adapt_len = 2u64;
-    bufs.cat_in.adapts[0u64] = |quotients|::QuotientAdaptationWire {
+    bufs.cat_adapts_in[0u64] = |quotients|::QuotientAdaptationWire {
         machine_id: 40u64,
         copy_id: 41u64,
         source: 42u64,
@@ -566,7 +585,7 @@ public machine test_quotient_catalog_round_trip_and_refusals()
             position: 1u32
         }
     };
-    bufs.cat_in.adapts[1u64] = |quotients|::QuotientAdaptationWire {
+    bufs.cat_adapts_in[1u64] = |quotients|::QuotientAdaptationWire {
         machine_id: 50u64,
         copy_id: 51u64,
         source: 52u64,
@@ -578,20 +597,46 @@ public machine test_quotient_catalog_round_trip_and_refusals()
     };
 
     mutable wire_writer: |wire|::WireWriter = |wire|::writer_new();
-    assert_check(|quotients|::encode_quotient_catalog(@mutable wire_writer, @mutable bufs.wire_a[..], @bufs.cat_in) == |err|::CODEC_OK);
+    assert_check(|quotients|::encode_quotient_catalog(
+        @mutable wire_writer,
+        @mutable bufs.wire_a[..],
+        @bufs.cat_in,
+        @bufs.cat_reps_in[..],
+        @bufs.cat_ops_in[..],
+        @bufs.cat_adapts_in[..],
+        @bufs.cat_pos_in[..],
+        @bufs.cat_text_in[..]
+    ) == |err|::CODEC_OK);
     let len1: u64 = wire_writer.offset;
-    match len1 < 512u64 {
+    match len1 < 4096u64 {
         true -> {
-            assert_check(|quotients|::decode_quotient_catalog(@bufs.wire_a[..len1], @mutable bufs.cat_out) == |err|::CODEC_OK);
+            assert_check(|quotients|::decode_quotient_catalog(
+                @bufs.wire_a[..len1],
+                @mutable bufs.cat_out,
+                @mutable bufs.cat_reps_out[..],
+                @mutable bufs.cat_ops_out[..],
+                @mutable bufs.cat_adapts_out[..],
+                @mutable bufs.cat_pos_out[..],
+                @mutable bufs.cat_text_out[..]
+            ) == |err|::CODEC_OK);
             assert_check(bufs.cat_out.rep_len == 1u64 && bufs.cat_out.op_len == 1u64 && bufs.cat_out.adapt_len == 2u64);
-            assert_check(bufs.cat_out.adapts[0u64].license.tag == |quotients|::QLIC_INPUT && bufs.cat_out.adapts[0u64].license.position == 1u32);
-            assert_check(bufs.cat_out.adapts[1u64].license.tag == |quotients|::QLIC_MINT);
+            assert_check(bufs.cat_adapts_out[0u64].license.tag == |quotients|::QLIC_INPUT && bufs.cat_adapts_out[0u64].license.position == 1u32);
+            assert_check(bufs.cat_adapts_out[1u64].license.tag == |quotients|::QLIC_MINT);
 
             // Byte-for-byte canonical re-encode check.
             mutable wire_writer_2: |wire|::WireWriter = |wire|::writer_new();
-            assert_check(|quotients|::encode_quotient_catalog(@mutable wire_writer_2, @mutable bufs.wire_b[..], @bufs.cat_out) == |err|::CODEC_OK);
+            assert_check(|quotients|::encode_quotient_catalog(
+                @mutable wire_writer_2,
+                @mutable bufs.wire_b[..],
+                @bufs.cat_out,
+                @bufs.cat_reps_out[..],
+                @bufs.cat_ops_out[..],
+                @bufs.cat_adapts_out[..],
+                @bufs.cat_pos_out[..],
+                @bufs.cat_text_out[..]
+            ) == |err|::CODEC_OK);
             let len2: u64 = wire_writer_2.offset;
-            match len2 <= 512u64 {
+            match len2 <= 4096u64 {
                 true -> {
                     assert_check(slices_equal(@bufs.wire_a[..len1], @bufs.wire_b[..len2]));
                 },
@@ -602,12 +647,163 @@ public machine test_quotient_catalog_round_trip_and_refusals()
 
             // Negative twin: trailing byte rejected.
             bufs.wire_a[len1] = 0u8;
-            assert_check(|quotients|::decode_quotient_catalog(@bufs.wire_a[..len1 + 1u64], @mutable bufs.cat_out) == |err|::CODEC_ERR_TRAILING_BYTES);
+            assert_check(|quotients|::decode_quotient_catalog(
+                @bufs.wire_a[..len1 + 1u64],
+                @mutable bufs.cat_out,
+                @mutable bufs.cat_reps_out[..],
+                @mutable bufs.cat_ops_out[..],
+                @mutable bufs.cat_adapts_out[..],
+                @mutable bufs.cat_pos_out[..],
+                @mutable bufs.cat_text_out[..]
+            ) == |err|::CODEC_ERR_TRAILING_BYTES);
         },
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_quotient_catalog_unbounded_past_legacy_caps_twins()
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    mutable bufs: FinalCodecsTestBufs;
+    |quotients|::quotient_catalog_reset(@mutable bufs.cat_in);
+    let label: @[u8] = "q";
+    let label_range: |quotients|::TextRange = |quotients|::quotient_append_text(@mutable bufs.cat_in, @mutable bufs.cat_text_in[..], label);
+    // 10 reps (> 8), 10 ops (> 8), 10 adapts (> 8), 36 pos_pool (> 32), and > 512 bytes of decoded text.
+    let rel: |quotients|::QuotientRelationWire = |quotients|::QuotientRelationWire {
+        quotient_declaration: label_range,
+        quotient_type: label_range,
+        carrier_type: label_range,
+        relation: label_range
+    };
+    fill_quotients(@mutable bufs, rel, label_range, 0u64);
+    bufs.cat_in.rep_len = 10u64;
+    bufs.cat_in.op_len = 10u64;
+    bufs.cat_in.adapt_len = 10u64;
+    bufs.cat_in.pos_pool_len = 36u64;
+
+    mutable wr: |wire|::WireWriter = |wire|::writer_new();
+    assert_check(|quotients|::encode_quotient_catalog(
+        @mutable wr,
+        @mutable bufs.wire_a[..],
+        @bufs.cat_in,
+        @bufs.cat_reps_in[..],
+        @bufs.cat_ops_in[..],
+        @bufs.cat_adapts_in[..],
+        @bufs.cat_pos_in[..],
+        @bufs.cat_text_in[..]
+    ) == |err|::CODEC_OK);
+    let encoded_len: u64 = wr.offset;
+    assert_check(encoded_len > 0u64 && encoded_len <= 4096u64);
+
+    // Negative twin: undersized reps/pos_pool/text slice fails closed with CODEC_ERR_COLLECTION_TOO_LONG.
+    assert_check(|quotients|::decode_quotient_catalog(
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cat_out,
+        @mutable bufs.cat_reps_out[..8],
+        @mutable bufs.cat_ops_out[..],
+        @mutable bufs.cat_adapts_out[..],
+        @mutable bufs.cat_pos_out[..],
+        @mutable bufs.cat_text_out[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(|quotients|::decode_quotient_catalog(
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cat_out,
+        @mutable bufs.cat_reps_out[..],
+        @mutable bufs.cat_ops_out[..],
+        @mutable bufs.cat_adapts_out[..],
+        @mutable bufs.cat_pos_out[..32],
+        @mutable bufs.cat_text_out[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+
+    // Positive twin: full decode + canonical re-encode agrees byte-for-byte.
+    assert_check(|quotients|::decode_quotient_catalog(
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cat_out,
+        @mutable bufs.cat_reps_out[..],
+        @mutable bufs.cat_ops_out[..],
+        @mutable bufs.cat_adapts_out[..],
+        @mutable bufs.cat_pos_out[..],
+        @mutable bufs.cat_text_out[..]
+    ) == |err|::CODEC_OK);
+    assert_check(bufs.cat_out.rep_len == 10u64 && bufs.cat_out.op_len == 10u64 && bufs.cat_out.adapt_len == 10u64 && bufs.cat_out.pos_pool_len == 36u64);
+    assert_check(bufs.cat_reps_out[9u64].quotient == 19u64 && bufs.cat_adapts_out[9u64].machine_id == 109u64);
+
+    mutable wr2: |wire|::WireWriter = |wire|::writer_new();
+    assert_check(|quotients|::encode_quotient_catalog(
+        @mutable wr2,
+        @mutable bufs.wire_b[..],
+        @bufs.cat_out,
+        @bufs.cat_reps_out[..],
+        @bufs.cat_ops_out[..],
+        @bufs.cat_adapts_out[..],
+        @bufs.cat_pos_out[..],
+        @bufs.cat_text_out[..]
+    ) == |err|::CODEC_OK);
+    assert_check(wr2.offset == encoded_len && slices_equal(@bufs.wire_a[..encoded_len], @bufs.wire_b[..encoded_len]));
+
+    machine fill_quotients(
+        bufs: @mutable FinalCodecsTestBufs,
+        rel: |quotients|::QuotientRelationWire,
+        label_range: |quotients|::TextRange,
+        index: u64
+    )
+        requires index <= 36u64
+        terminates by 36u64 - index
+    {
+        match index < 36u64 {
+            false -> {},
+            true -> {
+                bufs.cat_pos_in[index] = |quotients|::QuotientPositionalWire {
+                    tag: |quotients|::QPOS_EXACT_EQUALITY,
+                    identity: rel,
+                    public_type: label_range,
+                    representative_type: label_range
+                };
+                match index < 10u64 {
+                    true -> {
+                        bufs.cat_reps_in[index] = |quotients|::QuotientRepresentationWire {
+                            quotient: 10u64 + index,
+                            carrier: 20u64 + index,
+                            quotient_storage_identity: 1u32,
+                            carrier_storage_identity: 2u32,
+                            formation: rel
+                        };
+                        let in_len: u64 = match index < 6u64 {
+                            true -> 4u64,
+                            false -> 3u64
+                        };
+                        let in_start: u64 = match index < 6u64 {
+                            true -> index * 4u64,
+                            false -> 24u64 + (index - 6u64) * 3u64
+                        };
+                        bufs.cat_ops_in[index] = |quotients|::QuotientOperationWire {
+                            public_machine: 30u64 + index,
+                            representative_machine: 40u64 + index,
+                            call: 50u64 + index,
+                            input_start: in_start,
+                            input_len: in_len,
+                            result_relation: bufs.cat_pos_in[index]
+                        };
+                        bufs.cat_adapts_in[index] = |quotients|::QuotientAdaptationWire {
+                            machine_id: 100u64 + index,
+                            copy_id: 200u64 + index,
+                            source: 300u64 + index,
+                            result: 400u64 + index,
+                            source_type: 500u64 + index,
+                            result_type: 600u64 + index,
+                            representation: 0u32,
+                            license: |quotients|::QuotientLicenseWire { tag: |quotients|::QLIC_MINT, operation: 0u32, position: 0u32 }
+                        };
+                    },
+                    false -> {}
+                };
+                fill_quotients(bufs, rel, label_range, index + 1u64)
+            }
+        };
+    }
 }
 
 public machine test_content_projection_postorder_round_trip_and_refusals()
@@ -616,41 +812,46 @@ public machine test_content_projection_postorder_round_trip_and_refusals()
 {
     mutable bufs: FinalCodecsTestBufs;
     // Build Quantity: Add(Successor(SubjectField(["len"])), Natural("4"))
-    // Postorder rows:
-    //   0: SubjectField(["len"])
-    //   1: Successor(0)
-    //   2: Natural("4")
-    //   3: Add(1, 2)
     |content_projections|::cp_table_reset(@mutable bufs.cp_in.table);
     let length_name_bytes: [u8; 3] = [108u8, 101u8, 110u8];
     let s_four_bytes: [u8; 1] = [52u8];
-    let index_length: u64 = |content_projections|::cp_table_push_string(@mutable bufs.cp_in.table, @length_name_bytes[..]);
-    let index_four: u64 = |content_projections|::cp_table_push_string(@mutable bufs.cp_in.table, @s_four_bytes[..]);
-    assert_check(index_length == 0u64 && index_four == 1u64);
+    let r_len: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(
+        @mutable bufs.cp_in.table,
+        @mutable bufs.cp_strs_in[..],
+        @mutable bufs.cp_text_in[..],
+        @length_name_bytes[..]
+    );
+    let r_four: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(
+        @mutable bufs.cp_in.table,
+        @mutable bufs.cp_strs_in[..],
+        @mutable bufs.cp_text_in[..],
+        @s_four_bytes[..]
+    );
+    assert_check(r_len.status == |err|::CODEC_OK && r_len.value == 0u64 && r_four.status == |err|::CODEC_OK && r_four.value == 1u64);
 
     bufs.cp_in.table.row_len = 4u64;
-    bufs.cp_in.table.rows[0u64] = |content_projections|::CapacityRowWire {
+    bufs.cp_rows_in[0u64] = |content_projections|::CapacityRowWire {
         tag: |content_projections|::CP_SCALAR_SUBJECT_FIELD,
         str_start: 0u64,
         str_len: 1u64,
         left: 0u32,
         right: 0u32
     };
-    bufs.cp_in.table.rows[1u64] = |content_projections|::CapacityRowWire {
+    bufs.cp_rows_in[1u64] = |content_projections|::CapacityRowWire {
         tag: |content_projections|::CP_SCALAR_SUCCESSOR,
         str_start: 0u64,
         str_len: 0u64,
         left: 0u32,
         right: 0u32
     };
-    bufs.cp_in.table.rows[2u64] = |content_projections|::CapacityRowWire {
+    bufs.cp_rows_in[2u64] = |content_projections|::CapacityRowWire {
         tag: |content_projections|::CP_SCALAR_NATURAL,
         str_start: 1u64,
         str_len: 1u64,
         left: 0u32,
         right: 0u32
     };
-    bufs.cp_in.table.rows[3u64] = |content_projections|::CapacityRowWire {
+    bufs.cp_rows_in[3u64] = |content_projections|::CapacityRowWire {
         tag: |content_projections|::CP_SCALAR_ADD,
         str_start: 0u64,
         str_len: 0u64,
@@ -663,22 +864,46 @@ public machine test_content_projection_postorder_round_trip_and_refusals()
     bufs.cp_in.counted_row_len = 4u64;
 
     mutable wire_writer: |wire|::WireWriter = |wire|::writer_new();
-    assert_check(|content_projections|::encode_content_projection_expression(@mutable wire_writer, @mutable bufs.wire_a[..], @bufs.cp_in) == |err|::CODEC_OK);
+    assert_check(|content_projections|::encode_content_projection_expression(
+        @mutable wire_writer,
+        @mutable bufs.wire_a[..],
+        @bufs.cp_in,
+        @bufs.cp_iv_in[..],
+        @bufs.cp_rows_in[..],
+        @bufs.cp_strs_in[..],
+        @bufs.cp_text_in[..]
+    ) == |err|::CODEC_OK);
     let len1: u64 = wire_writer.offset;
-    match len1 >= 4u64 && len1 <= 512u64 {
+    match len1 >= 4u64 && len1 <= 4096u64 {
         true -> {
             mutable wire_reader: |wire|::WireReader = |wire|::reader_new();
-            assert_check(|content_projections|::decode_content_projection_expression(@mutable wire_reader, @bufs.wire_a[..len1], @mutable bufs.cp_out) == |err|::CODEC_OK);
+            assert_check(|content_projections|::decode_content_projection_expression(
+                @mutable wire_reader,
+                @bufs.wire_a[..len1],
+                @mutable bufs.cp_out,
+                @mutable bufs.cp_iv_out[..],
+                @mutable bufs.cp_rows_out[..],
+                @mutable bufs.cp_strs_out[..],
+                @mutable bufs.cp_text_out[..],
+                @mutable bufs.cp_stack[..]
+            ) == |err|::CODEC_OK);
             assert_check(|wire|::reader_remaining(@wire_reader, @bufs.wire_a[..len1]) == 0u64);
             assert_check(bufs.cp_out.tag == |content_projections|::CP_EXPR_COUNTED_QUANTITY && bufs.cp_out.counted_row_len == 4u64);
-            assert_check(bufs.cp_out.table.rows[3u64].tag == |content_projections|::CP_SCALAR_ADD && bufs.cp_out.table.rows[3u64].left == 1u32
-                && bufs.cp_out.table.rows[3u64].right == 2u32);
+            assert_check(bufs.cp_rows_out[3u64].tag == |content_projections|::CP_SCALAR_ADD && bufs.cp_rows_out[3u64].left == 1u32 && bufs.cp_rows_out[3u64].right == 2u32);
 
             // Byte-for-byte canonical re-encode check.
             mutable wire_writer_2: |wire|::WireWriter = |wire|::writer_new();
-            assert_check(|content_projections|::encode_content_projection_expression(@mutable wire_writer_2, @mutable bufs.wire_b[..], @bufs.cp_out) == |err|::CODEC_OK);
+            assert_check(|content_projections|::encode_content_projection_expression(
+                @mutable wire_writer_2,
+                @mutable bufs.wire_b[..],
+                @bufs.cp_out,
+                @bufs.cp_iv_out[..],
+                @bufs.cp_rows_out[..],
+                @bufs.cp_strs_out[..],
+                @bufs.cp_text_out[..]
+            ) == |err|::CODEC_OK);
             let len2: u64 = wire_writer_2.offset;
-            match len2 <= 512u64 {
+            match len2 <= 4096u64 {
                 true -> {
                     assert_check(slices_equal(@bufs.wire_a[..len1], @bufs.wire_b[..len2]));
                 },
@@ -687,17 +912,202 @@ public machine test_content_projection_postorder_round_trip_and_refusals()
                 }
             };
 
-            // Negative twin 1: forward reference in last Add row (right handle = 3 == row_i) refused with CODEC_ERR_TERM_TABLE_FORWARD_REF.
+            // Negative twin 1: forward reference in last Add row refused.
             bufs.wire_a[len1 - 4u64] = 3u8;
             mutable rd_fwd: |wire|::WireReader = |wire|::reader_new();
-            assert_check(|content_projections|::decode_content_projection_expression(@mutable rd_fwd, @bufs.wire_a[..len1], @mutable bufs.cp_out) == |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
-            // Negative twin 2: non-canonical child handle (right handle = 0 instead of 2) refused with CODEC_ERR_NON_CANONICAL_TERM_TABLE.
+            assert_check(|content_projections|::decode_content_projection_expression(
+                @mutable rd_fwd,
+                @bufs.wire_a[..len1],
+                @mutable bufs.cp_out,
+                @mutable bufs.cp_iv_out[..],
+                @mutable bufs.cp_rows_out[..],
+                @mutable bufs.cp_strs_out[..],
+                @mutable bufs.cp_text_out[..],
+                @mutable bufs.cp_stack[..]
+            ) == |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+            // Negative twin 2: non-canonical child handle refused.
             bufs.wire_a[len1 - 4u64] = 0u8;
             mutable rd_nc: |wire|::WireReader = |wire|::reader_new();
-            assert_check(|content_projections|::decode_content_projection_expression(@mutable rd_nc, @bufs.wire_a[..len1], @mutable bufs.cp_out) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+            assert_check(|content_projections|::decode_content_projection_expression(
+                @mutable rd_nc,
+                @bufs.wire_a[..len1],
+                @mutable bufs.cp_out,
+                @mutable bufs.cp_iv_out[..],
+                @mutable bufs.cp_rows_out[..],
+                @mutable bufs.cp_strs_out[..],
+                @mutable bufs.cp_text_out[..],
+                @mutable bufs.cp_stack[..]
+            ) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
         },
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_content_projection_unbounded_past_legacy_caps_twins()
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    mutable bufs: FinalCodecsTestBufs;
+    // Build a 10-interval (> legacy CP_MAX_INTERVALS = 8) expression with 40 total rows (> CP_MAX_ROWS = 32),
+    // 40 strings (> CP_MAX_STRINGS = 32), and 600 bytes of text (> CP_MAX_TEXT_BYTES = 512).
+    |content_projections|::cp_table_reset(@mutable bufs.cp_in.table);
+    fill_intervals(@mutable bufs, 0u64);
+    bufs.cp_in.tag = |content_projections|::CP_EXPR_INTERVAL_SET;
+    bufs.cp_in.interval_len = 10u64;
+    bufs.cp_in.table.row_len = 40u64;
+    assert_check(bufs.cp_in.table.str_pool_len == 40u64 && bufs.cp_in.table.text_len == 600u64);
+
+    mutable wr: |wire|::WireWriter = |wire|::writer_new();
+    assert_check(|content_projections|::encode_content_projection_expression(
+        @mutable wr,
+        @mutable bufs.wire_a[..],
+        @bufs.cp_in,
+        @bufs.cp_iv_in[..],
+        @bufs.cp_rows_in[..],
+        @bufs.cp_strs_in[..],
+        @bufs.cp_text_in[..]
+    ) == |err|::CODEC_OK);
+    let encoded_len: u64 = wr.offset;
+    assert_check(encoded_len > 600u64 && encoded_len <= 4096u64);
+
+    // Negative twin: undersized intervals / rows / text slices fail closed.
+    mutable rd_short_iv: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|content_projections|::decode_content_projection_expression(
+        @mutable rd_short_iv,
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cp_out,
+        @mutable bufs.cp_iv_out[..8],
+        @mutable bufs.cp_rows_out[..],
+        @mutable bufs.cp_strs_out[..],
+        @mutable bufs.cp_text_out[..],
+        @mutable bufs.cp_stack[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    mutable rd_short_rows: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|content_projections|::decode_content_projection_expression(
+        @mutable rd_short_rows,
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cp_out,
+        @mutable bufs.cp_iv_out[..],
+        @mutable bufs.cp_rows_out[..32],
+        @mutable bufs.cp_strs_out[..],
+        @mutable bufs.cp_text_out[..],
+        @mutable bufs.cp_stack[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    mutable rd_short_text: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|content_projections|::decode_content_projection_expression(
+        @mutable rd_short_text,
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cp_out,
+        @mutable bufs.cp_iv_out[..],
+        @mutable bufs.cp_rows_out[..],
+        @mutable bufs.cp_strs_out[..],
+        @mutable bufs.cp_text_out[..512],
+        @mutable bufs.cp_stack[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+
+    // Positive twin: full decode + byte-identical canonical re-encode.
+    mutable rd: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|content_projections|::decode_content_projection_expression(
+        @mutable rd,
+        @bufs.wire_a[..encoded_len],
+        @mutable bufs.cp_out,
+        @mutable bufs.cp_iv_out[..],
+        @mutable bufs.cp_rows_out[..],
+        @mutable bufs.cp_strs_out[..],
+        @mutable bufs.cp_text_out[..],
+        @mutable bufs.cp_stack[..]
+    ) == |err|::CODEC_OK);
+    assert_check(|wire|::reader_remaining(@rd, @bufs.wire_a[..encoded_len]) == 0u64);
+    assert_check(bufs.cp_out.interval_len == 10u64 && bufs.cp_out.table.row_len == 40u64 && bufs.cp_out.table.str_pool_len == 40u64 && bufs.cp_out.table.text_len == 600u64);
+
+    mutable wr2: |wire|::WireWriter = |wire|::writer_new();
+    assert_check(|content_projections|::encode_content_projection_expression(
+        @mutable wr2,
+        @mutable bufs.wire_b[..],
+        @bufs.cp_out,
+        @bufs.cp_iv_out[..],
+        @bufs.cp_rows_out[..],
+        @bufs.cp_strs_out[..],
+        @bufs.cp_text_out[..]
+    ) == |err|::CODEC_OK);
+    assert_check(wr2.offset == encoded_len && slices_equal(@bufs.wire_a[..encoded_len], @bufs.wire_b[..encoded_len]));
+
+    machine fill_intervals(
+        bufs: @mutable FinalCodecsTestBufs,
+        index: u64
+    )
+        requires index <= 10u64
+        terminates by 10u64 - index
+        crashes? Trap
+    {
+        match index < 10u64 {
+            false -> {},
+            true -> {
+                let s15: @[u8] = "field_segment_x";
+                let r0: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(
+                    @mutable bufs.cp_in.table,
+                    @mutable bufs.cp_strs_in[..],
+                    @mutable bufs.cp_text_in[..],
+                    s15
+                );
+                let r1: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(
+                    @mutable bufs.cp_in.table,
+                    @mutable bufs.cp_strs_in[..],
+                    @mutable bufs.cp_text_in[..],
+                    s15
+                );
+                let r2: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(
+                    @mutable bufs.cp_in.table,
+                    @mutable bufs.cp_strs_in[..],
+                    @mutable bufs.cp_text_in[..],
+                    s15
+                );
+                let r3: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(
+                    @mutable bufs.cp_in.table,
+                    @mutable bufs.cp_strs_in[..],
+                    @mutable bufs.cp_text_in[..],
+                    s15
+                );
+                assert_check(r0.status == |err|::CODEC_OK && r1.status == |err|::CODEC_OK && r2.status == |err|::CODEC_OK && r3.status == |err|::CODEC_OK);
+                let base: u64 = index * 4u64;
+                bufs.cp_rows_in[base] = |content_projections|::CapacityRowWire {
+                    tag: |content_projections|::CP_SCALAR_NATURAL,
+                    str_start: r0.value,
+                    str_len: 1u64,
+                    left: 0u32,
+                    right: 0u32
+                };
+                bufs.cp_rows_in[base + 1u64] = |content_projections|::CapacityRowWire {
+                    tag: |content_projections|::CP_SCALAR_SUCCESSOR,
+                    str_start: 0u64,
+                    str_len: 0u64,
+                    left: 0u32,
+                    right: 0u32
+                };
+                bufs.cp_rows_in[base + 2u64] = |content_projections|::CapacityRowWire {
+                    tag: |content_projections|::CP_SCALAR_SUBJECT_FIELD,
+                    str_start: r1.value,
+                    str_len: 3u64,
+                    left: 0u32,
+                    right: 0u32
+                };
+                bufs.cp_rows_in[base + 3u64] = |content_projections|::CapacityRowWire {
+                    tag: |content_projections|::CP_SCALAR_SUCCESSOR,
+                    str_start: 0u64,
+                    str_len: 0u64,
+                    left: 0u32,
+                    right: 0u32
+                };
+                bufs.cp_iv_in[index] = |content_projections|::IntervalBoundsWire {
+                    start_row_offset: base,
+                    start_row_len: 2u64,
+                    end_row_offset: base + 2u64,
+                    end_row_len: 2u64
+                };
+                fill_intervals(bufs, index + 1u64)
+            }
+        };
+    }
 }

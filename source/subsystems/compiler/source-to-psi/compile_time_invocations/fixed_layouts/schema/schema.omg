@@ -6,7 +6,6 @@
 public const FIELD_CAPACITY: u64 = 64u64;
 public const CASE_PAYLOAD_CAPACITY: u64 = 32u64;
 public const CASE_CAPACITY: u64 = 32u64;
-public const MAX_RECAST_STACK: u64 = 128u64;
 
 public const FIELD_KIND_SCALAR: u8 = 0u8;
 public const FIELD_KIND_NESTED: u8 = 1u8;
@@ -576,15 +575,14 @@ data RecastStepBudget [copy] {
     max_pops: u64;
 }
 
-const MAX_RECAST_STEP_BUDGET: u64 = 16777216u64;
+const RECAST_STEP_U64_LIMIT: u64 = 18446744073709551615u64;
 
 machine compute_recast_step_budget(
     nodes: @[TypeRefNode],
     index: u64,
     accumulator: u64
 ) -> RecastStepBudget
-    requires index <= nodes.length && accumulator <= MAX_RECAST_STEP_BUDGET
-    ensures !result.ok || result.max_pops <= MAX_RECAST_STEP_BUDGET
+    requires index <= nodes.length
     terminates by nodes.length - index
 {
     let outcome: RecastStepBudget = match index < nodes.length {
@@ -599,7 +597,7 @@ machine compute_recast_step_budget(
                         false -> 0u64
                     }
             };
-            match add <= MAX_RECAST_STEP_BUDGET - accumulator {
+            match add <= RECAST_STEP_U64_LIMIT - accumulator {
                 false -> RecastStepBudget { ok: false, max_pops: 0u64 },
                 true -> compute_recast_step_budget(nodes, index + 1u64, accumulator + add)
             }
@@ -1151,20 +1149,6 @@ machine recast_storage_dfs_probe_loop(
     outcome
 }
 
-machine collect_recast_storage_wide(
-    nodes: @[TypeRefNode],
-    members: @[DataMemberRef],
-    pending_buf: @mutable [u64],
-    visited_buf: @mutable [VisitedTypeKey],
-    out_storage_ids: @mutable [u64],
-    max_pops: u64
-) -> RecastStorageOutcome
-    requires pending_buf.length >= 1u64 && visited_buf.length <= 2048u64
-{
-    mutable visited_slots: [u16; 4096];
-    recast_storage_dfs_probe_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, @mutable visited_slots[..], 4095u64, out_storage_ids, 0u64, max_pops)
-}
-
 machine recast_storage_dfs_indexed_loop(
     nodes: @[TypeRefNode],
     members: @[DataMemberRef],
@@ -1340,9 +1324,11 @@ public machine collect_recast_storage(
                 false -> RecastStorageOutcome { ok: false, count: 0u64 },
                 true -> {
                     pending_buf[0u64] = root_ref;
-                    match visited_buf.length > 12u64 && visited_buf.length <= 256u64 {
+                    // Single <= 4 KiB inline stack probe table (2048 x u16 = 4,096 B) up to
+                    // 1,024 visited entries; larger graphs fall back cleanly or use `collect_recast_storage_indexed`.
+                    match visited_buf.length > 12u64 && visited_buf.length <= 1024u64 {
                         true -> {
-                            mutable visited_slots: [u16; 512];
+                            mutable visited_slots: [u16; 2048];
                             recast_storage_dfs_probe_loop(
                                 nodes,
                                 members,
@@ -1351,17 +1337,13 @@ public machine collect_recast_storage(
                                 visited_buf,
                                 0u64,
                                 @mutable visited_slots[..],
-                                511u64,
+                                2047u64,
                                 out_storage_ids,
                                 0u64,
                                 budget.max_pops
                             )
                         },
-                        false ->
-                            match visited_buf.length > 256u64 && visited_buf.length <= 2048u64 {
-                                true -> collect_recast_storage_wide(nodes, members, pending_buf, visited_buf, out_storage_ids, budget.max_pops),
-                                false -> recast_storage_dfs_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, out_storage_ids, 0u64, budget.max_pops)
-                            }
+                        false -> recast_storage_dfs_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, out_storage_ids, 0u64, budget.max_pops)
                     }
                 }
             }

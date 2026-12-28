@@ -2,7 +2,8 @@
 // `TerminalQuotientRepresentation`, `TerminalQuotientOperation`,
 // `TerminalQuotientAdaptation`, `QuotientRelationIdentity`,
 // `QuotientPositionalRelation`, `TerminalQuotientAdaptationLicense`).
-// Mirrors `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/quotients.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/quotients.rs` 1:1
+// over caller-owned unbounded slices with zero fixed capacity ceilings.
 
 use error.omg as err;
 use wire.omg;
@@ -13,12 +14,6 @@ public const QPOS_EXACT_EQUALITY: u8 = 2u8;
 public const QLIC_MINT: u8 = 1u8;
 public const QLIC_INPUT: u8 = 2u8;
 public const QLIC_RESULT: u8 = 3u8;
-
-public const QUOT_MAX_REPS: u64 = 8u64;
-public const QUOT_MAX_OPS: u64 = 8u64;
-public const QUOT_MAX_ADAPTS: u64 = 8u64;
-public const QUOT_MAX_POS_POOL: u64 = 32u64;
-public const QUOT_MAX_TEXT_BYTES: u64 = 512u64;
 
 public data TextRange [copy] {
     start: u64;
@@ -73,22 +68,19 @@ public data QuotientAdaptationWire [copy] {
     license: QuotientLicenseWire;
 }
 
-public data QuotientCatalogWire {
+public data QuotientCatalogHeader [copy] {
     rep_len: u64;
-    reps: [QuotientRepresentationWire; 8];
     op_len: u64;
-    ops: [QuotientOperationWire; 8];
     adapt_len: u64;
-    adapts: [QuotientAdaptationWire; 8];
     pos_pool_len: u64;
-    pos_pool: [QuotientPositionalWire; 32];
     text_len: u64;
-    text: [u8; 512];
 }
 
 public machine quotient_catalog_reset(
-    cat: @mutable QuotientCatalogWire
-) {
+    cat: @mutable QuotientCatalogHeader
+)
+    reaches none
+{
     cat.rep_len = 0u64;
     cat.op_len = 0u64;
     cat.adapt_len = 0u64;
@@ -97,13 +89,16 @@ public machine quotient_catalog_reset(
 }
 
 public machine quotient_append_text(
-    cat: @mutable QuotientCatalogWire,
+    cat: @mutable QuotientCatalogHeader,
+    text: @mutable [u8],
     source: @[u8]
-) -> TextRange {
+) -> TextRange
+    reaches none
+{
     let start: u64 = cat.text_len;
-    let outcome: TextRange = match start <= QUOT_MAX_TEXT_BYTES && source.length <= QUOT_MAX_TEXT_BYTES - start {
+    let outcome: TextRange = match start <= text.length && source.length <= text.length - start {
         true -> {
-            copy_loop(@mutable cat.text[..], start, source, 0u64);
+            copy_loop(text, start, source, 0u64);
             cat.text_len = start + source.length;
             TextRange { start: start, len: source.length }
         },
@@ -118,6 +113,7 @@ public machine quotient_append_text(
         index: u64
     )
         requires base <= destination.length && source.length <= destination.length - base && index <= source.length
+        reaches none
         terminates by source.length - index
     {
         match index < source.length {
@@ -135,7 +131,9 @@ machine write_text_range(
     buffer: @mutable [u8],
     text: @[u8],
     range: TextRange
-) -> u8 {
+) -> u8
+    reaches none
+{
     let outcome: u8 = match range.start <= text.length && range.len <= text.length - range.start {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
@@ -149,20 +147,23 @@ machine write_text_range(
 machine read_text_into(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    cat: @mutable QuotientCatalogWire,
+    cat: @mutable QuotientCatalogHeader,
+    text: @mutable [u8],
     out_range: @mutable TextRange
-) -> u8 {
+) -> u8
+    reaches none
+{
     let string_span_read: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
     let outcome: u8 = match string_span_read.status != |err|::CODEC_OK {
         true -> string_span_read.status,
         false -> {
             let start: u64 = cat.text_len;
-            match string_span_read.start <= bytes.length && string_span_read.len <= bytes.length - string_span_read.start && start <= QUOT_MAX_TEXT_BYTES
-                    && string_span_read.len <= QUOT_MAX_TEXT_BYTES - start {
+            match string_span_read.start <= bytes.length && string_span_read.len <= bytes.length - string_span_read.start && start <= text.length
+                    && string_span_read.len <= text.length - start {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
                     let end: u64 = string_span_read.start + string_span_read.len;
-                    let range_value: TextRange = quotient_append_text(cat, @bytes[string_span_read.start..end]);
+                    let range_value: TextRange = quotient_append_text(cat, text, @bytes[string_span_read.start..end]);
                     out_range.start = range_value.start;
                     out_range.len = range_value.len;
                     |err|::CODEC_OK
@@ -178,7 +179,9 @@ machine write_relation(
     buffer: @mutable [u8],
     text: @[u8],
     rel: QuotientRelationWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let quotient_declaration_write_status: u8 = write_text_range(writer, buffer, text, rel.quotient_declaration);
     let outcome: u8 = match quotient_declaration_write_status != |err|::CODEC_OK {
         true -> quotient_declaration_write_status,
@@ -202,26 +205,29 @@ machine write_relation(
 machine read_relation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    cat: @mutable QuotientCatalogWire,
+    cat: @mutable QuotientCatalogHeader,
+    text: @mutable [u8],
     output: @mutable QuotientRelationWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     mutable text_range: TextRange = TextRange { start: 0u64, len: 0u64 };
     mutable text_range_2: TextRange = TextRange { start: 0u64, len: 0u64 };
     mutable text_range_3: TextRange = TextRange { start: 0u64, len: 0u64 };
     mutable text_range_4: TextRange = TextRange { start: 0u64, len: 0u64 };
-    let read_text_into_status: u8 = read_text_into(reader, bytes, cat, @mutable text_range);
+    let read_text_into_status: u8 = read_text_into(reader, bytes, cat, text, @mutable text_range);
     let outcome: u8 = match read_text_into_status != |err|::CODEC_OK {
         true -> read_text_into_status,
         false -> {
-            let read_text_into_status_2: u8 = read_text_into(reader, bytes, cat, @mutable text_range_2);
+            let read_text_into_status_2: u8 = read_text_into(reader, bytes, cat, text, @mutable text_range_2);
             match read_text_into_status_2 != |err|::CODEC_OK {
                 true -> read_text_into_status_2,
                 false -> {
-                    let read_text_into_status_3: u8 = read_text_into(reader, bytes, cat, @mutable text_range_3);
+                    let read_text_into_status_3: u8 = read_text_into(reader, bytes, cat, text, @mutable text_range_3);
                     match read_text_into_status_3 != |err|::CODEC_OK {
                         true -> read_text_into_status_3,
                         false -> {
-                            let read_text_into_status_4: u8 = read_text_into(reader, bytes, cat, @mutable text_range_4);
+                            let read_text_into_status_4: u8 = read_text_into(reader, bytes, cat, text, @mutable text_range_4);
                             match read_text_into_status_4 != |err|::CODEC_OK {
                                 true -> read_text_into_status_4,
                                 false -> {
@@ -246,7 +252,9 @@ machine write_positional(
     buffer: @mutable [u8],
     text: @[u8],
     position: QuotientPositionalWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let outcome: u8 = match position.tag {
         1u8 -> {
             let s0: u8 = |wire|::write_u8(writer, buffer, 1u8);
@@ -276,9 +284,12 @@ machine write_positional(
 machine read_positional(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    cat: @mutable QuotientCatalogWire,
+    cat: @mutable QuotientCatalogHeader,
+    text: @mutable [u8],
     output: @mutable QuotientPositionalWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match tag_result.status != |err|::CODEC_OK {
         true -> tag_result.status,
@@ -291,7 +302,7 @@ machine read_positional(
                         carrier_type: TextRange { start: 0u64, len: 0u64 },
                         relation: TextRange { start: 0u64, len: 0u64 }
                     };
-                    let read_relation_status: u8 = read_relation(reader, bytes, cat, @mutable rel);
+                    let read_relation_status: u8 = read_relation(reader, bytes, cat, text, @mutable rel);
                     match read_relation_status != |err|::CODEC_OK {
                         true -> read_relation_status,
                         false -> {
@@ -306,11 +317,11 @@ machine read_positional(
                 2u8 -> {
                     mutable pt: TextRange = TextRange { start: 0u64, len: 0u64 };
                     mutable rt: TextRange = TextRange { start: 0u64, len: 0u64 };
-                    let read_text_into_status: u8 = read_text_into(reader, bytes, cat, @mutable pt);
+                    let read_text_into_status: u8 = read_text_into(reader, bytes, cat, text, @mutable pt);
                     match read_text_into_status != |err|::CODEC_OK {
                         true -> read_text_into_status,
                         false -> {
-                            let read_text_into_status_2: u8 = read_text_into(reader, bytes, cat, @mutable rt);
+                            let read_text_into_status_2: u8 = read_text_into(reader, bytes, cat, text, @mutable rt);
                             match read_text_into_status_2 != |err|::CODEC_OK {
                                 true -> read_text_into_status_2,
                                 false -> {
@@ -339,7 +350,9 @@ machine write_license(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     lic: QuotientLicenseWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let outcome: u8 = match lic.tag {
         1u8 -> |wire|::write_u8(writer, buffer, 1u8),
         2u8 -> {
@@ -371,7 +384,9 @@ machine read_license(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     output: @mutable QuotientLicenseWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match tag_result.status != |err|::CODEC_OK {
         true -> tag_result.status,
@@ -422,17 +437,24 @@ machine read_license(
 public machine encode_quotient_catalog(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    cat: @QuotientCatalogWire
-) -> u8 {
-    let outcome: u8 = match cat.rep_len > QUOT_MAX_REPS || cat.op_len > QUOT_MAX_OPS || cat.adapt_len > QUOT_MAX_ADAPTS || cat.pos_pool_len > QUOT_MAX_POS_POOL
-            || cat.text_len > QUOT_MAX_TEXT_BYTES {
+    cat: @QuotientCatalogHeader,
+    reps: @[QuotientRepresentationWire],
+    ops: @[QuotientOperationWire],
+    adapts: @[QuotientAdaptationWire],
+    pos_pool: @[QuotientPositionalWire],
+    text: @[u8]
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match cat.rep_len > reps.length || cat.op_len > ops.length || cat.adapt_len > adapts.length || cat.pos_pool_len > pos_pool.length
+            || cat.text_len > text.length {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         false -> {
             let rep_length_write_status: u8 = |wire|::write_len(writer, buffer, cat.rep_len);
             match rep_length_write_status != |err|::CODEC_OK {
                 true -> rep_length_write_status,
                 false -> {
-                    let reps_write_status: u8 = write_reps(writer, buffer, cat, 0u64);
+                    let reps_write_status: u8 = write_reps(writer, buffer, cat, reps, text, 0u64);
                     match reps_write_status != |err|::CODEC_OK {
                         true -> reps_write_status,
                         false -> {
@@ -440,14 +462,14 @@ public machine encode_quotient_catalog(
                             match operation_length_write_status != |err|::CODEC_OK {
                                 true -> operation_length_write_status,
                                 false -> {
-                                    let operations_write_status: u8 = write_ops(writer, buffer, cat, 0u64);
+                                    let operations_write_status: u8 = write_ops(writer, buffer, cat, ops, pos_pool, text, 0u64);
                                     match operations_write_status != |err|::CODEC_OK {
                                         true -> operations_write_status,
                                         false -> {
                                             let adapt_length_write_status: u8 = |wire|::write_len(writer, buffer, cat.adapt_len);
                                             match adapt_length_write_status != |err|::CODEC_OK {
                                                 true -> adapt_length_write_status,
-                                                false -> write_adapts(writer, buffer, cat, 0u64)
+                                                false -> write_adapts(writer, buffer, cat, adapts, 0u64)
                                             }
                                         }
                                     }
@@ -464,15 +486,18 @@ public machine encode_quotient_catalog(
     machine write_reps(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
-        cat: @QuotientCatalogWire,
+        cat: @QuotientCatalogHeader,
+        reps: @[QuotientRepresentationWire],
+        text: @[u8],
         index: u64
     ) -> u8
-        requires cat.rep_len <= QUOT_MAX_REPS && cat.text_len <= QUOT_MAX_TEXT_BYTES && index <= cat.rep_len
+        requires cat.rep_len <= reps.length && cat.text_len <= text.length && index <= cat.rep_len
+        reaches none
         terminates by cat.rep_len - index
     {
         let outcome: u8 = match index < cat.rep_len {
             true -> {
-                let rep: QuotientRepresentationWire = cat.reps[index];
+                let rep: QuotientRepresentationWire = reps[index];
                 let s0: u8 = |wire|::write_id(writer, buffer, rep.quotient);
                 match s0 != |err|::CODEC_OK {
                     true -> s0,
@@ -489,10 +514,10 @@ public machine encode_quotient_catalog(
                                         match s3 != |err|::CODEC_OK {
                                             true -> s3,
                                             false -> {
-                                                let s4: u8 = write_relation(writer, buffer, @cat.text[..cat.text_len], rep.formation);
+                                                let s4: u8 = write_relation(writer, buffer, @text[..cat.text_len], rep.formation);
                                                 match s4 != |err|::CODEC_OK {
                                                     true -> s4,
-                                                    false -> write_reps(writer, buffer, cat, index + 1u64)
+                                                    false -> write_reps(writer, buffer, cat, reps, text, index + 1u64)
                                                 }
                                             }
                                         }
@@ -511,15 +536,19 @@ public machine encode_quotient_catalog(
     machine write_ops(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
-        cat: @QuotientCatalogWire,
+        cat: @QuotientCatalogHeader,
+        ops: @[QuotientOperationWire],
+        pos_pool: @[QuotientPositionalWire],
+        text: @[u8],
         index: u64
     ) -> u8
-        requires cat.op_len <= QUOT_MAX_OPS && cat.pos_pool_len <= QUOT_MAX_POS_POOL && cat.text_len <= QUOT_MAX_TEXT_BYTES && index <= cat.op_len
+        requires cat.op_len <= ops.length && cat.pos_pool_len <= pos_pool.length && cat.text_len <= text.length && index <= cat.op_len
+        reaches none
         terminates by cat.op_len - index
     {
         let outcome: u8 = match index < cat.op_len {
             true -> {
-                let operation: QuotientOperationWire = cat.ops[index];
+                let operation: QuotientOperationWire = ops[index];
                 match operation.input_start <= cat.pos_pool_len && operation.input_len <= cat.pos_pool_len - operation.input_start {
                     false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                     true -> {
@@ -539,19 +568,23 @@ public machine encode_quotient_catalog(
                                                 match s3 != |err|::CODEC_OK {
                                                     true -> s3,
                                                     false -> {
-                                                        let s4: u8 = write_pos_slice(writer, buffer, cat, operation.input_start, operation.input_len, 0u64);
+                                                        let s4: u8 = write_pos_slice(
+                                                            writer,
+                                                            buffer,
+                                                            cat,
+                                                            pos_pool,
+                                                            text,
+                                                            operation.input_start,
+                                                            operation.input_len,
+                                                            0u64
+                                                        );
                                                         match s4 != |err|::CODEC_OK {
                                                             true -> s4,
                                                             false -> {
-                                                                let s5: u8 = write_positional(
-                                                                    writer,
-                                                                    buffer,
-                                                                    @cat.text[..cat.text_len],
-                                                                    operation.result_relation
-                                                                );
+                                                                let s5: u8 = write_positional(writer, buffer, @text[..cat.text_len], operation.result_relation);
                                                                 match s5 != |err|::CODEC_OK {
                                                                     true -> s5,
-                                                                    false -> write_ops(writer, buffer, cat, index + 1u64)
+                                                                    false -> write_ops(writer, buffer, cat, ops, pos_pool, text, index + 1u64)
                                                                 }
                                                             }
                                                         }
@@ -574,24 +607,27 @@ public machine encode_quotient_catalog(
     machine write_pos_slice(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
-        cat: @QuotientCatalogWire,
+        cat: @QuotientCatalogHeader,
+        pos_pool: @[QuotientPositionalWire],
+        text: @[u8],
         base: u64,
         length: u64,
         inner_index: u64
     ) -> u8
-        requires cat.pos_pool_len <= QUOT_MAX_POS_POOL
-            && cat.text_len <= QUOT_MAX_TEXT_BYTES
+        requires cat.pos_pool_len <= pos_pool.length
+            && cat.text_len <= text.length
             && base <= cat.pos_pool_len
             && length <= cat.pos_pool_len - base
             && inner_index <= length
+        reaches none
         terminates by length - inner_index
     {
         let outcome: u8 = match inner_index < length {
             true -> {
-                let position_pool_write_status: u8 = write_positional(writer, buffer, @cat.text[..cat.text_len], cat.pos_pool[base + inner_index]);
+                let position_pool_write_status: u8 = write_positional(writer, buffer, @text[..cat.text_len], pos_pool[base + inner_index]);
                 match position_pool_write_status != |err|::CODEC_OK {
                     true -> position_pool_write_status,
-                    false -> write_pos_slice(writer, buffer, cat, base, length, inner_index + 1u64)
+                    false -> write_pos_slice(writer, buffer, cat, pos_pool, text, base, length, inner_index + 1u64)
                 }
             },
             false -> |err|::CODEC_OK
@@ -602,15 +638,17 @@ public machine encode_quotient_catalog(
     machine write_adapts(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
-        cat: @QuotientCatalogWire,
+        cat: @QuotientCatalogHeader,
+        adapts: @[QuotientAdaptationWire],
         index: u64
     ) -> u8
-        requires cat.adapt_len <= QUOT_MAX_ADAPTS && index <= cat.adapt_len
+        requires cat.adapt_len <= adapts.length && index <= cat.adapt_len
+        reaches none
         terminates by cat.adapt_len - index
     {
         let outcome: u8 = match index < cat.adapt_len {
             true -> {
-                let ad: QuotientAdaptationWire = cat.adapts[index];
+                let ad: QuotientAdaptationWire = adapts[index];
                 let s0: u8 = |wire|::write_id(writer, buffer, ad.machine_id);
                 match s0 != |err|::CODEC_OK {
                     true -> s0,
@@ -642,7 +680,7 @@ public machine encode_quotient_catalog(
                                                                         let license_write_status: u8 = write_license(writer, buffer, ad.license);
                                                                         match license_write_status != |err|::CODEC_OK {
                                                                             true -> license_write_status,
-                                                                            false -> write_adapts(writer, buffer, cat, index + 1u64)
+                                                                            false -> write_adapts(writer, buffer, cat, adapts, index + 1u64)
                                                                         }
                                                                     }
                                                                 }
@@ -667,8 +705,15 @@ public machine encode_quotient_catalog(
 
 public machine decode_quotient_catalog(
     bytes: @[u8],
-    out: @mutable QuotientCatalogWire
-) -> u8 {
+    out: @mutable QuotientCatalogHeader,
+    reps: @mutable [QuotientRepresentationWire],
+    ops: @mutable [QuotientOperationWire],
+    adapts: @mutable [QuotientAdaptationWire],
+    pos_pool: @mutable [QuotientPositionalWire],
+    text: @mutable [u8]
+) -> u8
+    reaches none
+{
     quotient_catalog_reset(out);
     mutable reader: |wire|::WireReader = |wire|::reader_new();
     let rcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -676,10 +721,10 @@ public machine decode_quotient_catalog(
         true -> rcnt.status,
         false -> {
             let rn: u64 = rcnt.value;
-            match rn > QUOT_MAX_REPS {
+            match rn > reps.length {
                 true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 false -> {
-                    let sr: u8 = read_reps(@mutable reader, bytes, out, rn, 0u64);
+                    let sr: u8 = read_reps(@mutable reader, bytes, out, reps, text, rn, 0u64);
                     match sr != |err|::CODEC_OK {
                         true -> sr,
                         false -> {
@@ -689,10 +734,10 @@ public machine decode_quotient_catalog(
                                 true -> ocnt.status,
                                 false -> {
                                     let on: u64 = ocnt.value;
-                                    match on > QUOT_MAX_OPS {
+                                    match on > ops.length {
                                         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                         false -> {
-                                            let so: u8 = read_ops(@mutable reader, bytes, out, on, 0u64);
+                                            let so: u8 = read_ops(@mutable reader, bytes, out, ops, pos_pool, text, on, 0u64);
                                             match so != |err|::CODEC_OK {
                                                 true -> so,
                                                 false -> {
@@ -702,10 +747,10 @@ public machine decode_quotient_catalog(
                                                         true -> acnt.status,
                                                         false -> {
                                                             let an: u64 = acnt.value;
-                                                            match an > QUOT_MAX_ADAPTS {
+                                                            match an > adapts.length {
                                                                 true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                                                 false -> {
-                                                                    let sa: u8 = read_adapts(@mutable reader, bytes, out, an, 0u64);
+                                                                    let sa: u8 = read_adapts(@mutable reader, bytes, adapts, an, 0u64);
                                                                     match sa != |err|::CODEC_OK {
                                                                         true -> sa,
                                                                         false -> {
@@ -737,11 +782,14 @@ public machine decode_quotient_catalog(
     machine read_reps(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        out: @mutable QuotientCatalogWire,
+        out: @mutable QuotientCatalogHeader,
+        reps: @mutable [QuotientRepresentationWire],
+        text: @mutable [u8],
         count: u64,
         index: u64
     ) -> u8
-        requires count <= QUOT_MAX_REPS && index <= count
+        requires count <= reps.length && index <= count
+        reaches none
         terminates by count - index
     {
         let outcome: u8 = match index < count {
@@ -768,18 +816,18 @@ public machine decode_quotient_catalog(
                                                     carrier_type: TextRange { start: 0u64, len: 0u64 },
                                                     relation: TextRange { start: 0u64, len: 0u64 }
                                                 };
-                                                let sr: u8 = read_relation(reader, bytes, out, @mutable rel);
+                                                let sr: u8 = read_relation(reader, bytes, out, text, @mutable rel);
                                                 match sr != |err|::CODEC_OK {
                                                     true -> sr,
                                                     false -> {
-                                                        out.reps[index] = QuotientRepresentationWire {
+                                                        reps[index] = QuotientRepresentationWire {
                                                             quotient: quotient_read.value,
                                                             carrier: c_res.value,
                                                             quotient_storage_identity: quotient_storage_identity_read.value,
                                                             carrier_storage_identity: carrier_storage_identity_read.value,
                                                             formation: rel
                                                         };
-                                                        read_reps(reader, bytes, out, count, index + 1u64)
+                                                        read_reps(reader, bytes, out, reps, text, count, index + 1u64)
                                                     }
                                                 }
                                             }
@@ -799,11 +847,15 @@ public machine decode_quotient_catalog(
     machine read_ops(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        out: @mutable QuotientCatalogWire,
+        out: @mutable QuotientCatalogHeader,
+        ops: @mutable [QuotientOperationWire],
+        pos_pool: @mutable [QuotientPositionalWire],
+        text: @mutable [u8],
         count: u64,
         index: u64
     ) -> u8
-        requires count <= QUOT_MAX_OPS && index <= count
+        requires count <= ops.length && index <= count
+        reaches none
         terminates by count - index
     {
         let outcome: u8 = match index < count {
@@ -826,10 +878,10 @@ public machine decode_quotient_catalog(
                                             false -> {
                                                 let in_n: u64 = in_cnt.value;
                                                 let pool_base: u64 = out.pos_pool_len;
-                                                match pool_base <= QUOT_MAX_POS_POOL && in_n <= QUOT_MAX_POS_POOL - pool_base {
+                                                match pool_base <= pos_pool.length && in_n <= pos_pool.length - pool_base {
                                                     false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                                     true -> {
-                                                        let sin: u8 = read_pos_into_pool(reader, bytes, out, pool_base, in_n, 0u64);
+                                                        let sin: u8 = read_pos_into_pool(reader, bytes, out, pos_pool, text, pool_base, in_n, 0u64);
                                                         match sin != |err|::CODEC_OK {
                                                             true -> sin,
                                                             false -> {
@@ -845,11 +897,11 @@ public machine decode_quotient_catalog(
                                                                     public_type: TextRange { start: 0u64, len: 0u64 },
                                                                     representative_type: TextRange { start: 0u64, len: 0u64 }
                                                                 };
-                                                                let srp: u8 = read_positional(reader, bytes, out, @mutable result_position);
+                                                                let srp: u8 = read_positional(reader, bytes, out, text, @mutable result_position);
                                                                 match srp != |err|::CODEC_OK {
                                                                     true -> srp,
                                                                     false -> {
-                                                                        out.ops[index] = QuotientOperationWire {
+                                                                        ops[index] = QuotientOperationWire {
                                                                             public_machine: public_machine_read.value,
                                                                             representative_machine: representative_machine_read.value,
                                                                             call: call_result.value,
@@ -857,7 +909,7 @@ public machine decode_quotient_catalog(
                                                                             input_len: in_n,
                                                                             result_relation: result_position
                                                                         };
-                                                                        read_ops(reader, bytes, out, count, index + 1u64)
+                                                                        read_ops(reader, bytes, out, ops, pos_pool, text, count, index + 1u64)
                                                                     }
                                                                 }
                                                             }
@@ -881,12 +933,15 @@ public machine decode_quotient_catalog(
     machine read_pos_into_pool(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        out: @mutable QuotientCatalogWire,
+        out: @mutable QuotientCatalogHeader,
+        pos_pool: @mutable [QuotientPositionalWire],
+        text: @mutable [u8],
         base: u64,
         length: u64,
         inner_index: u64
     ) -> u8
-        requires base <= QUOT_MAX_POS_POOL && length <= QUOT_MAX_POS_POOL - base && inner_index <= length
+        requires base <= pos_pool.length && length <= pos_pool.length - base && inner_index <= length
+        reaches none
         terminates by length - inner_index
     {
         let outcome: u8 = match inner_index < length {
@@ -902,12 +957,12 @@ public machine decode_quotient_catalog(
                     public_type: TextRange { start: 0u64, len: 0u64 },
                     representative_type: TextRange { start: 0u64, len: 0u64 }
                 };
-                let read_positional_status: u8 = read_positional(reader, bytes, out, @mutable position);
+                let read_positional_status: u8 = read_positional(reader, bytes, out, text, @mutable position);
                 match read_positional_status != |err|::CODEC_OK {
                     true -> read_positional_status,
                     false -> {
-                        out.pos_pool[base + inner_index] = position;
-                        read_pos_into_pool(reader, bytes, out, base, length, inner_index + 1u64)
+                        pos_pool[base + inner_index] = position;
+                        read_pos_into_pool(reader, bytes, out, pos_pool, text, base, length, inner_index + 1u64)
                     }
                 }
             },
@@ -919,11 +974,12 @@ public machine decode_quotient_catalog(
     machine read_adapts(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        out: @mutable QuotientCatalogWire,
+        adapts: @mutable [QuotientAdaptationWire],
         count: u64,
         index: u64
     ) -> u8
-        requires count <= QUOT_MAX_ADAPTS && index <= count
+        requires count <= adapts.length && index <= count
+        reaches none
         terminates by count - index
     {
         let outcome: u8 = match index < count {
@@ -965,7 +1021,7 @@ public machine decode_quotient_catalog(
                                                                         match sl != |err|::CODEC_OK {
                                                                             true -> sl,
                                                                             false -> {
-                                                                                out.adapts[index] = QuotientAdaptationWire {
+                                                                                adapts[index] = QuotientAdaptationWire {
                                                                                     machine_id: machine_id_read.value,
                                                                                     copy_id: c_res.value,
                                                                                     source: source_read.value,
@@ -975,7 +1031,7 @@ public machine decode_quotient_catalog(
                                                                                     representation: rep_result.value,
                                                                                     license: lic
                                                                                 };
-                                                                                read_adapts(reader, bytes, out, count, index + 1u64)
+                                                                                read_adapts(reader, bytes, adapts, count, index + 1u64)
                                                                             }
                                                                         }
                                                                     }

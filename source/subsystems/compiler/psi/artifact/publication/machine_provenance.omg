@@ -1,6 +1,7 @@
 // Machine provenance, caller-chain attribution, and record-storage codec.
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs`
-// in the self-host Omega subset with zero heap allocations.
+// in the self-host Omega subset over pure caller-owned unbounded slices, with
+// compatibility wrappers for legacy `TerminalMachineProvenance` / `ProvBfsScratch`.
 
 use {omega_arena}/direct_probe.omg;
 use {omega_arena}/epoch_marks.omg;
@@ -10,11 +11,11 @@ use {omega_record_storage}/writer.omg;
 use {omega_source_text}/source_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
-// Hold a name for every machine in a full published module.
+// Compatibility sizing constants for legacy `TerminalMachineProvenance` / `ProvBfsScratch` wrappers.
+// Core `prov_*_slices` routines have no fixed-capacity ceilings and operate on any caller slice length.
 public const PROV_MAX_MACHINES: u64 = 65536u64;
 public const PROV_MAX_CALLERS: u64 = PROV_MAX_MACHINES;
 public const PROV_MAX_STRINGS: u64 = PROV_MAX_MACHINES * 64u64;
-public const PROV_MAX_EDGES: u64 = 512u64;
 
 public data TextSpan [copy] {
     start: u32;
@@ -53,6 +54,17 @@ public data ProviderCandidateEdge [copy] {
     candidate: u64;
 }
 
+public data ProvenanceHeader [copy] {
+    machine_count: u64;
+    caller_count: u64;
+    string_len: u64;
+}
+
+public data ProvBfsScratchHeader [copy] {
+    visited_hdr: |epoch_marks|::EpochMarksHeader;
+    ext_visited_hdr: |direct_probe|::DirectProbeHeader;
+}
+
 public data TerminalMachineProvenance {
     machine_count: u64;
     machines: [MachineNameEntry; PROV_MAX_MACHINES];
@@ -82,8 +94,6 @@ public data SourceSpanLookup [copy] {
     span: |source_text|::SourceSpan;
 }
 
-const PROV_EXT_VISITED_SLOTS: u64 = 1024u64;
-
 public data ProvBfsScratch {
     queue: [u64; PROV_MAX_MACHINES];
     visited_hdr: |epoch_marks|::EpochMarksHeader;
@@ -105,40 +115,20 @@ public machine text_span_empty(
     TextSpan { start: 0u32, len: 0u32 }
 }
 
+public machine prov_header_init(
+    header: @mutable ProvenanceHeader
+) {
+    header.machine_count = 0u64;
+    header.caller_count = 0u64;
+    header.string_len = 0u64;
+}
+
 public machine prov_init(
     position: @mutable TerminalMachineProvenance
 ) {
     position.machine_count = 0u64;
     position.caller_count = 0u64;
     position.string_len = 0u64;
-}
-
-machine prov_push_str(
-    position: @mutable TerminalMachineProvenance,
-    bytes: @[u8]
-) -> TextSpan {
-    let string_length: u64 = position.string_len;
-    let outcome: TextSpan = match string_length <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - string_length {
-        true -> {
-            copy_bytes(position, string_length, bytes, 0u64);
-            position.string_len = string_length + bytes.length;
-            TextSpan { start: string_length as u32, len: bytes.length as u32 }
-        },
-        false -> text_span_empty()
-    };
-    outcome
-
-    machine copy_bytes(
-        position: @mutable TerminalMachineProvenance,
-        base: u64,
-        bytes: @[u8],
-        byte_index: u64
-    )
-        requires byte_index <= bytes.length && base <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - base
-        terminates by bytes.length - byte_index
-    {
-        copy_string_words(@mutable position.strings[base + byte_index..base + bytes.length], @bytes[byte_index..bytes.length], 0u64);
-    }
 }
 
 machine copy_string_words(
@@ -170,33 +160,51 @@ machine copy_string_words(
     };
 }
 
-machine find_machine_lb(
-    position: @TerminalMachineProvenance,
-    machine: u64,
+machine prov_push_str_slice(
+    header: @mutable ProvenanceHeader,
+    strings: @mutable [u8],
+    bytes: @[u8]
+) -> TextSpan {
+    let string_length: u64 = header.string_len;
+    let outcome: TextSpan = match string_length <= strings.length && bytes.length <= strings.length - string_length && string_length <= 4294967295u64
+            && bytes.length <= 4294967295u64 {
+        true -> {
+            copy_string_words(@mutable strings[string_length..string_length + bytes.length], bytes, 0u64);
+            header.string_len = string_length + bytes.length;
+            TextSpan { start: string_length as u32, len: bytes.length as u32 }
+        },
+        false -> text_span_empty()
+    };
+    outcome
+}
+
+machine find_machine_lb_slice(
+    machines: @[MachineNameEntry],
+    machine_id: u64,
     low_index: u64,
     remaining_span: u64
 ) -> u64
-    requires low_index <= PROV_MAX_MACHINES && remaining_span <= PROV_MAX_MACHINES - low_index
-    ensures result <= PROV_MAX_MACHINES
+    requires low_index <= machines.length && remaining_span <= machines.length - low_index
+    ensures result <= machines.length
     terminates by remaining_span
 {
     let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
             let tail_span: u64 = remaining_span - half_span;
-            match half_span < remaining_span && half_span <= PROV_MAX_MACHINES - low_index && tail_span >= 1u64 {
+            match half_span < remaining_span && half_span <= machines.length - low_index && tail_span >= 1u64 {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    match position.machines[middle_index].machine < machine {
+                    match machines[middle_index].machine < machine_id {
                         true -> {
                             let next_low: u64 = middle_index + 1u64;
                             let next_span: u64 = tail_span - 1u64;
-                            match next_low <= PROV_MAX_MACHINES && next_span <= PROV_MAX_MACHINES - next_low {
-                                true -> find_machine_lb(position, machine, next_low, next_span),
+                            match next_low <= machines.length && next_span <= machines.length - next_low {
+                                true -> find_machine_lb_slice(machines, machine_id, next_low, next_span),
                                 false -> low_index
                             }
                         },
-                        false -> find_machine_lb(position, machine, low_index, half_span)
+                        false -> find_machine_lb_slice(machines, machine_id, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -207,33 +215,33 @@ machine find_machine_lb(
     outcome
 }
 
-machine find_caller_lb(
-    position: @TerminalMachineProvenance,
-    machine: u64,
+machine find_caller_lb_slice(
+    callers: @[CallerEdge],
+    machine_id: u64,
     low_index: u64,
     remaining_span: u64
 ) -> u64
-    requires low_index <= PROV_MAX_CALLERS && remaining_span <= PROV_MAX_CALLERS - low_index
-    ensures result <= PROV_MAX_CALLERS
+    requires low_index <= callers.length && remaining_span <= callers.length - low_index
+    ensures result <= callers.length
     terminates by remaining_span
 {
     let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
             let tail_span: u64 = remaining_span - half_span;
-            match half_span < remaining_span && half_span <= PROV_MAX_CALLERS - low_index && tail_span >= 1u64 {
+            match half_span < remaining_span && half_span <= callers.length - low_index && tail_span >= 1u64 {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    match position.callers[middle_index].machine < machine {
+                    match callers[middle_index].machine < machine_id {
                         true -> {
                             let next_low: u64 = middle_index + 1u64;
                             let next_span: u64 = tail_span - 1u64;
-                            match next_low <= PROV_MAX_CALLERS && next_span <= PROV_MAX_CALLERS - next_low {
-                                true -> find_caller_lb(position, machine, next_low, next_span),
+                            match next_low <= callers.length && next_span <= callers.length - next_low {
+                                true -> find_caller_lb_slice(callers, machine_id, next_low, next_span),
                                 false -> low_index
                             }
                         },
-                        false -> find_caller_lb(position, machine, low_index, half_span)
+                        false -> find_caller_lb_slice(callers, machine_id, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -244,92 +252,89 @@ machine find_caller_lb(
     outcome
 }
 
-machine shift_machines_right(
-    position: @mutable TerminalMachineProvenance,
+machine shift_machines_right_slice(
+    machines: @mutable [MachineNameEntry],
     from_index: u64,
     slot_index: u64
 )
-    requires from_index <= slot_index && slot_index < PROV_MAX_MACHINES
+    requires from_index <= slot_index && slot_index < machines.length
     terminates by slot_index - from_index
 {
     match slot_index > from_index {
         true -> {
-            position.machines[slot_index] = position.machines[slot_index - 1u64];
-            shift_machines_right(position, from_index, slot_index - 1u64)
+            machines[slot_index] = machines[slot_index - 1u64];
+            shift_machines_right_slice(machines, from_index, slot_index - 1u64)
         },
         false -> {}
     };
 }
 
-machine shift_callers_right(
-    position: @mutable TerminalMachineProvenance,
+machine shift_callers_right_slice(
+    callers: @mutable [CallerEdge],
     from_index: u64,
     slot_index: u64
 )
-    requires from_index <= slot_index && slot_index < PROV_MAX_CALLERS
+    requires from_index <= slot_index && slot_index < callers.length
     terminates by slot_index - from_index
 {
     match slot_index > from_index {
         true -> {
-            position.callers[slot_index] = position.callers[slot_index - 1u64];
-            shift_callers_right(position, from_index, slot_index - 1u64)
+            callers[slot_index] = callers[slot_index - 1u64];
+            shift_callers_right_slice(callers, from_index, slot_index - 1u64)
         },
         false -> {}
     };
 }
 
 // O(1) empty/range/endpoint + dense 1-based probe with binary-search fallback for machine table lookup.
-machine find_machine_slot(
-    position: @TerminalMachineProvenance,
-    machine: u64,
+machine find_machine_slot_slice(
+    machines: @[MachineNameEntry],
+    machine_id: u64,
     machine_count: u64
 ) -> u64
-    requires machine_count <= PROV_MAX_MACHINES
-    ensures result <= PROV_MAX_MACHINES
+    requires machine_count <= machines.length
+    ensures result <= machines.length
 {
     let outcome: u64 = match machine_count == 0u64 {
         true -> 0u64,
         false -> {
-            let first_id: u64 = position.machines[0u64].
+            let first_id: u64 = machines[0u64].
 
             machine;
 
-            match machine < first_id {
+            match machine_id < first_id {
                 true -> machine_count,
                 false ->
-                    match machine == first_id {
+                    match machine_id == first_id {
                         true -> 0u64,
                         false -> {
                             let last_index: u64 = machine_count - 1u64;
-                            let last_id: u64 = position.machines[last_index].
+                            let last_id: u64 = machines[last_index].
 
                             machine;
 
-                            match machine > last_id {
+                            match machine_id > last_id {
                                 true -> machine_count,
                                 false ->
-                                    match machine == last_id {
+                                    match machine_id == last_id {
                                         true -> last_index,
                                         false ->
-                                            match machine > 0u64 && machine -1u64 < machine_count {
+                                            match machine_id > 0u64 && machine_id - 1u64 < machine_count {
                                                 true -> {
-                                                    let slot: u64 =
-
-                                                    machine -1u64;
-
-                                                    match position.machines[slot].machine == machine {
+                                                    let slot: u64 = machine_id - 1u64;
+                                                    match machines[slot].machine == machine_id {
                                                         true -> slot,
                                                         false ->
                                                             match last_index <= 1u64 {
                                                                 true -> machine_count,
-                                                                false -> find_machine_lb(position, machine, 1u64, last_index - 1u64)
+                                                                false -> find_machine_lb_slice(machines, machine_id, 1u64, last_index - 1u64)
                                                             }
                                                     }
                                                 },
                                                 false ->
                                                     match last_index <= 1u64 {
                                                         true -> machine_count,
-                                                        false -> find_machine_lb(position, machine, 1u64, last_index - 1u64)
+                                                        false -> find_machine_lb_slice(machines, machine_id, 1u64, last_index - 1u64)
                                                     }
                                             }
                                     }
@@ -343,57 +348,54 @@ machine find_machine_slot(
 }
 
 // O(1) empty/range/endpoint + dense 1-based probe with binary-search fallback for caller table lookup.
-machine find_caller_slot(
-    position: @TerminalMachineProvenance,
-    machine: u64,
+machine find_caller_slot_slice(
+    callers: @[CallerEdge],
+    machine_id: u64,
     caller_count: u64
 ) -> u64
-    requires caller_count <= PROV_MAX_CALLERS
-    ensures result <= PROV_MAX_CALLERS
+    requires caller_count <= callers.length
+    ensures result <= callers.length
 {
     let outcome: u64 = match caller_count == 0u64 {
         true -> 0u64,
         false -> {
-            let first_id: u64 = position.callers[0u64].
+            let first_id: u64 = callers[0u64].
 
             machine;
 
-            match machine < first_id {
+            match machine_id < first_id {
                 true -> caller_count,
                 false ->
-                    match machine == first_id {
+                    match machine_id == first_id {
                         true -> 0u64,
                         false -> {
                             let last_index: u64 = caller_count - 1u64;
-                            let last_id: u64 = position.callers[last_index].
+                            let last_id: u64 = callers[last_index].
 
                             machine;
 
-                            match machine > last_id {
+                            match machine_id > last_id {
                                 true -> caller_count,
                                 false ->
-                                    match machine == last_id {
+                                    match machine_id == last_id {
                                         true -> last_index,
                                         false ->
-                                            match machine > 0u64 && machine -1u64 < caller_count {
+                                            match machine_id > 0u64 && machine_id - 1u64 < caller_count {
                                                 true -> {
-                                                    let slot: u64 =
-
-                                                    machine -1u64;
-
-                                                    match position.callers[slot].machine == machine {
+                                                    let slot: u64 = machine_id - 1u64;
+                                                    match callers[slot].machine == machine_id {
                                                         true -> slot,
                                                         false ->
                                                             match last_index <= 1u64 {
                                                                 true -> caller_count,
-                                                                false -> find_caller_lb(position, machine, 1u64, last_index - 1u64)
+                                                                false -> find_caller_lb_slice(callers, machine_id, 1u64, last_index - 1u64)
                                                             }
                                                     }
                                                 },
                                                 false ->
                                                     match last_index <= 1u64 {
                                                         true -> caller_count,
-                                                        false -> find_caller_lb(position, machine, 1u64, last_index - 1u64)
+                                                        false -> find_caller_lb_slice(callers, machine_id, 1u64, last_index - 1u64)
                                                     }
                                             }
                                     }
@@ -406,38 +408,38 @@ machine find_caller_slot(
     outcome
 }
 
-// Insert a machine name if absent (matches Rust `TerminalMachineProvenance::name`
-// with O(1) ascending tail-append fast path).
-public machine prov_name(
-    position: @mutable TerminalMachineProvenance,
-    machine: u64,
+// Insert a machine name if absent over caller-owned unbounded slices
+// (with O(1) ascending tail-append fast path).
+public machine prov_name_slices(
+    header: @mutable ProvenanceHeader,
+    machines: @mutable [MachineNameEntry],
+    strings: @mutable [u8],
+    machine_id: u64,
     name: @[u8],
     has_span: bool8,
     span: |source_text|::SourceSpan
 ) -> bool8 {
-    let machine_count: u64 = position.machine_count;
-    let outcome: bool8 = match
-
-    machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
+    let machine_count: u64 = header.machine_count;
+    let outcome: bool8 = match machine_id != 0u64 && machine_count <= machines.length {
         true -> {
             let tail_append: bool8 = match machine_count == 0u64 {
                 true -> true,
-                false -> position.machines[machine_count - 1u64].machine < machine
+                false -> machines[machine_count - 1u64].machine < machine_id
             };
             match tail_append {
                 true ->
-                    match machine_count < PROV_MAX_MACHINES {
+                    match machine_count < machines.length {
                         true -> {
-                            let name_span: TextSpan = prov_push_str(position, name);
+                            let name_span: TextSpan = prov_push_str_slice(header, strings, name);
                             match name_span.len as u64 == name.length {
                                 true -> {
-                                    position.machines[machine_count] = MachineNameEntry {
-                                        machine: machine,
+                                    machines[machine_count] = MachineNameEntry {
+                                        machine: machine_id,
                                         name: name_span,
                                         has_span: has_span,
                                         span: span
                                     };
-                                    position.machine_count = machine_count + 1u64;
+                                    header.machine_count = machine_count + 1u64;
                                     true
                                 },
                                 false -> false
@@ -445,182 +447,167 @@ public machine prov_name(
                         },
                         false -> false
                     },
-                false ->
-                    match machine_count == 0u64 {
-                        true -> false,
+                false -> {
+                    let last_index: u64 = machine_count - 1u64;
+                    match machines[last_index].machine == machine_id {
+                        true -> true,
                         false -> {
-                            let last_index: u64 = machine_count - 1u64;
-                            match position.machines[last_index].machine == machine {
-                                true -> true,
-                                false -> {
-                                    let first_id: u64 = position.machines[0u64].
+                            let first_id: u64 = machines[0u64].
 
-                                    machine;
+                            machine;
 
-                                    let slot_index: u64 = match
-
-                                    machine <= first_id {
-                                        true -> 0u64, false -> match last_index <= 1u64 {
-                                            true -> 1u64,
-                                            false -> find_machine_lb(position, machine, 1u64, last_index - 1u64)
-                                        }
+                            let slot_index: u64 = match machine_id <= first_id {
+                                true -> 0u64,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> 1u64,
+                                        false -> find_machine_lb_slice(machines, machine_id, 1u64, last_index - 1u64)
                                     }
-
-                                    ;
-                                    match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && position.machines[slot_index].machine == machine {
-                                        true -> true,
-                                        false ->
-                                            match machine_count < PROV_MAX_MACHINES && slot_index <= machine_count {
+                            };
+                            match slot_index < machine_count && slot_index < machines.length && machines[slot_index].machine == machine_id {
+                                true -> true,
+                                false ->
+                                    match machine_count < machines.length && slot_index <= machine_count {
+                                        true -> {
+                                            let name_span: TextSpan = prov_push_str_slice(header, strings, name);
+                                            match name_span.len as u64 == name.length {
                                                 true -> {
-                                                    let name_span: TextSpan = prov_push_str(position, name);
-                                                    match name_span.len as u64 == name.length {
-                                                        true -> {
-                                                            shift_machines_right(position, slot_index, machine_count);
-                                                            position.machines[slot_index] = MachineNameEntry {
-                                                                machine: machine,
-                                                                name: name_span,
-                                                                has_span: has_span,
-                                                                span: span
-                                                            };
-                                                            position.machine_count = machine_count + 1u64;
-                                                            true
-                                                        },
-                                                        false -> false
-                                                    }
+                                                    shift_machines_right_slice(machines, slot_index, machine_count);
+                                                    machines[slot_index] = MachineNameEntry {
+                                                        machine: machine_id,
+                                                        name: name_span,
+                                                        has_span: has_span,
+                                                        span: span
+                                                    };
+                                                    header.machine_count = machine_count + 1u64;
+                                                    true
                                                 },
                                                 false -> false
                                             }
+                                        },
+                                        false -> false
                                     }
-                                }
                             }
                         }
                     }
+                }
             }
-        }, false -> false
-    }
-
-    ;
+        },
+        false -> false
+    };
     outcome
 }
 
-// Upsert a machine name (used by `for_root` to bind the selected root label).
-machine prov_set_name(
-    position: @mutable TerminalMachineProvenance,
-    machine: u64,
+// Upsert a machine name over caller-owned unbounded slices (used by `for_root` to bind the selected root label).
+machine prov_set_name_slices(
+    header: @mutable ProvenanceHeader,
+    machines: @mutable [MachineNameEntry],
+    strings: @mutable [u8],
+    machine_id: u64,
     name: @[u8],
     has_span: bool8,
     span: |source_text|::SourceSpan
 ) -> bool8 {
-    let machine_count: u64 = position.machine_count;
-    let outcome: bool8 = match
-
-    machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
+    let machine_count: u64 = header.machine_count;
+    let outcome: bool8 = match machine_id != 0u64 && machine_count <= machines.length {
         true -> {
-            let slot_index: u64 = find_machine_slot(position, machine, machine_count);
-            match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && position.machines[slot_index].machine == machine {
+            let slot_index: u64 = find_machine_slot_slice(machines, machine_id, machine_count);
+            match slot_index < machine_count && slot_index < machines.length && machines[slot_index].machine == machine_id {
                 true -> {
-                    let name_span: TextSpan = prov_push_str(position, name);
+                    let name_span: TextSpan = prov_push_str_slice(header, strings, name);
                     match name_span.len as u64 == name.length {
                         true -> {
-                            position.machines[slot_index].name = name_span;
-                            position.machines[slot_index].has_span = has_span;
-                            position.machines[slot_index].span = span;
+                            machines[slot_index].name = name_span;
+                            machines[slot_index].has_span = has_span;
+                            machines[slot_index].span = span;
                             true
                         },
                         false -> false
                     }
                 },
-                false -> prov_name(position, machine, name, has_span, span)
+                false -> prov_name_slices(header, machines, strings, machine_id, name, has_span, span)
             }
-        }, false -> false
-    }
-
-    ;
+        },
+        false -> false
+    };
     outcome
 }
 
-// Record the first caller of `machine` if absent (with O(1) ascending tail-append fast path).
-public machine prov_record_caller(
-    position: @mutable TerminalMachineProvenance,
-    machine: u64,
+// Record the first caller of `machine_id` if absent over caller-owned unbounded slices.
+public machine prov_record_caller_slices(
+    header: @mutable ProvenanceHeader,
+    callers: @mutable [CallerEdge],
+    machine_id: u64,
     caller: u64
 ) -> bool8 {
-    let caller_count: u64 = position.caller_count;
-    let outcome: bool8 = match
-
-    machine != 0u64 && caller != 0u64 && caller_count <= PROV_MAX_CALLERS {
+    let caller_count: u64 = header.caller_count;
+    let outcome: bool8 = match machine_id != 0u64 && caller != 0u64 && caller_count <= callers.length {
         true -> {
             let tail_append: bool8 = match caller_count == 0u64 {
                 true -> true,
-                false -> position.callers[caller_count - 1u64].machine < machine
+                false -> callers[caller_count - 1u64].machine < machine_id
             };
             match tail_append {
                 true ->
-                    match caller_count < PROV_MAX_CALLERS {
+                    match caller_count < callers.length {
                         true -> {
-                            position.callers[caller_count] = CallerEdge { machine: machine, caller: caller };
-                            position.caller_count = caller_count + 1u64;
+                            callers[caller_count] = CallerEdge { machine: machine_id, caller: caller };
+                            header.caller_count = caller_count + 1u64;
                             true
                         },
                         false -> false
                     },
-                false ->
-                    match caller_count == 0u64 {
-                        true -> false,
+                false -> {
+                    let last_index: u64 = caller_count - 1u64;
+                    match callers[last_index].machine == machine_id {
+                        true -> true,
                         false -> {
-                            let last_index: u64 = caller_count - 1u64;
-                            match position.callers[last_index].machine == machine {
+                            let first_id: u64 = callers[0u64].
+
+                            machine;
+
+                            let slot_index: u64 = match machine_id <= first_id {
+                                true -> 0u64,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> 1u64,
+                                        false -> find_caller_lb_slice(callers, machine_id, 1u64, last_index - 1u64)
+                                    }
+                            };
+                            match slot_index < caller_count && slot_index < callers.length && callers[slot_index].machine == machine_id {
                                 true -> true,
-                                false -> {
-                                    let first_id: u64 = position.callers[0u64].
-
-                                    machine;
-
-                                    let slot_index: u64 = match
-
-                                    machine <= first_id {
-                                        true -> 0u64, false -> match last_index <= 1u64 {
-                                            true -> 1u64,
-                                            false -> find_caller_lb(position, machine, 1u64, last_index - 1u64)
-                                        }
+                                false ->
+                                    match caller_count < callers.length && slot_index <= caller_count {
+                                        true -> {
+                                            shift_callers_right_slice(callers, slot_index, caller_count);
+                                            callers[slot_index] = CallerEdge { machine: machine_id, caller: caller };
+                                            header.caller_count = caller_count + 1u64;
+                                            true
+                                        },
+                                        false -> false
                                     }
-
-                                    ;
-                                    match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && position.callers[slot_index].machine == machine {
-                                        true -> true,
-                                        false ->
-                                            match caller_count < PROV_MAX_CALLERS && slot_index <= caller_count {
-                                                true -> {
-                                                    shift_callers_right(position, slot_index, caller_count);
-                                                    position.callers[slot_index] = CallerEdge { machine: machine, caller: caller };
-                                                    position.caller_count = caller_count + 1u64;
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                    }
-                                }
                             }
                         }
                     }
+                }
             }
-        }, false -> false
-    }
-
-    ;
+        },
+        false -> false
+    };
     outcome
 }
 
-public machine prov_exact_name(
-    position: @TerminalMachineProvenance,
-    machine: u64
+public machine prov_exact_name_slices(
+    header: @ProvenanceHeader,
+    machines: @[MachineNameEntry],
+    machine_id: u64
 ) -> ExactNameLookup {
-    let machine_count: u64 = position.machine_count;
-    let outcome: ExactNameLookup = match machine_count <= PROV_MAX_MACHINES {
+    let machine_count: u64 = header.machine_count;
+    let outcome: ExactNameLookup = match machine_count <= machines.length {
         true -> {
-            let slot_index: u64 = find_machine_slot(position, machine, machine_count);
-            match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && position.machines[slot_index].machine == machine {
-                true -> ExactNameLookup { found: true, name: position.machines[slot_index].name },
+            let slot_index: u64 = find_machine_slot_slice(machines, machine_id, machine_count);
+            match slot_index < machine_count && slot_index < machines.length && machines[slot_index].machine == machine_id {
+                true -> ExactNameLookup { found: true, name: machines[slot_index].name },
                 false -> ExactNameLookup { found: false, name: text_span_empty() }
             }
         },
@@ -629,16 +616,17 @@ public machine prov_exact_name(
     outcome
 }
 
-machine prov_caller_entry(
-    position: @TerminalMachineProvenance,
-    machine: u64
+machine prov_caller_entry_slices(
+    header: @ProvenanceHeader,
+    callers: @[CallerEdge],
+    machine_id: u64
 ) -> u64 {
-    let caller_count: u64 = position.caller_count;
-    let outcome: u64 = match caller_count <= PROV_MAX_CALLERS {
+    let caller_count: u64 = header.caller_count;
+    let outcome: u64 = match caller_count <= callers.length {
         true -> {
-            let slot_index: u64 = find_caller_slot(position, machine, caller_count);
-            match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && position.callers[slot_index].machine == machine {
-                true -> position.callers[slot_index].caller,
+            let slot_index: u64 = find_caller_slot_slice(callers, machine_id, caller_count);
+            match slot_index < caller_count && slot_index < callers.length && callers[slot_index].machine == machine_id {
+                true -> callers[slot_index].caller,
                 false -> 0u64
             }
         },
@@ -647,13 +635,15 @@ machine prov_caller_entry(
     outcome
 }
 
-public machine prov_named_ancestor(
-    position: @TerminalMachineProvenance,
-    machine: u64
+public machine prov_named_ancestor_slices(
+    header: @ProvenanceHeader,
+    machines: @[MachineNameEntry],
+    callers: @[CallerEdge],
+    machine_id: u64
 ) -> MachineNameLookup {
-    let caller_count: u64 = position.caller_count;
-    transition caller_count <= PROV_MAX_CALLERS {
-        true -> walk(position, machine, 0u64, caller_count + 1u64),
+    let caller_count: u64 = header.caller_count;
+    transition caller_count <= callers.length && caller_count < 18446744073709551615u64 {
+        true -> walk(header, machines, callers, machine_id, 0u64, caller_count + 1u64),
         false -> not_found()
     }
 
@@ -669,7 +659,9 @@ public machine prov_named_ancestor(
     }
 
     machine walk(
-        position: @TerminalMachineProvenance,
+        header: @ProvenanceHeader,
+        machines: @[MachineNameEntry],
+        callers: @[CallerEdge],
         current: u64,
         step_index: u64,
         step_limit: u64
@@ -679,13 +671,13 @@ public machine prov_named_ancestor(
     {
         let outcome: MachineNameLookup = match step_index < step_limit {
             true -> {
-                let machine_count: u64 = position.machine_count;
-                match machine_count <= PROV_MAX_MACHINES {
+                let machine_count: u64 = header.machine_count;
+                match machine_count <= machines.length {
                     true -> {
-                        let slot_index: u64 = find_machine_slot(position, current, machine_count);
-                        match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && position.machines[slot_index].machine == current {
+                        let slot_index: u64 = find_machine_slot_slice(machines, current, machine_count);
+                        match slot_index < machine_count && slot_index < machines.length && machines[slot_index].machine == current {
                             true -> {
-                                let entry: MachineNameEntry = position.machines[slot_index];
+                                let entry: MachineNameEntry = machines[slot_index];
                                 MachineNameLookup {
                                     found: true,
                                     machine: entry.machine,
@@ -695,9 +687,9 @@ public machine prov_named_ancestor(
                                 }
                             },
                             false -> {
-                                let caller: u64 = prov_caller_entry(position, current);
+                                let caller: u64 = prov_caller_entry_slices(header, callers, current);
                                 match caller != 0u64 {
-                                    true -> walk(position, caller, step_index + 1u64, step_limit),
+                                    true -> walk(header, machines, callers, caller, step_index + 1u64, step_limit),
                                     false -> not_found()
                                 }
                             }
@@ -712,11 +704,13 @@ public machine prov_named_ancestor(
     }
 }
 
-public machine prov_source_span(
-    position: @TerminalMachineProvenance,
-    machine: u64
+public machine prov_source_span_slices(
+    header: @ProvenanceHeader,
+    machines: @[MachineNameEntry],
+    callers: @[CallerEdge],
+    machine_id: u64
 ) -> SourceSpanLookup {
-    let ancestor: MachineNameLookup = prov_named_ancestor(position, machine);
+    let ancestor: MachineNameLookup = prov_named_ancestor_slices(header, machines, callers, machine_id);
     let outcome: SourceSpanLookup = match ancestor.found && ancestor.has_span {
         true -> SourceSpanLookup { found: true, span: ancestor.span },
         false ->
@@ -728,9 +722,8 @@ public machine prov_source_span(
     outcome
 }
 
-// Copy shared machine names into `out`, bind optional root name, and BFS retained edges.
-public machine prov_for_root(
-    source: @TerminalMachineProvenance,
+// Compute caller attribution in place over caller-owned unbounded slices with no fixed ceilings.
+public machine prov_for_root_in_place_slices(
     edges: @[BehaviorEdge],
     providers: @[ProviderCandidateEdge],
     entry: u64,
@@ -738,91 +731,78 @@ public machine prov_for_root(
     root_name: @[u8],
     has_root_span: bool8,
     root_span: |source_text|::SourceSpan,
-    scratch: @mutable ProvBfsScratch,
-    out: @mutable TerminalMachineProvenance
+    bfs_hdr: @mutable ProvBfsScratchHeader,
+    queue: @mutable [u64],
+    visited_marks: @mutable [u32],
+    ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    first_edge: @mutable [u64],
+    edge_end: @mutable [u64],
+    out_hdr: @mutable ProvenanceHeader,
+    out_machines: @mutable [MachineNameEntry],
+    out_callers: @mutable [CallerEdge],
+    out_strings: @mutable [u8]
 ) -> bool8 {
-    prov_init(out);
-    let machine_count: u64 = source.machine_count;
-    let string_length: u64 = source.string_len;
-    let outcome: bool8 = match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
-        true -> {
-            copy_machines(source, out, machine_count, 0u64);
-            copy_string_words(@mutable out.strings[..string_length], @source.strings[..string_length], 0u64);
-            out.machine_count = machine_count;
-            out.string_len = string_length;
-            prov_for_root_in_place(edges, providers, entry, has_root_name, root_name, has_root_span, root_span, scratch, out)
-        },
-        false -> false
-    };
-    outcome
-
-    machine copy_machines(
-        source: @TerminalMachineProvenance,
-        out: @mutable TerminalMachineProvenance,
-        machine_count: u64,
-        machine_index: u64
-    )
-        requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index
-    {
-        match machine_index < machine_count {
-            true -> {
-                out.machines[machine_index] = source.machines[machine_index];
-                copy_machines(source, out, machine_count, machine_index + 1u64)
-            },
-            false -> {}
-        };
-    }
-}
-
-// Compute caller attribution in place on an already-populated `out` table,
-// avoiding a full multi-megabyte stack copy when the caller does not need `src` preserved.
-public machine prov_for_root_in_place(
-    edges: @[BehaviorEdge],
-    providers: @[ProviderCandidateEdge],
-    entry: u64,
-    has_root_name: bool8,
-    root_name: @[u8],
-    has_root_span: bool8,
-    root_span: |source_text|::SourceSpan,
-    scratch: @mutable ProvBfsScratch,
-    out: @mutable TerminalMachineProvenance
-) -> bool8 {
-    out.caller_count = 0u64;
-    let machine_count: u64 = out.machine_count;
-    let string_length: u64 = out.string_len;
-    let outcome: bool8 = match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
+    out_hdr.caller_count = 0u64;
+    let machine_count: u64 = out_hdr.machine_count;
+    let string_length: u64 = out_hdr.string_len;
+    let ext_usable: bool8 = ext_visited_slots.length >= 2u64 && (ext_visited_slots.length & (ext_visited_slots.length - 1u64)) == 0u64;
+    let outcome: bool8 = match entry != 0u64 && queue.length > 0u64 && machine_count <= out_machines.length && string_length <= out_strings.length {
         true -> {
             let name_ok: bool8 = match has_root_name {
-                true -> prov_set_name(out, entry, root_name, has_root_span, root_span),
+                true -> prov_set_name_slices(out_hdr, out_machines, out_strings, entry, root_name, has_root_span, root_span),
                 false -> true
             };
             match name_ok {
                 true -> {
-                    _ = |epoch_marks|::epoch_marks_clear_and_resize(@mutable scratch.visited_hdr, @mutable scratch.visited_marks[..], PROV_MAX_MACHINES);
-                    match scratch.ext_visited_hdr.slot_count != PROV_EXT_VISITED_SLOTS {
+                    match visited_marks.length > 0u64 {
                         true -> {
-                            scratch.ext_visited_hdr = |direct_probe|::direct_probe_u64_u32_init(@mutable scratch.ext_visited_slots[..], PROV_EXT_VISITED_SLOTS);
+                            _ = |epoch_marks|::epoch_marks_clear_and_resize(@mutable bfs_hdr.visited_hdr, visited_marks, visited_marks.length);
                         },
-                        false -> {
-                            |direct_probe|::direct_probe_u64_u32_clear(@mutable scratch.ext_visited_hdr, @mutable scratch.ext_visited_slots[..]);
-                        }
+                        false -> {}
                     };
-                    scratch.queue[0] = entry;
-                    remember(scratch, entry);
-                    index_edges(scratch, edges, edges.length);
+                    match ext_usable {
+                        true ->
+                            match bfs_hdr.ext_visited_hdr.slot_count != ext_visited_slots.length {
+                                true -> {
+                                    bfs_hdr.ext_visited_hdr = |direct_probe|::direct_probe_u64_u32_init(ext_visited_slots, ext_visited_slots.length);
+                                },
+                                false -> {
+                                    |direct_probe|::direct_probe_u64_u32_clear(@mutable bfs_hdr.ext_visited_hdr, ext_visited_slots);
+                                }
+                            },
+                        false -> {}
+                    };
+                    queue[0u64] = entry;
+                    remember(bfs_hdr, visited_marks, ext_visited_slots, ext_usable, entry);
+                    index_edges(first_edge, edge_end, edges, edges.length);
                     let providers_sorted: bool8 = providers_are_sorted(providers);
-                    let ok: bool8 = bfs(edges, providers, providers_sorted, scratch, out, 0u64, 1u64, 1u64);
+                    let ok: bool8 = bfs(
+                        edges,
+                        providers,
+                        providers_sorted,
+                        bfs_hdr,
+                        queue,
+                        visited_marks,
+                        ext_visited_slots,
+                        ext_usable,
+                        first_edge,
+                        edge_end,
+                        out_hdr,
+                        out_callers,
+                        0u64,
+                        1u64,
+                        1u64
+                    );
                     match ok {
                         true -> true,
                         false -> {
-                            out.caller_count = 0u64;
+                            out_hdr.caller_count = 0u64;
                             false
                         }
                     }
                 },
                 false -> {
-                    out.caller_count = 0u64;
+                    out_hdr.caller_count = 0u64;
                     false
                 }
             }
@@ -895,106 +875,136 @@ public machine prov_for_root_in_place(
         outcome
     }
 
-    // Write the last occurrence in forward order and the first in reverse.
-    // Even interleaved owners retain their original edge order. The usual
-    // owner-grouped input visits each outgoing edge just once during BFS.
     machine index_edges(
-        scratch: @mutable ProvBfsScratch,
+        first_edge: @mutable [u64],
+        edge_end: @mutable [u64],
         edges: @[BehaviorEdge],
         left: u64
     )
         requires left <= edges.length
         terminates by left
     {
-        match left == 0 {
+        match left == 0u64 {
             true -> {},
             false -> {
                 let forward: u64 = edges.length - left;
                 let last: u64 = edges[forward].
 
-                machine -% 1;
+                machine -% 1u64;
 
-                let first: u64 = edges[left - 1].
+                let first: u64 = edges[left - 1u64].
 
-                machine -% 1;
+                machine -% 1u64;
 
-                match last < scratch.edge_end.length {
+                match last < edge_end.length {
                     true -> {
-                        scratch.edge_end[last] = forward + 1;
+                        edge_end[last] = forward + 1u64;
                     },
                     false -> {}
                 };
-                match first < scratch.first_edge.length {
+                match first < first_edge.length {
                     true -> {
-                        scratch.first_edge[first] = left - 1;
+                        first_edge[first] = left - 1u64;
                     },
                     false -> {}
                 };
-                index_edges(scratch, edges, left - 1)
+                index_edges(first_edge, edge_end, edges, left - 1u64)
             }
         };
     }
 
     machine remember(
-        scratch: @mutable ProvBfsScratch,
+        bfs_hdr: @mutable ProvBfsScratchHeader,
+        visited_marks: @mutable [u32],
+        ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
         machine_id: u64
     ) {
-        let slot: u64 = machine_id -% 1;
-        match slot < PROV_MAX_MACHINES {
+        let slot: u64 = machine_id -% 1u64;
+        match slot < visited_marks.length && slot <= 4294967295u64 {
             true -> {
-                _ = |epoch_marks|::epoch_marks_mark(@mutable scratch.visited_hdr, @mutable scratch.visited_marks[..], slot as u32);
+                _ = |epoch_marks|::epoch_marks_mark(@mutable bfs_hdr.visited_hdr, visited_marks, slot as u32);
             },
-            false -> {
-                _ = |direct_probe|::direct_probe_u64_u32_insert(@mutable scratch.ext_visited_hdr, @mutable scratch.ext_visited_slots[..], machine_id, 1u32);
-            }
+            false ->
+                match ext_usable {
+                    true -> {
+                        _ = |direct_probe|::direct_probe_u64_u32_insert(@mutable bfs_hdr.ext_visited_hdr, ext_visited_slots, machine_id, 1u32);
+                    },
+                    false -> {}
+                }
         };
     }
 
     machine visited_contains(
-        scratch: @ProvBfsScratch,
+        bfs_hdr: @ProvBfsScratchHeader,
+        queue: @[u64],
+        visited_marks: @[u32],
+        ext_visited_slots: @[|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
         visited_length: u64,
         target: u64,
         visited_index: u64
     ) -> bool8
-        requires visited_index <= visited_length && visited_length <= PROV_MAX_MACHINES
+        requires visited_index <= visited_length && visited_length <= queue.length
         terminates by visited_length - visited_index
     {
-        let slot: u64 = target -% 1;
+        let slot: u64 = target -% 1u64;
         let outcome: bool8 = match {
-            slot < PROV_MAX_MACHINES -> |epoch_marks|::epoch_marks_is_marked(@scratch.visited_hdr, @scratch.visited_marks[..], slot as u32),
-            |direct_probe|::direct_probe_u64_u32_get(@scratch.ext_visited_hdr, @scratch.ext_visited_slots[..], target).found -> true,
-            scratch.ext_visited_hdr.len < (PROV_EXT_VISITED_SLOTS >> 1u64) -> false,
+            slot < visited_marks.length && slot <= 4294967295u64 -> |epoch_marks|::epoch_marks_is_marked(@bfs_hdr.visited_hdr, visited_marks, slot as u32),
+            ext_usable && |direct_probe|::direct_probe_u64_u32_get(@bfs_hdr.ext_visited_hdr, ext_visited_slots, target).found -> true,
+            ext_usable && bfs_hdr.ext_visited_hdr.len < (ext_visited_slots.length >> 1u64) -> false,
             visited_index >= visited_length -> false,
-            scratch.queue[visited_index] == target -> true,
-            _ -> visited_contains(scratch, visited_length, target, visited_index + 1u64)
+            queue[visited_index] == target -> true,
+            _ -> visited_contains(bfs_hdr, queue, visited_marks, ext_visited_slots, ext_usable, visited_length, target, visited_index + 1u64)
         };
         outcome
     }
 
     machine visit_candidate(
-        scratch: @mutable ProvBfsScratch,
-        out: @mutable TerminalMachineProvenance,
+        bfs_hdr: @mutable ProvBfsScratchHeader,
+        queue: @mutable [u64],
+        visited_marks: @mutable [u32],
+        ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
+        out_hdr: @mutable ProvenanceHeader,
+        out_callers: @mutable [CallerEdge],
         current: u64,
         callee: u64,
         queue_tail: u64,
         visited_length: u64
     ) -> BfsState
-        requires queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
+        requires queue_tail <= queue.length && visited_length <= queue.length
+        ensures result.queue_tail <= queue.length && result.visited_length <= queue.length
     {
-        let outcome: BfsState = match callee != 0u64 && !visited_contains(scratch, visited_length, callee, 0u64) {
+        let outcome: BfsState = match callee != 0u64 && !visited_contains(
+                bfs_hdr,
+                queue,
+                visited_marks,
+                ext_visited_slots,
+                ext_usable,
+                visited_length,
+                callee,
+                0u64
+            ) {
             true ->
-                match queue_tail < PROV_MAX_MACHINES && visited_length < PROV_MAX_MACHINES {
-                    true -> {
-                        remember(scratch, callee);
-                        scratch.queue[queue_tail] = callee;
-                        _ = prov_record_caller(out, callee, current);
-                        BfsState {
-                            ok: true,
-                            queue_tail: queue_tail + 1u64,
-                            visited_length: visited_length + 1u64
-                        }
-                    },
+                match queue_tail < queue.length && visited_length < queue.length {
+                    true ->
+                        match prov_record_caller_slices(out_hdr, out_callers, callee, current) {
+                            true -> {
+                                remember(bfs_hdr, visited_marks, ext_visited_slots, ext_usable, callee);
+                                queue[queue_tail] = callee;
+                                BfsState {
+                                    ok: true,
+                                    queue_tail: queue_tail + 1u64,
+                                    visited_length: visited_length + 1u64
+                                }
+                            },
+                            false -> BfsState {
+                                    ok: false,
+                                    queue_tail: queue_tail,
+                                    visited_length: visited_length
+                                }
+                        },
                     false -> BfsState {
                             ok: false,
                             queue_tail: queue_tail,
@@ -1012,16 +1022,21 @@ public machine prov_for_root_in_place(
 
     machine scan_providers_sorted(
         providers: @[ProviderCandidateEdge],
-        scratch: @mutable ProvBfsScratch,
-        out: @mutable TerminalMachineProvenance,
+        bfs_hdr: @mutable ProvBfsScratchHeader,
+        queue: @mutable [u64],
+        visited_marks: @mutable [u32],
+        ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
+        out_hdr: @mutable ProvenanceHeader,
+        out_callers: @mutable [CallerEdge],
         current: u64,
         boundary: u64,
         provider_index: u64,
         queue_tail: u64,
         visited_length: u64
     ) -> BfsState
-        requires provider_index <= providers.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
+        requires provider_index <= providers.length && queue_tail <= queue.length && visited_length <= queue.length
+        ensures result.queue_tail <= queue.length && result.visited_length <= queue.length
         terminates by providers.length - provider_index
     {
         let outcome: BfsState = match provider_index < providers.length {
@@ -1034,13 +1049,30 @@ public machine prov_for_root_in_place(
                             visited_length: visited_length
                         },
                     false -> {
-                        let next_state: BfsState = visit_candidate(scratch, out, current, candidate_edge.candidate, queue_tail, visited_length);
+                        let next_state: BfsState = visit_candidate(
+                            bfs_hdr,
+                            queue,
+                            visited_marks,
+                            ext_visited_slots,
+                            ext_usable,
+                            out_hdr,
+                            out_callers,
+                            current,
+                            candidate_edge.candidate,
+                            queue_tail,
+                            visited_length
+                        );
                         match next_state.ok {
                             true ->
                                 scan_providers_sorted(
                                     providers,
-                                    scratch,
-                                    out,
+                                    bfs_hdr,
+                                    queue,
+                                    visited_marks,
+                                    ext_visited_slots,
+                                    ext_usable,
+                                    out_hdr,
+                                    out_callers,
                                     current,
                                     boundary,
                                     provider_index + 1u64,
@@ -1063,16 +1095,21 @@ public machine prov_for_root_in_place(
 
     machine scan_providers_linear(
         providers: @[ProviderCandidateEdge],
-        scratch: @mutable ProvBfsScratch,
-        out: @mutable TerminalMachineProvenance,
+        bfs_hdr: @mutable ProvBfsScratchHeader,
+        queue: @mutable [u64],
+        visited_marks: @mutable [u32],
+        ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
+        out_hdr: @mutable ProvenanceHeader,
+        out_callers: @mutable [CallerEdge],
         current: u64,
         boundary: u64,
         provider_index: u64,
         queue_tail: u64,
         visited_length: u64
     ) -> BfsState
-        requires provider_index <= providers.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
+        requires provider_index <= providers.length && queue_tail <= queue.length && visited_length <= queue.length
+        ensures result.queue_tail <= queue.length && result.visited_length <= queue.length
         terminates by providers.length - provider_index
     {
         let outcome: BfsState = match provider_index < providers.length {
@@ -1080,13 +1117,30 @@ public machine prov_for_root_in_place(
                 let candidate_edge: ProviderCandidateEdge = providers[provider_index];
                 match candidate_edge.boundary == boundary {
                     true -> {
-                        let next_state: BfsState = visit_candidate(scratch, out, current, candidate_edge.candidate, queue_tail, visited_length);
+                        let next_state: BfsState = visit_candidate(
+                            bfs_hdr,
+                            queue,
+                            visited_marks,
+                            ext_visited_slots,
+                            ext_usable,
+                            out_hdr,
+                            out_callers,
+                            current,
+                            candidate_edge.candidate,
+                            queue_tail,
+                            visited_length
+                        );
                         match next_state.ok {
                             true ->
                                 scan_providers_linear(
                                     providers,
-                                    scratch,
-                                    out,
+                                    bfs_hdr,
+                                    queue,
+                                    visited_marks,
+                                    ext_visited_slots,
+                                    ext_usable,
+                                    out_hdr,
+                                    out_callers,
                                     current,
                                     boundary,
                                     provider_index + 1u64,
@@ -1096,7 +1150,22 @@ public machine prov_for_root_in_place(
                             false -> next_state
                         }
                     },
-                    false -> scan_providers_linear(providers, scratch, out, current, boundary, provider_index + 1u64, queue_tail, visited_length)
+                    false ->
+                        scan_providers_linear(
+                            providers,
+                            bfs_hdr,
+                            queue,
+                            visited_marks,
+                            ext_visited_slots,
+                            ext_usable,
+                            out_hdr,
+                            out_callers,
+                            current,
+                            boundary,
+                            provider_index + 1u64,
+                            queue_tail,
+                            visited_length
+                        )
                 }
             },
             false -> BfsState {
@@ -1112,15 +1181,20 @@ public machine prov_for_root_in_place(
         edges: @[BehaviorEdge],
         providers: @[ProviderCandidateEdge],
         providers_sorted: bool8,
-        scratch: @mutable ProvBfsScratch,
-        out: @mutable TerminalMachineProvenance,
+        bfs_hdr: @mutable ProvBfsScratchHeader,
+        queue: @mutable [u64],
+        visited_marks: @mutable [u32],
+        ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
+        out_hdr: @mutable ProvenanceHeader,
+        out_callers: @mutable [CallerEdge],
         current: u64,
         edge_index: u64,
         queue_tail: u64,
         visited_length: u64
     ) -> BfsState
-        requires edge_index <= edges.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
+        requires edge_index <= edges.length && queue_tail <= queue.length && visited_length <= queue.length
+        ensures result.queue_tail <= queue.length && result.visited_length <= queue.length
         terminates by edges.length - edge_index
     {
         let outcome: BfsState = match edge_index < edges.length {
@@ -1129,14 +1203,56 @@ public machine prov_for_root_in_place(
                 match behavior_edge.machine == current {
                     true -> {
                         let next_state: BfsState = match behavior_edge.kind == EDGE_DIRECT {
-                            true -> visit_candidate(scratch, out, current, behavior_edge.target, queue_tail, visited_length),
+                            true ->
+                                visit_candidate(
+                                    bfs_hdr,
+                                    queue,
+                                    visited_marks,
+                                    ext_visited_slots,
+                                    ext_usable,
+                                    out_hdr,
+                                    out_callers,
+                                    current,
+                                    behavior_edge.target,
+                                    queue_tail,
+                                    visited_length
+                                ),
                             false ->
                                 match providers_sorted {
                                     true -> {
                                         let start_index: u64 = lower_bound_provider_boundary(providers, behavior_edge.target, 0u64, providers.length);
-                                        scan_providers_sorted(providers, scratch, out, current, behavior_edge.target, start_index, queue_tail, visited_length)
+                                        scan_providers_sorted(
+                                            providers,
+                                            bfs_hdr,
+                                            queue,
+                                            visited_marks,
+                                            ext_visited_slots,
+                                            ext_usable,
+                                            out_hdr,
+                                            out_callers,
+                                            current,
+                                            behavior_edge.target,
+                                            start_index,
+                                            queue_tail,
+                                            visited_length
+                                        )
                                     },
-                                    false -> scan_providers_linear(providers, scratch, out, current, behavior_edge.target, 0u64, queue_tail, visited_length)
+                                    false ->
+                                        scan_providers_linear(
+                                            providers,
+                                            bfs_hdr,
+                                            queue,
+                                            visited_marks,
+                                            ext_visited_slots,
+                                            ext_usable,
+                                            out_hdr,
+                                            out_callers,
+                                            current,
+                                            behavior_edge.target,
+                                            0u64,
+                                            queue_tail,
+                                            visited_length
+                                        )
                                 }
                         };
                         match next_state.ok {
@@ -1145,8 +1261,13 @@ public machine prov_for_root_in_place(
                                     edges,
                                     providers,
                                     providers_sorted,
-                                    scratch,
-                                    out,
+                                    bfs_hdr,
+                                    queue,
+                                    visited_marks,
+                                    ext_visited_slots,
+                                    ext_usable,
+                                    out_hdr,
+                                    out_callers,
                                     current,
                                     edge_index + 1u64,
                                     next_state.queue_tail,
@@ -1155,7 +1276,23 @@ public machine prov_for_root_in_place(
                             false -> next_state
                         }
                     },
-                    false -> scan_edges(edges, providers, providers_sorted, scratch, out, current, edge_index + 1u64, queue_tail, visited_length)
+                    false ->
+                        scan_edges(
+                            edges,
+                            providers,
+                            providers_sorted,
+                            bfs_hdr,
+                            queue,
+                            visited_marks,
+                            ext_visited_slots,
+                            ext_usable,
+                            out_hdr,
+                            out_callers,
+                            current,
+                            edge_index + 1u64,
+                            queue_tail,
+                            visited_length
+                        )
                 }
             },
             false -> BfsState {
@@ -1171,27 +1308,65 @@ public machine prov_for_root_in_place(
         edges: @[BehaviorEdge],
         providers: @[ProviderCandidateEdge],
         providers_sorted: bool8,
-        scratch: @mutable ProvBfsScratch,
-        out: @mutable TerminalMachineProvenance,
+        bfs_hdr: @mutable ProvBfsScratchHeader,
+        queue: @mutable [u64],
+        visited_marks: @mutable [u32],
+        ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+        ext_usable: bool8,
+        first_edge: @[u64],
+        edge_end: @[u64],
+        out_hdr: @mutable ProvenanceHeader,
+        out_callers: @mutable [CallerEdge],
         queue_head: u64,
         queue_tail: u64,
         visited_length: u64
     ) -> bool8
-        requires queue_head <= queue_tail && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        terminates by PROV_MAX_MACHINES - queue_head
+        requires queue_head <= queue_tail && queue_tail <= queue.length && visited_length <= queue.length
+        terminates by queue.length - queue_head
     {
         let outcome: bool8 = match queue_head < queue_tail {
             true -> {
-                let current: u64 = scratch.queue[queue_head];
-                let slot: u64 = current -% 1;
-                let next_state: BfsState = match slot < scratch.first_edge.length {
-                    false -> scan_edges(edges, providers, providers_sorted, scratch, out, current, 0u64, queue_tail, visited_length),
+                let current: u64 = queue[queue_head];
+                let slot: u64 = current -% 1u64;
+                let next_state: BfsState = match slot < first_edge.length && slot < edge_end.length {
+                    false ->
+                        scan_edges(
+                            edges,
+                            providers,
+                            providers_sorted,
+                            bfs_hdr,
+                            queue,
+                            visited_marks,
+                            ext_visited_slots,
+                            ext_usable,
+                            out_hdr,
+                            out_callers,
+                            current,
+                            0u64,
+                            queue_tail,
+                            visited_length
+                        ),
                     true -> {
-                        let start: u64 = scratch.first_edge[slot];
-                        let end: u64 = scratch.edge_end[slot];
-                        // Owners with no edges may have stale bounds from a previous root.
+                        let start: u64 = first_edge[slot];
+                        let end: u64 = edge_end[slot];
                         match start < end && end <= edges.length && edges[start].machine == current {
-                            true -> scan_edges(@edges[start..end], providers, providers_sorted, scratch, out, current, 0u64, queue_tail, visited_length),
+                            true ->
+                                scan_edges(
+                                    @edges[start..end],
+                                    providers,
+                                    providers_sorted,
+                                    bfs_hdr,
+                                    queue,
+                                    visited_marks,
+                                    ext_visited_slots,
+                                    ext_usable,
+                                    out_hdr,
+                                    out_callers,
+                                    current,
+                                    0u64,
+                                    queue_tail,
+                                    visited_length
+                                ),
                             false -> BfsState {
                                     ok: true,
                                     queue_tail: queue_tail,
@@ -1202,7 +1377,24 @@ public machine prov_for_root_in_place(
                 };
                 let next_head: u64 = queue_head + 1u64;
                 match next_state.ok && next_head <= next_state.queue_tail {
-                    true -> bfs(edges, providers, providers_sorted, scratch, out, next_head, next_state.queue_tail, next_state.visited_length),
+                    true ->
+                        bfs(
+                            edges,
+                            providers,
+                            providers_sorted,
+                            bfs_hdr,
+                            queue,
+                            visited_marks,
+                            ext_visited_slots,
+                            ext_usable,
+                            first_edge,
+                            edge_end,
+                            out_hdr,
+                            out_callers,
+                            next_head,
+                            next_state.queue_tail,
+                            next_state.visited_length
+                        ),
                     false -> false
                 }
             },
@@ -1212,135 +1404,78 @@ public machine prov_for_root_in_place(
     }
 }
 
-// Write `TerminalMachineProvenance` in canonical `record_storage` wire format.
-public machine prov_write(
-    position: @TerminalMachineProvenance,
-    writer: @mutable |writer|::RecordWriter,
-    out: @mutable [u8]
-) -> |rlim|::RecordStatus {
-    let st0: |rlim|::RecordStatus = |writer|::rw_enter_record(writer);
-    let outcome: |rlim|::RecordStatus = match st0.code != |rlim|::REC_OK {
-        true -> st0,
-        false -> {
-            let machine_count: u64 = position.machine_count;
-            let caller_count: u64 = position.caller_count;
-            match machine_count <= PROV_MAX_MACHINES && caller_count <= PROV_MAX_CALLERS {
-                true -> {
-                    let st1: |rlim|::RecordStatus = |writer|::rw_sequence(writer, out, machine_count);
-                    match st1.code != |rlim|::REC_OK {
-                        true -> {
-                            |writer|::rw_leave_record(writer);
-                            st1
-                        },
-                        false -> {
-                            let machines_write_status: |rlim|::RecordStatus = write_machines(position, writer, out, machine_count, 0u64);
-                            match machines_write_status.code != |rlim|::REC_OK {
-                                true -> {
-                                    |writer|::rw_leave_record(writer);
-                                    machines_write_status
-                                },
-                                false -> {
-                                    let record_status: |rlim|::RecordStatus = |writer|::rw_sequence(writer, out, caller_count);
-                                    match record_status.code != |rlim|::REC_OK {
-                                        true -> {
-                                            |writer|::rw_leave_record(writer);
-                                            record_status
-                                        },
-                                        false -> {
-                                            let callers_write_status: |rlim|::RecordStatus = write_callers(position, writer, out, caller_count, 0u64);
-                                            |writer|::rw_leave_record(writer);
-                                            callers_write_status
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    |writer|::rw_leave_record(writer);
-                    |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, writer.pos)
-                }
-            }
-        }
+public machine prov_for_root_slices(
+    source_hdr: @ProvenanceHeader,
+    source_machines: @[MachineNameEntry],
+    source_strings: @[u8],
+    edges: @[BehaviorEdge],
+    providers: @[ProviderCandidateEdge],
+    entry: u64,
+    has_root_name: bool8,
+    root_name: @[u8],
+    has_root_span: bool8,
+    root_span: |source_text|::SourceSpan,
+    bfs_hdr: @mutable ProvBfsScratchHeader,
+    queue: @mutable [u64],
+    visited_marks: @mutable [u32],
+    ext_visited_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    first_edge: @mutable [u64],
+    edge_end: @mutable [u64],
+    out_hdr: @mutable ProvenanceHeader,
+    out_machines: @mutable [MachineNameEntry],
+    out_callers: @mutable [CallerEdge],
+    out_strings: @mutable [u8]
+) -> bool8 {
+    prov_header_init(out_hdr);
+    let machine_count: u64 = source_hdr.machine_count;
+    let string_length: u64 = source_hdr.string_len;
+    let outcome: bool8 = match entry != 0u64 && machine_count <= source_machines.length && machine_count <= out_machines.length && string_length <= source_strings.length
+            && string_length <= out_strings.length {
+        true -> {
+            copy_machines_slice(source_machines, out_machines, machine_count, 0u64);
+            copy_string_words(@mutable out_strings[..string_length], @source_strings[..string_length], 0u64);
+            out_hdr.machine_count = machine_count;
+            out_hdr.string_len = string_length;
+            prov_for_root_in_place_slices(
+                edges,
+                providers,
+                entry,
+                has_root_name,
+                root_name,
+                has_root_span,
+                root_span,
+                bfs_hdr,
+                queue,
+                visited_marks,
+                ext_visited_slots,
+                first_edge,
+                edge_end,
+                out_hdr,
+                out_machines,
+                out_callers,
+                out_strings
+            )
+        },
+        false -> false
     };
     outcome
 
-    machine write_machines(
-        position: @TerminalMachineProvenance,
-        writer: @mutable |writer|::RecordWriter,
-        out: @mutable [u8],
+    machine copy_machines_slice(
+        source: @[MachineNameEntry],
+        out: @mutable [MachineNameEntry],
         machine_count: u64,
         machine_index: u64
-    ) -> |rlim|::RecordStatus
-        requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
+    )
+        requires machine_index <= machine_count && machine_count <= source.length && machine_count <= out.length
         terminates by machine_count - machine_index
     {
-        let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
+        match machine_index < machine_count {
             true -> {
-                let entry: MachineNameEntry = position.machines[machine_index];
-                let st_id: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, entry.machine);
-                match st_id.code != |rlim|::REC_OK {
-                    true -> st_id,
-                    false -> {
-                        let start_offset: u64 = entry.name.start as u64;
-                        let name_length: u64 = entry.name.len as u64;
-                        match start_offset <= PROV_MAX_STRINGS && name_length <= PROV_MAX_STRINGS - start_offset {
-                            true -> {
-                                let st_name: |rlim|::RecordStatus = |writer|::rw_write_str(
-                                    writer,
-                                    out,
-                                    @position.strings[start_offset..start_offset + name_length]
-                                );
-                                match st_name.code != |rlim|::REC_OK {
-                                    true -> st_name,
-                                    false -> {
-                                        let st_sp: |rlim|::RecordStatus = write_opt_span(entry.has_span, entry.span, writer, out);
-                                        match st_sp.code != |rlim|::REC_OK {
-                                            true -> st_sp,
-                                            false -> write_machines(position, writer, out, machine_count, machine_index + 1u64)
-                                        }
-                                    }
-                                }
-                            },
-                            false -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, writer.pos)
-                        }
-                    }
-                }
+                out[machine_index] = source[machine_index];
+                copy_machines_slice(source, out, machine_count, machine_index + 1u64)
             },
-            false -> |rlim|::status_ok(writer.pos)
+            false -> {}
         };
-        outcome
-    }
-
-    machine write_callers(
-        position: @TerminalMachineProvenance,
-        writer: @mutable |writer|::RecordWriter,
-        out: @mutable [u8],
-        caller_count: u64,
-        caller_index: u64
-    ) -> |rlim|::RecordStatus
-        requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
-        terminates by caller_count - caller_index
-    {
-        let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
-            true -> {
-                let caller_edge: CallerEdge = position.callers[caller_index];
-                let st0: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, caller_edge.machine);
-                match st0.code != |rlim|::REC_OK {
-                    true -> st0,
-                    false -> {
-                        let st1: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, caller_edge.caller);
-                        match st1.code != |rlim|::REC_OK {
-                            true -> st1,
-                            false -> write_callers(position, writer, out, caller_count, caller_index + 1u64)
-                        }
-                    }
-                }
-            },
-            false -> |rlim|::status_ok(writer.pos)
-        };
-        outcome
     }
 }
 
@@ -1373,6 +1508,138 @@ machine write_opt_span(
         false -> |writer|::rw_write_u8(writer, output_bytes, 0u8)
     };
     outcome
+}
+
+// Write provenance over caller-owned unbounded slices in canonical `record_storage` wire format.
+public machine prov_write_slices(
+    header: @ProvenanceHeader,
+    machines: @[MachineNameEntry],
+    callers: @[CallerEdge],
+    strings: @[u8],
+    writer: @mutable |writer|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    let st0: |rlim|::RecordStatus = |writer|::rw_enter_record(writer);
+    let outcome: |rlim|::RecordStatus = match st0.code != |rlim|::REC_OK {
+        true -> st0,
+        false -> {
+            let machine_count: u64 = header.machine_count;
+            let caller_count: u64 = header.caller_count;
+            match machine_count <= machines.length && caller_count <= callers.length && header.string_len <= strings.length {
+                true -> {
+                    let st1: |rlim|::RecordStatus = |writer|::rw_sequence(writer, out, machine_count);
+                    match st1.code != |rlim|::REC_OK {
+                        true -> {
+                            |writer|::rw_leave_record(writer);
+                            st1
+                        },
+                        false -> {
+                            let machines_write_status: |rlim|::RecordStatus = write_machines(machines, strings, writer, out, machine_count, 0u64);
+                            match machines_write_status.code != |rlim|::REC_OK {
+                                true -> {
+                                    |writer|::rw_leave_record(writer);
+                                    machines_write_status
+                                },
+                                false -> {
+                                    let record_status: |rlim|::RecordStatus = |writer|::rw_sequence(writer, out, caller_count);
+                                    match record_status.code != |rlim|::REC_OK {
+                                        true -> {
+                                            |writer|::rw_leave_record(writer);
+                                            record_status
+                                        },
+                                        false -> {
+                                            let callers_write_status: |rlim|::RecordStatus = write_callers(callers, writer, out, caller_count, 0u64);
+                                            |writer|::rw_leave_record(writer);
+                                            callers_write_status
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    |writer|::rw_leave_record(writer);
+                    |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, writer.pos)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_machines(
+        machines: @[MachineNameEntry],
+        strings: @[u8],
+        writer: @mutable |writer|::RecordWriter,
+        out: @mutable [u8],
+        machine_count: u64,
+        machine_index: u64
+    ) -> |rlim|::RecordStatus
+        requires machine_index <= machine_count && machine_count <= machines.length
+        terminates by machine_count - machine_index
+    {
+        let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
+            true -> {
+                let entry: MachineNameEntry = machines[machine_index];
+                let st_id: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, entry.machine);
+                match st_id.code != |rlim|::REC_OK {
+                    true -> st_id,
+                    false -> {
+                        let start_offset: u64 = entry.name.start as u64;
+                        let name_length: u64 = entry.name.len as u64;
+                        match start_offset <= strings.length && name_length <= strings.length - start_offset {
+                            true -> {
+                                let st_name: |rlim|::RecordStatus = |writer|::rw_write_str(writer, out, @strings[start_offset..start_offset + name_length]);
+                                match st_name.code != |rlim|::REC_OK {
+                                    true -> st_name,
+                                    false -> {
+                                        let st_sp: |rlim|::RecordStatus = write_opt_span(entry.has_span, entry.span, writer, out);
+                                        match st_sp.code != |rlim|::REC_OK {
+                                            true -> st_sp,
+                                            false -> write_machines(machines, strings, writer, out, machine_count, machine_index + 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            false -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, writer.pos)
+                        }
+                    }
+                }
+            },
+            false -> |rlim|::status_ok(writer.pos)
+        };
+        outcome
+    }
+
+    machine write_callers(
+        callers: @[CallerEdge],
+        writer: @mutable |writer|::RecordWriter,
+        out: @mutable [u8],
+        caller_count: u64,
+        caller_index: u64
+    ) -> |rlim|::RecordStatus
+        requires caller_index <= caller_count && caller_count <= callers.length
+        terminates by caller_count - caller_index
+    {
+        let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
+            true -> {
+                let caller_edge: CallerEdge = callers[caller_index];
+                let st0: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, caller_edge.machine);
+                match st0.code != |rlim|::REC_OK {
+                    true -> st0,
+                    false -> {
+                        let st1: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, caller_edge.caller);
+                        match st1.code != |rlim|::REC_OK {
+                            true -> st1,
+                            false -> write_callers(callers, writer, out, caller_count, caller_index + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> |rlim|::status_ok(writer.pos)
+        };
+        outcome
+    }
 }
 
 // Inspection needs canonical bytes for comparison, but no lookup table.
@@ -1549,13 +1816,16 @@ machine read_opt_span(
     outcome
 }
 
-// Read `TerminalMachineProvenance` from canonical `record_storage` wire format.
-public machine prov_read(
+// Read provenance from canonical `record_storage` wire format into caller-owned unbounded slices.
+public machine prov_read_slices(
     reader: @mutable |reader|::RecordReader,
     bytes: @[u8],
-    out: @mutable TerminalMachineProvenance
+    out_hdr: @mutable ProvenanceHeader,
+    out_machines: @mutable [MachineNameEntry],
+    out_callers: @mutable [CallerEdge],
+    out_strings: @mutable [u8]
 ) -> |rlim|::RecordStatus {
-    prov_init(out);
+    prov_header_init(out_hdr);
     let record_status: |rlim|::RecordStatus = |reader|::rr_enter_record(reader);
     let outcome: |rlim|::RecordStatus = match record_status.code != |rlim|::REC_OK {
         true -> record_status,
@@ -1567,9 +1837,9 @@ public machine prov_read(
                     mseq.status
                 },
                 false ->
-                    match mseq.value <= PROV_MAX_MACHINES {
+                    match mseq.value <= out_machines.length {
                         true -> {
-                            let record_status_2: |rlim|::RecordStatus = read_machines(reader, bytes, out, mseq.value, 0u64, 0u64);
+                            let record_status_2: |rlim|::RecordStatus = read_machines(reader, bytes, out_hdr, out_machines, out_strings, mseq.value, 0u64, 0u64);
                             match record_status_2.code != |rlim|::REC_OK {
                                 true -> {
                                     |reader|::rr_leave_record(reader);
@@ -1583,9 +1853,17 @@ public machine prov_read(
                                             cseq.status
                                         },
                                         false ->
-                                            match cseq.value <= PROV_MAX_CALLERS {
+                                            match cseq.value <= out_callers.length {
                                                 true -> {
-                                                    let record_status_3: |rlim|::RecordStatus = read_callers(reader, bytes, out, cseq.value, 0u64, 0u64);
+                                                    let record_status_3: |rlim|::RecordStatus = read_callers(
+                                                        reader,
+                                                        bytes,
+                                                        out_hdr,
+                                                        out_callers,
+                                                        cseq.value,
+                                                        0u64,
+                                                        0u64
+                                                    );
                                                     |reader|::rr_leave_record(reader);
                                                     record_status_3
                                                 },
@@ -1611,12 +1889,14 @@ public machine prov_read(
     machine read_machines(
         reader: @mutable |reader|::RecordReader,
         bytes: @[u8],
-        out: @mutable TerminalMachineProvenance,
+        out_hdr: @mutable ProvenanceHeader,
+        out_machines: @mutable [MachineNameEntry],
+        out_strings: @mutable [u8],
         machine_count: u64,
         machine_index: u64,
         previous_machine: u64
     ) -> |rlim|::RecordStatus
-        requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
+        requires machine_index <= machine_count && machine_count <= out_machines.length
         terminates by machine_count - machine_index
     {
         let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
@@ -1634,7 +1914,7 @@ public machine prov_read(
                                     false ->
                                         match name_tk.start <= name_tk.end && name_tk.end <= bytes.length {
                                             true -> {
-                                                let name_span: TextSpan = prov_push_str(out, @bytes[name_tk.start..name_tk.end]);
+                                                let name_span: TextSpan = prov_push_str_slice(out_hdr, out_strings, @bytes[name_tk.start..name_tk.end]);
                                                 match name_span.len as u64 == name_tk.end - name_tk.start {
                                                     true -> {
                                                         mutable location: |source_text|::SourceSpan;
@@ -1642,14 +1922,23 @@ public machine prov_read(
                                                         match tag.status.code != |rlim|::REC_OK {
                                                             true -> tag.status,
                                                             false -> {
-                                                                out.machines[machine_index] = MachineNameEntry {
+                                                                out_machines[machine_index] = MachineNameEntry {
                                                                     machine: mid.value,
                                                                     name: name_span,
                                                                     has_span: tag.value == 1,
                                                                     span: location
                                                                 };
-                                                                out.machine_count = machine_index + 1u64;
-                                                                read_machines(reader, bytes, out, machine_count, machine_index + 1u64, mid.value)
+                                                                out_hdr.machine_count = machine_index + 1u64;
+                                                                read_machines(
+                                                                    reader,
+                                                                    bytes,
+                                                                    out_hdr,
+                                                                    out_machines,
+                                                                    out_strings,
+                                                                    machine_count,
+                                                                    machine_index + 1u64,
+                                                                    mid.value
+                                                                )
                                                             }
                                                         }
                                                     },
@@ -1671,12 +1960,13 @@ public machine prov_read(
     machine read_callers(
         reader: @mutable |reader|::RecordReader,
         bytes: @[u8],
-        out: @mutable TerminalMachineProvenance,
+        out_hdr: @mutable ProvenanceHeader,
+        out_callers: @mutable [CallerEdge],
         caller_count: u64,
         caller_index: u64,
         previous_callee: u64
     ) -> |rlim|::RecordStatus
-        requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
+        requires caller_index <= caller_count && caller_count <= out_callers.length
         terminates by caller_count - caller_index
     {
         let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
@@ -1693,9 +1983,9 @@ public machine prov_read(
                                     caller_index > 0u64 && mid.value <= previous_callee -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
                                     mid.value == cid.value -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_DUPLICATE, reader.position),
                                     _ -> {
-                                        out.callers[caller_index] = CallerEdge { machine: mid.value, caller: cid.value };
-                                        out.caller_count = caller_index + 1u64;
-                                        read_callers(reader, bytes, out, caller_count, caller_index + 1u64, mid.value)
+                                        out_callers[caller_index] = CallerEdge { machine: mid.value, caller: cid.value };
+                                        out_hdr.caller_count = caller_index + 1u64;
+                                        read_callers(reader, bytes, out_hdr, out_callers, caller_count, caller_index + 1u64, mid.value)
                                     }
                                 }
                         }
@@ -1710,23 +2000,25 @@ public machine prov_read(
 
 // Verify every named machine and both endpoints `(machine, caller)` of every
 // caller edge appear in sorted `known_machines` or sorted `retained_machines`
-// (retained unoptimized behavior used by `prov_for_root`).
-public machine prov_references_known_machines(
-    provenance: @TerminalMachineProvenance,
+// over caller-owned unbounded slices.
+public machine prov_references_known_machines_slices(
+    header: @ProvenanceHeader,
+    machines: @[MachineNameEntry],
+    callers: @[CallerEdge],
     known_machines: @[u64],
     retained_machines: @[u64]
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match provenance.machine_count <= PROV_MAX_MACHINES && provenance.caller_count <= PROV_MAX_CALLERS {
+    let outcome: bool8 = match header.machine_count <= machines.length && header.caller_count <= callers.length {
         false -> false,
         true ->
-            named_machines_known(provenance, known_machines, retained_machines, 0u64, provenance.machine_count) && caller_edges_known(
-                provenance,
+            named_machines_known(machines, known_machines, retained_machines, 0u64, header.machine_count) && caller_edges_known(
+                callers,
                 known_machines,
                 retained_machines,
                 0u64,
-                provenance.caller_count
+                header.caller_count
             )
     };
     outcome
@@ -1789,21 +2081,21 @@ public machine prov_references_known_machines(
     }
 
     machine named_machines_known(
-        provenance: @TerminalMachineProvenance,
+        machines: @[MachineNameEntry],
         known_machines: @[u64],
         retained_machines: @[u64],
         entry_index: u64,
         entry_count: u64
     ) -> bool8
         reaches none
-        requires entry_index <= entry_count && entry_count <= PROV_MAX_MACHINES
+        requires entry_index <= entry_count && entry_count <= machines.length
         terminates by entry_count - entry_index
     {
         let outcome: bool8 = match entry_index < entry_count {
             false -> true,
             true ->
-                match machine_is_known(provenance.machines[entry_index].machine, known_machines, retained_machines) {
-                    true -> named_machines_known(provenance, known_machines, retained_machines, entry_index + 1u64, entry_count),
+                match machine_is_known(machines[entry_index].machine, known_machines, retained_machines) {
+                    true -> named_machines_known(machines, known_machines, retained_machines, entry_index + 1u64, entry_count),
                     false -> false
                 }
         };
@@ -1811,26 +2103,222 @@ public machine prov_references_known_machines(
     }
 
     machine caller_edges_known(
-        provenance: @TerminalMachineProvenance,
+        callers: @[CallerEdge],
         known_machines: @[u64],
         retained_machines: @[u64],
         edge_index: u64,
         edge_count: u64
     ) -> bool8
         reaches none
-        requires edge_index <= edge_count && edge_count <= PROV_MAX_CALLERS
+        requires edge_index <= edge_count && edge_count <= callers.length
         terminates by edge_count - edge_index
     {
         let outcome: bool8 = match edge_index < edge_count {
             false -> true,
             true -> {
-                let edge: CallerEdge = provenance.callers[edge_index];
+                let edge: CallerEdge = callers[edge_index];
                 match machine_is_known(edge.machine, known_machines, retained_machines) && machine_is_known(edge.caller, known_machines, retained_machines) {
-                    true -> caller_edges_known(provenance, known_machines, retained_machines, edge_index + 1u64, edge_count),
+                    true -> caller_edges_known(callers, known_machines, retained_machines, edge_index + 1u64, edge_count),
                     false -> false
                 }
             }
         };
         outcome
     }
+}
+
+// =========================================================================
+// Legacy compatibility wrappers delegating to the unbounded slice core.
+// =========================================================================
+
+machine prov_header_from(
+    position: @TerminalMachineProvenance
+) -> ProvenanceHeader {
+    ProvenanceHeader {
+        machine_count: position.machine_count,
+        caller_count: position.caller_count,
+        string_len: position.string_len
+    }
+}
+
+machine prov_header_store(
+    position: @mutable TerminalMachineProvenance,
+    header: ProvenanceHeader
+) {
+    position.machine_count = header.machine_count;
+    position.caller_count = header.caller_count;
+    position.string_len = header.string_len;
+}
+
+public machine prov_name(
+    position: @mutable TerminalMachineProvenance,
+    machine_id: u64,
+    name: @[u8],
+    has_span: bool8,
+    span: |source_text|::SourceSpan
+) -> bool8 {
+    mutable header: ProvenanceHeader = prov_header_from(position);
+    let ok: bool8 = prov_name_slices(@mutable header, @mutable position.machines[..], @mutable position.strings[..], machine_id, name, has_span, span);
+    prov_header_store(position, header);
+    ok
+}
+
+public machine prov_record_caller(
+    position: @mutable TerminalMachineProvenance,
+    machine_id: u64,
+    caller: u64
+) -> bool8 {
+    mutable header: ProvenanceHeader = prov_header_from(position);
+    let ok: bool8 = prov_record_caller_slices(@mutable header, @mutable position.callers[..], machine_id, caller);
+    prov_header_store(position, header);
+    ok
+}
+
+public machine prov_exact_name(
+    position: @TerminalMachineProvenance,
+    machine_id: u64
+) -> ExactNameLookup {
+    let header: ProvenanceHeader = prov_header_from(position);
+    prov_exact_name_slices(@header, @position.machines[..], machine_id)
+}
+
+public machine prov_named_ancestor(
+    position: @TerminalMachineProvenance,
+    machine_id: u64
+) -> MachineNameLookup {
+    let header: ProvenanceHeader = prov_header_from(position);
+    prov_named_ancestor_slices(@header, @position.machines[..], @position.callers[..], machine_id)
+}
+
+public machine prov_source_span(
+    position: @TerminalMachineProvenance,
+    machine_id: u64
+) -> SourceSpanLookup {
+    let header: ProvenanceHeader = prov_header_from(position);
+    prov_source_span_slices(@header, @position.machines[..], @position.callers[..], machine_id)
+}
+
+public machine prov_for_root(
+    source: @TerminalMachineProvenance,
+    edges: @[BehaviorEdge],
+    providers: @[ProviderCandidateEdge],
+    entry: u64,
+    has_root_name: bool8,
+    root_name: @[u8],
+    has_root_span: bool8,
+    root_span: |source_text|::SourceSpan,
+    scratch: @mutable ProvBfsScratch,
+    out: @mutable TerminalMachineProvenance
+) -> bool8 {
+    let src_hdr: ProvenanceHeader = prov_header_from(source);
+    mutable out_hdr: ProvenanceHeader = prov_header_from(out);
+    mutable bfs_hdr: ProvBfsScratchHeader = ProvBfsScratchHeader {
+        visited_hdr: scratch.visited_hdr,
+        ext_visited_hdr: scratch.ext_visited_hdr
+    };
+    let ok: bool8 = prov_for_root_slices(
+        @src_hdr,
+        @source.machines[..],
+        @source.strings[..],
+        edges,
+        providers,
+        entry,
+        has_root_name,
+        root_name,
+        has_root_span,
+        root_span,
+        @mutable bfs_hdr,
+        @mutable scratch.queue[..],
+        @mutable scratch.visited_marks[..],
+        @mutable scratch.ext_visited_slots[..],
+        @mutable scratch.first_edge[..],
+        @mutable scratch.edge_end[..],
+        @mutable out_hdr,
+        @mutable out.machines[..],
+        @mutable out.callers[..],
+        @mutable out.strings[..]
+    );
+    scratch.visited_hdr = bfs_hdr.visited_hdr;
+    scratch.ext_visited_hdr = bfs_hdr.ext_visited_hdr;
+    prov_header_store(out, out_hdr);
+    ok
+}
+
+public machine prov_for_root_in_place(
+    edges: @[BehaviorEdge],
+    providers: @[ProviderCandidateEdge],
+    entry: u64,
+    has_root_name: bool8,
+    root_name: @[u8],
+    has_root_span: bool8,
+    root_span: |source_text|::SourceSpan,
+    scratch: @mutable ProvBfsScratch,
+    out: @mutable TerminalMachineProvenance
+) -> bool8 {
+    mutable out_hdr: ProvenanceHeader = prov_header_from(out);
+    mutable bfs_hdr: ProvBfsScratchHeader = ProvBfsScratchHeader {
+        visited_hdr: scratch.visited_hdr,
+        ext_visited_hdr: scratch.ext_visited_hdr
+    };
+    let ok: bool8 = prov_for_root_in_place_slices(
+        edges,
+        providers,
+        entry,
+        has_root_name,
+        root_name,
+        has_root_span,
+        root_span,
+        @mutable bfs_hdr,
+        @mutable scratch.queue[..],
+        @mutable scratch.visited_marks[..],
+        @mutable scratch.ext_visited_slots[..],
+        @mutable scratch.first_edge[..],
+        @mutable scratch.edge_end[..],
+        @mutable out_hdr,
+        @mutable out.machines[..],
+        @mutable out.callers[..],
+        @mutable out.strings[..]
+    );
+    scratch.visited_hdr = bfs_hdr.visited_hdr;
+    scratch.ext_visited_hdr = bfs_hdr.ext_visited_hdr;
+    prov_header_store(out, out_hdr);
+    ok
+}
+
+public machine prov_write(
+    position: @TerminalMachineProvenance,
+    writer: @mutable |writer|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    let header: ProvenanceHeader = prov_header_from(position);
+    prov_write_slices(@header, @position.machines[..], @position.callers[..], @position.strings[..], writer, out)
+}
+
+public machine prov_read(
+    reader: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    out: @mutable TerminalMachineProvenance
+) -> |rlim|::RecordStatus {
+    mutable header: ProvenanceHeader;
+    let status: |rlim|::RecordStatus = prov_read_slices(
+        reader,
+        bytes,
+        @mutable header,
+        @mutable out.machines[..],
+        @mutable out.callers[..],
+        @mutable out.strings[..]
+    );
+    prov_header_store(out, header);
+    status
+}
+
+public machine prov_references_known_machines(
+    provenance: @TerminalMachineProvenance,
+    known_machines: @[u64],
+    retained_machines: @[u64]
+) -> bool8
+    reaches none
+{
+    let header: ProvenanceHeader = prov_header_from(provenance);
+    prov_references_known_machines_slices(@header, @provenance.machines[..], @provenance.callers[..], known_machines, retained_machines)
 }

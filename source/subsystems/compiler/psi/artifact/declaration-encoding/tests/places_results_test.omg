@@ -7,15 +7,19 @@ use declarations/places.omg;
 use declarations/results_dispatch.omg;
 
 public data PlacesResultsTestBufs {
-    wire_buf: [u8; 512];
+    wire_buf: [u8; 2048];
     path_in: |places|::StructuralPathList;
     path_out: |places|::StructuralPathList;
     claim_in: |results_dispatch|::ClaimPathWire;
     claim_out: |results_dispatch|::ClaimPathWire;
-    regions_in: |results_dispatch|::ReferenceRegionList;
-    regions_out: |results_dispatch|::ReferenceRegionList;
-    call_in: |results_dispatch|::CallResultWire;
-    call_out: |results_dispatch|::CallResultWire;
+    regions_in: [|results_dispatch|::ReferenceRegionWire; 12];
+    regions_out: [|results_dispatch|::ReferenceRegionWire; 12];
+    call_in: |results_dispatch|::CallResultHeader;
+    quals_in: [u64; 12];
+    proj_in: [|results_dispatch|::PathQualificationWire; 12];
+    call_out: |results_dispatch|::CallResultHeader;
+    quals_out: [u64; 12];
+    proj_out: [|results_dispatch|::PathQualificationWire; 12];
 }
 
 public trait PlacesResultsTests {
@@ -402,10 +406,10 @@ public machine test_results_and_dispatch_round_trip()
     bufs.call_in.tag = |tags|::CALL_RESULT_STRUCTURAL;
     bufs.call_in.structural.structural_type = 88u64;
     bufs.call_in.structural.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    bufs.call_in.structural.qualifications[0u64] = 10u64;
-    bufs.call_in.structural.qualifications[1u64] = 20u64;
+    bufs.quals_in[0u64] = 10u64;
+    bufs.quals_in[1u64] = 20u64;
     bufs.call_in.structural.qualifications_len = 2u64;
-    bufs.call_in.structural.projected[0u64].path.segments[0u64] = |places|::StructuralPathSeg {
+    bufs.proj_in[0u64].path.segments[0u64] = |places|::StructuralPathSeg {
         tag: |places|::SEG_ALL_ELEMENTS,
         field_index: 0u32,
         u64_a: 0u64,
@@ -413,22 +417,28 @@ public machine test_results_and_dispatch_round_trip()
         has_scalar: false,
         stored_scalar: zero_scalar
     };
-    bufs.call_in.structural.projected[0u64].path.len = 1u64;
-    bufs.call_in.structural.projected[0u64].domain = 999u64;
+    bufs.proj_in[0u64].path.len = 1u64;
+    bufs.proj_in[0u64].domain = 999u64;
     bufs.call_in.structural.projected_len = 1u64;
 
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    assert_check(|results_dispatch|::encode_call_result(@mutable writer, @mutable bufs.wire_buf[..], @bufs.call_in) == |err|::CODEC_OK);
+    assert_check(|results_dispatch|::encode_call_result(@mutable writer, @mutable bufs.wire_buf[..], @bufs.call_in, @bufs.quals_in[..], @bufs.proj_in[..]) == |err|::CODEC_OK);
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    assert_check(|results_dispatch|::decode_call_result(@mutable reader, @bufs.wire_buf[..], @mutable bufs.call_out) == |err|::CODEC_OK);
+    assert_check(|results_dispatch|::decode_call_result(
+        @mutable reader,
+        @bufs.wire_buf[..],
+        @mutable bufs.call_out,
+        @mutable bufs.quals_out[..],
+        @mutable bufs.proj_out[..]
+    ) == |err|::CODEC_OK);
     assert_check(reader.offset == writer.offset);
     assert_check(bufs.call_out.tag == |tags|::CALL_RESULT_STRUCTURAL);
     assert_check(bufs.call_out.structural.structural_type == 88u64 && bufs.call_out.structural.multiplicity == |tags|::MULTIPLICITY_AFFINE);
-    assert_check(bufs.call_out.structural.qualifications_len == 2u64 && bufs.call_out.structural.qualifications[1u64] == 20u64);
-    assert_check(bufs.call_out.structural.projected_len == 1u64 && bufs.call_out.structural.projected[0u64].domain == 999u64);
+    assert_check(bufs.call_out.structural.qualifications_len == 2u64 && bufs.quals_out[1u64] == 20u64);
+    assert_check(bufs.call_out.structural.projected_len == 1u64 && bufs.proj_out[0u64].domain == 999u64);
 
-    // 2. ReferenceRegionList + FamilyScalar + ClaimPath round-trip.
-    bufs.regions_in.items[0u64].path.segments[0u64] = |places|::StructuralPathSeg {
+    // 2. ReferenceRegion slices + FamilyScalar + ClaimPath round-trip.
+    bufs.regions_in[0u64].path.segments[0u64] = |places|::StructuralPathSeg {
         tag: |places|::SEG_FIELD,
         field_index: 2u32,
         u64_a: 0u64,
@@ -436,13 +446,13 @@ public machine test_results_and_dispatch_round_trip()
         has_scalar: false,
         stored_scalar: zero_scalar
     };
-    bufs.regions_in.items[0u64].path.len = 1u64;
-    bufs.regions_in.items[0u64].origin = |results_dispatch|::ReferenceOriginWire {
+    bufs.regions_in[0u64].path.len = 1u64;
+    bufs.regions_in[0u64].origin = |results_dispatch|::ReferenceOriginWire {
         tag: |tags|::REF_ORIGIN_PARAMETER,
         argument_index: 5u32,
         carrier_type: 0u64
     };
-    bufs.regions_in.items[0u64].source_path.segments[0u64] = |places|::StructuralPathSeg {
+    bufs.regions_in[0u64].source_path.segments[0u64] = |places|::StructuralPathSeg {
         tag: |places|::SEG_REFERENT,
         field_index: 0u32,
         u64_a: 0u64,
@@ -450,12 +460,11 @@ public machine test_results_and_dispatch_round_trip()
         has_scalar: false,
         stored_scalar: zero_scalar
     };
-    bufs.regions_in.items[0u64].source_path.len = 1u64;
-    bufs.regions_in.items[0u64].access = |tags|::ACCESS_SHARED_BORROW;
-    bufs.regions_in.len = 1u64;
+    bufs.regions_in[0u64].source_path.len = 1u64;
+    bufs.regions_in[0u64].access = |tags|::ACCESS_SHARED_BORROW;
 
     mutable wire_writer: |wire|::WireWriter = |wire|::writer_new();
-    assert_check(|results_dispatch|::encode_reference_regions(@mutable wire_writer, @mutable bufs.wire_buf[..], @bufs.regions_in) == |err|::CODEC_OK);
+    assert_check(|results_dispatch|::encode_reference_regions(@mutable wire_writer, @mutable bufs.wire_buf[..], @bufs.regions_in[..1]) == |err|::CODEC_OK);
     let fs_in: |results_dispatch|::FamilyScalarWire = |results_dispatch|::FamilyScalarWire {
         tag: |results_dispatch|::FAMILY_SCALAR_INTEGER,
         int_lo: 123456789u64,
@@ -477,8 +486,9 @@ public machine test_results_and_dispatch_round_trip()
     assert_check(|results_dispatch|::encode_claim_path(@mutable wire_writer, @mutable bufs.wire_buf[..], @bufs.claim_in) == |err|::CODEC_OK);
 
     mutable wire_reader: |wire|::WireReader = |wire|::reader_new();
-    assert_check(|results_dispatch|::decode_reference_regions(@mutable wire_reader, @bufs.wire_buf[..], @mutable bufs.regions_out) == |err|::CODEC_OK);
-    assert_check(bufs.regions_out.len == 1u64 && bufs.regions_out.items[0u64].origin.argument_index == 5u32 && bufs.regions_out.items[0u64].access == |tags|::ACCESS_SHARED_BORROW);
+    mutable regions_out_len: u64 = 0u64;
+    assert_check(|results_dispatch|::decode_reference_regions(@mutable wire_reader, @bufs.wire_buf[..], @mutable bufs.regions_out[..], @mutable regions_out_len) == |err|::CODEC_OK);
+    assert_check(regions_out_len == 1u64 && bufs.regions_out[0u64].origin.argument_index == 5u32 && bufs.regions_out[0u64].access == |tags|::ACCESS_SHARED_BORROW);
 
     let fs_out: |results_dispatch|::ReadFamilyScalarResult = |results_dispatch|::decode_family_scalar(@mutable wire_reader, @bufs.wire_buf[..]);
     assert_check(fs_out.status == |err|::CODEC_OK && fs_out.value.int_lo == 123456789u64 && fs_out.value.int_hi == 987654321u64);
@@ -489,5 +499,118 @@ public machine test_results_and_dispatch_round_trip()
     // Negative twin: invalid multiplicity tag 9 refused on CallResult encode.
     bufs.call_in.structural.multiplicity = 9u8;
     mutable wire_writer_2: |wire|::WireWriter = |wire|::writer_new();
-    assert_check(|results_dispatch|::encode_call_result(@mutable wire_writer_2, @mutable bufs.wire_buf[..], @bufs.call_in) == |err|::CODEC_ERR_INVALID_TAG);
+    assert_check(|results_dispatch|::encode_call_result(
+        @mutable wire_writer_2,
+        @mutable bufs.wire_buf[..],
+        @bufs.call_in,
+        @bufs.quals_in[..],
+        @bufs.proj_in[..]
+    ) == |err|::CODEC_ERR_INVALID_TAG);
+}
+
+public machine test_results_dispatch_unbounded_past_8_quals_and_regions_twins()
+    satisfies PlacesResultsTests::run
+    crashes? Trap
+{
+    mutable bufs: PlacesResultsTestBufs;
+    let zero_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    fill_12(@mutable bufs, zero_scalar, 0u64);
+    bufs.call_in.tag = |tags|::CALL_RESULT_STRUCTURAL;
+    bufs.call_in.structural.structural_type = 42u64;
+    bufs.call_in.structural.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    bufs.call_in.structural.qualifications_len = 12u64;
+    bufs.call_in.structural.projected_len = 12u64;
+
+    mutable wr: |wire|::WireWriter = |wire|::writer_new();
+    assert_check(|results_dispatch|::encode_call_result(@mutable wr, @mutable bufs.wire_buf[..], @bufs.call_in, @bufs.quals_in[..], @bufs.proj_in[..]) == |err|::CODEC_OK);
+    assert_check(|results_dispatch|::encode_reference_regions(@mutable wr, @mutable bufs.wire_buf[..], @bufs.regions_in[..]) == |err|::CODEC_OK);
+    let total_len: u64 = wr.offset;
+    assert_check(total_len > 0u64 && total_len <= 2048u64);
+
+    // Negative twin: undersized caller slices (8 < 12) fail closed with CODEC_ERR_COLLECTION_TOO_LONG.
+    mutable rd_short_q: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|results_dispatch|::decode_call_result(
+        @mutable rd_short_q,
+        @bufs.wire_buf[..total_len],
+        @mutable bufs.call_out,
+        @mutable bufs.quals_out[..8],
+        @mutable bufs.proj_out[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    mutable rd_short_p: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|results_dispatch|::decode_call_result(
+        @mutable rd_short_p,
+        @bufs.wire_buf[..total_len],
+        @mutable bufs.call_out,
+        @mutable bufs.quals_out[..],
+        @mutable bufs.proj_out[..8]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+
+    // Positive twin: full decode of 12 quals, 12 projected paths, and 12 regions (> legacy cap 8).
+    mutable rd: |wire|::WireReader = |wire|::reader_new();
+    assert_check(|results_dispatch|::decode_call_result(
+        @mutable rd,
+        @bufs.wire_buf[..total_len],
+        @mutable bufs.call_out,
+        @mutable bufs.quals_out[..],
+        @mutable bufs.proj_out[..]
+    ) == |err|::CODEC_OK);
+    let regions_offset: u64 = rd.offset;
+    mutable reg_len: u64 = 0u64;
+    assert_check(|results_dispatch|::decode_reference_regions(@mutable rd, @bufs.wire_buf[..total_len], @mutable bufs.regions_out[..8], @mutable reg_len) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    rd.offset = regions_offset;
+    assert_check(|results_dispatch|::decode_reference_regions(@mutable rd, @bufs.wire_buf[..total_len], @mutable bufs.regions_out[..], @mutable reg_len) == |err|::CODEC_OK);
+    assert_check(rd.offset == total_len && bufs.call_out.structural.qualifications_len == 12u64 && bufs.call_out.structural.projected_len == 12u64
+        && reg_len == 12u64);
+    assert_check(bufs.quals_out[11u64] == 112u64 && bufs.proj_out[11u64].domain == 212u64 && bufs.regions_out[11u64].origin.argument_index == 11u32);
+
+    machine fill_12(
+        bufs: @mutable PlacesResultsTestBufs,
+        zero_scalar: |places|::ScalarTypeWire,
+        index: u64
+    )
+        requires index <= 12u64
+        terminates by 12u64 - index
+    {
+        match index < 12u64 {
+            false -> {},
+            true -> {
+                bufs.quals_in[index] = 101u64 + index;
+                bufs.proj_in[index].path.segments[0u64] = |places|::StructuralPathSeg {
+                    tag: |places|::SEG_FIELD,
+                    field_index: index as u32,
+                    u64_a: 0u64,
+                    u64_b: 0u64,
+                    has_scalar: false,
+                    stored_scalar: zero_scalar
+                };
+                bufs.proj_in[index].path.len = 1u64;
+                bufs.proj_in[index].domain = 201u64 + index;
+                bufs.regions_in[index].path.segments[0u64] = |places|::StructuralPathSeg {
+                    tag: |places|::SEG_FIELD,
+                    field_index: index as u32,
+                    u64_a: 0u64,
+                    u64_b: 0u64,
+                    has_scalar: false,
+                    stored_scalar: zero_scalar
+                };
+                bufs.regions_in[index].path.len = 1u64;
+                bufs.regions_in[index].origin = |results_dispatch|::ReferenceOriginWire {
+                    tag: |tags|::REF_ORIGIN_PARAMETER,
+                    argument_index: index as u32,
+                    carrier_type: 0u64
+                };
+                bufs.regions_in[index].source_path.segments[0u64] = |places|::StructuralPathSeg {
+                    tag: |places|::SEG_REFERENT,
+                    field_index: 0u32,
+                    u64_a: 0u64,
+                    u64_b: 0u64,
+                    has_scalar: false,
+                    stored_scalar: zero_scalar
+                };
+                bufs.regions_in[index].source_path.len = 1u64;
+                bufs.regions_in[index].access = |tags|::ACCESS_SHARED_BORROW;
+                fill_12(bufs, zero_scalar, index + 1u64)
+            }
+        };
+    }
 }

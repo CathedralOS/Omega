@@ -5,16 +5,14 @@ and `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/dispa
 
 Encodes and decodes `CallResult`, `StructuralResult`, `PathQualification`,
 `QualifiedScalar`, `FamilyScalar`, `ReferenceOrigin`, `ClaimPath`, and
-`ReferenceRegion` with identical wire tags and validation rules.
+`ReferenceRegion` over caller-owned unbounded slices with identical wire tags
+and zero fixed qualification or region caps.
 */
 
 use error.omg as err;
 use wire.omg;
 use tags.omg;
 use declarations/places.omg;
-
-public const RD_MAX_QUALS: u64 = 8u64;
-public const RD_MAX_REGIONS: u64 = 8u64;
 
 public const FAMILY_SCALAR_INTEGER: u8 = 1u8;
 public const FAMILY_SCALAR_BOOLEAN: u8 = 2u8;
@@ -24,20 +22,18 @@ public data PathQualificationWire [copy] {
     domain: u64;
 }
 
-public data StructuralResultWire [copy] {
+public data StructuralResultHeader [copy] {
     structural_type: u64;
     multiplicity: u8;
-    qualifications: [u64; 8];
     qualifications_len: u64;
-    projected: [PathQualificationWire; 8];
     projected_len: u64;
 }
 
-public data CallResultWire [copy] {
+public data CallResultHeader [copy] {
     tag: u8;
     scalar_type: |places|::ScalarTypeWire;
     scalar_quals: u64;
-    structural: StructuralResultWire;
+    structural: StructuralResultHeader;
 }
 
 public data FamilyScalarWire [copy] {
@@ -75,16 +71,13 @@ public data ReferenceRegionWire [copy] {
     access: u8;
 }
 
-public data ReferenceRegionList {
-    items: [ReferenceRegionWire; 8];
-    len: u64;
-}
-
 public machine encode_family_scalar(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     value: FamilyScalarWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let outcome: u8 = match value.tag {
         1u8 -> {
             let s1: u8 = |wire|::write_u8(writer, buffer, FAMILY_SCALAR_INTEGER);
@@ -114,7 +107,9 @@ public machine encode_family_scalar(
 public machine decode_family_scalar(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> ReadFamilyScalarResult {
+) -> ReadFamilyScalarResult
+    reaches none
+{
     let zero: FamilyScalarWire = FamilyScalarWire { tag: 0u8, int_lo: 0u64, int_hi: 0u64, bool_val: false };
     let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: ReadFamilyScalarResult = match rtag.status != |err|::CODEC_OK {
@@ -169,7 +164,9 @@ public machine encode_reference_origin(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     origin: ReferenceOriginWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let outcome: u8 = match origin.tag {
         |tags|::REF_ORIGIN_PARAMETER -> {
             let s1: u8 = |wire|::write_u8(writer, buffer, |tags|::REF_ORIGIN_PARAMETER);
@@ -193,7 +190,9 @@ public machine encode_reference_origin(
 public machine decode_reference_origin(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> ReadReferenceOriginResult {
+) -> ReadReferenceOriginResult
+    reaches none
+{
     let zero: ReferenceOriginWire = ReferenceOriginWire { tag: 0u8, argument_index: 0u32, carrier_type: 0u64 };
     let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: ReadReferenceOriginResult = match rtag.status != |err|::CODEC_OK {
@@ -240,7 +239,9 @@ public machine encode_claim_path(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     claim: @ClaimPathWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let root_write_status: u8 = |wire|::write_u32(writer, buffer, claim.root);
     transition root_write_status != |err|::CODEC_OK {
         true -> root_write_status,
@@ -252,7 +253,9 @@ public machine decode_claim_path(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     output: @mutable ClaimPathWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let rroot: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     let outcome: u8 = match rroot.status != |err|::CODEC_OK {
         true -> rroot.status,
@@ -268,7 +271,9 @@ public machine encode_reference_region(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     region: @ReferenceRegionWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let access_tag_read: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(region.access);
     let outcome: u8 = match access_tag_read.status != |err|::CODEC_OK {
         true -> access_tag_read.status,
@@ -299,7 +304,9 @@ public machine decode_reference_region(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     output: @mutable ReferenceRegionWire
-) -> u8 {
+) -> u8
+    reaches none
+{
     let decode_structural_path_status: u8 = |places|::decode_structural_path(reader, bytes, @mutable output.path);
     let outcome: u8 = match decode_structural_path_status != |err|::CODEC_OK {
         true -> decode_structural_path_status,
@@ -339,19 +346,20 @@ public machine decode_reference_region(
 machine rd_encode_regions_loop(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    list: @ReferenceRegionList,
+    items: @[ReferenceRegionWire],
     index: u64,
     length: u64
 ) -> u8
-    requires index <= length && length <= RD_MAX_REGIONS
+    requires index <= length && length <= items.length
+    reaches none
     terminates by length - index
 {
     let outcome: u8 = match index < length {
         true -> {
-            let items_write_status: u8 = encode_reference_region(writer, buffer, @list.items[index]);
+            let items_write_status: u8 = encode_reference_region(writer, buffer, @items[index]);
             match items_write_status != |err|::CODEC_OK {
                 true -> items_write_status,
-                false -> rd_encode_regions_loop(writer, buffer, list, index + 1u64, length)
+                false -> rd_encode_regions_loop(writer, buffer, items, index + 1u64, length)
             }
         },
         false -> |err|::CODEC_OK
@@ -364,14 +372,15 @@ machine rd_decode_regions_loop(
     bytes: @[u8],
     index: u64,
     count: u64,
-    output: @mutable ReferenceRegionList
+    output: @mutable [ReferenceRegionWire]
 ) -> u8
-    requires index <= count && count <= RD_MAX_REGIONS
+    requires index <= count && count <= output.length
+    reaches none
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
-            let decode_reference_region_status: u8 = decode_reference_region(reader, bytes, @mutable output.items[index]);
+            let decode_reference_region_status: u8 = decode_reference_region(reader, bytes, @mutable output[index]);
             match decode_reference_region_status != |err|::CODEC_OK {
                 true -> decode_reference_region_status,
                 false -> rd_decode_regions_loop(reader, bytes, index + 1u64, count, output)
@@ -385,18 +394,15 @@ machine rd_decode_regions_loop(
 public machine encode_reference_regions(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    list: @ReferenceRegionList
-) -> u8 {
-    let length: u64 = list.len;
-    let outcome: u8 = match length <= RD_MAX_REGIONS {
-        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-        true -> {
-            let length_write_status: u8 = |wire|::write_len(writer, buffer, length);
-            match length_write_status != |err|::CODEC_OK {
-                true -> length_write_status,
-                false -> rd_encode_regions_loop(writer, buffer, list, 0u64, length)
-            }
-        }
+    items: @[ReferenceRegionWire]
+) -> u8
+    reaches none
+{
+    let length: u64 = items.length;
+    let length_write_status: u8 = |wire|::write_len(writer, buffer, length);
+    let outcome: u8 = match length_write_status != |err|::CODEC_OK {
+        true -> length_write_status,
+        false -> rd_encode_regions_loop(writer, buffer, items, 0u64, length)
     };
     outcome
 }
@@ -404,21 +410,24 @@ public machine encode_reference_regions(
 public machine decode_reference_regions(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    output: @mutable ReferenceRegionList
-) -> u8 {
-    output.len = 0u64;
+    output: @mutable [ReferenceRegionWire],
+    out_len: @mutable u64
+) -> u8
+    reaches none
+{
+    $out_len = 0u64;
     let rcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     let outcome: u8 = match rcnt.status != |err|::CODEC_OK {
         true -> rcnt.status,
         false ->
-            match rcnt.value <= RD_MAX_REGIONS {
+            match rcnt.value <= output.length {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
                     let rd_decode_regions_loop_status: u8 = rd_decode_regions_loop(reader, bytes, 0u64, rcnt.value, output);
                     match rd_decode_regions_loop_status != |err|::CODEC_OK {
                         true -> rd_decode_regions_loop_status,
                         false -> {
-                            output.len = rcnt.value;
+                            $out_len = rcnt.value;
                             |err|::CODEC_OK
                         }
                     }
@@ -436,6 +445,7 @@ machine rd_encode_quals_loop(
     byte_length: u64
 ) -> u8
     requires index <= byte_length && byte_length <= quals.length
+    reaches none
     terminates by byte_length - index
 {
     let outcome: u8 = match index < byte_length {
@@ -459,6 +469,7 @@ machine rd_decode_quals_loop(
     output: @mutable [u64]
 ) -> u8
     requires index <= count && count <= output.length
+    reaches none
     terminates by count - index
 {
     let outcome: u8 = match index < count {
@@ -485,6 +496,7 @@ machine rd_encode_projected_loop(
     byte_length: u64
 ) -> u8
     requires index <= byte_length && byte_length <= items.length
+    reaches none
     terminates by byte_length - index
 {
     let outcome: u8 = match index < byte_length {
@@ -515,6 +527,7 @@ machine rd_decode_projected_loop(
     output: @mutable [PathQualificationWire]
 ) -> u8
     requires index <= count && count <= output.length
+    reaches none
     terminates by count - index
 {
     let outcome: u8 = match index < count {
@@ -544,8 +557,12 @@ machine rd_decode_projected_loop(
 public machine encode_call_result(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    outcome: @CallResultWire
-) -> u8 {
+    outcome: @CallResultHeader,
+    qualifications: @[u64],
+    projected: @[PathQualificationWire]
+) -> u8
+    reaches none
+{
     let selected_outcome: u8 = match outcome.tag {
         |tags|::CALL_RESULT_UNIT -> |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_UNIT),
         |tags|::CALL_RESULT_SCALAR -> {
@@ -568,7 +585,7 @@ public machine encode_call_result(
             match mult_chk.status != |err|::CODEC_OK {
                 true -> mult_chk.status,
                 false ->
-                    match qlen <= RD_MAX_QUALS && plen <= RD_MAX_QUALS {
+                    match qlen <= qualifications.length && plen <= projected.length {
                         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                         true -> {
                             let s1: u8 = |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_STRUCTURAL);
@@ -590,7 +607,7 @@ public machine encode_call_result(
                                                             let rd_encode_quals_loop_status: u8 = rd_encode_quals_loop(
                                                                 writer,
                                                                 buffer,
-                                                                @outcome.structural.qualifications[..],
+                                                                qualifications,
                                                                 0u64,
                                                                 qlen
                                                             );
@@ -600,14 +617,7 @@ public machine encode_call_result(
                                                                     let plen_write_status: u8 = |wire|::write_len(writer, buffer, plen);
                                                                     match plen_write_status != |err|::CODEC_OK {
                                                                         true -> plen_write_status,
-                                                                        false ->
-                                                                            rd_encode_projected_loop(
-                                                                                writer,
-                                                                                buffer,
-                                                                                @outcome.structural.projected[..],
-                                                                                0u64,
-                                                                                plen
-                                                                            )
+                                                                        false -> rd_encode_projected_loop(writer, buffer, projected, 0u64, plen)
                                                                     }
                                                                 }
                                                             }
@@ -631,8 +641,12 @@ public machine encode_call_result(
 public machine decode_call_result(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    output: @mutable CallResultWire
-) -> u8 {
+    output: @mutable CallResultHeader,
+    qualifications: @mutable [u64],
+    projected: @mutable [PathQualificationWire]
+) -> u8
+    reaches none
+{
     let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match rtag.status != |err|::CODEC_OK {
         true -> rtag.status,
@@ -677,16 +691,10 @@ public machine decode_call_result(
                                             match rqlen.status != |err|::CODEC_OK {
                                                 true -> rqlen.status,
                                                 false ->
-                                                    match rqlen.value <= RD_MAX_QUALS {
+                                                    match rqlen.value <= qualifications.length {
                                                         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                                         true -> {
-                                                            let sq: u8 = rd_decode_quals_loop(
-                                                                reader,
-                                                                bytes,
-                                                                0u64,
-                                                                rqlen.value,
-                                                                @mutable output.structural.qualifications[..]
-                                                            );
+                                                            let sq: u8 = rd_decode_quals_loop(reader, bytes, 0u64, rqlen.value, qualifications);
                                                             match sq != |err|::CODEC_OK {
                                                                 true -> sq,
                                                                 false -> {
@@ -694,7 +702,7 @@ public machine decode_call_result(
                                                                     match rplen.status != |err|::CODEC_OK {
                                                                         true -> rplen.status,
                                                                         false ->
-                                                                            match rplen.value <= RD_MAX_QUALS {
+                                                                            match rplen.value <= projected.length {
                                                                                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                                                                 true -> {
                                                                                     let sp: u8 = rd_decode_projected_loop(
@@ -702,7 +710,7 @@ public machine decode_call_result(
                                                                                         bytes,
                                                                                         0u64,
                                                                                         rplen.value,
-                                                                                        @mutable output.structural.projected[..]
+                                                                                        projected
                                                                                     );
                                                                                     match sp != |err|::CODEC_OK {
                                                                                         true -> sp,

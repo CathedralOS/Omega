@@ -257,31 +257,19 @@ public machine validate_scope_facts(
         outcome
     }
 
-    machine scopes_agree_wide(
-        rows: @[TargetScopeRow]
-    ) -> bool8
-        requires rows.length <= 2048u64
-        reaches none
-    {
-        mutable slots: [u16; 4096];
-        scope_probe_check_all(rows, 0u64, @mutable slots[..], 4095u64)
-    }
-
+    // Single <= 4 KiB inline stack probe table (2048 x u16 = 4,096 B) up to 1,024 rows,
+    // falling back cleanly to pairwise agreement for larger caller slices.
     machine scopes_agree_fast(
         rows: @[TargetScopeRow]
     ) -> bool8
         reaches none
     {
-        let outcome: bool8 = match rows.length > 12u64 && rows.length <= 256u64 {
+        let outcome: bool8 = match rows.length > 12u64 && rows.length <= 1024u64 {
             true -> {
-                mutable slots: [u16; 512];
-                scope_probe_check_all(rows, 0u64, @mutable slots[..], 511u64)
+                mutable slots: [u16; 2048];
+                scope_probe_check_all(rows, 0u64, @mutable slots[..], 2047u64)
             },
-            false ->
-                match rows.length > 256u64 && rows.length <= 2048u64 {
-                    true -> scopes_agree_wide(rows),
-                    false -> check_pairs_outer(rows, 0u64)
-                }
+            false -> check_pairs_outer(rows, 0u64)
         };
         outcome
     }

@@ -390,13 +390,17 @@ public machine test_declaration_reader_refusals_and_capacity_slices()
     require_true(|propositions|::decode_scalar_term(@mutable r_ct, @empty[..]) != |err|::CODEC_OK);
 
     // 5. terms/content_projections + terms/quotients
-    mutable cp_tbl: |content_projections|::CapacityTableWire;
+    mutable cp_tbl: |content_projections|::CapacityTableHeader;
+    mutable cp_strings: [|content_projections|::CpTextSpan; 4];
+    mutable cp_text: [u8; 32];
     |content_projections|::cp_table_reset(@mutable cp_tbl);
-    require_true(|content_projections|::cp_table_push_string(@mutable cp_tbl, "cap") == 0u64);
+    let pushed_cap: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(@mutable cp_tbl, @mutable cp_strings[..], @mutable cp_text[..], "cap");
+    require_true(pushed_cap.status == |err|::CODEC_OK && pushed_cap.value == 0u64);
     require_true(cp_tbl.text_len == 3u64);
-    mutable qt_cat: |quotients|::QuotientCatalogWire;
+    mutable qt_cat: |quotients|::QuotientCatalogHeader;
+    mutable qt_text: [u8; 32];
     |quotients|::quotient_catalog_reset(@mutable qt_cat);
-    require_true(|quotients|::quotient_append_text(@mutable qt_cat, "quot").len == 4u64);
+    require_true(|quotients|::quotient_append_text(@mutable qt_cat, @mutable qt_text[..], "quot").len == 4u64);
 
     // 6. terms/integer_term_leaves, integer_types, integer_values, terms_table_and_fields
     let leaf_ok: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 7u8];
@@ -423,18 +427,21 @@ public machine test_declaration_reader_refusals_and_capacity_slices()
     require_true(!|wire|::is_valid_utf8_slice(@utf8_bad[..]));
     require_true(!|wire|::is_valid_utf8_slice(@utf8_trunc[..]));
 
-    mutable enc_tbl: |content_projections|::CapacityTableWire;
+    mutable enc_tbl: |content_projections|::CapacityTableHeader;
+    mutable enc_rows: [|content_projections|::CapacityRowWire; 4];
+    mutable enc_strings: [|content_projections|::CpTextSpan; 4];
+    mutable enc_text: [u8; 32];
     |content_projections|::cp_table_reset(@mutable enc_tbl);
-    let nat_string_index: u64 = |content_projections|::cp_table_push_string(@mutable enc_tbl, "42");
-    require_true(nat_string_index == 0u64);
-    enc_tbl.rows[0u64] = |content_projections|::CapacityRowWire {
+    let nat_push: |wire|::ReadU64Result = |content_projections|::cp_table_push_string(@mutable enc_tbl, @mutable enc_strings[..], @mutable enc_text[..], "42");
+    require_true(nat_push.status == |err|::CODEC_OK && nat_push.value == 0u64);
+    enc_rows[0u64] = |content_projections|::CapacityRowWire {
         tag: |content_projections|::CP_SCALAR_NATURAL,
         str_start: 0u64,
         str_len: 1u64,
         left: 0u32,
         right: 0u32
     };
-    enc_tbl.rows[1u64] = |content_projections|::CapacityRowWire {
+    enc_rows[1u64] = |content_projections|::CapacityRowWire {
         tag: |content_projections|::CP_SCALAR_SUCCESSOR,
         str_start: 0u64,
         str_len: 0u64,
@@ -445,25 +452,59 @@ public machine test_declaration_reader_refusals_and_capacity_slices()
 
     mutable wire_buf: [u8; 64];
     mutable cp_writer: |wire|::WireWriter = |wire|::writer_new();
-    require_true(|content_projections|::encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 0u64) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
-    require_true(|content_projections|::encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 2u64) == |err|::CODEC_OK);
+    require_true(|content_projections|::encode_capacity_scalar_slice(
+        @mutable cp_writer,
+        @mutable wire_buf[..],
+        @enc_tbl,
+        @enc_rows[..],
+        @enc_strings[..],
+        @enc_text[..],
+        0u64,
+        0u64
+    ) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    require_true(|content_projections|::encode_capacity_scalar_slice(
+        @mutable cp_writer,
+        @mutable wire_buf[..],
+        @enc_tbl,
+        @enc_rows[..],
+        @enc_strings[..],
+        @enc_text[..],
+        0u64,
+        2u64
+    ) == |err|::CODEC_OK);
     require_true(cp_writer.offset > 0u64 && cp_writer.offset <= 64u64);
 
-    mutable dec_tbl: |content_projections|::CapacityTableWire;
+    mutable dec_tbl: |content_projections|::CapacityTableHeader;
+    mutable dec_rows: [|content_projections|::CapacityRowWire; 4];
+    mutable dec_strings: [|content_projections|::CpTextSpan; 4];
+    mutable dec_text: [u8; 32];
+    mutable dec_stack: [u32; 4];
     |content_projections|::cp_table_reset(@mutable dec_tbl);
     mutable cp_reader: |wire|::WireReader = |wire|::reader_new();
     let dec_ok: |wire|::ReadSpanResult = |content_projections|::decode_capacity_scalar_into(
         @mutable cp_reader,
         @wire_buf[0u64..cp_writer.offset],
-        @mutable dec_tbl
+        @mutable dec_tbl,
+        @mutable dec_rows[..],
+        @mutable dec_strings[..],
+        @mutable dec_text[..],
+        @mutable dec_stack[..]
     );
     require_true(dec_ok.status == |err|::CODEC_OK && dec_ok.start == 0u64 && dec_ok.len == 2u64 && dec_tbl.row_len == 2u64);
-    require_true(dec_tbl.rows[0u64].tag == |content_projections|::CP_SCALAR_NATURAL && dec_tbl.rows[1u64].tag == |content_projections|::CP_SCALAR_SUCCESSOR
-        && dec_tbl.rows[1u64].left == 0u32);
+    require_true(dec_rows[0u64].tag == |content_projections|::CP_SCALAR_NATURAL && dec_rows[1u64].tag == |content_projections|::CP_SCALAR_SUCCESSOR
+        && dec_rows[1u64].left == 0u32);
 
     let zero_rows_wire: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable bad_reader: |wire|::WireReader = |wire|::reader_new();
-    let dec_bad: |wire|::ReadSpanResult = |content_projections|::decode_capacity_scalar_into(@mutable bad_reader, @zero_rows_wire[..], @mutable dec_tbl);
+    let dec_bad: |wire|::ReadSpanResult = |content_projections|::decode_capacity_scalar_into(
+        @mutable bad_reader,
+        @zero_rows_wire[..],
+        @mutable dec_tbl,
+        @mutable dec_rows[..],
+        @mutable dec_strings[..],
+        @mutable dec_text[..],
+        @mutable dec_stack[..]
+    );
     require_true(dec_bad.status == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
 }
 
