@@ -1364,6 +1364,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                     @mutable program
                 );
                 let ok5: bool8 = |lowered_program|::residual_ensures_at(@program, 0u64) && program.ensures_field_bound_count == 3u64;
+                check_mixed_result_guard(tables, resolved, typed, prepared, clauses, @mutable program, holder_type, count_symbol);
 
                 let code: i32 = match {
                     !ok_uninh -> 10i32,
@@ -3092,5 +3093,167 @@ public machine test_stage05_embed_strict_comparisons_twins(
             }
         };
         outcome
+    }
+}
+
+// The first five clauses in the generic holder fixture leave three field
+// facts. Both guard tables must keep their existing rows on rollback.
+machine check_mixed_result_guard(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    clauses: @mutable |machines|::ClausePage,
+    program: @mutable |lowered_program|::LoweredProgram,
+    holder_type: u32,
+    count_symbol: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let machine_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "write");
+    let owner: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        machine_name,
+        true,
+        0u32,
+        7u64,
+        8u64
+    );
+    let holder: u32 = input_symbol(resolved, owner, "holder");
+    let index: u32 = input_symbol(resolved, owner, "index");
+    let limit: u32 = input_symbol(resolved, owner, "limit");
+    let reference: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        holder_type,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let first: u32 = program.local_count;
+    let holder_local: u32 = |lowered_program|::append_local(program, holder, reference, true, true);
+    let index_local: u32 = |lowered_program|::append_local(program, index, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let limit_local: u32 = |lowered_program|::append_local(program, limit, |typed_syntax_side_table|::TYPE_U64, true, false);
+    require_ok(|lowered_program|::set_machines_at(
+        program,
+        2u64,
+        |lowered_program|::LoweredMachine {
+            sym_id: owner,
+            spec_id: 3u32,
+            param_start: first,
+            param_count: 3u32,
+            local_start: first,
+            local_count: 3u32,
+            return_type: |typed_syntax_side_table|::TYPE_BOOL,
+            ..
+        }
+    ));
+    program.machine_count = 3u32;
+
+    // !result || (index < limit && index < holder.count)
+    require_ok(|exprs|::ensure_expression_slot(@mutable tables.expressions, 28u64));
+    let name: |exprs|::ExpressionNode = s05_make_plain_name(@mutable tables.expressions);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 16u64, name);
+    |resolved_syntax_side_table|::result_owner_set(resolved, 16u64, owner);
+    |typed_syntax_side_table|::expr_types_set(typed, 16u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        17u64,
+        |exprs|::ExpressionNode::Unary {
+            expression: |exprs|::TableUnaryExpression {
+                operator: |exprs|::UnaryOperator::LogicalNot,
+                operand: s05_make_handle(17u64)
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(typed, 17u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 18u64, name);
+    |resolved_syntax_side_table|::expr_syms_set(resolved, 18u64, index);
+    |typed_syntax_side_table|::expr_types_set(typed, 18u64, |typed_syntax_side_table|::TYPE_U64);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 19u64, name);
+    |resolved_syntax_side_table|::expr_syms_set(resolved, 19u64, limit);
+    |typed_syntax_side_table|::expr_types_set(typed, 19u64, |typed_syntax_side_table|::TYPE_U64);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 20u64, name);
+    |resolved_syntax_side_table|::expr_syms_set(resolved, 20u64, holder);
+    |typed_syntax_side_table|::expr_types_set(typed, 20u64, reference);
+    let member: u32 = |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: s05_make_handle(21u64),.. });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 21u64, |exprs|::ExpressionNode::Member { slot: member });
+    |typed_syntax_side_table|::member_fields_set(typed, 21u64, count_symbol);
+    |typed_syntax_side_table|::expr_types_set(typed, 21u64, |typed_syntax_side_table|::TYPE_U64);
+    binary(tables, typed, 22u64, |exprs|::BinaryOperator::Less, 18u64, 19u64);
+    binary(tables, typed, 23u64, |exprs|::BinaryOperator::Less, 18u64, 21u64);
+    binary(tables, typed, 24u64, |exprs|::BinaryOperator::And, 22u64, 23u64);
+    binary(tables, typed, 25u64, |exprs|::BinaryOperator::Or, 17u64, 24u64);
+
+    // Adding an unsupported final conjunct (index != 2) must roll back
+    // both prior leaves of this clause, preserving the accepted clause.
+    binary(tables, typed, 26u64, |exprs|::BinaryOperator::NotEqual, 18u64, 2u64);
+    binary(tables, typed, 27u64, |exprs|::BinaryOperator::And, 24u64, 26u64);
+    binary(tables, typed, 28u64, |exprs|::BinaryOperator::Or, 17u64, 27u64);
+    tables.expressions.count = 29u64;
+    |machines|::clause_facts_set(clauses, 5u64, |machines|::ProofFact::Expression { value: s05_make_handle(26u64) });
+    |typed_syntax_side_table|::fact_values_set(typed, 5u64, s05_make_handle(26u64));
+    |resolved_syntax_side_table|::scalar_guarantee_owner_set(resolved, 5u64, owner);
+    |machines|::clause_facts_set(clauses, 6u64, |machines|::ProofFact::Expression { value: s05_make_handle(29u64) });
+    |typed_syntax_side_table|::fact_values_set(typed, 6u64, s05_make_handle(29u64));
+    |resolved_syntax_side_table|::scalar_guarantee_owner_set(resolved, 6u64, owner);
+    clauses.fact_count = 7u32;
+    let target: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 2u64, postcondition: true };
+    |pbounds|::lower(tables, resolved, typed, prepared, clauses, s05_make_span(6u64, 1u64), target, program);
+    require_ok(|lowered_program|::is_ok(program) && !|lowered_program|::residual_ensures_at(program, 2u64));
+    require_ok(program.result_bool_guard_count == 1u64 && program.ensures_field_bound_count == 4u64);
+    let scalar: |lowered_program|::ResultBoolGuard = |lowered_program|::result_bool_guards_at(program, 0u64);
+    require_ok(scalar.owner == 2u64 && scalar.row_kind == |lowered_program|::RBG_KIND_BOOL_GUARD && scalar.strict && !scalar.has_const_bound);
+    require_ok(
+        match scalar.predicate {
+            |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                lower.local == index_local && upper.local == limit_local && lower.field == 0u32 && upper.field == 0u32 && upper_prefix == 0u32
+                    && !lower.is_length && !upper.is_length,
+            _ -> false
+        }
+    );
+    let field: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, 3u64);
+    require_ok(field.owner == 2u64 && field.guard_field == |lowered_program|::GUARD_RESULT_BOOL && field.param_local == holder_local && field.value_param == index_local
+        && field.prefix_depth == 1u64 && field.prefix_offsets[0] == 1u32 && field.lower && !field.upper && field.strict);
+    |pbounds|::lower(tables, resolved, typed, prepared, clauses, s05_make_span(7u64, 1u64), target, program);
+    require_ok(|lowered_program|::is_ok(program) && |lowered_program|::residual_ensures_at(program, 2u64));
+    require_ok(program.result_bool_guard_count == 1u64 && program.ensures_field_bound_count == 4u64);
+
+    machine input_symbol(
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        spelling: @[u8]
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, spelling);
+        |resolved_syntax_side_table|::insert_symbol_raw(resolved, |resolved_syntax_side_table|::KIND_PARAMETER, owner, name, false, 0u32, 8u64, 9u64)
+    }
+
+    machine binary(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        slot: u64,
+        operator: |exprs|::BinaryOperator,
+        left: u64,
+        right: u64
+    )
+        requires left < 4294967295u64 && right < 4294967295u64
+    {
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            slot,
+            |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression {
+                    left: s05_make_handle(left + 1u64),
+                    operator: operator,
+                    right: s05_make_handle(right + 1u64),
+                    ..
+                }
+            }
+        );
+        |typed_syntax_side_table|::expr_types_set(typed, slot, |typed_syntax_side_table|::TYPE_BOOL);
     }
 }

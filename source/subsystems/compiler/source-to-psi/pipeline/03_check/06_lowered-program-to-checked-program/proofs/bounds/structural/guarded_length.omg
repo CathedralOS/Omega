@@ -7,6 +7,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {checked_program}/checked_program_verdict.omg as checks;
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/structural/projection_bounds.omg as projection;
 use engine/check_workspace.omg as workspace;
 
@@ -223,7 +224,7 @@ machine include_bound(
     let outcome: Evidence = match {
         row.value_param == 0 -> add_lower_bound(prior, row.endpoint as i128, row.strict),
         actual == 0 || position > program.insts.length || position > |checks|::MAX_CHECKED_VALUES -> prior,
-        |lowered|::insts_at(program, position - 1).type_id != |types|::TYPE_U64 -> prior,
+        last.local != 0 && |lowered|::insts_at(program, position - 1).type_id != |types|::TYPE_U64 -> prior,
         last.local != 0 -> {
             // Both offsets refer to the same immutable value. An exact
             // addition carries its offset, a wrapping addition does not.
@@ -231,7 +232,8 @@ machine include_bound(
             let covered: bool8 = bound.local == last.local && (last.delta < bound.delta || (row.strict && last.delta == bound.delta));
             Evidence { length: prior.length, covers: prior.covers || covered }
         },
-        !|checks|::range_known_at(verdict, position - 1) -> prior,
+        !|record_limits|::unsigned_cursor(|lowered|::insts_at(program, position - 1).type_id as u32) || !|checks|::range_known_at(verdict, position - 1) ->
+            prior,
         _ -> add_lower_bound(prior, |checks|::value_range_at(verdict, position - 1).minimum, row.strict)
     };
     outcome
@@ -286,21 +288,15 @@ machine identities(
         true -> prior,
         false -> {
             let entry: |lowered|::ResultFieldIdentity = |lowered|::result_field_identities_at(program, remaining - 1);
+            // A by-value argument can be a snapshot taken before the guard.
+            let receiver: u32 = argument(program, view, entry.parameter);
             let matches: bool8 = entry.owner == view.owner && entry.result_is_length && entry.source_has_field && entry.position == 0 && entry.extra_prefix_depth == 0
-                && |call_facts|::preserves_source(program, facts, entry);
+                && receiver > 0 && receiver <= program.insts.length && |types|::type_kind(
+                @facts.pool,
+                |lowered|::insts_at(program, (receiver as u64) - 1).type_id as u32
+            ) == |types|::TY_KIND_REFERENCE && |call_facts|::preserves_source(program, facts, entry);
             let next: Evidence = match matches {
-                true ->
-                    field_bounds(
-                        program,
-                        facts,
-                        verdict,
-                        guard,
-                        argument(program, view, entry.parameter),
-                        entry.source_position,
-                        last,
-                        program.ensures_field_bound_count,
-                        prior
-                    ),
+                true -> field_bounds(program, facts, verdict, guard, receiver, entry.source_position, last, program.ensures_field_bound_count, prior),
                 false -> prior
             };
             identities(program, facts, verdict, guard, view, last, remaining - 1, next)

@@ -10,6 +10,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
 use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
@@ -501,9 +502,9 @@ public machine retain_result_zero_or_lower(
     }
 }
 
-// Lower `ensures !result || <conjunction>` on a Boolean-returning machine into
-// `program.result_bool_guards` rows (`ScalarGuard::Ordered` / `DifferenceBound`).
-// Fails closed and rolls back partial rows if any conjunct is unsupported.
+// One Boolean result can guard both a scalar limit and a post-call
+// field bound. Retain each in its own table so callers can use the
+// scalar even after a later write. A partial conjunction proves neither.
 public machine retain_result_bool_guard_disjunction(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -515,24 +516,51 @@ public machine retain_result_bool_guard_disjunction(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let left_negative_result: bool8 = is_negated_bool_result(tables, resolved, typed, target, generation, left_slot);
     let right_negative_result: bool8 = !left_negative_result && is_negated_bool_result(tables, resolved, typed, target, generation, right_slot);
+    let guard_slot: u64 = match left_negative_result {
+        true -> left_slot,
+        false -> right_slot
+    };
     let body_slot: u64 = match left_negative_result {
         true -> right_slot,
         false -> left_slot
     };
-    let outcome: bool8 = match !|typed_syntax_side_table|::is_boolean_type(@typed.pool, target.return_type) || (!left_negative_result && !right_negative_result) {
+    let outcome: bool8 = match owner >= program.machine_meta.length || !|typed_syntax_side_table|::is_boolean_type(@typed.pool, target.return_type)
+            || (!left_negative_result && !right_negative_result) {
         true -> false,
         false -> {
-            let saved: u64 = program.result_bool_guard_count;
+            let saved_guards: u64 = program.result_bool_guard_count;
+            let saved_fields: u64 = program.ensures_field_bound_count;
+            let saved_guarantee: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, owner);
             mutable stack: [u64; 16];
             stack[0] = body_slot;
-            let lower_conjunction_succeeded: bool8 = lower_conjunction(tables, resolved, typed, prepared, owner, @mutable stack[..], 1u64, program, 32u64);
+            let lower_conjunction_succeeded: bool8 = lower_conjunction(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target,
+                owner,
+                generation,
+                guard_slot,
+                @mutable stack[..],
+                1u64,
+                program,
+                32u64
+            );
             match lower_conjunction_succeeded {
                 true -> true,
                 false -> {
-                    program.result_bool_guard_count = saved;
+                    program.result_bool_guard_count = saved_guards;
+                    program.ensures_field_bound_count = saved_fields;
+                    match !|lowered_program|::set_guarantee(program, owner, saved_guarantee) {
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, target.sym_id),
+                        false -> {}
+                    };
                     false
                 }
             }
@@ -572,13 +600,17 @@ public machine retain_result_bool_guard_disjunction(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         owner: u64,
+        generation: u32,
+        guard_slot: u64,
         stack: @mutable [u64],
         count: u64,
         program: @mutable |lowered_program|::LoweredProgram,
         remaining: u64
     ) -> bool8
         terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match {
             count == 0u64 -> true,
@@ -597,12 +629,38 @@ public machine retain_result_bool_guard_disjunction(
                                     false -> {
                                         stack[top] = pair.right;
                                         stack[top + 1u64] = pair.left;
-                                        lower_conjunction(tables, resolved, typed, prepared, owner, stack, top + 2u64, program, remaining - 1u64)
+                                        lower_conjunction(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            owner,
+                                            generation,
+                                            guard_slot,
+                                            stack,
+                                            top + 2u64,
+                                            program,
+                                            remaining - 1u64
+                                        )
                                     }
                                 }
                             },
-                            lower_leaf(tables, resolved, typed, prepared, owner, slot, program) ->
-                                lower_conjunction(tables, resolved, typed, prepared, owner, stack, top, program, remaining - 1u64),
+                            lower_leaf(tables, resolved, typed, prepared, owner, slot, program) || |ensures_and_linear|::retain_result_field_guard_disjunction(tables, resolved, typed, prepared, target, owner, generation, guard_slot, slot, program) ->
+                                lower_conjunction(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    owner,
+                                    generation,
+                                    guard_slot,
+                                    stack,
+                                    top,
+                                    program,
+                                    remaining - 1u64
+                                ),
                             _ -> false
                         }
                     }
