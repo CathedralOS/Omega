@@ -8713,3 +8713,151 @@ public machine test_enum_case_const_generic_arg_resolution_twins()
         }
     };
 }
+
+public machine test_file_qualified_generic_domain_carrier_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap
+{
+    // "backing BackedRange missing Other EfiPostExitRam"
+    //  0..7    8..19       20..27  28..33 34..48
+    let source: @[u8] = "backing BackedRange missing Other EfiPostExitRam";
+    let mut_res: |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome = |resolved_syntax_side_table|::resolved_syntax_side_table_create();
+    match move mut_res {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolver|::init_side_table(@mutable resolved);
+            |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |resolved_syntax_side_table|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |resolved_syntax_side_table|::ensure_file_alias_len(@mutable resolved, 16u64);
+
+            let backing_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "backing");
+            let range_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "BackedRange");
+            let other_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Other");
+            let dom_leaf: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "EfiPostExitRam");
+            let dom_full: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "BackedRange::EfiPostExitRam");
+
+            let backing_scope: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MODULE,
+                |resolver|::ROOT_SYMBOL,
+                backing_name,
+                true,
+                0u32,
+                0u64,
+                7u64
+            );
+            let range_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                backing_scope,
+                range_name,
+                true,
+                1u32,
+                8u64,
+                19u64
+            );
+            let other_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                other_name,
+                true,
+                2u32,
+                28u64,
+                33u64
+            );
+            let dom_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                |resolver|::ROOT_SYMBOL,
+                dom_full,
+                true,
+                3u32,
+                34u64,
+                48u64
+            );
+            require_ok(backing_scope != 0 && range_sym != 0 && other_sym != 0 && dom_sym != 0);
+
+            resolved.has_file_selection = true;
+            resolved.file_alias_count = 1u64;
+            |resolved_syntax_side_table|::file_aliases_set(
+                @mutable resolved,
+                0u64,
+                |resolved_syntax_side_table|::FileAlias {
+                    importer: 0u64,
+                    name: backing_name,
+                    scope: backing_scope,
+                    same_instance: true,
+                    ..
+                }
+            );
+            require_ok(|resolved_syntax_side_table|::domain_push(
+                @mutable resolved,
+                |resolved_syntax_side_table|::MembershipDomain {
+                    symbol: dom_sym,
+                    owner_name: range_name,
+                    owner_scope: backing_scope,
+                    leaf_name: dom_leaf,
+                    generic: false,
+                    has_predicate: false,
+                    byte_slice: false
+                }
+            ));
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move t_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(8, 19));
+                    tables.type_references.used = 1u64;
+
+                    let ok_generic: |types|::TypeReferenceNode = |types|::TypeReferenceNode::Generic {
+                        base_name: |types|::StaticName { qualifier: make_ident(0, 7), path: make_span(0, 1), .. },
+                        lifetime_arguments: |relocation|::PageHandleSpan { .. },
+                        arguments: |relocation|::PageHandleSpan { .. }
+                    };
+                    let bad_generic: |types|::TypeReferenceNode = |types|::TypeReferenceNode::Generic {
+                        base_name: |types|::StaticName { qualifier: make_ident(20, 27), path: make_span(0, 1), .. },
+                        lifetime_arguments: |relocation|::PageHandleSpan { .. },
+                        arguments: |relocation|::PageHandleSpan { .. }
+                    };
+                    |types|::tref_nodes_set(@mutable tables.type_references, 0, ok_generic);
+                    |types|::tref_nodes_set(@mutable tables.type_references, 1, bad_generic);
+                    tables.type_references.count = 2u64;
+
+                    let ok_handle: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 };
+                    let bad_handle: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 };
+
+                    // Positive twin: file-qualified generic carrier resolves to |backing|::BackedRange and finds attached domain.
+                    let carrier_ok: |declarations|::ImportedMember = |declarations|::domain_carrier(source, @tables, ok_handle, @mutable resolved);
+                    require_ok(carrier_ok.file.scope == backing_scope && carrier_ok.name == range_name);
+                    let owner_ok: u32 = |declarations|::constraint_carrier(@resolved, |resolver|::ROOT_SYMBOL, carrier_ok);
+                    require_ok(owner_ok == range_sym);
+                    require_ok(|declarations|::attached_domain(@resolved, dom_leaf, owner_ok, resolved.domain_count) == dom_sym);
+
+                    // Fail-closed negative twin A: unknown file qualifier returns empty ImportedMember -> SYMBOL_NONE.
+                    let carrier_bad: |declarations|::ImportedMember = |declarations|::domain_carrier(source, @tables, bad_handle, @mutable resolved);
+                    require_ok(carrier_bad.file.scope == 0u32 && carrier_bad.name == 0u32);
+                    require_ok(|declarations|::constraint_carrier(@resolved, |resolver|::ROOT_SYMBOL, carrier_bad) == |resolver|::SYMBOL_NONE);
+
+                    // Fail-closed negative twin B: unrelated carrier does not match attached domain.
+                    require_ok(|declarations|::attached_domain(@resolved, dom_leaf, other_sym, resolved.domain_count) == |resolver|::SYMBOL_NONE);
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

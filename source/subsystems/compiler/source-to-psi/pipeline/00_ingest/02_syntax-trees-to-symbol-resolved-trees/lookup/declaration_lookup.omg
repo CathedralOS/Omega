@@ -1548,11 +1548,7 @@ public machine domain_carrier(
         _ ->
             match |types|::tref_nodes_get(@tables.type_references, reference_index - 1) {
                 |types|::TypeReferenceNode::Named { name } -> selected_member(source, tables, name, resolved),
-                |types|::TypeReferenceNode::Generic { base_name,.. } ->
-                    match base_name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING {
-                        true -> selected_member(source, tables, base_name, resolved),
-                        false -> ImportedMember { .. }
-                    },
+                |types|::TypeReferenceNode::Generic { base_name,.. } -> selected_member(source, tables, base_name, resolved),
                 _ -> ImportedMember { .. }
             }
     };
