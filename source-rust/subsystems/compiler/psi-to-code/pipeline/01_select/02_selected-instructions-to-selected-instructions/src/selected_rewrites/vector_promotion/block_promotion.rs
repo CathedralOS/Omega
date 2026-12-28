@@ -551,6 +551,8 @@ fn inst_is_packed_op(kind: &SelectedInstructionKind) -> bool {
             SelectedInstructionKind::PackedLoad128 { .. }
                 | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
                 | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedStore32 { .. }
+                | SelectedInstructionKind::PackedStore64 { .. }
                 | SelectedInstructionKind::PackedStore128 { .. }
                 | SelectedInstructionKind::PackedToGpr64
                 | SelectedInstructionKind::PackedHighToGpr64
@@ -669,7 +671,10 @@ fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
                     mask |= OP_COMPARE_OR_BOOL;
                 }
                 SelectedInstructionKind::Store32Frame { .. }
-                | SelectedInstructionKind::PackedStore32 { .. } => {
+                | SelectedInstructionKind::PackedStore32 { .. }
+                | SelectedInstructionKind::PackedStore64 { .. }
+                | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedStore128Frame { .. } => {
                     mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
                 }
                 SelectedInstructionKind::Store { byte_size: 4, .. } => {
@@ -685,21 +690,20 @@ fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
                 }
                 SelectedInstructionKind::Store8Frame { .. }
                 | SelectedInstructionKind::Store16Frame { .. }
-                | SelectedInstructionKind::PackedStore128Frame { .. }
                 | SelectedInstructionKind::PackedStore256Frame { .. }
                 | SelectedInstructionKind::PackedStore512Frame { .. }
                 | SelectedInstructionKind::Store { .. }
                 | SelectedInstructionKind::StoreIndexed { .. }
                 | SelectedInstructionKind::Store64 { .. }
-                | SelectedInstructionKind::PackedStore64 { .. }
-                | SelectedInstructionKind::PackedStore128 { .. }
                 | SelectedInstructionKind::PackedStore256 { .. }
                 | SelectedInstructionKind::PackedStore512 { .. }
                 | SelectedInstructionKind::ZeroBytes
                 | SelectedInstructionKind::CopyBytes => {
                     mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE;
                 }
-                SelectedInstructionKind::Load64 { .. }
+                SelectedInstructionKind::Load32 { .. }
+                | SelectedInstructionKind::Load32Frame { .. }
+                | SelectedInstructionKind::Load64 { .. }
                 | SelectedInstructionKind::Load64Frame { .. }
                 | SelectedInstructionKind::LoadIndexed { .. }
                 | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
@@ -717,10 +721,8 @@ fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
                 SelectedInstructionKind::FrameAddress { .. }
                 | SelectedInstructionKind::Load8 { .. }
                 | SelectedInstructionKind::Load16 { .. }
-                | SelectedInstructionKind::Load32 { .. }
                 | SelectedInstructionKind::Load8Frame { .. }
                 | SelectedInstructionKind::Load16Frame { .. }
-                | SelectedInstructionKind::Load32Frame { .. }
                 | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
                 | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed => {
                     mask |= OP_ADDR_OR_MEM;
@@ -1548,6 +1550,9 @@ pub(super) fn promote_function(
                     multi_def_scratch,
                     multi_def_vregs,
                 );
+                op_mask = scan_function_op_mask(function);
+            } else if mutated {
+                op_mask = scan_function_op_mask(function);
             }
             let mut post_merge_mem_del = false;
             let post_merge_forwarded = if !function.local_storage_slots.is_empty()
@@ -1742,6 +1747,7 @@ pub(super) fn promote_function(
                 break;
             }
             diamond_if_converted = true;
+            op_mask |= OP_SELECT;
             invalidate_hoisted_ranges(selected_value_ranges, if_convert_scratch);
             compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
@@ -2302,4 +2308,111 @@ pub(super) fn promote_function(
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
     Ok((mutated, cfg_is_acyclic))
+}
+
+#[cfg(test)]
+mod op_mask_tests {
+    use super::fixtures::{
+        block_from_raw_ids, empty_contracts, plain_instruction, return_unit_terminator,
+    };
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlockId, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstructionId, SelectedInstructionKind,
+    };
+    use semantic_vocabulary::{MachineId, OperationId, PlaceId};
+    use target::NativeTarget;
+
+    fn function_with_kinds(kinds: &[SelectedInstructionKind]) -> SelectedFunction {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let ret_key = env.selected_keys().return_unit;
+        let instructions = kinds
+            .iter()
+            .enumerate()
+            .map(|(index, &kind)| {
+                plain_instruction(
+                    SelectedInstructionId(index as u32 + 1),
+                    kind,
+                    ret_key,
+                    Vec::new().into(),
+                )
+            })
+            .collect();
+        let block = block_from_raw_ids(
+            0,
+            1,
+            instructions,
+            return_unit_terminator(kinds.len() as u32 + 1, ret_key, 1),
+        );
+        SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                ..empty_contracts(MachineId::new(1).unwrap(), Vec::new())
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![block].into(),
+        }
+    }
+
+    #[test]
+    fn split_store_op_mask_matches_all_split_store_forward_stores_and_loads() {
+        let local_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        });
+        let split_stores = [
+            SelectedInstructionKind::Store {
+                byte_size: 4,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::Store32Frame {
+                slot: local_slot,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore64 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore128Frame {
+                slot: local_slot,
+                byte_offset: 0,
+            },
+        ];
+        for store_kind in split_stores {
+            let mask = scan_function_op_mask(&function_with_kinds(&[store_kind]));
+            assert_ne!(
+                mask & OP_SPLIT_STORE,
+                0,
+                "scan_function_op_mask must set OP_SPLIT_STORE for {store_kind:?}"
+            );
+        }
+
+        let split_loads = [
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            SelectedInstructionKind::Load32Frame {
+                slot: local_slot,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            SelectedInstructionKind::Load64Frame {
+                slot: local_slot,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 },
+        ];
+        for load_kind in split_loads {
+            let mask = scan_function_op_mask(&function_with_kinds(&[load_kind]));
+            assert_ne!(
+                mask & OP_WIDE_LOAD,
+                0,
+                "scan_function_op_mask must set OP_WIDE_LOAD for {load_kind:?}"
+            );
+        }
+
+        assert!(inst_is_packed_op(&SelectedInstructionKind::PackedStore64 {
+            byte_offset: 0
+        }));
+        assert!(inst_is_packed_op(&SelectedInstructionKind::PackedStore32 {
+            byte_offset: 0
+        }));
+    }
 }
