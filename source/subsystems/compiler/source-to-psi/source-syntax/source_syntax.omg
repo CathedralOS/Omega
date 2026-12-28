@@ -1,6 +1,8 @@
 // Single-file entry corresponding to source-syntax/source_syntax.rs.
 // The caller owns the stream so parsing and source editing share its spans.
+use {compiler_foundation}/source-slab/source_slab.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/slab_ingest.omg;
 use source-syntax/scalar_syntax.omg as scalar;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -67,6 +69,22 @@ public machine parse_page_reusing(
 {
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
     |scalar|::finish_page_reusing(text, source_id, generation, parsed, scratch, lexed)
+}
+
+// Lexes and parses a single validated `SlabStr` directly out of a contiguous
+// workspace source slab, retaining the exact `u32` slab offset in
+// `SyntaxTextOwner`.
+public machine parse_slab_page_reusing(
+    slab_bytes: @[u8],
+    unit: |slab_ingest|::SlabSourceUnit,
+    parsed: @mutable ParsedText,
+    scratch: @mutable ParseScratch
+) -> ParseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let lexed: |lexer|::LexResult = |lexer|::lex_slab_unit_reusing(slab_bytes, unit.source, @mutable parsed.tokens);
+    |scalar|::finish_slab_page_reusing(slab_bytes, unit, parsed, scratch, lexed)
 }
 
 // The Alpha request driver uses this entry for the root and every import.

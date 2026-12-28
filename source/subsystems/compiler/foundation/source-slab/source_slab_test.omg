@@ -1,0 +1,216 @@
+// Requirement-based unit and parity tests for `source-slab/source_slab.omg`
+// mirroring Rust `source-rust/foundation/filesystem/source_slab.rs` (PR #29483).
+
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use source-slab/source_slab.omg;
+use foundation.omg;
+
+public trait SourceSlabTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_slab_bytes_packing_empty_sentinel_and_limits()
+    satisfies SourceSlabTests::run
+    crashes? Trap
+{
+    let empty_a: |source_slab|::SlabBytes = |source_slab|::slab_bytes_empty();
+    let empty_b: |source_slab|::SlabBytes = |foundation|::fe_slab_bytes_empty();
+    require_true(|source_slab|::slab_bytes_is_empty(empty_a));
+    require_true(|source_slab|::slab_bytes_len(empty_a) == 0u32);
+    require_true(|source_slab|::slab_bytes_utf8_state(empty_a) == |source_slab|::UTF8_VALID);
+    require_true(|source_slab|::slab_bytes_ptr_eq(empty_a, empty_b));
+    require_true(|source_slab|::slab_bytes_shares_slab(empty_a, empty_b));
+
+    let empty_str: |source_slab|::SlabStr = |source_slab|::slab_str_empty();
+    require_true(|source_slab|::slab_str_is_empty(empty_str));
+    require_true(|source_slab|::slab_str_len(empty_str) == 0u32);
+
+    // 1 GiB - 1 limit enforcement and invalid UTF-8 tag rejection (fail closed).
+    let at_limit: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(
+        1u32,
+        0u32,
+        |source_slab|::MAX_SLAB_SLICE_LEN,
+        |source_slab|::UTF8_VALID
+    );
+    require_true(at_limit.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_len(at_limit.bytes) == |source_slab|::MAX_SLAB_SLICE_LEN);
+    require_true(|source_slab|::slab_bytes_utf8_state(at_limit.bytes) == |source_slab|::UTF8_VALID);
+
+    let over_limit: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(
+        1u32,
+        0u32,
+        |source_slab|::MAX_SLAB_SLICE_LEN + 1u32,
+        |source_slab|::UTF8_VALID
+    );
+    require_true(over_limit.status == |source_slab|::SLAB_ERR_SLICE_LIMIT);
+
+    let bad_tag: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(1u32, 0u32, 4u32, 3u8);
+    require_true(bad_tag.status == |source_slab|::SLAB_ERR_INVALID_UTF8);
+
+    let bad_empty_slab: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(0u32, 0u32, 4u32, |source_slab|::UTF8_VALID);
+    require_true(bad_empty_slab.status == |source_slab|::SLAB_ERR_SLAB_MISMATCH);
+
+    // 64-byte alignment and chunk growth doubling (64 KiB -> 128 KiB -> ... -> 4 MiB).
+    require_true(|source_slab|::slab_align_up_64(0u64) == 0u64);
+    require_true(|source_slab|::slab_align_up_64(1u64) == 64u64);
+    require_true(|source_slab|::slab_align_up_64(64u64) == 64u64);
+    require_true(|source_slab|::slab_align_up_64(65u64) == 128u64);
+
+    mutable cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(1u32, 256u32);
+    require_true(|source_slab|::slab_cursor_next_chunk_size(@cursor, 1024u64) == |source_slab|::INITIAL_WORKSPACE_SLAB_BYTES);
+    |source_slab|::slab_cursor_advance_next_chunk_hint(@mutable cursor);
+    require_true(|source_slab|::slab_cursor_next_chunk_size(@cursor, 1024u64) == 131072u64);
+    require_true(|source_slab|::slab_cursor_next_chunk_size(@cursor, 524288u64) == 524288u64);
+}
+
+public machine test_utf8_swar_validation_positive_and_negative_twins()
+    satisfies SourceSlabTests::run
+    crashes? Trap
+{
+    // Long ASCII hitting the 8-byte SWAR loop plus tail.
+    let ascii_long: @[u8] = "public machine slab_check() -> u64 { 42u64 }";
+    let r_ascii: |source_slab|::Utf8CheckResult = |source_slab|::validate_utf8_bytes(ascii_long);
+    require_true(r_ascii.ok && r_ascii.valid_up_to == ascii_long.length);
+
+    // Valid 2-byte (U+00E9), 3-byte (U+20AC), 4-byte (U+1F600) UTF-8 sequences.
+    let multi_ok: [u8; 10] = [
+        0x61u8, 0xC3u8, 0xA9u8, 0xE2u8, 0x82u8, 0xACu8, 0xF0u8, 0x9Fu8, 0x98u8, 0x80u8
+    ];
+    let r_multi: |source_slab|::Utf8CheckResult = |source_slab|::validate_utf8_bytes(@multi_ok[..]);
+    require_true(r_multi.ok && r_multi.valid_up_to == 10u64);
+
+    // Negative twins: overlong 2-byte, overlong 3-byte, UTF-16 surrogate, > U+10FFFF, stray continuation, truncated tail.
+    let overlong_2: [u8; 2] = [0xC0u8, 0xAFu8];
+    require_true(!|source_slab|::validate_utf8_bytes(@overlong_2[..]).ok);
+
+    let overlong_3: [u8; 3] = [0xE0u8, 0x9Fu8, 0x80u8];
+    require_true(!|source_slab|::validate_utf8_bytes(@overlong_3[..]).ok);
+
+    let surrogate: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8];
+    require_true(!|source_slab|::validate_utf8_bytes(@surrogate[..]).ok);
+
+    let above_unicode: [u8; 4] = [0xF4u8, 0x90u8, 0x80u8, 0x80u8];
+    require_true(!|source_slab|::validate_utf8_bytes(@above_unicode[..]).ok);
+
+    let stray_cont: [u8; 3] = [0x61u8, 0x80u8, 0x62u8];
+    let r_stray: |source_slab|::Utf8CheckResult = |source_slab|::validate_utf8_bytes(@stray_cont[..]);
+    require_true(!r_stray.ok && r_stray.valid_up_to == 1u64);
+
+    let truncated: [u8; 2] = [0xE2u8, 0x82u8];
+    let r_trunc: |source_slab|::Utf8CheckResult = |source_slab|::validate_utf8_bytes(@truncated[..]);
+    require_true(!r_trunc.ok && r_trunc.valid_up_to == 0u64);
+}
+
+public machine test_slab_cursor_batch_slots_utf8_promotion_and_slicing()
+    satisfies SourceSlabTests::run
+    crashes? Trap
+{
+    mutable backing: [u8; 256];
+    mutable cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(7u32, 256u32);
+
+    // Atomic batch reservation of 3 disjoint slots (including an empty slot).
+    let lengths: [u64; 3] = [10u64, 0u64, 15u64];
+    mutable slots: [|source_slab|::SlabWriteSlot; 3];
+    require_true(|source_slab|::slab_cursor_reserve_batch(@mutable cursor, @lengths[..], @mutable slots[..]) == |source_slab|::SLAB_OK);
+    require_true(slots[0u64].slab_id == 7u32 && slots[0u64].offset == 0u32 && slots[0u64].len == 10u32);
+    require_true(|source_slab|::slab_write_slot_is_empty(slots[1u64]) && slots[1u64].slab_id == 0u32);
+    require_true(slots[2u64].slab_id == 7u32 && slots[2u64].offset == 10u32 && slots[2u64].len == 15u32);
+    require_true(cursor.used == 25u32 && cursor.total_bytes_reserved == 25u64 && cursor.entry_count == 2u32);
+
+    // Overflowing batch leaves cursor completely unchanged (atomic rollback).
+    let bad_lengths: [u64; 2] = [200u64, 200u64];
+    mutable bad_slots: [|source_slab|::SlabWriteSlot; 2];
+    require_true(|source_slab|::slab_cursor_reserve_batch(@mutable cursor, @bad_lengths[..], @mutable bad_slots[..]) == |source_slab|::SLAB_ERR_CAPACITY);
+    require_true(cursor.used == 25u32);
+
+    // Write valid UTF-8 with inline tag check -> O(1) SlabStr promotion.
+    let unit_a: [u8; 10] = [
+        0x64u8, 0x61u8, 0x74u8, 0x61u8, 0x20u8, 0xC3u8, 0xA9u8, 0x20u8, 0x7Bu8, 0x7Du8
+    ];
+    let unit_b: [u8; 15] = "machine m() {} ";
+    let bytes_a: |source_slab|::SlabBytesOutcome = |source_slab|::slab_slot_write_slice(@mutable backing[..], slots[0u64], @unit_a[..], true);
+    let bytes_b: |source_slab|::SlabBytesOutcome = |source_slab|::slab_slot_write_slice(@mutable backing[..], slots[2u64], @unit_b[..], false);
+    require_true(bytes_a.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_utf8_state(bytes_a.bytes) == |source_slab|::UTF8_VALID);
+    require_true(bytes_b.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_utf8_state(bytes_b.bytes) == |source_slab|::UTF8_UNCHECKED);
+    require_true(|source_slab|::slab_bytes_shares_slab(bytes_a.bytes, bytes_b.bytes));
+
+    // Size mismatch fails closed.
+    let short_src: [u8; 4] = "tiny";
+    require_true(|source_slab|::slab_slot_write_slice(@mutable backing[..], slots[0u64], @short_src[..], true).status == |source_slab|::SLAB_ERR_SIZE_CHANGED);
+
+    let str_a: |source_slab|::SlabStrOutcome = |source_slab|::slab_bytes_try_into_str(@backing[..], bytes_a.bytes);
+    let str_b: |source_slab|::SlabStrOutcome = |source_slab|::slab_bytes_try_into_str(@backing[..], bytes_b.bytes);
+    require_true(str_a.status == |source_slab|::SLAB_OK && str_b.status == |source_slab|::SLAB_OK);
+    require_true(|source_slab|::slab_str_shares_slab(str_a.text, str_b.text));
+    require_true(|slice_ops|::bytes_equal(|source_slab|::slab_str_as_slice(@backing[..], str_b.text), @unit_b[..]));
+
+    // Valid char-boundary subslice succeeds; mid-UTF-8-codepoint cut fails closed.
+    let sub_ok: |source_slab|::SlabStrOutcome = |source_slab|::slab_str_slice(@backing[..], str_a.text, 5u32, 7u32);
+    require_true(sub_ok.status == |source_slab|::SLAB_OK && |source_slab|::slab_str_len(sub_ok.text) == 2u32);
+    require_true(|source_slab|::slab_str_shares_slab(sub_ok.text, str_a.text));
+    let sub_bad: |source_slab|::SlabStrOutcome = |source_slab|::slab_str_slice(@backing[..], str_a.text, 5u32, 6u32);
+    require_true(sub_bad.status == |source_slab|::SLAB_ERR_INVALID_BOUNDARY);
+
+    // Invalid UTF-8 push_str fails closed without advancing cursor, and
+    // UTF8_INVALID / invalid-UTF-8 SlabBytes promotion fails closed too.
+    let invalid_utf8: [u8; 3] = [0x61u8, 0xFFu8, 0x62u8];
+    let bad_push: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(@mutable cursor, @mutable backing[..], @invalid_utf8[..]);
+    require_true(bad_push.status == |source_slab|::SLAB_ERR_INVALID_UTF8 && cursor.used == 25u32);
+    let raw_bad: |source_slab|::SlabBytesOutcome = |source_slab|::slab_cursor_push_bytes(@mutable cursor, @mutable backing[..], @invalid_utf8[..], true);
+    require_true(raw_bad.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_utf8_state(raw_bad.bytes) == |source_slab|::UTF8_INVALID);
+    require_true(|source_slab|::slab_bytes_try_into_str(@backing[..], raw_bad.bytes).status == |source_slab|::SLAB_ERR_INVALID_UTF8);
+    let raw_bad_unchecked: |source_slab|::SlabBytesOutcome = |source_slab|::slab_cursor_push_bytes(
+        @mutable cursor,
+        @mutable backing[..],
+        @invalid_utf8[..],
+        false
+    );
+    require_true(raw_bad_unchecked.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_utf8_state(raw_bad_unchecked.bytes) == |source_slab|::UTF8_UNCHECKED);
+    require_true(|source_slab|::slab_bytes_try_into_str(@backing[..], raw_bad_unchecked.bytes).status == |source_slab|::SLAB_ERR_INVALID_UTF8);
+}
+
+public machine test_path_slab_cursor_joining()
+    satisfies SourceSlabTests::run
+    crashes? Trap
+{
+    mutable backing: [u8; 128];
+    mutable cursor: |source_slab|::PathSlabCursor = |source_slab|::path_slab_cursor_init(128u32);
+
+    let root_out: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_bytes(@mutable cursor, @mutable backing[..], "source/subsystems");
+    require_true(root_out.status == |source_slab|::SLAB_OK);
+    let child_out: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_joined_child(
+        @mutable cursor,
+        @mutable backing[..],
+        root_out.range,
+        "compiler",
+        0x2Fu8
+    );
+    require_true(child_out.status == |source_slab|::SLAB_OK);
+    require_true(|slice_ops|::bytes_equal(|source_slab|::path_slab_slice(@backing[..], child_out.range), "source/subsystems/compiler"));
+
+    // Parent already ending in separator does not duplicate it.
+    let slash_parent: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_bytes(@mutable cursor, @mutable backing[..], "pkg/");
+    let leaf_range: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_bytes(@mutable cursor, @mutable backing[..], "main.omg");
+    let joined_ranges: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_joined_ranges(
+        @mutable cursor,
+        @mutable backing[..],
+        slash_parent.range,
+        leaf_range.range,
+        0x2Fu8
+    );
+    require_true(joined_ranges.status == |source_slab|::SLAB_OK);
+    require_true(|slice_ops|::bytes_equal(|source_slab|::path_slab_slice(@backing[..], joined_ranges.range), "pkg/main.omg"));
+}

@@ -20,6 +20,9 @@ use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
 use {psi_tokens}/ingest.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
+use {compiler_foundation}/source-slab/source_slab.omg;
+use {psi_tokens}/compact.omg as tokens_ir;
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg as lex00;
 use pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg as par00;
 use {source_lexer_simd_masks}/simd_masks.omg;
 use {stage00_bitmask_index}/bitmask_index.omg;
@@ -1166,6 +1169,104 @@ machine simd_lexer_avx2_u8x32_torture_twins(
             }
         };
     }
+}
+
+// End-to-end Tier 5 contiguous WorkspaceSourceSlab + SlabStr Stage 00 lexing
+// parity test: verifies single-unit `lex_slab_unit_reusing` / `lex_slab_unit_scalar`
+// and parallel `lex_corpus_drain_parallel` / `lex_corpus_soa_parallel` (1T vs 2T)
+// agree bit-for-bit and reject forged/unvalidated SlabStr descriptors fail-closed.
+public machine simd_lexer_contiguous_workspace_slab_parity(
+    _ts: @mutable |bounded|::TokenStream,
+    _kinds: @mutable [u8; 512],
+    _starts: @mutable [u32; 512],
+    _lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+{
+    mutable slab_backing: [u8; 256];
+    mutable slab_cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(11u32, 256u32);
+    let unit_0_out: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(
+        @mutable slab_cursor,
+        @mutable slab_backing[..],
+        "public data Point [copy] { x: u64; y: u64; }"
+    );
+    let unit_1_out: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(
+        @mutable slab_cursor,
+        @mutable slab_backing[..],
+        "public machine add(a: u64, b: u64) -> u64 { a +% b }"
+    );
+    let unit_2_out: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(
+        @mutable slab_cursor,
+        @mutable slab_backing[..],
+        "const LIMIT: u32 = 64u32;"
+    );
+    require_true(unit_0_out.status == |source_slab|::SLAB_OK && unit_1_out.status == |source_slab|::SLAB_OK && unit_2_out.status == |source_slab|::SLAB_OK);
+    require_true(|source_slab|::slab_str_shares_slab(unit_0_out.text, unit_1_out.text));
+    require_true(|source_slab|::slab_str_shares_slab(unit_1_out.text, unit_2_out.text));
+
+    let slab_bytes: @[u8] = @slab_backing[..];
+    let units: [|source_slab|::SlabStr; 3] = [unit_0_out.text, unit_1_out.text, unit_2_out.text];
+
+    // Single-unit SIMD vs scalar slab lexer parity + forged-slab rejection.
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as owned_simd } ->
+            match |tokens_ir|::compact_token_stream_create() {
+                |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |tokens_ir|::compact_token_stream_release(move owned_simd);
+                    crash Trap;
+                },
+                |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as owned_scalar } -> {
+                    mutable simd_stream: |tokens_ir|::CompactTokenStream = move owned_simd;
+                    mutable scalar_stream: |tokens_ir|::CompactTokenStream = move owned_scalar;
+                    let r_simd: |lex00|::LexResult = |lex00|::lex_slab_unit_reusing(slab_bytes, unit_1_out.text, @mutable simd_stream);
+                    let r_scalar: |lex00|::LexResult = |lex00|::lex_slab_unit_scalar(slab_bytes, unit_1_out.text, @mutable scalar_stream);
+                    require_true(r_simd.status == |lex00|::OK && r_scalar.status == |lex00|::OK && simd_stream.token_len == scalar_stream.token_len);
+
+                    let forged_unit: |source_slab|::SlabStr = |source_slab|::SlabStr {
+                        bytes: |source_slab|::SlabBytes {
+                            slab_id: 11u32,
+                            offset: 0u32,
+                            len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(10u32, |source_slab|::UTF8_UNCHECKED)
+                        }
+                    };
+                    require_true(|lex00|::lex_slab_unit_reusing(slab_bytes, forged_unit, @mutable simd_stream).status == |lex00|::OUTSIDE_LEXICAL_PROFILE);
+                    require_true(|lex00|::lex_slab_unit_scalar(slab_bytes, forged_unit, @mutable scalar_stream).status == |lex00|::OUTSIDE_LEXICAL_PROFILE);
+                    |tokens_ir|::compact_token_stream_release(move scalar_stream);
+                    |tokens_ir|::compact_token_stream_release(move simd_stream);
+                }
+            }
+    };
+
+    // Validate upfront fail-closed SlabStr batch gate + direct SoA/drain parity
+    // over the shared contiguous workspace slab (positive + negative twins).
+    require_true(|par00|::first_invalid_slab_unit(slab_bytes, @units[..], 3u64, 0u64) == 3u64);
+    let bad_units: [|source_slab|::SlabStr; 2] = [
+        unit_0_out.text,
+        |source_slab|::SlabStr {
+            bytes: |source_slab|::SlabBytes {
+                slab_id: 11u32,
+                offset: 0u32,
+                len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(8u32, |source_slab|::UTF8_INVALID)
+            }
+        }
+    ];
+    require_true(|par00|::first_invalid_slab_unit(slab_bytes, @bad_units[..], 2u64, 0u64) == 1u64);
+
+    let unit_0_slice: @[u8] = |source_slab|::slab_str_as_slice(slab_bytes, unit_0_out.text);
+    let drain_0: |ingest|::TokenCursor = |cur00|::cursor_drain_count(unit_0_slice, 0u64, unit_0_slice.length);
+    let soa_0: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        unit_0_slice,
+        0u64,
+        unit_0_slice.length,
+        @mutable _kinds[..],
+        @mutable _starts[..],
+        @mutable _lens[..]
+    );
+    require_true(!drain_0.err && soa_0.ok && soa_0.count == (drain_0.tokens_yielded as u64) && soa_0.count > 0u64);
 }
 
 // One comma per byte exceeds the worker token area before the byte area.

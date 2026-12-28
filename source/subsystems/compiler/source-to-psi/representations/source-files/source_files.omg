@@ -1,15 +1,18 @@
 // Source-files representation entry point (`source_files`).
 //
 // Directory map:
-// - `source_files.omg`: loaded source tables and toolchain origin classification
+// - `source_files.omg`: contiguous OS-page-backed `WorkspaceSourceSlab` /
+//   `WorkspacePathSlab` and `LoadedSources` cut over to `ByteRange` + `SlabStr`
 // - `file_set.omg`: inline-256 growable file bitsets
 // - `project_pool.omg`: bounded sliding project source byte pool
 // - `bundled-declarations/`, `custody/`: bundled core file recognition and source custody
 //
-// Loaded source files supplied to the lexer (`LoadedSource`, `LoadedSources`, `SourceOrigin`).
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs` 1:1
-// using growable `DynamicBuffer` arenas for records, paths, and source text.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs`
+// and `source-rust/foundation/filesystem/source_slab.rs` (PR #29483) 1:1 with
+// zero per-file heap boxes, zero dual paths, and fail-closed UTF-8 admission.
 
+use {compiler_foundation}/source-slab/source_slab.omg;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -22,39 +25,57 @@ public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 2u8;
 public const SOURCE_ORIGIN_TOOLCHAIN_CONTRACT: u8 = 3u8;
 public const SOURCE_ORIGIN_TOOLCHAIN_LIBRARY: u8 = 4u8;
 
-public data ByteSliceRange [copy] {
-    offset: u64;
-    len: u64;
-}
-
-public data LoadedSourceRecord [copy] {
-    source_id: u32;
-    path: ByteSliceRange;
-    text: ByteSliceRange;
-    origin: u8;
-    scope: u8;
-}
+const MAX_U32_U64: u64 = 4294967295u64;
 
 public data HandleSpan [copy] {
     start: u64;
     len: u64;
 }
 
+// Single contiguous OS-page-backed byte arena for one workspace capture scope.
+// All captured files share one `slab_id` and dense `u32` `SlabBytes`/`SlabStr`
+// spans without per-file allocations or intermediate copies.
+public data WorkspaceSourceSlab [linear] {
+    slab_id: u32;
+    entry_count: u32;
+    total_bytes_reserved: u64;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data WorkspaceSourceSlabCreateOutcome {
+    case Ok(slab: WorkspaceSourceSlab);
+    case Failed;
+}
+
+// Single contiguous OS-page-backed path byte arena indexed by dense 8-byte
+// `ByteRange` handles (`WorkspacePathSlab`).
+public data WorkspacePathSlab [linear] {
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data WorkspacePathSlabCreateOutcome {
+    case Ok(slab: WorkspacePathSlab);
+    case Failed;
+}
+
+public data LoadedSourceRecord [copy] {
+    source_id: u32;
+    path: |source_slab|::ByteRange;
+    text: |source_slab|::SlabStr;
+    origin: u8;
+    scope: u8;
+}
+
 public data LoadedSources [linear] {
     batch: HandleSpan;
     items: |dynamic_buffer|::DynamicBuffer<LoadedSourceRecord>;
-    path_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
-    text_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    paths: WorkspacePathSlab;
+    slab: WorkspaceSourceSlab;
 }
 
 public data LoadedSourcesCreateOutcome {
     case Ok(sources: LoadedSources);
     case Failed;
-}
-
-public data LoadedSourcesPushOutcome {
-    case Ok(sources: LoadedSources);
-    case Failed(sources: LoadedSources);
 }
 
 public machine source_origin_is_toolchain(
@@ -71,12 +92,597 @@ public machine loaded_source_default(
 {
     LoadedSourceRecord {
         source_id: 0u32,
-        path: ByteSliceRange { offset: 0u64, len: 0u64 },
-        text: ByteSliceRange { offset: 0u64, len: 0u64 },
+        path: |source_slab|::byte_range_empty(),
+        text: |source_slab|::slab_str_empty(),
         origin: SOURCE_ORIGIN_NONE,
         scope: DEPENDENCY_SCOPE_PRODUCT
     }
 }
+
+// --- WorkspaceSourceSlab ----------------------------------------------------
+
+public machine workspace_source_slab_create(
+    slab_id: u32,
+    initial_capacity: u64
+) -> WorkspaceSourceSlabCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceSourceSlabCreateOutcome = match slab_id == |source_slab|::SLAB_ID_EMPTY {
+        true -> WorkspaceSourceSlabCreateOutcome::Failed,
+        false ->
+            match |dynamic_buffer|::allocate::<u8>(initial_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> WorkspaceSourceSlabCreateOutcome::Failed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                    WorkspaceSourceSlabCreateOutcome::Ok {
+                        slab: WorkspaceSourceSlab {
+                            slab_id: slab_id,
+                            entry_count: 0u32,
+                            total_bytes_reserved: 0u64,
+                            bytes: move buffer
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine workspace_source_slab_release(
+    slab: WorkspaceSourceSlab
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        slab_id as _,
+        entry_count as _,
+        total_bytes_reserved as _,
+        bytes
+    } = move slab;
+    |dynamic_buffer|::release::<u8>(move bytes);
+}
+
+public machine workspace_source_slab_clear(
+    slab: @mutable WorkspaceSourceSlab
+)
+    reaches none
+{
+    slab.entry_count = 0u32;
+    slab.total_bytes_reserved = 0u64;
+    |dynamic_buffer|::clear::<u8>(@mutable slab.bytes);
+}
+
+public machine workspace_source_slab_len(
+    slab: @WorkspaceSourceSlab
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<u8>(@slab.bytes)
+}
+
+public machine workspace_source_slab_bytes<'slab>(
+    slab: @'slab WorkspaceSourceSlab
+) -> @'slab [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@slab.bytes)
+}
+
+public machine workspace_source_slab_bytes_mut<'slab>(
+    slab: @'slab mutable WorkspaceSourceSlab
+) -> @'slab mutable [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable slab.bytes)
+}
+
+public machine workspace_source_slab_reserve_one(
+    slab: @mutable WorkspaceSourceSlab,
+    byte_length: u64
+) -> |source_slab|::SlabReserveOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@slab.bytes);
+    let outcome: |source_slab|::SlabReserveOutcome = match {
+        byte_length >(|source_slab|::MAX_SLAB_SLICE_LEN as u64) ->
+            |source_slab|::SlabReserveOutcome {
+                status: |source_slab|::SLAB_ERR_SLICE_LIMIT,
+                slot: |source_slab|::slab_write_slot_empty()
+            },
+        byte_length == 0u64 -> |source_slab|::SlabReserveOutcome {
+                status: |source_slab|::SLAB_OK,
+                slot: |source_slab|::slab_write_slot_empty()
+            },
+        slab.slab_id == |source_slab|::SLAB_ID_EMPTY ->
+            |source_slab|::SlabReserveOutcome {
+                status: |source_slab|::SLAB_ERR_SLAB_MISMATCH,
+                slot: |source_slab|::slab_write_slot_empty()
+            },
+        start > MAX_U32_U64 || byte_length > MAX_U32_U64 - start ->
+            |source_slab|::SlabReserveOutcome {
+                status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                slot: |source_slab|::slab_write_slot_empty()
+            },
+        _ ->
+            match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable slab.bytes, start + byte_length) {
+                false -> |source_slab|::SlabReserveOutcome {
+                        status: |source_slab|::SLAB_ERR_CAPACITY,
+                        slot: |source_slab|::slab_write_slot_empty()
+                    },
+                true -> {
+                    slab.total_bytes_reserved = slab.total_bytes_reserved +| byte_length;
+                    slab.entry_count = slab.entry_count +| 1u32;
+                    |source_slab|::SlabReserveOutcome {
+                        status: |source_slab|::SLAB_OK,
+                        slot: |source_slab|::SlabWriteSlot {
+                            slab_id: slab.slab_id,
+                            offset: start as u32,
+                            len: byte_length as u32
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+data BatchPlan [copy] {
+    status: u8;
+    total_bytes: u64;
+    nonempty_count: u32;
+}
+
+// Reserves pairwise-disjoint contiguous `SlabWriteSlot`s for an entire batch
+// of file lengths in a single growth of `slab.bytes` (atomic on error).
+public machine workspace_source_slab_reserve_batch(
+    slab: @mutable WorkspaceSourceSlab,
+    lengths: @[u64],
+    out_slots: @mutable [|source_slab|::SlabWriteSlot]
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@slab.bytes);
+    let outcome: u8 = match {
+        lengths.length > out_slots.length -> |source_slab|::SLAB_ERR_CAPACITY,
+        start > MAX_U32_U64 -> |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+        _ -> {
+            let max_additional: u64 = MAX_U32_U64 - start;
+            let checked: BatchPlan = plan_batch(lengths, 0u64, 0u64, 0u32, max_additional);
+            match checked.status != |source_slab|::SLAB_OK {
+                true -> checked.status,
+                false ->
+                    match checked.total_bytes == 0u64 {
+                        true -> {
+                            fill_empty_slots(out_slots, lengths.length, 0u64);
+                            |source_slab|::SLAB_OK
+                        },
+                        false ->
+                            match slab.slab_id == |source_slab|::SLAB_ID_EMPTY {
+                                true -> |source_slab|::SLAB_ERR_SLAB_MISMATCH,
+                                false ->
+                                    match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable slab.bytes, start + checked.total_bytes) {
+                                        false -> |source_slab|::SLAB_ERR_CAPACITY,
+                                        true -> {
+                                            assign_batch_slots(slab.slab_id, lengths, out_slots, start, 0u64);
+                                            slab.total_bytes_reserved = slab.total_bytes_reserved +| checked.total_bytes;
+                                            slab.entry_count = slab.entry_count +| checked.nonempty_count;
+                                            |source_slab|::SLAB_OK
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine plan_batch(
+        lengths: @[u64],
+        slot_index: u64,
+        accumulated: u64,
+        nonempty_count: u32,
+        max_additional: u64
+    ) -> BatchPlan
+        requires slot_index <= lengths.length
+        requires accumulated <= max_additional
+        ensures result.total_bytes <= max_additional
+        reaches none
+        terminates by lengths.length - slot_index
+    {
+        let outcome: BatchPlan = match slot_index == lengths.length {
+            true -> BatchPlan {
+                    status: |source_slab|::SLAB_OK,
+                    total_bytes: accumulated,
+                    nonempty_count: nonempty_count
+                },
+            false -> {
+                let item_length: u64 = lengths[slot_index];
+                match {
+                    item_length >(|source_slab|::MAX_SLAB_SLICE_LEN as u64) ->
+                        BatchPlan {
+                            status: |source_slab|::SLAB_ERR_SLICE_LIMIT,
+                            total_bytes: 0u64,
+                            nonempty_count: 0u32
+                        },
+                    item_length > max_additional - accumulated ->
+                        BatchPlan {
+                            status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                            total_bytes: 0u64,
+                            nonempty_count: 0u32
+                        },
+                    _ -> {
+                        let delta: u32 = match item_length > 0u64 {
+                            true -> 1u32,
+                            false -> 0u32
+                        };
+                        plan_batch(lengths, slot_index + 1u64, accumulated + item_length, nonempty_count +| delta, max_additional)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fill_empty_slots(
+        out_slots: @mutable [|source_slab|::SlabWriteSlot],
+        count: u64,
+        slot_index: u64
+    )
+        requires count <= out_slots.length
+        requires slot_index <= count
+        reaches none
+        terminates by count - slot_index
+    {
+        match slot_index < count {
+            true -> {
+                out_slots[slot_index] = |source_slab|::slab_write_slot_empty();
+                fill_empty_slots(out_slots, count, slot_index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine assign_batch_slots(
+        slab_id: u32,
+        lengths: @[u64],
+        out_slots: @mutable [|source_slab|::SlabWriteSlot],
+        cursor_offset: u64,
+        slot_index: u64
+    )
+        requires lengths.length <= out_slots.length
+        requires slot_index <= lengths.length
+        requires cursor_offset <= MAX_U32_U64
+        reaches none
+        terminates by lengths.length - slot_index
+    {
+        match slot_index < lengths.length {
+            true -> {
+                let item_length: u64 = lengths[slot_index];
+                match item_length == 0u64 {
+                    true -> {
+                        out_slots[slot_index] = |source_slab|::slab_write_slot_empty();
+                        assign_batch_slots(slab_id, lengths, out_slots, cursor_offset, slot_index + 1u64)
+                    },
+                    false ->
+                        match item_length <= MAX_U32_U64 && item_length <= MAX_U32_U64 - cursor_offset {
+                            true -> {
+                                out_slots[slot_index] = |source_slab|::SlabWriteSlot {
+                                    slab_id: slab_id,
+                                    offset: cursor_offset as u32,
+                                    len: item_length as u32
+                                };
+                                assign_batch_slots(slab_id, lengths, out_slots, cursor_offset + item_length, slot_index + 1u64)
+                            },
+                            false -> {
+                                out_slots[slot_index] = |source_slab|::slab_write_slot_empty();
+                            }
+                        }
+                }
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine workspace_source_slab_write_slot(
+    slab: @mutable WorkspaceSourceSlab,
+    slot: |source_slab|::SlabWriteSlot,
+    source: @[u8],
+    check_utf8: bool8
+) -> |source_slab|::SlabBytesOutcome
+    reaches none
+{
+    let outcome: |source_slab|::SlabBytesOutcome = match slot.len > 0u32 && slot.slab_id != slab.slab_id {
+        true -> |source_slab|::SlabBytesOutcome {
+                status: |source_slab|::SLAB_ERR_SLAB_MISMATCH,
+                bytes: |source_slab|::slab_bytes_empty()
+            },
+        false -> |source_slab|::slab_slot_write_slice(|dynamic_buffer|::as_mut_slice::<u8>(@mutable slab.bytes), slot, source, check_utf8)
+    };
+    outcome
+}
+
+public machine workspace_source_slab_freeze_slot(
+    slab: @WorkspaceSourceSlab,
+    slot: |source_slab|::SlabWriteSlot,
+    check_utf8: bool8
+) -> |source_slab|::SlabBytesOutcome
+    reaches none
+{
+    let outcome: |source_slab|::SlabBytesOutcome = match slot.len > 0u32 && slot.slab_id != slab.slab_id {
+        true -> |source_slab|::SlabBytesOutcome {
+                status: |source_slab|::SLAB_ERR_SLAB_MISMATCH,
+                bytes: |source_slab|::slab_bytes_empty()
+            },
+        false -> |source_slab|::slab_slot_freeze(|dynamic_buffer|::as_slice::<u8>(@slab.bytes), slot, check_utf8)
+    };
+    outcome
+}
+
+public machine workspace_source_slab_push_bytes(
+    slab: @mutable WorkspaceSourceSlab,
+    source: @[u8],
+    check_utf8: bool8
+) -> |source_slab|::SlabBytesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let reserved: |source_slab|::SlabReserveOutcome = workspace_source_slab_reserve_one(slab, source.length);
+    let outcome: |source_slab|::SlabBytesOutcome = match reserved.status != |source_slab|::SLAB_OK {
+        true -> |source_slab|::SlabBytesOutcome {
+                status: reserved.status,
+                bytes: |source_slab|::slab_bytes_empty()
+            },
+        false -> workspace_source_slab_write_slot(slab, reserved.slot, source, check_utf8)
+    };
+    outcome
+}
+
+// Validates UTF-8 BEFORE reserving or growing the contiguous workspace slab so
+// invalid source bytes never mutate the slab.
+public machine workspace_source_slab_push_str(
+    slab: @mutable WorkspaceSourceSlab,
+    source: @[u8]
+) -> |source_slab|::SlabStrOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |source_slab|::SlabStrOutcome = match !|source_slab|::validate_utf8_bytes(source).ok {
+        true -> |source_slab|::SlabStrOutcome {
+                status: |source_slab|::SLAB_ERR_INVALID_UTF8,
+                text: |source_slab|::slab_str_empty()
+            },
+        false -> {
+            let pushed: |source_slab|::SlabBytesOutcome = workspace_source_slab_push_bytes(slab, source, false);
+            match pushed.status != |source_slab|::SLAB_OK {
+                true -> |source_slab|::SlabStrOutcome { status: pushed.status, text: |source_slab|::slab_str_empty() },
+                false -> {
+                    let validated: |source_slab|::SlabBytes = match |source_slab|::slab_bytes_is_empty(pushed.bytes) {
+                        true -> |source_slab|::slab_bytes_empty(),
+                        false ->
+                            |source_slab|::SlabBytes {
+                                slab_id: pushed.bytes.slab_id,
+                                offset: pushed.bytes.offset,
+                                len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(|source_slab|::slab_bytes_len(pushed.bytes), |source_slab|::UTF8_VALID)
+                            }
+                    };
+                    |source_slab|::SlabStrOutcome {
+                        status: |source_slab|::SLAB_OK,
+                        text: |source_slab|::SlabStr { bytes: validated }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine workspace_source_slab_slice_bytes<'slab>(
+    slab: @'slab WorkspaceSourceSlab,
+    view: |source_slab|::SlabBytes
+) -> @'slab [u8]
+    reaches none
+{
+    |source_slab|::slab_bytes_as_slice(workspace_source_slab_bytes(slab), view)
+}
+
+public machine workspace_source_slab_slice_str<'slab>(
+    slab: @'slab WorkspaceSourceSlab,
+    text: |source_slab|::SlabStr
+) -> @'slab [u8]
+    reaches none
+{
+    |source_slab|::slab_str_as_slice(workspace_source_slab_bytes(slab), text)
+}
+
+// --- WorkspacePathSlab ------------------------------------------------------
+
+public machine workspace_path_slab_create(
+    initial_capacity: u64
+) -> WorkspacePathSlabCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspacePathSlabCreateOutcome = match |dynamic_buffer|::allocate::<u8>(initial_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> WorkspacePathSlabCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> WorkspacePathSlabCreateOutcome::Ok { slab: WorkspacePathSlab { bytes: move buffer } }
+    };
+    outcome
+}
+
+public machine workspace_path_slab_release(
+    slab: WorkspacePathSlab
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { bytes } = move slab;
+    |dynamic_buffer|::release::<u8>(move bytes);
+}
+
+public machine workspace_path_slab_clear(
+    slab: @mutable WorkspacePathSlab
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable slab.bytes);
+}
+
+public machine workspace_path_slab_len(
+    slab: @WorkspacePathSlab
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<u8>(@slab.bytes)
+}
+
+public machine workspace_path_slab_bytes<'slab>(
+    slab: @'slab WorkspacePathSlab
+) -> @'slab [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@slab.bytes)
+}
+
+public machine workspace_path_slab_push_bytes(
+    slab: @mutable WorkspacePathSlab,
+    raw: @[u8]
+) -> |source_slab|::ByteRangeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@slab.bytes);
+    let outcome: |source_slab|::ByteRangeOutcome = match start > MAX_U32_U64 || raw.length > MAX_U32_U64 || raw.length > MAX_U32_U64 - start {
+        true -> |source_slab|::ByteRangeOutcome {
+                status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                range: |source_slab|::byte_range_empty()
+            },
+        false ->
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable slab.bytes, raw) {
+                false -> |source_slab|::ByteRangeOutcome {
+                        status: |source_slab|::SLAB_ERR_CAPACITY,
+                        range: |source_slab|::byte_range_empty()
+                    },
+                true ->
+                    |source_slab|::ByteRangeOutcome {
+                        status: |source_slab|::SLAB_OK,
+                        range: |source_slab|::ByteRange { start: start as u32, len: raw.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine workspace_path_slab_push_joined_child(
+    slab: @mutable WorkspacePathSlab,
+    parent: |source_slab|::ByteRange,
+    child: @[u8],
+    separator: u8
+) -> |source_slab|::ByteRangeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@slab.bytes);
+    let parent_len: u64 = parent.len as u64;
+    let max_needed: u64 = parent_len +| 1u64 +| child.length;
+    let outcome: |source_slab|::ByteRangeOutcome = match {
+        start > MAX_U32_U64 || max_needed > MAX_U32_U64 - start ->
+            |source_slab|::ByteRangeOutcome {
+                status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                range: |source_slab|::byte_range_empty()
+            },
+        !|source_slab|::byte_range_fits(parent, start) ->
+            |source_slab|::ByteRangeOutcome {
+                status: |source_slab|::SLAB_ERR_INVALID_BOUNDARY,
+                range: |source_slab|::byte_range_empty()
+            },
+        _ -> {
+            let next_end: u64 = start + max_needed;
+            match next_end > MAX_U32_U64 {
+                true -> |source_slab|::ByteRangeOutcome {
+                        status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                        range: |source_slab|::byte_range_empty()
+                    },
+                false ->
+                    match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable slab.bytes, next_end) {
+                        false -> |source_slab|::ByteRangeOutcome {
+                                status: |source_slab|::SLAB_ERR_CAPACITY,
+                                range: |source_slab|::byte_range_empty()
+                            },
+                        true -> {
+                            mutable cursor: |source_slab|::PathSlabCursor = |source_slab|::PathSlabCursor { used: start as u32, capacity: next_end as u32 };
+                            let joined: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_joined_child(
+                                @mutable cursor,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable slab.bytes),
+                                parent,
+                                child,
+                                separator
+                            );
+                            |dynamic_buffer|::truncate::<u8>(@mutable slab.bytes, cursor.used as u64);
+                            joined
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine workspace_path_slab_push_joined_ranges(
+    slab: @mutable WorkspacePathSlab,
+    parent: |source_slab|::ByteRange,
+    child: |source_slab|::ByteRange,
+    separator: u8
+) -> |source_slab|::ByteRangeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@slab.bytes);
+    let max_needed: u64 = (parent.len as u64) +| 1u64 +| (child.len as u64);
+    let outcome: |source_slab|::ByteRangeOutcome = match {
+        start > MAX_U32_U64 || max_needed > MAX_U32_U64 - start ->
+            |source_slab|::ByteRangeOutcome {
+                status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                range: |source_slab|::byte_range_empty()
+            },
+        !|source_slab|::byte_range_fits(parent, start) || !|source_slab|::byte_range_fits(child, start) ->
+            |source_slab|::ByteRangeOutcome {
+                status: |source_slab|::SLAB_ERR_INVALID_BOUNDARY,
+                range: |source_slab|::byte_range_empty()
+            },
+        _ -> {
+            let next_end: u64 = start + max_needed;
+            match next_end > MAX_U32_U64 {
+                true -> |source_slab|::ByteRangeOutcome {
+                        status: |source_slab|::SLAB_ERR_OFFSET_OVERFLOW,
+                        range: |source_slab|::byte_range_empty()
+                    },
+                false ->
+                    match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable slab.bytes, next_end) {
+                        false -> |source_slab|::ByteRangeOutcome {
+                                status: |source_slab|::SLAB_ERR_CAPACITY,
+                                range: |source_slab|::byte_range_empty()
+                            },
+                        true -> {
+                            mutable cursor: |source_slab|::PathSlabCursor = |source_slab|::PathSlabCursor { used: start as u32, capacity: next_end as u32 };
+                            let joined: |source_slab|::ByteRangeOutcome = |source_slab|::path_slab_push_joined_ranges(
+                                @mutable cursor,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable slab.bytes),
+                                parent,
+                                child,
+                                separator
+                            );
+                            |dynamic_buffer|::truncate::<u8>(@mutable slab.bytes, cursor.used as u64);
+                            joined
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine workspace_path_slab_slice<'slab>(
+    slab: @'slab WorkspacePathSlab,
+    range: |source_slab|::ByteRange
+) -> @'slab [u8]
+    reaches none
+{
+    |source_slab|::path_slab_slice(workspace_path_slab_bytes(slab), range)
+}
+
+// --- LoadedSources (backed by contiguous WorkspacePathSlab + WorkspaceSourceSlab)
 
 public machine loaded_sources_create(
 ) -> LoadedSourcesCreateOutcome
@@ -84,32 +690,30 @@ public machine loaded_sources_create(
 {
     let outcome: LoadedSourcesCreateOutcome = match |dynamic_buffer|::allocate::<LoadedSourceRecord>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> LoadedSourcesCreateOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as items } -> {
-            match |dynamic_buffer|::allocate::<u8>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as items } ->
+            match workspace_path_slab_create(0u64) {
+                WorkspacePathSlabCreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<LoadedSourceRecord>(move items);
                     LoadedSourcesCreateOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as path_bytes } -> {
-                    match |dynamic_buffer|::allocate::<u8>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u8>(move path_bytes);
+                WorkspacePathSlabCreateOutcome::Ok { slab as paths } ->
+                    match workspace_source_slab_create(1u32, 0u64) {
+                        WorkspaceSourceSlabCreateOutcome::Failed -> {
+                            workspace_path_slab_release(move paths);
                             |dynamic_buffer|::release::<LoadedSourceRecord>(move items);
                             LoadedSourcesCreateOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as text_bytes } ->
+                        WorkspaceSourceSlabCreateOutcome::Ok { slab } ->
                             LoadedSourcesCreateOutcome::Ok {
                                 sources: LoadedSources {
                                     batch: HandleSpan { start: 0u64, len: 0u64 },
                                     items: move items,
-                                    path_bytes: move path_bytes,
-                                    text_bytes: move text_bytes
+                                    paths: move paths,
+                                    slab: move slab
                                 }
                             }
                     }
-                }
             }
-        }
     };
     outcome
 }
@@ -119,9 +723,9 @@ public machine loaded_sources_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { batch as _, items, path_bytes, text_bytes } = move sources;
-    |dynamic_buffer|::release::<u8>(move text_bytes);
-    |dynamic_buffer|::release::<u8>(move path_bytes);
+    let { batch as _, items, paths, slab } = move sources;
+    workspace_source_slab_release(move slab);
+    workspace_path_slab_release(move paths);
     |dynamic_buffer|::release::<LoadedSourceRecord>(move items);
 }
 
@@ -130,10 +734,10 @@ public machine loaded_sources_clear(
 )
     reaches none
 {
-    |dynamic_buffer|::clear::<LoadedSourceRecord>(@mutable sources.items);
-    |dynamic_buffer|::clear::<u8>(@mutable sources.path_bytes);
-    |dynamic_buffer|::clear::<u8>(@mutable sources.text_bytes);
     sources.batch = HandleSpan { start: 0u64, len: 0u64 };
+    |dynamic_buffer|::clear::<LoadedSourceRecord>(@mutable sources.items);
+    workspace_path_slab_clear(@mutable sources.paths);
+    workspace_source_slab_clear(@mutable sources.slab);
 }
 
 public machine loaded_sources_len(
@@ -144,98 +748,176 @@ public machine loaded_sources_len(
     |dynamic_buffer|::len::<LoadedSourceRecord>(@sources.items)
 }
 
-public machine loaded_sources_items(
-    sources: @LoadedSources
-) -> @[LoadedSourceRecord]
+public machine loaded_sources_items<'sources>(
+    sources: @'sources LoadedSources
+) -> @'sources [LoadedSourceRecord]
     reaches none
 {
     |dynamic_buffer|::as_slice::<LoadedSourceRecord>(@sources.items)
 }
 
-public machine loaded_sources_path_bytes(
-    sources: @LoadedSources
-) -> @[u8]
+public machine loaded_sources_path_bytes<'sources>(
+    sources: @'sources LoadedSources
+) -> @'sources [u8]
     reaches none
 {
-    |dynamic_buffer|::as_slice::<u8>(@sources.path_bytes)
+    workspace_path_slab_bytes(@sources.paths)
 }
 
-public machine loaded_sources_text_bytes(
-    sources: @LoadedSources
-) -> @[u8]
+public machine loaded_sources_text_bytes<'sources>(
+    sources: @'sources LoadedSources
+) -> @'sources [u8]
     reaches none
 {
-    |dynamic_buffer|::as_slice::<u8>(@sources.text_bytes)
+    workspace_source_slab_bytes(@sources.slab)
 }
 
+public machine loaded_sources_text_slice<'sources>(
+    sources: @'sources LoadedSources,
+    index: u64
+) -> @'sources [u8]
+    reaches none
+{
+    let items: @'sources [LoadedSourceRecord] = loaded_sources_items(sources);
+    let slab_bytes: @'sources [u8] = loaded_sources_text_bytes(sources);
+    let outcome: @'sources [u8] = match index < items.length {
+        true -> |source_slab|::slab_str_as_slice(slab_bytes, items[index].text),
+        false -> @slab_bytes[0u64..0u64]
+    };
+    outcome
+}
+
+public machine loaded_sources_path_slice<'sources>(
+    sources: @'sources LoadedSources,
+    index: u64
+) -> @'sources [u8]
+    reaches none
+{
+    let items: @'sources [LoadedSourceRecord] = loaded_sources_items(sources);
+    let path_bytes: @'sources [u8] = loaded_sources_path_bytes(sources);
+    let outcome: @'sources [u8] = match index < items.length {
+        true -> |source_slab|::path_slab_slice(path_bytes, items[index].path),
+        false -> @path_bytes[0u64..0u64]
+    };
+    outcome
+}
+
+public machine loaded_sources_slab_str(
+    sources: @LoadedSources,
+    index: u64
+) -> |source_slab|::SlabStr
+    reaches none
+{
+    let items: @[LoadedSourceRecord] = loaded_sources_items(sources);
+    let outcome: |source_slab|::SlabStr = match index < items.length {
+        true -> items[index].text,
+        false -> |source_slab|::slab_str_empty()
+    };
+    outcome
+}
+
+// Appends a validated UTF-8 unit into the single contiguous `WorkspaceSourceSlab`
+// and `WorkspacePathSlab`, rolling back cleanly on invalid UTF-8 or OOM.
 public machine loaded_sources_push(
-    sources: LoadedSources,
+    sources: @mutable LoadedSources,
     source_id: u32,
     path: @[u8],
     text: @[u8],
     origin: u8,
     scope: u8
-) -> LoadedSourcesPushOutcome
+) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
-    let { batch as saved_batch, items, path_bytes, text_bytes } = move sources;
-    let path_offset: u64 = |dynamic_buffer|::len::<u8>(@path_bytes);
-    let text_offset: u64 = |dynamic_buffer|::len::<u8>(@text_bytes);
-    let outcome: LoadedSourcesPushOutcome = match |dynamic_buffer|::extend_bytes(move path_bytes, path) {
-        |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_paths } ->
-            LoadedSourcesPushOutcome::Failed {
-                sources: LoadedSources {
-                    batch: saved_batch,
-                    items: move items,
-                    path_bytes: move unchanged_paths,
-                    text_bytes: move text_bytes
-                }
-            },
-        |dynamic_buffer|::GrowOutcome::Ok { buffer as next_paths } -> {
-            match |dynamic_buffer|::extend_bytes(move text_bytes, text) {
-                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_texts } -> {
-                    mutable rolled_paths: |dynamic_buffer|::DynamicBuffer<u8> = move next_paths;
-                    |dynamic_buffer|::truncate::<u8>(@mutable rolled_paths, path_offset);
-                    LoadedSourcesPushOutcome::Failed {
-                        sources: LoadedSources {
-                            batch: saved_batch,
-                            items: move items,
-                            path_bytes: move rolled_paths,
-                            text_bytes: move unchanged_texts
-                        }
-                    }
+    let saved_path_len: u64 = workspace_path_slab_len(@sources.paths);
+    let saved_slab_len: u64 = workspace_source_slab_len(@sources.slab);
+    let saved_reserved: u64 = sources.slab.total_bytes_reserved;
+    let saved_entries: u32 = sources.slab.entry_count;
+    let text_outcome: |source_slab|::SlabStrOutcome = workspace_source_slab_push_str(@mutable sources.slab, text);
+    let outcome: u8 = match text_outcome.status != |source_slab|::SLAB_OK {
+        true -> text_outcome.status,
+        false -> {
+            let path_outcome: |source_slab|::ByteRangeOutcome = workspace_path_slab_push_bytes(@mutable sources.paths, path);
+            match path_outcome.status != |source_slab|::SLAB_OK {
+                true -> {
+                    |dynamic_buffer|::truncate::<u8>(@mutable sources.slab.bytes, saved_slab_len);
+                    sources.slab.total_bytes_reserved = saved_reserved;
+                    sources.slab.entry_count = saved_entries;
+                    path_outcome.status
                 },
-                |dynamic_buffer|::GrowOutcome::Ok { buffer as next_texts } -> {
+                false -> {
                     let record: LoadedSourceRecord = LoadedSourceRecord {
                         source_id: source_id,
-                        path: ByteSliceRange { offset: path_offset, len: path.length },
-                        text: ByteSliceRange { offset: text_offset, len: text.length },
+                        path: path_outcome.range,
+                        text: text_outcome.text,
                         origin: origin,
                         scope: scope
                     };
-                    match |dynamic_buffer|::push::<LoadedSourceRecord>(move items, record) {
-                        |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_items } -> {
-                            mutable rolled_paths: |dynamic_buffer|::DynamicBuffer<u8> = move next_paths;
-                            mutable rolled_texts: |dynamic_buffer|::DynamicBuffer<u8> = move next_texts;
-                            |dynamic_buffer|::truncate::<u8>(@mutable rolled_paths, path_offset);
-                            |dynamic_buffer|::truncate::<u8>(@mutable rolled_texts, text_offset);
-                            LoadedSourcesPushOutcome::Failed {
-                                sources: LoadedSources {
-                                    batch: saved_batch,
-                                    items: move unchanged_items,
-                                    path_bytes: move rolled_paths,
-                                    text_bytes: move rolled_texts
-                                }
-                            }
+                    match |dynamic_buffer|::push_in_place::<LoadedSourceRecord>(@mutable sources.items, record) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u8>(@mutable sources.paths.bytes, saved_path_len);
+                            |dynamic_buffer|::truncate::<u8>(@mutable sources.slab.bytes, saved_slab_len);
+                            sources.slab.total_bytes_reserved = saved_reserved;
+                            sources.slab.entry_count = saved_entries;
+                            |source_slab|::SLAB_ERR_CAPACITY
                         },
-                        |dynamic_buffer|::GrowOutcome::Ok { buffer as next_items } -> {
-                            let next_count: u64 = |dynamic_buffer|::len::<LoadedSourceRecord>(@next_items);
-                            LoadedSourcesPushOutcome::Ok {
-                                sources: LoadedSources {
-                                    batch: HandleSpan { start: 0u64, len: next_count },
-                                    items: move next_items,
-                                    path_bytes: move next_paths,
-                                    text_bytes: move next_texts
+                        true -> {
+                            sources.batch = HandleSpan {
+                                start: 0u64,
+                                len: |dynamic_buffer|::len::<LoadedSourceRecord>(@sources.items)
+                            };
+                            |source_slab|::SLAB_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Registers a `SlabBytes` view that already resides inside `sources.slab`
+// (for example after direct batch `SlabWriteSlot` file reads), promoting to
+// `SlabStr` in O(1) without copying or rescanning when already `UTF8_VALID`.
+public machine loaded_sources_push_slab_bytes(
+    sources: @mutable LoadedSources,
+    source_id: u32,
+    path: @[u8],
+    text_bytes: |source_slab|::SlabBytes,
+    origin: u8,
+    scope: u8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match !|source_slab|::slab_bytes_is_empty(text_bytes) && text_bytes.slab_id != sources.slab.slab_id {
+        true -> |source_slab|::SLAB_ERR_SLAB_MISMATCH,
+        false -> {
+            let promoted: |source_slab|::SlabStrOutcome = |source_slab|::slab_bytes_try_into_str(workspace_source_slab_bytes(@sources.slab), text_bytes);
+            match promoted.status != |source_slab|::SLAB_OK {
+                true -> promoted.status,
+                false -> {
+                    let saved_path_len: u64 = workspace_path_slab_len(@sources.paths);
+                    let path_outcome: |source_slab|::ByteRangeOutcome = workspace_path_slab_push_bytes(@mutable sources.paths, path);
+                    match path_outcome.status != |source_slab|::SLAB_OK {
+                        true -> path_outcome.status,
+                        false -> {
+                            let record: LoadedSourceRecord = LoadedSourceRecord {
+                                source_id: source_id,
+                                path: path_outcome.range,
+                                text: promoted.text,
+                                origin: origin,
+                                scope: scope
+                            };
+                            match |dynamic_buffer|::push_in_place::<LoadedSourceRecord>(@mutable sources.items, record) {
+                                false -> {
+                                    |dynamic_buffer|::truncate::<u8>(@mutable sources.paths.bytes, saved_path_len);
+                                    |source_slab|::SLAB_ERR_CAPACITY
+                                },
+                                true -> {
+                                    sources.batch = HandleSpan {
+                                        start: 0u64,
+                                        len: |dynamic_buffer|::len::<LoadedSourceRecord>(@sources.items)
+                                    };
+                                    |source_slab|::SLAB_OK
                                 }
                             }
                         }
@@ -263,15 +945,16 @@ public machine loaded_sources_find_by_id(
         target: u32
     ) -> u64
         requires index <= items.length
+        reaches none
         terminates by items.length - index
     {
         let outcome: u64 = match index < items.length {
             true ->
                 match items[index].source_id == target {
                     true -> index,
-                    _ -> scan(items, index + 1u64, target)
+                    false -> scan(items, index + 1u64, target)
                 },
-            _ -> items.length
+            false -> items.length
         };
         outcome
     }
@@ -288,33 +971,13 @@ public machine loaded_sources_text_matches(
     let text_buffer: @[u8] = loaded_sources_text_bytes(sources);
     let outcome: bool8 = match index < items.length {
         true -> {
-            let range: ByteSliceRange = items[index].text;
-            match range.len == expected.length && range.offset <= text_buffer.length && range.len <= text_buffer.length - range.offset {
-                true -> eq_bytes(text_buffer, range.offset, expected, 0u64),
-                _ -> false
+            let text_view: |source_slab|::SlabStr = items[index].text;
+            match |source_slab|::slab_str_fits(text_buffer, text_view) {
+                true -> |slice_ops|::bytes_equal(|source_slab|::slab_str_as_slice(text_buffer, text_view), expected),
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     };
     outcome
-
-    machine eq_bytes(
-        buffer: @[u8],
-        base: u64,
-        expected: @[u8],
-        offset: u64
-    ) -> bool8
-        requires offset <= expected.length && base <= buffer.length && expected.length <= buffer.length - base
-        terminates by expected.length - offset
-    {
-        let outcome: bool8 = match offset < expected.length {
-            true ->
-                match buffer[base + offset] == expected[offset] {
-                    true -> eq_bytes(buffer, base, expected, offset + 1u64),
-                    _ -> false
-                },
-            false -> true
-        };
-        outcome
-    }
 }

@@ -25,6 +25,7 @@ Architecture:
   single-threaded `cursor_drain_count` and `lex_compact_soa`.
 */
 
+use {compiler_foundation}/source-slab/source_slab.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/collections/slice.omg as slice_ops;
@@ -640,15 +641,38 @@ public machine destroy_pool(
 // Wave staging and parallel dispatch helpers
 // ---------------------------------------------------------------------------
 
-// Packs a contiguous range of files `[next_file, ...)` into `slot` up to
-// `byte_budget` bytes (never exceeding `max_slot_bytes` or `MAX_FILES_PER_SLOT`),
-// always taking at least 1 file if it fits in `max_slot_bytes`.
-// Returns the updated `next_file` index.
+// Validates every `SlabStr` descriptor up front (UTF-8 valid tag, slab
+// identity, and bounds within `slab_bytes`). Returns `file_count` when all
+// units are valid or the first failing unit index.
+public machine first_invalid_slab_unit(
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
+    file_count: u64,
+    unit_index: u64
+) -> u64
+    requires file_count <= units.length, unit_index <= file_count
+    ensures result <= file_count
+    reaches none
+    terminates by file_count - unit_index
+{
+    let outcome: u64 = match unit_index == file_count {
+        true -> file_count,
+        false ->
+            match |source_slab|::slab_str_fits(slab_bytes, units[unit_index]) {
+                true -> first_invalid_slab_unit(slab_bytes, units, file_count, unit_index + 1u64),
+                false -> unit_index
+            }
+    };
+    outcome
+}
+
+// Pack validated `SlabStr` units starting at `next_file` into `slot` until
+// either `byte_budget` is reached or `MAX_FILES_PER_SLOT` / `max_slot_bytes`
+// is hit. Returns the new file cursor.
 public machine pack_files_into_slot(
     slot: @mutable |strip_state|::StripWorkerSlot,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     next_file: u64,
     byte_budget: u64,
@@ -656,7 +680,7 @@ public machine pack_files_into_slot(
     job_kind: u64,
     compute_hash: bool8
 ) -> u64
-    requires file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+    requires file_count <= units.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
     ensures result >= next_file && result <= file_count
     reaches none
 {
@@ -669,13 +693,12 @@ public machine pack_files_into_slot(
     slot.in_len = 0u64;
     slot.result_len = 0u64;
     slot.status = 0u64;
-    pack_loop(slot, corpus, file_starts, file_lens, file_count, next_file, 0u64, 0u64, byte_budget, max_slot_bytes)
+    pack_loop(slot, slab_bytes, units, file_count, next_file, 0u64, 0u64, byte_budget, max_slot_bytes)
 
     machine pack_loop(
         slot: @mutable |strip_state|::StripWorkerSlot,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         index: u64,
         packed_files: u64,
@@ -683,35 +706,26 @@ public machine pack_files_into_slot(
         byte_budget: u64,
         max_slot_bytes: u64
     ) -> u64
-        requires file_count <= file_starts.length, file_count <= file_lens.length, index <= file_count, packed_files <= MAX_FILES_PER_SLOT, used_bytes <= max_slot_bytes, max_slot_bytes <= SLOT_IN_CAP
+        requires file_count <= units.length, index <= file_count, packed_files <= MAX_FILES_PER_SLOT, used_bytes <= max_slot_bytes, max_slot_bytes <= SLOT_IN_CAP
         ensures result >= index && result <= file_count
         reaches none
         terminates by file_count - index
     {
         let outcome: u64 = match index < file_count && packed_files < MAX_FILES_PER_SLOT {
             true -> {
-                let fstart: u64 = file_starts[index];
-                let flen: u64 = file_lens[index];
-                let fits_cap: bool8 = flen <= max_slot_bytes - used_bytes && flen <= SLOT_IN_CAP - used_bytes && fstart <= corpus.length && flen <= corpus.length - fstart;
-                let fits_budget: bool8 = packed_files == 0u64 || (used_bytes <= byte_budget && flen <= byte_budget - used_bytes);
+                let unit: |source_slab|::SlabStr = units[index];
+                let unit_start: u64 = |source_slab|::slab_str_offset(unit) as u64;
+                let unit_len: u64 = |source_slab|::slab_str_len(unit) as u64;
+                let fits_cap: bool8 = |source_slab|::slab_str_fits(slab_bytes, unit) && unit_len <= max_slot_bytes - used_bytes && unit_len <= SLOT_IN_CAP - used_bytes
+                    && unit_start <= slab_bytes.length && unit_len <= slab_bytes.length - unit_start;
+                let fits_budget: bool8 = packed_files == 0u64 || (used_bytes <= byte_budget && unit_len <= byte_budget - used_bytes);
                 match fits_cap && fits_budget {
                     true -> {
-                        copy_bytes_simd(@mutable slot.in_buf[..], used_bytes, corpus, fstart, flen);
-                        let entry: u64 = (used_bytes % 4294967296u64) | ((flen % 4294967296u64) <<% 32u64);
+                        copy_bytes_simd(@mutable slot.in_buf[..], used_bytes, slab_bytes, unit_start, unit_len);
+                        let entry: u64 = (used_bytes % 4294967296u64) | ((unit_len % 4294967296u64) <<% 32u64);
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
                         |bytes|::store_u64_le(scr, FILE_TABLE_BASE + packed_files * 8u64, entry);
-                        pack_loop(
-                            slot,
-                            corpus,
-                            file_starts,
-                            file_lens,
-                            file_count,
-                            index + 1u64,
-                            packed_files + 1u64,
-                            used_bytes + flen,
-                            byte_budget,
-                            max_slot_bytes
-                        )
+                        pack_loop(slot, slab_bytes, units, file_count, index + 1u64, packed_files + 1u64, used_bytes + unit_len, byte_budget, max_slot_bytes)
                     },
                     _ -> finish_pack(slot, index, packed_files, used_bytes)
                 }
@@ -739,17 +753,17 @@ public machine pack_files_into_slot(
 // Compute the remaining byte volume starting at `from_file` (capped to
 // `workers * max_slot_bytes`) so a wave divides bytes evenly across `workers`.
 machine wave_byte_budget(
-    file_lens: @[u64],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     from_file: u64,
     workers: u64,
     max_slot_bytes: u64
 ) -> u64
-    requires file_count <= file_lens.length, from_file <= file_count, workers >= 1u64, max_slot_bytes <= SLOT_IN_CAP
+    requires file_count <= units.length, from_file <= file_count, workers >= 1u64, max_slot_bytes <= SLOT_IN_CAP
     reaches none
 {
     let cap_total: u64 = workers *% max_slot_bytes;
-    let total: u64 = sum_rem(file_lens, file_count, from_file, 0u64, cap_total);
+    let total: u64 = sum_rem(units, file_count, from_file, 0u64, cap_total);
     let raw: u64 = (total +% (workers - 1u64)) / workers;
     let outcome: u64 = match raw > max_slot_bytes {
         true -> max_slot_bytes,
@@ -762,18 +776,18 @@ machine wave_byte_budget(
     outcome
 
     machine sum_rem(
-        file_lens: @[u64],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         index: u64,
         accumulator: u64,
         cap_total: u64
     ) -> u64
-        requires file_count <= file_lens.length, index <= file_count
+        requires file_count <= units.length, index <= file_count
         reaches none
         terminates by file_count - index
     {
         let outcome: u64 = match index < file_count && accumulator < cap_total {
-            true -> sum_rem(file_lens, file_count, index + 1u64, accumulator +% file_lens[index], cap_total),
+            true -> sum_rem(units, file_count, index + 1u64, accumulator +% (|source_slab|::slab_str_len(units[index]) as u64), cap_total),
             _ ->
                 match accumulator > cap_total {
                     true -> cap_total,
@@ -937,53 +951,70 @@ public machine dispatch_staged_wave(
 // Public corpus parallel lexing APIs (drain-count & compact SoA)
 // ---------------------------------------------------------------------------
 
-// Parallel SIMD drain-count across `file_count` files in `corpus`.
-// Writes exact per-file token counts into `out_counts[0..file_count]` and
-// returns aggregate `ParallelLexSummary`.
+// Parallel SIMD drain-count across `file_count` validated `SlabStr` units in
+// the contiguous workspace source slab `slab_bytes`. Writes exact per-file
+// token counts into `out_counts[0..file_count]` and fails closed if any unit
+// is invalid or out of bounds.
 public machine lex_corpus_drain_parallel(
     pool: @mutable ParallelLexPool,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     requested_workers: u64,
     out_counts: @mutable [u64]
 ) -> ParallelLexSummary
-    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length
+    requires file_count <= units.length, file_count <= out_counts.length
     blocks?
     reaches |core_wait|::WaitWake
     crashes? Trap
     crashes? Abort
 {
     let workers: u64 = clamp_workers(requested_workers);
-    let wave_state: WaveState = WaveState {
-        cur_file: 0u64,
-        summary: ParallelLexSummary {
-            ok: true,
-            total_tokens: 0u64,
-            files_processed: file_count,
-            waves: 0u64,
-            workers_used: workers,
-            fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
-            err_file: 0u64,
-            err_pos: 0u64,
-            overflow: false
+    let invalid_index: u64 = first_invalid_slab_unit(slab_bytes, units, file_count, 0u64);
+    let outcome: ParallelLexSummary = match invalid_index < file_count {
+        true ->
+            ParallelLexSummary {
+                ok: false,
+                total_tokens: 0u64,
+                files_processed: invalid_index,
+                waves: 0u64,
+                workers_used: workers,
+                fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+                err_file: invalid_index,
+                err_pos: 0u64,
+                overflow: false
+            },
+        false -> {
+            let wave_state: WaveState = WaveState {
+                cur_file: 0u64,
+                summary: ParallelLexSummary {
+                    ok: true,
+                    total_tokens: 0u64,
+                    files_processed: file_count,
+                    waves: 0u64,
+                    workers_used: workers,
+                    fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+                    err_file: 0u64,
+                    err_pos: 0u64,
+                    overflow: false
+                }
+            };
+            let done: WaveState = blocks? run_waves(pool, slab_bytes, units, file_count, workers, out_counts, wave_state);
+            done.summary
         }
     };
-    let done: WaveState = blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, wave_state);
-    done.summary
+    outcome
 
     machine run_waves(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         out_counts: @mutable [u64],
         st: WaveState
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
@@ -993,9 +1024,9 @@ public machine lex_corpus_drain_parallel(
         let outcome: WaveState = match st.cur_file < file_count && st.summary.ok {
             false -> st,
             true -> {
-                let next: WaveState = blocks? dispatch_one_drain(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st.cur_file, st.summary);
+                let next: WaveState = blocks? dispatch_one_drain(pool, slab_bytes, units, file_count, workers, out_counts, st.cur_file, st.summary);
                 match next.cur_file > st.cur_file {
-                    true -> blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, next),
+                    true -> blocks? run_waves(pool, slab_bytes, units, file_count, workers, out_counts, next),
                     false -> failed_wave(st.cur_file, st.summary)
                 }
             }
@@ -1005,27 +1036,27 @@ public machine lex_corpus_drain_parallel(
 
     machine dispatch_one_drain(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         out_counts: @mutable [u64],
         cur_file: u64,
         accumulator: ParallelLexSummary
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
         crashes? Abort
     {
-        let start: u64 = file_starts[cur_file];
-        let length: u64 = file_lens[cur_file];
+        let unit: |source_slab|::SlabStr = units[cur_file];
+        let start: u64 = |source_slab|::slab_str_offset(unit) as u64;
+        let length: u64 = |source_slab|::slab_str_len(unit) as u64;
         let end: u64 = start +| length;
         let outcome: WaveState = match {
-            start <= end && end <= corpus.length && length == end - start && length > SLOT_IN_CAP -> {
-                let cursor: |ingest|::TokenCursor = |cur00|::cursor_drain_count(@corpus[start..end], 0u64, length);
+            start <= end && end <= slab_bytes.length && length == end - start && length > SLOT_IN_CAP -> {
+                let cursor: |ingest|::TokenCursor = |cur00|::cursor_drain_count(@slab_bytes[start..end], 0u64, length);
                 let count: u64 = cursor.tokens_yielded as u64;
                 out_counts[cur_file] = count;
                 mutable summary: ParallelLexSummary = accumulator;
@@ -1040,15 +1071,14 @@ public machine lex_corpus_drain_parallel(
                 WaveState { cur_file: cur_file + 1u64, summary: summary }
             },
             _ -> {
-                let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_IN_CAP);
+                let budget: u64 = wave_byte_budget(units, file_count, cur_file, workers, SLOT_IN_CAP);
                 mutable w_starts: [u64; 16];
                 let next_f: u64 = stage_all_workers(
                     pool,
                     0u64,
                     workers,
-                    corpus,
-                    file_starts,
-                    file_lens,
+                    slab_bytes,
+                    units,
                     file_count,
                     cur_file,
                     budget,
@@ -1093,17 +1123,15 @@ public machine lex_corpus_drain_parallel(
     }
 }
 
-// Parallel SIMD compact SoA lexer across `file_count` files in `corpus`.
-// Writes per-file token counts to `out_counts[0..file_count]`, per-file FNV-1a
-// hashes to `out_hashes[0..file_count]` (when `compute_hash == true`), and
-// contiguous token streams to `(out_kinds, out_starts, out_lens)` in exact
-// file order. Also returns the corpus-wide sequential FNV-1a fingerprint
-// identical to single-threaded `lex_compact_soa`.
+// Parallel SIMD compact SoA lexer across `file_count` validated `SlabStr`
+// units in the contiguous workspace source slab `slab_bytes`. Writes per-file
+// token counts to `out_counts[0..file_count]`, per-file FNV-1a hashes to
+// `out_hashes[0..file_count]` (when `compute_hash == true`), and contiguous
+// token streams to `(out_kinds, out_starts, out_lens)` in exact file order.
 public machine lex_corpus_soa_parallel(
     pool: @mutable ParallelLexPool,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     requested_workers: u64,
     compute_hash: bool8,
@@ -1113,73 +1141,89 @@ public machine lex_corpus_soa_parallel(
     out_starts: @mutable [u32],
     out_lens: @mutable [u32]
 ) -> ParallelLexSummary
-    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length
+    requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length
     blocks?
     reaches |core_wait|::WaitWake
     crashes? Trap
     crashes? Abort
 {
     let workers: u64 = clamp_workers(requested_workers);
-    let c1: u64 = match out_kinds.length < out_starts.length {
-        true -> out_kinds.length,
-        _ -> out_starts.length
-    };
-    let token_capacity: u64 = match c1 < out_lens.length {
-        true -> c1,
-        _ -> out_lens.length
-    };
-    let wave_state: WaveState = WaveState {
-        cur_file: 0u64,
-        summary: ParallelLexSummary {
-            ok: true,
-            total_tokens: 0u64,
-            files_processed: file_count,
-            waves: 0u64,
-            workers_used: workers,
-            fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
-            err_file: 0u64,
-            err_pos: 0u64,
-            overflow: false
+    let invalid_index: u64 = first_invalid_slab_unit(slab_bytes, units, file_count, 0u64);
+    let outcome: ParallelLexSummary = match invalid_index < file_count {
+        true ->
+            ParallelLexSummary {
+                ok: false,
+                total_tokens: 0u64,
+                files_processed: invalid_index,
+                waves: 0u64,
+                workers_used: workers,
+                fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+                err_file: invalid_index,
+                err_pos: 0u64,
+                overflow: false
+            },
+        false -> {
+            let c1: u64 = match out_kinds.length < out_starts.length {
+                true -> out_kinds.length,
+                _ -> out_starts.length
+            };
+            let token_capacity: u64 = match c1 < out_lens.length {
+                true -> c1,
+                _ -> out_lens.length
+            };
+            let wave_state: WaveState = WaveState {
+                cur_file: 0u64,
+                summary: ParallelLexSummary {
+                    ok: true,
+                    total_tokens: 0u64,
+                    files_processed: file_count,
+                    waves: 0u64,
+                    workers_used: workers,
+                    fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+                    err_file: 0u64,
+                    err_pos: 0u64,
+                    overflow: false
+                }
+            };
+            let done_ws: WaveState = blocks? run_waves(
+                pool,
+                slab_bytes,
+                units,
+                file_count,
+                workers,
+                compute_hash,
+                out_counts,
+                out_hashes,
+                out_kinds,
+                out_starts,
+                out_lens,
+                token_capacity,
+                wave_state
+            );
+            let done: ParallelLexSummary = done_ws.summary;
+            let corpus_hash: u64 = match done.ok && compute_hash && done.total_tokens <= token_capacity {
+                true -> fnv1a_soa_range(@out_kinds[..], @out_starts[..], @out_lens[..], 0u64, done.total_tokens, FNV1A_OFFSET_BASIS),
+                _ -> FNV1A_OFFSET_BASIS
+            };
+            ParallelLexSummary {
+                ok: done.ok,
+                total_tokens: done.total_tokens,
+                files_processed: done.files_processed,
+                waves: done.waves,
+                workers_used: done.workers_used,
+                fnv1a_fingerprint: corpus_hash,
+                err_file: done.err_file,
+                err_pos: done.err_pos,
+                overflow: done.overflow
+            }
         }
     };
-    let done_ws: WaveState = blocks? run_waves(
-        pool,
-        corpus,
-        file_starts,
-        file_lens,
-        file_count,
-        workers,
-        compute_hash,
-        out_counts,
-        out_hashes,
-        out_kinds,
-        out_starts,
-        out_lens,
-        token_capacity,
-        wave_state
-    );
-    let done: ParallelLexSummary = done_ws.summary;
-    let corpus_hash: u64 = match done.ok && compute_hash && done.total_tokens <= token_capacity {
-        true -> fnv1a_soa_range(@out_kinds[..], @out_starts[..], @out_lens[..], 0u64, done.total_tokens, FNV1A_OFFSET_BASIS),
-        _ -> FNV1A_OFFSET_BASIS
-    };
-    ParallelLexSummary {
-        ok: done.ok,
-        total_tokens: done.total_tokens,
-        files_processed: done.files_processed,
-        waves: done.waves,
-        workers_used: done.workers_used,
-        fnv1a_fingerprint: corpus_hash,
-        err_file: done.err_file,
-        err_pos: done.err_pos,
-        overflow: done.overflow
-    }
+    outcome
 
     machine run_waves(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         compute_hash: bool8,
@@ -1191,7 +1235,7 @@ public machine lex_corpus_soa_parallel(
         tok_cap: u64,
         st: WaveState
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
@@ -1203,9 +1247,8 @@ public machine lex_corpus_soa_parallel(
             true -> {
                 let next: WaveState = blocks? run_one_wave(
                     pool,
-                    corpus,
-                    file_starts,
-                    file_lens,
+                    slab_bytes,
+                    units,
                     file_count,
                     workers,
                     compute_hash,
@@ -1222,9 +1265,8 @@ public machine lex_corpus_soa_parallel(
                     true ->
                         blocks? run_waves(
                             pool,
-                            corpus,
-                            file_starts,
-                            file_lens,
+                            slab_bytes,
+                            units,
                             file_count,
                             workers,
                             compute_hash,
@@ -1245,9 +1287,8 @@ public machine lex_corpus_soa_parallel(
 
     machine run_one_wave(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         compute_hash: bool8,
@@ -1260,21 +1301,21 @@ public machine lex_corpus_soa_parallel(
         cur_file: u64,
         accumulator: ParallelLexSummary
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
         crashes? Abort
     {
-        let flen0: u64 = file_lens[cur_file];
-        let fstart0: u64 = file_starts[cur_file];
+        let unit: |source_slab|::SlabStr = units[cur_file];
+        let flen0: u64 = |source_slab|::slab_str_len(unit) as u64;
+        let fstart0: u64 = |source_slab|::slab_str_offset(unit) as u64;
         transition flen0 > SLOT_SOA_SAFE_IN_CAP {
             true ->
                 blocks? handle_oversized_soa(
                     pool,
-                    corpus,
-                    file_starts,
-                    file_lens,
+                    slab_bytes,
+                    units,
                     file_count,
                     workers,
                     compute_hash,
@@ -1292,9 +1333,8 @@ public machine lex_corpus_soa_parallel(
             _ ->
                 blocks? dispatch_wave_soa(
                     pool,
-                    corpus,
-                    file_starts,
-                    file_lens,
+                    slab_bytes,
+                    units,
                     file_count,
                     workers,
                     compute_hash,
@@ -1312,9 +1352,8 @@ public machine lex_corpus_soa_parallel(
 
     machine handle_oversized_soa(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         compute_hash: bool8,
@@ -1329,7 +1368,7 @@ public machine lex_corpus_soa_parallel(
         flen0: u64,
         accumulator: ParallelLexSummary
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
@@ -1341,7 +1380,7 @@ public machine lex_corpus_soa_parallel(
         mutable err_file: u64 = accumulator.err_file;
         mutable error_position: u64 = accumulator.err_pos;
         run_oversized_soa_once(
-            corpus,
+            slab_bytes,
             compute_hash,
             out_counts,
             out_hashes,
@@ -1494,9 +1533,8 @@ public machine lex_corpus_soa_parallel(
 
     machine dispatch_wave_soa(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         compute_hash: bool8,
@@ -1509,21 +1547,20 @@ public machine lex_corpus_soa_parallel(
         cur_file: u64,
         accumulator: ParallelLexSummary
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
         crashes? Abort
     {
-        let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
+        let budget: u64 = wave_byte_budget(units, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
         mutable w_starts: [u64; 16];
         let next_f: u64 = stage_all_workers(
             pool,
             0u64,
             workers,
-            corpus,
-            file_starts,
-            file_lens,
+            slab_bytes,
+            units,
             file_count,
             cur_file,
             budget,
@@ -1585,9 +1622,8 @@ machine stage_all_workers(
     pool: @mutable ParallelLexPool,
     wid: u64,
     workers: u64,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     next_file: u64,
     budget: u64,
@@ -1596,43 +1632,15 @@ machine stage_all_workers(
     compute_hash: bool8,
     w_starts: @mutable [u64; 16]
 ) -> u64
-    requires wid <= MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+    requires wid <= MAX_PARALLEL_WORKERS, file_count <= units.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
     ensures result <= file_count
     reaches none
     terminates by MAX_PARALLEL_WORKERS - wid
 {
     let outcome: u64 = match wid < MAX_PARALLEL_WORKERS {
         true -> {
-            let nf: u64 = stage_one(
-                pool,
-                wid,
-                workers,
-                corpus,
-                file_starts,
-                file_lens,
-                file_count,
-                next_file,
-                budget,
-                max_slot_bytes,
-                job_kind,
-                compute_hash,
-                w_starts
-            );
-            stage_all_workers(
-                pool,
-                wid + 1u64,
-                workers,
-                corpus,
-                file_starts,
-                file_lens,
-                file_count,
-                nf,
-                budget,
-                max_slot_bytes,
-                job_kind,
-                compute_hash,
-                w_starts
-            )
+            let nf: u64 = stage_one(pool, wid, workers, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash, w_starts);
+            stage_all_workers(pool, wid + 1u64, workers, slab_bytes, units, file_count, nf, budget, max_slot_bytes, job_kind, compute_hash, w_starts)
         },
         _ -> next_file
     };
@@ -1643,9 +1651,8 @@ machine stage_one(
     pool: @mutable ParallelLexPool,
     wid: u64,
     workers: u64,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     next_file: u64,
     budget: u64,
@@ -1654,22 +1661,21 @@ machine stage_one(
     compute_hash: bool8,
     w_starts: @mutable [u64; 16]
 ) -> u64
-    requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+    requires wid < MAX_PARALLEL_WORKERS, file_count <= units.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
     ensures result >= next_file && result <= file_count
     reaches none
 {
     w_starts[wid] = next_file;
     transition wid < workers {
-        true -> pack_by_wid(pool, wid, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+        true -> pack_by_wid(pool, wid, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
         _ -> next_file
     }
 
     machine pack_by_wid(
         pool: @mutable ParallelLexPool,
         wid: u64,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         next_file: u64,
         budget: u64,
@@ -1677,7 +1683,7 @@ machine stage_one(
         job_kind: u64,
         compute_hash: bool8
     ) -> u64
-        requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+        requires wid < MAX_PARALLEL_WORKERS, file_count <= units.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
         ensures result >= next_file && result <= file_count
         reaches none
     {
@@ -1698,30 +1704,29 @@ machine stage_one(
         let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
         let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
         transition wid {
-            0u64 -> pack_sl(worker_slice_0, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            1u64 -> pack_sl(worker_slice_1, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            2u64 -> pack_sl(worker_slice_2, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            3u64 -> pack_sl(worker_slice_3, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            4u64 -> pack_sl(worker_slice_4, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            5u64 -> pack_sl(worker_slice_5, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            6u64 -> pack_sl(worker_slice_6, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            7u64 -> pack_sl(worker_slice_7, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            8u64 -> pack_sl(worker_slice_8, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            9u64 -> pack_sl(worker_slice_9, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            10u64 -> pack_sl(worker_slice_10, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            11u64 -> pack_sl(worker_slice_11, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            12u64 -> pack_sl(worker_slice_12, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            13u64 -> pack_sl(worker_slice_13, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            14u64 -> pack_sl(worker_slice_14, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            _ -> pack_sl(worker_slice_15, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash)
+            0u64 -> pack_sl(worker_slice_0, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            1u64 -> pack_sl(worker_slice_1, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            2u64 -> pack_sl(worker_slice_2, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            3u64 -> pack_sl(worker_slice_3, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            4u64 -> pack_sl(worker_slice_4, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            5u64 -> pack_sl(worker_slice_5, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            6u64 -> pack_sl(worker_slice_6, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            7u64 -> pack_sl(worker_slice_7, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            8u64 -> pack_sl(worker_slice_8, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            9u64 -> pack_sl(worker_slice_9, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            10u64 -> pack_sl(worker_slice_10, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            11u64 -> pack_sl(worker_slice_11, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            12u64 -> pack_sl(worker_slice_12, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            13u64 -> pack_sl(worker_slice_13, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            14u64 -> pack_sl(worker_slice_14, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            _ -> pack_sl(worker_slice_15, slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash)
         }
     }
 
     machine pack_sl(
         sl: @mutable [|strip_state|::StripWorkerSlot],
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         next_file: u64,
         budget: u64,
@@ -1729,13 +1734,12 @@ machine stage_one(
         job_kind: u64,
         compute_hash: bool8
     ) -> u64
-        requires file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
+        requires file_count <= units.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
         ensures result >= next_file && result <= file_count
         reaches none
     {
         transition sl.length > 0u64 {
-            true ->
-                pack_files_into_slot(@mutable sl[0u64], corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            true -> pack_files_into_slot(@mutable sl[0u64], slab_bytes, units, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
             _ -> next_file
         }
     }
@@ -2400,14 +2404,13 @@ machine gather_soa_all(
     );
 }
 
-// Parallel SIMD compact SoA lexer writing flat `out_kinds: [u8]` and packed
-// 8-byte little-endian `(start | len<<32)` `out_packed_spans: [u8]`.
-// Uses 64-byte SIMD copies on both staging and gather (zero scalar unpack loop).
+// Parallel SIMD compact SoA lexer over validated `SlabStr` units in the
+// contiguous workspace source slab `slab_bytes`, writing flat `out_kinds: [u8]`
+// and packed 8-byte little-endian `(start | len<<32)` `out_packed_spans: [u8]`.
 public machine lex_corpus_soa_packed_parallel(
     pool: @mutable ParallelLexPool,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     requested_workers: u64,
     compute_hash: bool8,
@@ -2416,48 +2419,64 @@ public machine lex_corpus_soa_packed_parallel(
     out_kinds: @mutable [u8],
     out_packed_spans: @mutable [u8]
 ) -> ParallelLexSummary
-    requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length
+    requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length
     blocks?
     reaches |core_wait|::WaitWake + |vmem|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
     let workers: u64 = clamp_workers(requested_workers);
-    let wave_state: WaveState = WaveState {
-        cur_file: 0u64,
-        summary: ParallelLexSummary {
-            ok: true,
-            total_tokens: 0u64,
-            files_processed: file_count,
-            waves: 0u64,
-            workers_used: workers,
-            fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
-            err_file: 0u64,
-            err_pos: 0u64,
-            overflow: false
+    let invalid_index: u64 = first_invalid_slab_unit(slab_bytes, units, file_count, 0u64);
+    let outcome: ParallelLexSummary = match invalid_index < file_count {
+        true ->
+            ParallelLexSummary {
+                ok: false,
+                total_tokens: 0u64,
+                files_processed: invalid_index,
+                waves: 0u64,
+                workers_used: workers,
+                fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+                err_file: invalid_index,
+                err_pos: 0u64,
+                overflow: false
+            },
+        false -> {
+            let wave_state: WaveState = WaveState {
+                cur_file: 0u64,
+                summary: ParallelLexSummary {
+                    ok: true,
+                    total_tokens: 0u64,
+                    files_processed: file_count,
+                    waves: 0u64,
+                    workers_used: workers,
+                    fnv1a_fingerprint: FNV1A_OFFSET_BASIS,
+                    err_file: 0u64,
+                    err_pos: 0u64,
+                    overflow: false
+                }
+            };
+            let done: WaveState = blocks? run_waves(
+                pool,
+                slab_bytes,
+                units,
+                file_count,
+                workers,
+                compute_hash,
+                out_counts,
+                out_hashes,
+                out_kinds,
+                out_packed_spans,
+                wave_state
+            );
+            done.summary
         }
     };
-    let done: WaveState = blocks? run_waves(
-        pool,
-        corpus,
-        file_starts,
-        file_lens,
-        file_count,
-        workers,
-        compute_hash,
-        out_counts,
-        out_hashes,
-        out_kinds,
-        out_packed_spans,
-        wave_state
-    );
-    done.summary
+    outcome
 
     machine run_waves(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         compute_hash: bool8,
@@ -2467,7 +2486,7 @@ public machine lex_corpus_soa_packed_parallel(
         out_packed_spans: @mutable [u8],
         st: WaveState
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake + |vmem|::OsPageMemory
         crashes? Trap
@@ -2479,9 +2498,8 @@ public machine lex_corpus_soa_packed_parallel(
             true -> {
                 let next: WaveState = blocks? dispatch_wave_packed(
                     pool,
-                    corpus,
-                    file_starts,
-                    file_lens,
+                    slab_bytes,
+                    units,
                     file_count,
                     workers,
                     compute_hash,
@@ -2494,20 +2512,7 @@ public machine lex_corpus_soa_packed_parallel(
                 );
                 match next.cur_file > st.cur_file {
                     true ->
-                        blocks? run_waves(
-                            pool,
-                            corpus,
-                            file_starts,
-                            file_lens,
-                            file_count,
-                            workers,
-                            compute_hash,
-                            out_counts,
-                            out_hashes,
-                            out_kinds,
-                            out_packed_spans,
-                            next
-                        ),
+                        blocks? run_waves(pool, slab_bytes, units, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, next),
                     false -> failed_wave(st.cur_file, st.summary)
                 }
             }
@@ -2517,9 +2522,8 @@ public machine lex_corpus_soa_packed_parallel(
 
     machine dispatch_wave_packed(
         pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
+        slab_bytes: @[u8],
+        units: @[|source_slab|::SlabStr],
         file_count: u64,
         workers: u64,
         compute_hash: bool8,
@@ -2530,23 +2534,24 @@ public machine lex_corpus_soa_packed_parallel(
         cur_file: u64,
         accumulator: ParallelLexSummary
     ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
+        requires file_count <= units.length, file_count <= out_counts.length, file_count <= out_hashes.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake + |vmem|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
-        let start: u64 = file_starts[cur_file];
-        let length: u64 = file_lens[cur_file];
+        let unit: |source_slab|::SlabStr = units[cur_file];
+        let start: u64 = |source_slab|::slab_str_offset(unit) as u64;
+        let length: u64 = |source_slab|::slab_str_len(unit) as u64;
         let end: u64 = start +| length;
         let outcome: WaveState = match {
-            start <= end && end <= corpus.length && length == end - start && length > SLOT_SOA_SAFE_IN_CAP -> {
+            start <= end && end <= slab_bytes.length && length == end - start && length > SLOT_SOA_SAFE_IN_CAP -> {
                 let offset: u64 = accumulator.total_tokens;
                 match offset <= out_kinds.length && offset <= 2305843009213693951u64 && offset * 8u64 <= out_packed_spans.length {
                     false -> failed_wave(cur_file, accumulator),
                     true -> {
                         let tokens: |cur00|::CompactLexResult = lex_wide_packed(
-                            @corpus[start..end],
+                            @slab_bytes[start..end],
                             @mutable out_kinds[offset..],
                             @mutable out_packed_spans[offset * 8u64..]
                         );
@@ -2582,15 +2587,14 @@ public machine lex_corpus_soa_packed_parallel(
                 }
             },
             _ -> {
-                let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
+                let budget: u64 = wave_byte_budget(units, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
                 mutable w_starts: [u64; 16];
                 let next_f: u64 = stage_all_workers(
                     pool,
                     0u64,
                     workers,
-                    corpus,
-                    file_starts,
-                    file_lens,
+                    slab_bytes,
+                    units,
                     file_count,
                     cur_file,
                     budget,
@@ -3077,21 +3081,20 @@ machine gather_packed_all(
 // Pre-staged wave helpers (zero-copy benchmarking / direct slot loading)
 // ---------------------------------------------------------------------------
 
-// Stages up to `workers` slots from `corpus` starting at `cur_file`, returning
-// the next file index after this wave. Call `dispatch_staged_wave(pool, workers)`
-// repeatedly to measure pure parallel lexing without host copy overhead.
+// Stages up to `workers` slots of validated `SlabStr` units from the contiguous
+// workspace source slab `slab_bytes` starting at `cur_file`, returning the next
+// file index after this wave.
 public machine stage_wave_from_corpus(
     pool: @mutable ParallelLexPool,
-    corpus: @[u8],
-    file_starts: @[u64],
-    file_lens: @[u64],
+    slab_bytes: @[u8],
+    units: @[|source_slab|::SlabStr],
     file_count: u64,
     cur_file: u64,
     requested_workers: u64,
     job_kind: u64,
     compute_hash: bool8
 ) -> u64
-    requires file_count <= file_starts.length, file_count <= file_lens.length, cur_file <= file_count
+    requires file_count <= units.length, cur_file <= file_count
     ensures result >= cur_file && result <= file_count
     reaches none
 {
@@ -3100,15 +3103,14 @@ public machine stage_wave_from_corpus(
         true -> SLOT_SOA_SAFE_IN_CAP,
         _ -> SLOT_IN_CAP
     };
-    let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, max_bytes);
+    let budget: u64 = wave_byte_budget(units, file_count, cur_file, workers, max_bytes);
     mutable w_starts: [u64; 16];
     let outcome: u64 = stage_all_workers(
         pool,
         0u64,
         workers,
-        corpus,
-        file_starts,
-        file_lens,
+        slab_bytes,
+        units,
         file_count,
         cur_file,
         budget,

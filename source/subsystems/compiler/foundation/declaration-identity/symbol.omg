@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/declaration-identity/src/{lib,symbol,trust_declarations,root_grants}.rs` 1:1.
 
 use {omega}/language/core/collections/slice.omg as slice_ops;
+use source-slab/source_slab.omg;
 
 public const HANDLE_INVALID: u32 = 0xffffffffu32;
 
@@ -180,6 +181,56 @@ public machine symbol_name_source_slice(
         text_start: text_start,
         text_len: text_len,
         source_span: span
+    }
+}
+
+// Mirrors Rust `SymbolName::from_ref_with_text(..., Some(&SlabStr))` (PR #29483):
+// borrows the exact authored contiguous slab span when `source[span.start..span.end]`
+// matches `expected_spelling`, failing closed to `NAME_MISSING` on invalid slab,
+// out-of-bounds span, or spelling mismatch.
+public machine symbol_name_from_slab_str(
+    slab_backing: @[u8],
+    source: |source_slab|::SlabStr,
+    span: SourceSpan,
+    expected_spelling: @[u8]
+) -> SymbolName
+    reaches none
+{
+    let outcome: SymbolName = match {
+        !|source_slab|::slab_str_fits(slab_backing, source) -> symbol_name_missing(),
+        span.start > span.end -> symbol_name_missing(),
+        _ -> {
+            let subslice: |source_slab|::SlabStrOutcome = |source_slab|::slab_str_slice(slab_backing, source, span.start, span.end);
+            match subslice.status == |source_slab|::SLAB_OK && |slice_ops|::bytes_equal(
+                    |source_slab|::slab_str_as_slice(slab_backing, subslice.text),
+                    expected_spelling
+                ) {
+                true ->
+                    SymbolName {
+                        storage_kind: NAME_SOURCE_SLICE,
+                        text_start: |source_slab|::slab_str_offset(subslice.text),
+                        text_len: |source_slab|::slab_str_len(subslice.text),
+                        source_span: span
+                    },
+                false -> symbol_name_missing()
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbol_name_slab_slice<'slab>(
+    slab_backing: @'slab [u8],
+    name: SymbolName
+) -> @'slab [u8]
+    reaches none
+{
+    let start: u64 = name.text_start as u64;
+    let byte_length: u64 = name.text_len as u64;
+    let retained: bool8 = is_retained_source_spelling(name.storage_kind);
+    transition retained && start <= slab_backing.length && byte_length <= slab_backing.length - start {
+        true -> @slab_backing[start..start + byte_length],
+        false -> @slab_backing[0u64..0u64]
     }
 }
 

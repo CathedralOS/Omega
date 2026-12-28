@@ -1,5 +1,7 @@
 // Unit & parity tests for `token_input.omg`.
 
+use {compiler_foundation}/source-slab/source_slab.omg;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {psi_tokens}/compact.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/punctuation.omg;
@@ -423,8 +425,17 @@ public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
     crashes? Trap
 {
     let _unused: u64 = bufs.stream.token_len;
-    mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(9u32, 32u32);
-    require_true(|pull|::pull_ring_is_eof(@ring));
+    mutable slab_backing: [u8; 64];
+    mutable slab_cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(1u32, 64u32);
+    let _pad: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(@mutable slab_cursor, @mutable slab_backing[..], "prefix ");
+    let unit: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(
+        @mutable slab_cursor,
+        @mutable slab_backing[..],
+        "example() // padded slab unit   "
+    );
+    require_true(unit.status == |source_slab|::SLAB_OK && |source_slab|::slab_str_len(unit.text) == 32u32);
+    mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(9u32, unit.text);
+    require_true(|pull|::pull_ring_is_eof(@ring) && |pull|::pull_ring_end_byte(@ring) == 32u32);
 
     require_true(|pull|::pull_ring_push(@mutable ring, |compact|::KIND_IDENTIFIER, 0u32, 7u32));
     require_true(|pull|::pull_ring_push(@mutable ring, |token_input|::PUNCT_LEFT_PAREN, 7u32, 1u32));
@@ -440,6 +451,19 @@ public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
 
     let source_span: |token_input|::SourceSpan = |pull|::pull_ring_source_span(@ring, first_pull_ring_slot);
     require_true(source_span.source_id == 9u32 && source_span.start == 0u32 && source_span.end == 7u32);
+    require_true(|slice_ops|::bytes_equal(|pull|::pull_ring_source_slice(@slab_backing[..], @ring, first_pull_ring_slot), "example"));
+    require_true(|slice_ops|::bytes_equal(|pull|::pull_ring_source_slice(@slab_backing[..], @ring, second_pull_ring_slot), "("));
+    let forged_ring: |pull|::ParserPullRing = |pull|::pull_ring_init(
+        9u32,
+        |source_slab|::SlabStr {
+            bytes: |source_slab|::SlabBytes {
+                slab_id: 1u32,
+                offset: 7u32,
+                len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(32u32, |source_slab|::UTF8_UNCHECKED)
+            }
+        }
+    );
+    require_true(|pull|::pull_ring_source_slice(@slab_backing[..], @forged_ring, first_pull_ring_slot).length == 0u64);
 
     let first: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
     require_true(first.kind == |compact|::KIND_IDENTIFIER && ring.buffered_count == 2u64);
@@ -544,7 +568,11 @@ public machine test_wired_all_token_input_entrypoints(
     require_true(flt_bad);
 
     // pull_cursor: pull_ring_init, pull_ring_push, pull_ring_peek, pull_ring_advance, pull_ring_is_eof
-    mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(7u32, 10u32);
+    mutable slab_buf: [u8; 16];
+    mutable slab_cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(2u32, 16u32);
+    let unit: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(@mutable slab_cursor, @mutable slab_buf[..], "item_ten00");
+    require_true(unit.status == |source_slab|::SLAB_OK);
+    mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(7u32, unit.text);
     require_true(|pull|::pull_ring_is_eof(@ring));
     require_true(|pull|::pull_ring_push(@mutable ring, |compact|::KIND_IDENTIFIER, 0u32, 4u32));
     require_true(!|pull|::pull_ring_is_eof(@ring));

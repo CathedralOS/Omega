@@ -1,5 +1,6 @@
 // The byte scanner shares its publication step with the hosted SIMD lexer.
 // Both publish the same lossless token structure, spans and literal payloads.
+use {compiler_foundation}/source-slab/source_slab.omg;
 use {omega_source_text}/source_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {source_lexer_literals}/byte_words.omg as words;
@@ -123,6 +124,30 @@ public machine finish_lexing(
         false -> {
             |tokens_ir|::stream_init(tokens, 0u32);
             result
+        }
+    };
+    outcome
+}
+
+// Lexes a single UTF-8-validated `SlabStr` directly out of a contiguous
+// workspace source slab without copying, failing closed if the slab view is
+// invalid or unvalidated.
+public machine lex_slab_unit_scalar(
+    slab_bytes: @[u8],
+    unit: |source_slab|::SlabStr,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LexResult = match |source_slab|::slab_str_fits(slab_bytes, unit) {
+        true -> lex_unit_scalar(|source_slab|::slab_str_as_slice(slab_bytes, unit), tokens),
+        false -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+            LexResult {
+                status: OUTSIDE_LEXICAL_PROFILE,
+                span_start: 0u64,
+                span_end: 0u64
+            }
         }
     };
     outcome

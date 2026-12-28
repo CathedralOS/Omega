@@ -4,12 +4,45 @@
 use declaration-identity/builtin.omg;
 use declaration-identity/primitive.omg as pr;
 use declaration-identity/symbol.omg;
+use source-slab/source_slab.omg;
 use declaration-identity/fnv_table.omg;
 use foundation.omg;
 
 public trait DeclIdTests {
     machine run()
         crashes? Trap;
+}
+
+public machine test_symbol_name_from_slab_str()
+    satisfies DeclIdTests::run
+    crashes? Trap
+{
+    let source_span: |symbol|::SourceSpan = |symbol|::SourceSpan { source_id: 1u32, start: 0u32, end: 5u32 };
+    let owned_buffer: [u8; 5] = "Ready";
+    let wrong_buffer: [u8; 5] = "Other";
+    let n_owned: |symbol|::SymbolName = |symbol|::symbol_name_owned_source(0u32, 5u32, source_span);
+
+    mutable slab_buf: [u8; 64];
+    mutable slab_cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(3u32, 64u32);
+    let prefix_unit: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(@mutable slab_cursor, @mutable slab_buf[..], "header ");
+    let ready_unit: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(@mutable slab_cursor, @mutable slab_buf[..], "Ready first");
+    let from_slab: |symbol|::SymbolName = |foundation|::fe_symbol_name_from_slab_str(@slab_buf[..], ready_unit.text, source_span, @owned_buffer[..]);
+    let from_slab_mismatch: |symbol|::SymbolName = |foundation|::fe_symbol_name_from_slab_str(@slab_buf[..], ready_unit.text, source_span, @wrong_buffer[..]);
+    let forged_slab: |source_slab|::SlabStr = |source_slab|::SlabStr {
+        bytes: |source_slab|::SlabBytes {
+            slab_id: 3u32,
+            offset: 7u32,
+            len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(11u32, |source_slab|::UTF8_UNCHECKED)
+        }
+    };
+    let from_forged: |symbol|::SymbolName = |symbol|::symbol_name_from_slab_str(@slab_buf[..], forged_slab, source_span, @owned_buffer[..]);
+
+    require_true(prefix_unit.status == |source_slab|::SLAB_OK && ready_unit.status == |source_slab|::SLAB_OK);
+    require_true(from_slab.storage_kind == |symbol|::NAME_SOURCE_SLICE && from_slab.text_start == 7u32 && from_slab.text_len == 5u32);
+    require_true(|symbol|::symbol_name_eq(from_slab, @slab_buf[..], n_owned, @owned_buffer[..]));
+    require_true(slice_eq(|symbol|::symbol_name_slab_slice(@slab_buf[..], from_slab), @owned_buffer[..]));
+    require_true(from_slab_mismatch.storage_kind == |symbol|::NAME_MISSING);
+    require_true(from_forged.storage_kind == |symbol|::NAME_MISSING);
 }
 
 machine require_true(

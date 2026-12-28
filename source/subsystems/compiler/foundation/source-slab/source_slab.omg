@@ -1,0 +1,1421 @@
+// Contiguous workspace source and path slab algebra (`ByteRange`, `SlabRange`,
+// `SlabBytes`, `SlabStr`, `SlabWriteSlot`, `SlabCursor`, `PathSlabCursor`).
+//
+// Mirrors `source-rust/foundation/filesystem/source_slab.rs` (PR #29483) 1:1
+// in pure, safe Omega (`reaches none`) over caller-owned contiguous byte
+// arenas:
+// - `ByteRange` is an 8-byte dense `(start: u32, len: u32)` handle into a
+//   contiguous path or metadata slab.
+// - `SlabBytes` is a 12-byte copy handle `(slab_id: u32, offset: u32,
+//   len_and_utf8: u32)` packing a 30-bit byte length (up to 1 GiB - 1) and a
+//   2-bit inline UTF-8 state tag (`UTF8_UNCHECKED`, `UTF8_VALID`,
+//   `UTF8_INVALID`).
+// - `SlabStr` wraps a `SlabBytes` whose inline tag is proved `UTF8_VALID`,
+//   enabling O(1) zero-copy, zero-rescan promotion from validated `SlabBytes`
+//   and strict UTF-8 char-boundary subslicing.
+// - `SlabWriteSlot` + `SlabCursor` reserve pairwise-disjoint contiguous ranges
+//   (single or atomic all-or-nothing batch) for direct OS reads or slice writes
+//   without per-file allocations, intermediate copies, or dual paths.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
+public const SLAB_ALIGN: u64 = 64u64;
+public const MAX_SLAB_SLICE_LEN: u32 = 1073741823u32;
+public const LEN_MASK: u32 = 1073741823u32;
+public const UTF8_SHIFT: u32 = 30u32;
+public const INITIAL_WORKSPACE_SLAB_BYTES: u64 = 65536u64;
+public const MAX_WORKSPACE_SLAB_CHUNK_BYTES: u64 = 4194304u64;
+
+public const UTF8_UNCHECKED: u8 = 0u8;
+public const UTF8_VALID: u8 = 1u8;
+public const UTF8_INVALID: u8 = 2u8;
+
+public const SLAB_ID_EMPTY: u32 = 0u32;
+
+public const SLAB_OK: u8 = 0u8;
+public const SLAB_ERR_SLICE_LIMIT: u8 = 1u8;
+public const SLAB_ERR_OFFSET_OVERFLOW: u8 = 2u8;
+public const SLAB_ERR_CAPACITY: u8 = 3u8;
+public const SLAB_ERR_INVALID_UTF8: u8 = 4u8;
+public const SLAB_ERR_INVALID_BOUNDARY: u8 = 5u8;
+public const SLAB_ERR_SLAB_MISMATCH: u8 = 6u8;
+public const SLAB_ERR_SIZE_CHANGED: u8 = 7u8;
+
+const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const ASCII_HIGH_BITS_U64: u64 = 9259542123273814144u64;
+
+// Dense 8-byte byte-range handle into a contiguous path/metadata slab.
+public data ByteRange [copy] {
+    start: u32;
+    len: u32;
+}
+
+// Flat `(offset, len)` byte range inside a contiguous source slab.
+public data SlabRange [copy] {
+    offset: u64;
+    len: u32;
+}
+
+// Compact 12-byte zero-copy byte slice handle into a contiguous workspace
+// source slab, packing a 30-bit byte length and 2-bit inline UTF-8 state tag.
+public data SlabBytes [copy] {
+    slab_id: u32;
+    offset: u32;
+    len_and_utf8: u32;
+}
+
+// Zero-copy UTF-8-validated string view over a contiguous `SlabBytes` slice.
+public data SlabStr [copy] {
+    bytes: SlabBytes;
+}
+
+// Pairwise-disjoint write reservation inside a contiguous workspace source slab.
+public data SlabWriteSlot [copy] {
+    slab_id: u32;
+    offset: u32;
+    len: u32;
+}
+
+// Monotonic append-only cursor over a contiguous workspace source slab.
+public data SlabCursor [copy] {
+    slab_id: u32;
+    used: u32;
+    capacity: u32;
+    chunk_count: u32;
+    next_chunk_bytes: u32;
+    total_bytes_reserved: u64;
+    entry_count: u32;
+}
+
+// Monotonic append-only cursor over a contiguous workspace path slab.
+public data PathSlabCursor [copy] {
+    used: u32;
+    capacity: u32;
+}
+
+public data Utf8CheckResult [copy] {
+    ok: bool8;
+    valid_up_to: u64;
+}
+
+public data ByteRangeOutcome [copy] {
+    status: u8;
+    range: ByteRange;
+}
+
+public data SlabBytesOutcome [copy] {
+    status: u8;
+    bytes: SlabBytes;
+}
+
+public data SlabStrOutcome [copy] {
+    status: u8;
+    text: SlabStr;
+}
+
+public data SlabReserveOutcome [copy] {
+    status: u8;
+    slot: SlabWriteSlot;
+}
+
+// --- Alignment and byte copy helpers ----------------------------------------
+
+// Rounds `byte_count` up to a multiple of `SLAB_ALIGN` (64 bytes), saturating
+// at the largest 64-byte-aligned `u64` on overflow.
+public machine slab_align_up_64(
+    byte_count: u64
+) -> u64
+    reaches none
+{
+    let mask: u64 = MAX_U64 ^ 63u64;
+    transition byte_count <= MAX_U64 - 63u64 {
+        true -> (byte_count + 63u64) & mask,
+        false -> mask
+    }
+}
+
+machine copy_bytes_fast(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    source_offset: u64,
+    byte_count: u64
+)
+    requires destination_offset <= destination.length
+    requires byte_count <= destination.length - destination_offset
+    requires source_offset <= source.length
+    requires byte_count <= source.length - source_offset
+    reaches none
+{
+    copy_words(destination, destination_offset, source, source_offset, byte_count)
+
+    machine copy_words(
+        destination: @mutable [u8],
+        destination_offset: u64,
+        source: @[u8],
+        source_offset: u64,
+        remaining: u64
+    )
+        requires destination_offset <= destination.length
+        requires remaining <= destination.length - destination_offset
+        requires source_offset <= source.length
+        requires remaining <= source.length - source_offset
+        reaches none
+        terminates by remaining
+    {
+        match remaining >= 8u64 && destination.length >= 8u64 && destination_offset <= destination.length - 8u64 && source.length >= 8u64 && source_offset <= source.length - 8u64 {
+            true -> {
+                |byte_obs|::store_u64_le(destination, destination_offset, |byte_obs|::load_u64_le(source, source_offset));
+                copy_words(destination, destination_offset + 8u64, source, source_offset + 8u64, remaining - 8u64)
+            },
+            false -> copy_tail(destination, destination_offset, source, source_offset, remaining, 0u64)
+        };
+    }
+
+    machine copy_tail(
+        destination: @mutable [u8],
+        destination_offset: u64,
+        source: @[u8],
+        source_offset: u64,
+        byte_count: u64,
+        byte_index: u64
+    )
+        requires destination_offset <= destination.length
+        requires byte_count <= destination.length - destination_offset
+        requires source_offset <= source.length
+        requires byte_count <= source.length - source_offset
+        requires byte_index <= byte_count
+        reaches none
+        terminates by byte_count - byte_index
+    {
+        match byte_index < byte_count {
+            true -> {
+                destination[destination_offset + byte_index] = source[source_offset + byte_index];
+                copy_tail(destination, destination_offset, source, source_offset, byte_count, byte_index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine copy_internal_bytes(
+    backing: @mutable [u8],
+    source_start: u64,
+    destination_start: u64,
+    byte_count: u64,
+    byte_index: u64
+)
+    requires source_start <= backing.length
+    requires byte_count <= backing.length - source_start
+    requires destination_start <= backing.length
+    requires byte_count <= backing.length - destination_start
+    requires byte_index <= byte_count
+    reaches none
+    terminates by byte_count - byte_index
+{
+    match byte_index < byte_count {
+        true -> {
+            let copied_byte: u8 = backing[source_start + byte_index];
+            backing[destination_start + byte_index] = copied_byte;
+            copy_internal_bytes(backing, source_start, destination_start, byte_count, byte_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+// --- Strict RFC 3629 UTF-8 validation (8-byte SWAR ASCII fast path) ---------
+
+public machine is_utf8_continuation(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    (byte_value & 0xC0u8) == 0x80u8
+}
+
+public machine is_utf8_char_boundary(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        byte_index > bytes.length -> false,
+        byte_index == bytes.length -> true,
+        _ -> !is_utf8_continuation(bytes[byte_index])
+    };
+    outcome
+}
+
+public machine validate_utf8_bytes(
+    bytes: @[u8]
+) -> Utf8CheckResult
+    reaches none
+{
+    validate_from(bytes, 0u64)
+
+    machine ascii_run_end(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> u64
+        requires byte_index <= bytes.length
+        ensures result >= byte_index
+        ensures result <= bytes.length
+        reaches none
+        terminates by bytes.length - byte_index
+    {
+        let outcome: u64 = match {
+            bytes.length - byte_index >= 8u64 -> {
+                let word: u64 = |byte_obs|::load_u64_le(bytes, byte_index);
+                match (word & ASCII_HIGH_BITS_U64) == 0u64 {
+                    true -> ascii_run_end(bytes, byte_index + 8u64),
+                    false -> ascii_scalar_end(bytes, byte_index)
+                }
+            },
+            _ -> ascii_scalar_end(bytes, byte_index)
+        };
+        outcome
+    }
+
+    machine ascii_scalar_end(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> u64
+        requires byte_index <= bytes.length
+        ensures result >= byte_index
+        ensures result <= bytes.length
+        reaches none
+        terminates by bytes.length - byte_index
+    {
+        let outcome: u64 = match byte_index < bytes.length {
+            true ->
+                match bytes[byte_index] < 0x80u8 {
+                    true -> ascii_scalar_end(bytes, byte_index + 1u64),
+                    false -> byte_index
+                },
+            false -> byte_index
+        };
+        outcome
+    }
+
+    machine validate_from(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> Utf8CheckResult
+        requires byte_index <= bytes.length
+        reaches none
+        terminates by bytes.length - byte_index
+    {
+        let position: u64 = ascii_run_end(bytes, byte_index);
+        let outcome: Utf8CheckResult = match position < bytes.length {
+            false -> Utf8CheckResult { ok: true, valid_up_to: bytes.length },
+            true -> {
+                let lead: u8 = bytes[position];
+                match {
+                    lead >= 0xC2u8 && lead <= 0xDFu8 ->
+                        match bytes.length >= 2u64 && position <= bytes.length - 2u64 {
+                            false -> Utf8CheckResult { ok: false, valid_up_to: position },
+                            true -> {
+                                let second_byte: u8 = bytes[position + 1u64];
+                                match is_utf8_continuation(second_byte) {
+                                    true -> validate_from(bytes, position + 2u64),
+                                    false -> Utf8CheckResult { ok: false, valid_up_to: position }
+                                }
+                            }
+                        },
+                    lead >= 0xE0u8 && lead <= 0xEFu8 ->
+                        match bytes.length >= 3u64 && position <= bytes.length - 3u64 {
+                            false -> Utf8CheckResult { ok: false, valid_up_to: position },
+                            true -> {
+                                let second_byte: u8 = bytes[position + 1u64];
+                                let third_byte: u8 = bytes[position + 2u64];
+                                let second_valid: bool8 = match {
+                                    lead == 0xE0u8 -> second_byte >= 0xA0u8 && second_byte <= 0xBFu8,
+                                    lead == 0xEDu8 -> second_byte >= 0x80u8 && second_byte <= 0x9Fu8,
+                                    _ -> is_utf8_continuation(second_byte)
+                                };
+                                match second_valid && is_utf8_continuation(third_byte) {
+                                    true -> validate_from(bytes, position + 3u64),
+                                    false -> Utf8CheckResult { ok: false, valid_up_to: position }
+                                }
+                            }
+                        },
+                    lead >= 0xF0u8 && lead <= 0xF4u8 ->
+                        match bytes.length >= 4u64 && position <= bytes.length - 4u64 {
+                            false -> Utf8CheckResult { ok: false, valid_up_to: position },
+                            true -> {
+                                let second_byte: u8 = bytes[position + 1u64];
+                                let third_byte: u8 = bytes[position + 2u64];
+                                let fourth_byte: u8 = bytes[position + 3u64];
+                                let second_valid: bool8 = match {
+                                    lead == 0xF0u8 -> second_byte >= 0x90u8 && second_byte <= 0xBFu8,
+                                    lead == 0xF4u8 -> second_byte >= 0x80u8 && second_byte <= 0x8Fu8,
+                                    _ -> is_utf8_continuation(second_byte)
+                                };
+                                match second_valid && is_utf8_continuation(third_byte) && is_utf8_continuation(fourth_byte) {
+                                    true -> validate_from(bytes, position + 4u64),
+                                    false -> Utf8CheckResult { ok: false, valid_up_to: position }
+                                }
+                            }
+                        },
+                    _ -> Utf8CheckResult { ok: false, valid_up_to: position }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- ByteRange & SlabRange --------------------------------------------------
+
+public machine byte_range_empty(
+) -> ByteRange
+    reaches none
+{
+    ByteRange { start: 0u32, len: 0u32 }
+}
+
+public machine byte_range_is_empty(
+    range: ByteRange
+) -> bool8
+    reaches none
+{
+    range.len == 0u32
+}
+
+public machine byte_range_fits(
+    range: ByteRange,
+    backing_length: u64
+) -> bool8
+    reaches none
+{
+    let start: u64 = range.start as u64;
+    let byte_length: u64 = range.len as u64;
+    start <= backing_length && byte_length <= backing_length - start
+}
+
+public machine byte_range_slice<'buf>(
+    backing: @'buf [u8],
+    range: ByteRange
+) -> @'buf [u8]
+    reaches none
+{
+    let start: u64 = range.start as u64;
+    let byte_length: u64 = range.len as u64;
+    transition start <= backing.length && byte_length <= backing.length - start {
+        true -> @backing[start..start + byte_length],
+        false -> @backing[0u64..0u64]
+    }
+}
+
+public machine byte_range_eq(
+    left_backing: @[u8],
+    left: ByteRange,
+    right_backing: @[u8],
+    right: ByteRange
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match byte_range_fits(left, left_backing.length) && byte_range_fits(right, right_backing.length) {
+        true -> |slice_ops|::bytes_equal(byte_range_slice(left_backing, left), byte_range_slice(right_backing, right)),
+        false -> false
+    };
+    outcome
+}
+
+public machine slab_range_empty(
+) -> SlabRange
+    reaches none
+{
+    SlabRange { offset: 0u64, len: 0u32 }
+}
+
+public machine slab_range_is_empty(
+    range: SlabRange
+) -> bool8
+    reaches none
+{
+    range.len == 0u32
+}
+
+public machine slab_range_fits(
+    range: SlabRange,
+    backing_length: u64
+) -> bool8
+    reaches none
+{
+    let byte_length: u64 = range.len as u64;
+    range.offset <= backing_length && byte_length <= backing_length - range.offset
+}
+
+// --- SlabBytes --------------------------------------------------------------
+
+public machine utf8_state_is_valid_tag(
+    utf8_state: u8
+) -> bool8
+    reaches none
+{
+    utf8_state == UTF8_UNCHECKED || utf8_state == UTF8_VALID || utf8_state == UTF8_INVALID
+}
+
+public machine slab_bytes_pack_len_utf8(
+    byte_length: u32,
+    utf8_state: u8
+) -> u32
+    reaches none
+{
+    (byte_length & LEN_MASK) | (((utf8_state & 3u8) as u32) << UTF8_SHIFT)
+}
+
+public machine slab_bytes_empty(
+) -> SlabBytes
+    reaches none
+{
+    SlabBytes {
+        slab_id: SLAB_ID_EMPTY,
+        offset: 0u32,
+        len_and_utf8: slab_bytes_pack_len_utf8(0u32, UTF8_VALID)
+    }
+}
+
+public machine slab_bytes_len(
+    view: SlabBytes
+) -> u32
+    reaches none
+{
+    view.len_and_utf8 & LEN_MASK
+}
+
+public machine slab_bytes_offset(
+    view: SlabBytes
+) -> u32
+    reaches none
+{
+    view.offset
+}
+
+public machine slab_bytes_utf8_state(
+    view: SlabBytes
+) -> u8
+    reaches none
+{
+    (view.len_and_utf8 >> UTF8_SHIFT) as u8
+}
+
+public machine slab_bytes_is_empty(
+    view: SlabBytes
+) -> bool8
+    reaches none
+{
+    slab_bytes_len(view) == 0u32
+}
+
+public machine slab_bytes_fits(
+    backing: @[u8],
+    view: SlabBytes
+) -> bool8
+    reaches none
+{
+    let byte_length: u64 = slab_bytes_len(view) as u64;
+    let start: u64 = view.offset as u64;
+    let state: u8 = slab_bytes_utf8_state(view);
+    let outcome: bool8 = match byte_length == 0u64 {
+        true -> view.slab_id == SLAB_ID_EMPTY && view.offset == 0u32 && state == UTF8_VALID,
+        false -> view.slab_id != SLAB_ID_EMPTY && utf8_state_is_valid_tag(state) && start <= backing.length && byte_length <= backing.length - start
+    };
+    outcome
+}
+
+public machine slab_bytes_ptr_eq(
+    left: SlabBytes,
+    right: SlabBytes
+) -> bool8
+    reaches none
+{
+    left.slab_id == right.slab_id && left.offset == right.offset && slab_bytes_len(left) == slab_bytes_len(right)
+}
+
+// True when both views reference the same contiguous slab allocation (or both
+// reference the canonical empty sentinel).
+public machine slab_bytes_shares_slab(
+    left: SlabBytes,
+    right: SlabBytes
+) -> bool8
+    reaches none
+{
+    left.slab_id == right.slab_id
+}
+
+public machine slab_bytes_as_slice<'buf>(
+    backing: @'buf [u8],
+    view: SlabBytes
+) -> @'buf [u8]
+    reaches none
+{
+    let start: u64 = view.offset as u64;
+    let byte_length: u64 = slab_bytes_len(view) as u64;
+    transition byte_length > 0u64 && view.slab_id != SLAB_ID_EMPTY && start <= backing.length && byte_length <= backing.length - start {
+        true -> @backing[start..start + byte_length],
+        false -> @backing[0u64..0u64]
+    }
+}
+
+public machine slab_bytes_from_range(
+    slab_id: u32,
+    offset: u32,
+    byte_length: u32,
+    utf8_state: u8
+) -> SlabBytesOutcome
+    reaches none
+{
+    let outcome: SlabBytesOutcome = match {
+        !utf8_state_is_valid_tag(utf8_state) -> SlabBytesOutcome { status: SLAB_ERR_INVALID_UTF8, bytes: slab_bytes_empty() },
+        byte_length > MAX_SLAB_SLICE_LEN -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        byte_length == 0u32 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
+        slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
+        (offset as u64) + (byte_length as u64) > MAX_U32_U64 -> SlabBytesOutcome { status: SLAB_ERR_OFFSET_OVERFLOW, bytes: slab_bytes_empty() },
+        _ ->
+            SlabBytesOutcome {
+                status: SLAB_OK,
+                bytes: SlabBytes {
+                    slab_id: slab_id,
+                    offset: offset,
+                    len_and_utf8: slab_bytes_pack_len_utf8(byte_length, utf8_state)
+                }
+            }
+    };
+    outcome
+}
+
+// Stamps the inline 2-bit UTF-8 state tag once so subsequent `SlabStr`
+// promotions run in O(1) without rescanning or copying.
+public machine slab_bytes_with_utf8_checked(
+    backing: @[u8],
+    view: SlabBytes
+) -> SlabBytes
+    reaches none
+{
+    let state: u8 = slab_bytes_utf8_state(view);
+    let outcome: SlabBytes = match {
+        !slab_bytes_fits(backing, view) ->
+            SlabBytes {
+                slab_id: view.slab_id,
+                offset: view.offset,
+                len_and_utf8: slab_bytes_pack_len_utf8(slab_bytes_len(view), UTF8_INVALID)
+            },
+        state == UTF8_VALID || state == UTF8_INVALID -> view,
+        _ -> {
+            let checked: Utf8CheckResult = validate_utf8_bytes(slab_bytes_as_slice(backing, view));
+            let next_state: u8 = match checked.ok {
+                true -> UTF8_VALID,
+                false -> UTF8_INVALID
+            };
+            SlabBytes {
+                slab_id: view.slab_id,
+                offset: view.offset,
+                len_and_utf8: slab_bytes_pack_len_utf8(slab_bytes_len(view), next_state)
+            }
+        }
+    };
+    outcome
+}
+
+// Promotes a `SlabBytes` view into a validated `SlabStr`.
+// - `UTF8_VALID`: O(1) zero-copy, zero-rescan promotion.
+// - `UTF8_INVALID`: immediate fail-closed `SLAB_ERR_INVALID_UTF8`.
+// - `UTF8_UNCHECKED`: validates once via RFC 3629 SWAR validator and promotes.
+public machine slab_bytes_try_into_str(
+    backing: @[u8],
+    view: SlabBytes
+) -> SlabStrOutcome
+    reaches none
+{
+    let outcome: SlabStrOutcome = match !slab_bytes_fits(backing, view) {
+        true -> SlabStrOutcome { status: SLAB_ERR_SLAB_MISMATCH, text: slab_str_empty() },
+        false -> {
+            let state: u8 = slab_bytes_utf8_state(view);
+            match {
+                state == UTF8_VALID -> SlabStrOutcome { status: SLAB_OK, text: SlabStr { bytes: view } },
+                state == UTF8_INVALID -> SlabStrOutcome { status: SLAB_ERR_INVALID_UTF8, text: slab_str_empty() },
+                state == UTF8_UNCHECKED -> {
+                    let checked: Utf8CheckResult = validate_utf8_bytes(slab_bytes_as_slice(backing, view));
+                    match checked.ok {
+                        true ->
+                            SlabStrOutcome {
+                                status: SLAB_OK,
+                                text: SlabStr {
+                                    bytes: SlabBytes {
+                                        slab_id: view.slab_id,
+                                        offset: view.offset,
+                                        len_and_utf8: slab_bytes_pack_len_utf8(slab_bytes_len(view), UTF8_VALID)
+                                    }
+                                }
+                            },
+                        false -> SlabStrOutcome { status: SLAB_ERR_INVALID_UTF8, text: slab_str_empty() }
+                    }
+                },
+                _ -> SlabStrOutcome { status: SLAB_ERR_INVALID_UTF8, text: slab_str_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+// Zero-copy byte subslice `[start..end)` relative to `view`. Arbitrary byte
+// cuts reset the UTF-8 tag to `UTF8_UNCHECKED` (empty subslices return the
+// canonical empty sentinel).
+public machine slab_bytes_subslice(
+    view: SlabBytes,
+    start: u32,
+    end: u32
+) -> SlabBytesOutcome
+    reaches none
+{
+    let total_length: u32 = slab_bytes_len(view);
+    let start_u64: u64 = (view.offset as u64) + (start as u64);
+    let end_u64: u64 = (view.offset as u64) + (end as u64);
+    let outcome: SlabBytesOutcome = match {
+        start > end || end > total_length -> SlabBytesOutcome { status: SLAB_ERR_INVALID_BOUNDARY, bytes: slab_bytes_empty() },
+        start == end -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
+        view.slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
+        end_u64 > MAX_U32_U64 || start_u64 > MAX_U32_U64 -> SlabBytesOutcome { status: SLAB_ERR_OFFSET_OVERFLOW, bytes: slab_bytes_empty() },
+        _ -> {
+            let next_offset: u32 = start_u64 as u32;
+            let next_len: u32 = end - start;
+            SlabBytesOutcome {
+                status: SLAB_OK,
+                bytes: SlabBytes {
+                    slab_id: view.slab_id,
+                    offset: next_offset,
+                    len_and_utf8: slab_bytes_pack_len_utf8(next_len, UTF8_UNCHECKED)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine slab_bytes_eq(
+    left_backing: @[u8],
+    left: SlabBytes,
+    right_backing: @[u8],
+    right: SlabBytes
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        !slab_bytes_fits(left_backing, left) || !slab_bytes_fits(right_backing, right) -> false,
+        slab_bytes_len(left) != slab_bytes_len(right) -> false,
+        slab_bytes_is_empty(left) -> true,
+        _ -> |slice_ops|::bytes_equal(slab_bytes_as_slice(left_backing, left), slab_bytes_as_slice(right_backing, right))
+    };
+    outcome
+}
+
+// --- SlabStr ----------------------------------------------------------------
+
+public machine slab_str_empty(
+) -> SlabStr
+    reaches none
+{
+    SlabStr { bytes: slab_bytes_empty() }
+}
+
+public machine slab_str_len(
+    text: SlabStr
+) -> u32
+    reaches none
+{
+    slab_bytes_len(text.bytes)
+}
+
+public machine slab_str_offset(
+    text: SlabStr
+) -> u32
+    reaches none
+{
+    slab_bytes_offset(text.bytes)
+}
+
+public machine slab_str_is_empty(
+    text: SlabStr
+) -> bool8
+    reaches none
+{
+    slab_bytes_is_empty(text.bytes)
+}
+
+public machine slab_str_as_slab_bytes(
+    text: SlabStr
+) -> SlabBytes
+    reaches none
+{
+    text.bytes
+}
+
+public machine slab_str_as_byte_range(
+    text: SlabStr
+) -> ByteRange
+    reaches none
+{
+    ByteRange { start: text.bytes.offset, len: slab_bytes_len(text.bytes) }
+}
+
+public machine slab_str_fits(
+    backing: @[u8],
+    text: SlabStr
+) -> bool8
+    reaches none
+{
+    slab_bytes_utf8_state(text.bytes) == UTF8_VALID && slab_bytes_fits(backing, text.bytes)
+}
+
+public machine slab_str_as_slice<'buf>(
+    backing: @'buf [u8],
+    text: SlabStr
+) -> @'buf [u8]
+    reaches none
+{
+    let valid: bool8 = slab_bytes_utf8_state(text.bytes) == UTF8_VALID;
+    transition valid {
+        true -> slab_bytes_as_slice(backing, text.bytes),
+        false -> @backing[0u64..0u64]
+    }
+}
+
+public machine slab_str_ptr_eq(
+    left: SlabStr,
+    right: SlabStr
+) -> bool8
+    reaches none
+{
+    slab_bytes_ptr_eq(left.bytes, right.bytes)
+}
+
+public machine slab_str_shares_slab(
+    left: SlabStr,
+    right: SlabStr
+) -> bool8
+    reaches none
+{
+    slab_bytes_shares_slab(left.bytes, right.bytes)
+}
+
+// Zero-copy UTF-8 subslice `[start..end)` relative to `text`, verifying both
+// boundaries lie on UTF-8 character boundaries fail-closed.
+public machine slab_str_slice(
+    backing: @[u8],
+    text: SlabStr,
+    start: u32,
+    end: u32
+) -> SlabStrOutcome
+    reaches none
+{
+    let total_length: u32 = slab_str_len(text);
+    let outcome: SlabStrOutcome = match {
+        !slab_str_fits(backing, text) -> SlabStrOutcome { status: SLAB_ERR_SLAB_MISMATCH, text: slab_str_empty() },
+        start > end || end > total_length -> SlabStrOutcome { status: SLAB_ERR_INVALID_BOUNDARY, text: slab_str_empty() },
+        _ -> {
+            let slice: @[u8] = slab_str_as_slice(backing, text);
+            match is_utf8_char_boundary(slice, start as u64) && is_utf8_char_boundary(slice, end as u64) {
+                false -> SlabStrOutcome { status: SLAB_ERR_INVALID_BOUNDARY, text: slab_str_empty() },
+                true ->
+                    match start == end {
+                        true -> SlabStrOutcome { status: SLAB_OK, text: slab_str_empty() },
+                        false -> {
+                            let start_u64: u64 = (text.bytes.offset as u64) + (start as u64);
+                            let end_u64: u64 = (text.bytes.offset as u64) + (end as u64);
+                            match end_u64 > MAX_U32_U64 || start_u64 > MAX_U32_U64 {
+                                true -> SlabStrOutcome { status: SLAB_ERR_OFFSET_OVERFLOW, text: slab_str_empty() },
+                                false -> {
+                                    let next_offset: u32 = start_u64 as u32;
+                                    let next_len: u32 = end - start;
+                                    SlabStrOutcome {
+                                        status: SLAB_OK,
+                                        text: SlabStr {
+                                            bytes: SlabBytes {
+                                                slab_id: text.bytes.slab_id,
+                                                offset: next_offset,
+                                                len_and_utf8: slab_bytes_pack_len_utf8(next_len, UTF8_VALID)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine slab_str_eq(
+    left_backing: @[u8],
+    left: SlabStr,
+    right_backing: @[u8],
+    right: SlabStr
+) -> bool8
+    reaches none
+{
+    let valid: bool8 = slab_str_fits(left_backing, left) && slab_str_fits(right_backing, right);
+    transition valid {
+        true -> slab_bytes_eq(left_backing, left.bytes, right_backing, right.bytes),
+        false -> false
+    }
+}
+
+// --- SlabWriteSlot & SlabCursor ---------------------------------------------
+
+public machine slab_write_slot_empty(
+) -> SlabWriteSlot
+    reaches none
+{
+    SlabWriteSlot { slab_id: SLAB_ID_EMPTY, offset: 0u32, len: 0u32 }
+}
+
+public machine slab_write_slot_is_empty(
+    slot: SlabWriteSlot
+) -> bool8
+    reaches none
+{
+    slot.len == 0u32
+}
+
+public machine slab_write_slot_range(
+    slot: SlabWriteSlot
+) -> SlabRange
+    reaches none
+{
+    SlabRange { offset: slot.offset as u64, len: slot.len }
+}
+
+// Freezes bytes already written directly (e.g. from an OS file descriptor read)
+// into `backing[slot.offset .. slot.offset + slot.len]` as a `SlabBytes` view.
+public machine slab_slot_freeze(
+    backing: @[u8],
+    slot: SlabWriteSlot,
+    check_utf8: bool8
+) -> SlabBytesOutcome
+    reaches none
+{
+    let byte_length: u64 = slot.len as u64;
+    let start: u64 = slot.offset as u64;
+    let outcome: SlabBytesOutcome = match {
+        slot.len > MAX_SLAB_SLICE_LEN -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        slot.len == 0u32 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
+        slot.slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
+        start > backing.length || byte_length > backing.length - start -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
+        _ -> {
+            let raw: SlabBytes = SlabBytes {
+                slab_id: slot.slab_id,
+                offset: slot.offset,
+                len_and_utf8: slab_bytes_pack_len_utf8(slot.len, UTF8_UNCHECKED)
+            };
+            let frozen: SlabBytes = match check_utf8 {
+                true -> slab_bytes_with_utf8_checked(backing, raw),
+                false -> raw
+            };
+            SlabBytesOutcome { status: SLAB_OK, bytes: frozen }
+        }
+    };
+    outcome
+}
+
+// Copies `source` into its reserved `SlabWriteSlot` inside `backing` and
+// freezes a zero-copy `SlabBytes` view (failing closed on size mismatch).
+public machine slab_slot_write_slice(
+    backing: @mutable [u8],
+    slot: SlabWriteSlot,
+    source: @[u8],
+    check_utf8: bool8
+) -> SlabBytesOutcome
+    reaches none
+{
+    let byte_length: u64 = slot.len as u64;
+    let start: u64 = slot.offset as u64;
+    let outcome: SlabBytesOutcome = match {
+        source.length != byte_length -> SlabBytesOutcome { status: SLAB_ERR_SIZE_CHANGED, bytes: slab_bytes_empty() },
+        slot.len > MAX_SLAB_SLICE_LEN -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        slot.len == 0u32 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
+        slot.slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
+        start > backing.length || byte_length > backing.length - start -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
+        _ -> {
+            copy_bytes_fast(backing, start, source, 0u64, byte_length);
+            slab_slot_freeze(@backing[..], slot, check_utf8)
+        }
+    };
+    outcome
+}
+
+public machine slab_cursor_init(
+    slab_id: u32,
+    capacity: u32
+) -> SlabCursor
+    reaches none
+{
+    SlabCursor {
+        slab_id: slab_id,
+        used: 0u32,
+        capacity: capacity,
+        chunk_count: match capacity > 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        },
+        next_chunk_bytes: INITIAL_WORKSPACE_SLAB_BYTES as u32,
+        total_bytes_reserved: 0u64,
+        entry_count: 0u32
+    }
+}
+
+// Computes the next chunk size matching Rust `WorkspaceSourceSlab::ensure_chunk`
+// doubling progression (`64 KiB -> 128 KiB -> ... -> 4 MiB`, widened to
+// `needed` when a single request exceeds `next_chunk_bytes`).
+public machine slab_cursor_next_chunk_size(
+    cursor: @SlabCursor,
+    needed: u64
+) -> u64
+    reaches none
+{
+    let floor: u64 = cursor.next_chunk_bytes as u64;
+    let candidate: u64 = match needed > floor {
+        true -> needed,
+        false -> floor
+    };
+    let limit: u64 = MAX_SLAB_SLICE_LEN as u64;
+    transition candidate > limit {
+        true -> limit,
+        false -> candidate
+    }
+}
+
+public machine slab_cursor_advance_next_chunk_hint(
+    cursor: @mutable SlabCursor
+)
+    reaches none
+{
+    let current: u64 = cursor.next_chunk_bytes as u64;
+    let doubled: u64 = match current <= MAX_WORKSPACE_SLAB_CHUNK_BYTES / 2u64 {
+        true -> current * 2u64,
+        false -> MAX_WORKSPACE_SLAB_CHUNK_BYTES
+    };
+    cursor.next_chunk_bytes = doubled as u32;
+    match cursor.chunk_count < 4294967295u32 {
+        true -> {
+            cursor.chunk_count = cursor.chunk_count + 1u32;
+        },
+        false -> {}
+    };
+}
+
+public machine slab_cursor_reserve_one(
+    cursor: @mutable SlabCursor,
+    byte_length: u64
+) -> SlabReserveOutcome
+    reaches none
+{
+    let outcome: SlabReserveOutcome = match {
+        byte_length >(MAX_SLAB_SLICE_LEN as u64) -> SlabReserveOutcome { status: SLAB_ERR_SLICE_LIMIT, slot: slab_write_slot_empty() },
+        byte_length == 0u64 -> SlabReserveOutcome { status: SLAB_OK, slot: slab_write_slot_empty() },
+        cursor.slab_id == SLAB_ID_EMPTY -> SlabReserveOutcome {
+                status: SLAB_ERR_SLAB_MISMATCH,
+                slot: slab_write_slot_empty()
+            },
+        cursor.used > cursor.capacity -> SlabReserveOutcome { status: SLAB_ERR_CAPACITY, slot: slab_write_slot_empty() },
+        _ -> {
+            let offset: u32 = cursor.used;
+            let len_u32: u32 = byte_length as u32;
+            let next_used_u64: u64 = (offset as u64) + byte_length;
+            match next_used_u64 >(cursor.capacity as u64) || next_used_u64 > MAX_U32_U64 {
+                true -> SlabReserveOutcome { status: SLAB_ERR_CAPACITY, slot: slab_write_slot_empty() },
+                false -> {
+                    cursor.used = next_used_u64 as u32;
+                    cursor.total_bytes_reserved = cursor.total_bytes_reserved +| byte_length;
+                    cursor.entry_count = cursor.entry_count +| 1u32;
+                    SlabReserveOutcome {
+                        status: SLAB_OK,
+                        slot: SlabWriteSlot { slab_id: cursor.slab_id, offset: offset, len: len_u32 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Atomically reserves pairwise-disjoint `SlabWriteSlot`s for every length in
+// `lengths`. If any item exceeds `MAX_SLAB_SLICE_LEN` or the aggregate exceeds
+// remaining capacity, `cursor` is left untouched and an error code is returned.
+public machine slab_cursor_reserve_batch(
+    cursor: @mutable SlabCursor,
+    lengths: @[u64],
+    out_slots: @mutable [SlabWriteSlot]
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        lengths.length > out_slots.length -> SLAB_ERR_CAPACITY,
+        cursor.used > cursor.capacity -> SLAB_ERR_CAPACITY,
+        _ -> {
+            let remaining: u64 = (cursor.capacity - cursor.used) as u64;
+            let check_status: u8 = check_batch(lengths, 0u64, 0u64, remaining);
+            match check_status != SLAB_OK {
+                true -> check_status,
+                false -> {
+                    let total_needed: u64 = sum_batch(lengths, 0u64, 0u64, remaining);
+                    match total_needed > 0u64 && cursor.slab_id == SLAB_ID_EMPTY {
+                        true -> SLAB_ERR_SLAB_MISMATCH,
+                        false -> {
+                            fill_slots(cursor, lengths, out_slots, 0u64);
+                            SLAB_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine check_batch(
+        lengths: @[u64],
+        slot_index: u64,
+        accumulated: u64,
+        remaining: u64
+    ) -> u8
+        requires slot_index <= lengths.length
+        requires accumulated <= remaining
+        reaches none
+        terminates by lengths.length - slot_index
+    {
+        let outcome: u8 = match slot_index == lengths.length {
+            true -> SLAB_OK,
+            false -> {
+                let item_length: u64 = lengths[slot_index];
+                match {
+                    item_length >(MAX_SLAB_SLICE_LEN as u64) -> SLAB_ERR_SLICE_LIMIT,
+                    item_length > remaining - accumulated -> SLAB_ERR_CAPACITY,
+                    _ -> check_batch(lengths, slot_index + 1u64, accumulated + item_length, remaining)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine sum_batch(
+        lengths: @[u64],
+        slot_index: u64,
+        accumulated: u64,
+        remaining: u64
+    ) -> u64
+        requires slot_index <= lengths.length
+        requires accumulated <= remaining
+        ensures result <= remaining
+        reaches none
+        terminates by lengths.length - slot_index
+    {
+        let outcome: u64 = match slot_index == lengths.length {
+            true -> accumulated,
+            false -> {
+                let item_length: u64 = lengths[slot_index];
+                match item_length <= remaining - accumulated {
+                    true -> sum_batch(lengths, slot_index + 1u64, accumulated + item_length, remaining),
+                    false -> remaining
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fill_slots(
+        cursor: @mutable SlabCursor,
+        lengths: @[u64],
+        out_slots: @mutable [SlabWriteSlot],
+        slot_index: u64
+    )
+        requires slot_index <= lengths.length
+        requires lengths.length <= out_slots.length
+        reaches none
+        terminates by lengths.length - slot_index
+    {
+        match slot_index < lengths.length {
+            true -> {
+                let reserved: SlabReserveOutcome = slab_cursor_reserve_one(cursor, lengths[slot_index]);
+                out_slots[slot_index] = reserved.slot;
+                fill_slots(cursor, lengths, out_slots, slot_index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine slab_cursor_push_bytes(
+    cursor: @mutable SlabCursor,
+    backing: @mutable [u8],
+    source: @[u8],
+    check_utf8: bool8
+) -> SlabBytesOutcome
+    reaches none
+{
+    let outcome: SlabBytesOutcome = match {
+        source.length >(MAX_SLAB_SLICE_LEN as u64) -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        source.length == 0u64 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
+        cursor.used > cursor.capacity || (cursor.capacity as u64) > backing.length -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
+        source.length >((cursor.capacity - cursor.used) as u64) -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
+        _ -> {
+            let reserved: SlabReserveOutcome = slab_cursor_reserve_one(cursor, source.length);
+            match reserved.status != SLAB_OK {
+                true -> SlabBytesOutcome { status: reserved.status, bytes: slab_bytes_empty() },
+                false -> slab_slot_write_slice(backing, reserved.slot, source, check_utf8)
+            }
+        }
+    };
+    outcome
+}
+
+// Validates UTF-8 BEFORE reserving bytes so invalid UTF-8 never advances or
+// pollutes the contiguous slab cursor.
+public machine slab_cursor_push_str(
+    cursor: @mutable SlabCursor,
+    backing: @mutable [u8],
+    source: @[u8]
+) -> SlabStrOutcome
+    reaches none
+{
+    let outcome: SlabStrOutcome = match !validate_utf8_bytes(source).ok {
+        true -> SlabStrOutcome { status: SLAB_ERR_INVALID_UTF8, text: slab_str_empty() },
+        false -> {
+            let pushed: SlabBytesOutcome = slab_cursor_push_bytes(cursor, backing, source, false);
+            match pushed.status != SLAB_OK {
+                true -> SlabStrOutcome { status: pushed.status, text: slab_str_empty() },
+                false -> {
+                    let validated: SlabBytes = match slab_bytes_is_empty(pushed.bytes) {
+                        true -> slab_bytes_empty(),
+                        false ->
+                            SlabBytes {
+                                slab_id: pushed.bytes.slab_id,
+                                offset: pushed.bytes.offset,
+                                len_and_utf8: slab_bytes_pack_len_utf8(slab_bytes_len(pushed.bytes), UTF8_VALID)
+                            }
+                    };
+                    SlabStrOutcome { status: SLAB_OK, text: SlabStr { bytes: validated } }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// --- PathSlabCursor (`WorkspacePathSlab` cursor algebra) --------------------
+
+public machine path_slab_cursor_init(
+    capacity: u32
+) -> PathSlabCursor
+    reaches none
+{
+    PathSlabCursor { used: 0u32, capacity: capacity }
+}
+
+public machine path_slab_push_bytes(
+    cursor: @mutable PathSlabCursor,
+    backing: @mutable [u8],
+    raw: @[u8]
+) -> ByteRangeOutcome
+    reaches none
+{
+    let start_u32: u32 = cursor.used;
+    let start_u64: u64 = start_u32 as u64;
+    let outcome: ByteRangeOutcome = match {
+        start_u32 > cursor.capacity || (cursor.capacity as u64) > backing.length -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        start_u64 > backing.length || raw.length > backing.length - start_u64 -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        raw.length > MAX_U32_U64 -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        _ -> {
+            let len_u32: u32 = raw.length as u32;
+            let next_used_u64: u64 = start_u64 + raw.length;
+            match next_used_u64 >(cursor.capacity as u64) || next_used_u64 > MAX_U32_U64 {
+                true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                false -> {
+                    copy_bytes_fast(backing, start_u64, raw, 0u64, raw.length);
+                    cursor.used = next_used_u64 as u32;
+                    ByteRangeOutcome {
+                        status: SLAB_OK,
+                        range: ByteRange { start: start_u32, len: len_u32 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine path_needs_separator(
+    backing: @[u8],
+    parent: ByteRange,
+    separator: u8
+) -> bool8
+    reaches none
+{
+    let start: u64 = parent.start as u64;
+    let byte_length: u64 = parent.len as u64;
+    let outcome: bool8 = match byte_length == 0u64 || start > backing.length || byte_length > backing.length - start {
+        true -> false,
+        false -> {
+            let last_index: u64 = start + (byte_length - 1u64);
+            match last_index < backing.length {
+                false -> false,
+                true -> {
+                    let last_byte: u8 = backing[last_index];
+                    match separator == 0x5Cu8 {
+                        true -> last_byte != 0x5Cu8 && last_byte != 0x2Fu8,
+                        false -> last_byte != separator
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Appends `parent + [separator] + child` directly into `backing`, inserting
+// `separator` only when `parent` is nonempty and does not already end with it.
+public machine path_slab_push_joined_child(
+    cursor: @mutable PathSlabCursor,
+    backing: @mutable [u8],
+    parent: ByteRange,
+    child: @[u8],
+    separator: u8
+) -> ByteRangeOutcome
+    reaches none
+{
+    let start_u32: u32 = cursor.used;
+    let start_u64: u64 = start_u32 as u64;
+    let cap_u64: u64 = cursor.capacity as u64;
+    let parent_start: u64 = parent.start as u64;
+    let parent_len: u64 = parent.len as u64;
+    let outcome: ByteRangeOutcome = match {
+        start_u32 > cursor.capacity || cap_u64 > backing.length -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        parent_start > start_u64 || parent_len > start_u64 - parent_start -> ByteRangeOutcome { status: SLAB_ERR_INVALID_BOUNDARY, range: byte_range_empty() },
+        parent_start > backing.length || parent_len > backing.length - parent_start ->
+            ByteRangeOutcome { status: SLAB_ERR_INVALID_BOUNDARY, range: byte_range_empty() },
+        start_u64 > backing.length || parent_len > backing.length - start_u64 -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        _ -> {
+            let insert_sep: bool8 = path_needs_separator(@backing[..], parent, separator);
+            let sep_bytes: u64 = match insert_sep {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let sep_offset: u64 = start_u64 + parent_len;
+            match sep_offset > backing.length || sep_bytes > backing.length - sep_offset {
+                true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                false -> {
+                    let child_dst: u64 = sep_offset + sep_bytes;
+                    match child.length > MAX_U32_U64 || child_dst > backing.length || child.length > backing.length - child_dst {
+                        true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                        false -> {
+                            let next_used_u64: u64 = child_dst + child.length;
+                            match next_used_u64 > cap_u64 || next_used_u64 > MAX_U32_U64 || next_used_u64 < start_u64 {
+                                true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                                false -> {
+                                    let total_u64: u64 = next_used_u64 - start_u64;
+                                    copy_internal_bytes(backing, parent_start, start_u64, parent_len, 0u64);
+                                    match insert_sep && sep_offset < backing.length {
+                                        true -> {
+                                            backing[sep_offset] = separator;
+                                        },
+                                        false -> {}
+                                    };
+                                    copy_bytes_fast(backing, child_dst, child, 0u64, child.length);
+                                    cursor.used = next_used_u64 as u32;
+                                    ByteRangeOutcome {
+                                        status: SLAB_OK,
+                                        range: ByteRange { start: start_u32, len: total_u64 as u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Appends `parent + [separator] + child` for two existing ranges inside `backing`.
+public machine path_slab_push_joined_ranges(
+    cursor: @mutable PathSlabCursor,
+    backing: @mutable [u8],
+    parent: ByteRange,
+    child: ByteRange,
+    separator: u8
+) -> ByteRangeOutcome
+    reaches none
+{
+    let start_u32: u32 = cursor.used;
+    let start_u64: u64 = start_u32 as u64;
+    let cap_u64: u64 = cursor.capacity as u64;
+    let parent_start: u64 = parent.start as u64;
+    let parent_len: u64 = parent.len as u64;
+    let child_start: u64 = child.start as u64;
+    let child_len: u64 = child.len as u64;
+    let outcome: ByteRangeOutcome = match {
+        start_u32 > cursor.capacity || cap_u64 > backing.length -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        parent_start > start_u64 || parent_len > start_u64 - parent_start -> ByteRangeOutcome { status: SLAB_ERR_INVALID_BOUNDARY, range: byte_range_empty() },
+        child_start > start_u64 || child_len > start_u64 - child_start -> ByteRangeOutcome { status: SLAB_ERR_INVALID_BOUNDARY, range: byte_range_empty() },
+        parent_start > backing.length || parent_len > backing.length - parent_start ->
+            ByteRangeOutcome { status: SLAB_ERR_INVALID_BOUNDARY, range: byte_range_empty() },
+        child_start > backing.length || child_len > backing.length - child_start ->
+            ByteRangeOutcome { status: SLAB_ERR_INVALID_BOUNDARY, range: byte_range_empty() },
+        start_u64 > backing.length || parent_len > backing.length - start_u64 -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+        _ -> {
+            let insert_sep: bool8 = path_needs_separator(@backing[..], parent, separator);
+            let sep_bytes: u64 = match insert_sep {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let sep_offset: u64 = start_u64 + parent_len;
+            match sep_offset > backing.length || sep_bytes > backing.length - sep_offset {
+                true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                false -> {
+                    let child_dst: u64 = sep_offset + sep_bytes;
+                    match child_dst > backing.length || child_len > backing.length - child_dst {
+                        true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                        false -> {
+                            let next_used_u64: u64 = child_dst + child_len;
+                            match next_used_u64 > cap_u64 || next_used_u64 > MAX_U32_U64 || next_used_u64 < start_u64 {
+                                true -> ByteRangeOutcome { status: SLAB_ERR_CAPACITY, range: byte_range_empty() },
+                                false -> {
+                                    let total_u64: u64 = next_used_u64 - start_u64;
+                                    copy_internal_bytes(backing, parent_start, start_u64, parent_len, 0u64);
+                                    match insert_sep && sep_offset < backing.length {
+                                        true -> {
+                                            backing[sep_offset] = separator;
+                                        },
+                                        false -> {}
+                                    };
+                                    copy_internal_bytes(backing, child_start, child_dst, child_len, 0u64);
+                                    cursor.used = next_used_u64 as u32;
+                                    ByteRangeOutcome {
+                                        status: SLAB_OK,
+                                        range: ByteRange { start: start_u32, len: total_u64 as u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine path_slab_slice<'buf>(
+    backing: @'buf [u8],
+    range: ByteRange
+) -> @'buf [u8]
+    reaches none
+{
+    byte_range_slice(backing, range)
+}

@@ -1,7 +1,9 @@
 // Exercise Stage 01 with the same Stage 00 stream as source_syntax::parse_text.
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega_source_text}/source_text.omg;
+use {compiler_foundation}/source-slab/source_slab.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/slab_ingest.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
@@ -1068,6 +1070,80 @@ public machine test_policy_signature_pages_across_declarations()
         file.roots.clauses.fact_count = facts as u32;
         parse_signature_at_cursor(source, file, cursor)
     }
+}
+
+// End-to-end Tier 5 contiguous workspace slab ingest test:
+// Contiguous SlabCursor -> two shared-slab `SlabStr` units -> Stage 00
+// `lex_slab_unit_reusing` -> Stage 01 `parse_slab_unit_reusing` ->
+// `SyntaxTextOwner` retaining exact nonzero `u32` slab offset `40u32`, plus
+// fail-closed forged `SlabStr` rejection.
+public machine test_contiguous_workspace_slab_ingest_retains_exact_slab_offsets()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable slab_backing: [u8; 256];
+    mutable slab_cursor: |source_slab|::SlabCursor = |source_slab|::slab_cursor_init(1u32, 256u32);
+    let first_out: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(
+        @mutable slab_cursor,
+        @mutable slab_backing[..],
+        "public data Alpha [copy] { value: u64; }"
+    );
+    let second_out: |source_slab|::SlabStrOutcome = |source_slab|::slab_cursor_push_str(
+        @mutable slab_cursor,
+        @mutable slab_backing[..],
+        "public machine beta() -> u64 { 42u64 }"
+    );
+    check(first_out.status == |source_slab|::SLAB_OK && second_out.status == |source_slab|::SLAB_OK);
+    check(|source_slab|::slab_str_shares_slab(first_out.text, second_out.text));
+    check(|source_slab|::slab_str_offset(first_out.text) == 0u32);
+    check(|source_slab|::slab_str_offset(second_out.text) == 40u32);
+
+    let slab_bytes: @[u8] = @slab_backing[..];
+    let second_unit: |slab_ingest|::SlabSourceUnit = |slab_ingest|::SlabSourceUnit { source_id: 20u32, generation: 5u32, source: second_out.text };
+
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } ->
+            match |parser|::parse_scratch_create() {
+                |parser|::ParseScratchCreateOutcome::Failed -> {
+                    |syntax|::parsed_text_release(move owned_parsed);
+                    crash Trap;
+                },
+                |parser|::ParseScratchCreateOutcome::Ok { scratch as owned_scratch } -> {
+                    mutable parsed: |syntax|::ParsedText = move owned_parsed;
+                    mutable scratch: |syntax|::ParseScratch = move owned_scratch;
+
+                    let r1: |syntax|::ParseResult = |syntax|::parse_slab_page_reusing(slab_bytes, second_unit, @mutable parsed, @mutable scratch);
+                    check(r1 in |syntax|::ParseResult::Complete && parsed.roots.count == 1u64);
+                    let handle: |owner|::RetainedSourceHandle = |owner|::RetainedSourceHandle {
+                        arena_index: |owner|::RETAINED_SOURCE_ARENA_INDEX,
+                        generation: 5u32
+                    };
+                    let retained: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@parsed.roots.tables.text, handle);
+                    check(retained.generation == 5u32 && retained.text_offset == 40u32 && retained.text_len == 38u32);
+
+                    // Forged/unvalidated SlabStr must fail closed at Stage 00/01.
+                    let forged: |slab_ingest|::SlabSourceUnit = |slab_ingest|::SlabSourceUnit {
+                        source_id: 20u32,
+                        generation: 6u32,
+                        source: |source_slab|::SlabStr {
+                            bytes: |source_slab|::SlabBytes {
+                                slab_id: 1u32,
+                                offset: 40u32,
+                                len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(38u32, |source_slab|::UTF8_UNCHECKED)
+                            }
+                        }
+                    };
+                    let r_bad: |syntax|::ParseResult = |syntax|::parse_slab_page_reusing(slab_bytes, forged, @mutable parsed, @mutable scratch);
+                    check(r_bad in |syntax|::ParseResult::Lex);
+
+                    |parser|::parse_scratch_release(move scratch);
+                    |syntax|::parsed_text_release(move parsed);
+                }
+            }
+    };
 }
 
 public machine test_requirement_realizations_share_the_file_page()
