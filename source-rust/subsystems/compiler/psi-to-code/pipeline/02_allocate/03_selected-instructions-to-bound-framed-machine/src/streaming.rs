@@ -99,7 +99,7 @@ use crate::allocation::assignment::runtime_spill::recovery::{
     recover_single_function_no_candidate_views, recover_with_callees, remap_home_error_function,
 };
 use crate::allocation::home_assignment::compute::ipra::{
-    CallGraphWaves, IpraClobberTable, IpraContext, refine_caller_legality,
+    CallGraphDag, IpraClobberTable, IpraContext, refine_caller_legality,
 };
 use crate::allocation::home_assignment::compute::{PlacementInputs, PlacementScratch};
 use crate::allocation::invariants::{
@@ -157,15 +157,60 @@ pub struct WaveFunctionSchedule {
     pub has_direct_internal_nontail_caller: bool,
 }
 
-/// Wrapper around `IpraClobberTable` exposed to the streaming driver across waves.
-#[derive(Debug, Default, Clone)]
+/// Lock-free indexed IPRA clobber table exposed to concurrent DAG streaming workers.
+#[derive(Debug, Clone)]
 pub struct StreamedIpraClobberTable {
     inner: IpraClobberTable,
 }
 
 impl StreamedIpraClobberTable {
-    pub fn insert(&mut self, machine: MachineId, units: Vec<RegisterUnitId>) {
-        self.inner.insert_computed(machine, units);
+    fn for_machines(ordered_machines: Vec<MachineId>) -> Self {
+        Self {
+            inner: IpraClobberTable::new_indexed(ordered_machines),
+        }
+    }
+
+    pub fn publish(&self, sorted_index: usize, machine: MachineId, units: Vec<RegisterUnitId>) {
+        self.inner.publish_indexed(sorted_index, machine, units);
+    }
+}
+
+/// Dependency DAG returned by [`PreparedAllocationSession::compute_ipra_dag`]
+/// for work-stealing dynamic IPRA streaming.
+#[derive(Debug, Clone)]
+pub struct StreamedIpraDag {
+    entries: Vec<WaveFunctionSchedule>,
+    topo_order: Vec<usize>,
+    dep_counts: Vec<u32>,
+    dependent_offsets: Vec<usize>,
+    dependent_targets: Vec<usize>,
+}
+
+impl StreamedIpraDag {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn entry(&self, sorted_index: usize) -> WaveFunctionSchedule {
+        self.entries[sorted_index]
+    }
+
+    pub fn dep_count(&self, sorted_index: usize) -> u32 {
+        self.dep_counts[sorted_index]
+    }
+
+    pub fn dependents(&self, callee_index: usize) -> &[usize] {
+        let start = self.dependent_offsets[callee_index];
+        let end = self.dependent_offsets[callee_index + 1];
+        &self.dependent_targets[start..end]
+    }
+
+    pub fn topo_order(&self) -> &[usize] {
+        &self.topo_order
     }
 }
 
@@ -535,7 +580,7 @@ impl PreparedAllocationSession {
     }
 
     pub fn new_ipra_table(&self) -> StreamedIpraClobberTable {
-        StreamedIpraClobberTable::default()
+        StreamedIpraClobberTable::for_machines(self.ordered_machines.clone())
     }
 
     pub fn new_worker_scratch(&self) -> AllocationWorkerScratch {
@@ -544,42 +589,50 @@ impl PreparedAllocationSession {
         scratch
     }
 
-    /// Partition functions into bottom-up IPRA waves when IPRA is enabled, or
-    /// one single parallel wave covering all functions when IPRA is disabled.
-    pub fn compute_waves(
-        &self,
-        summaries: &[SelectedCallSummary],
-    ) -> Vec<Vec<WaveFunctionSchedule>> {
+    /// Build the exact bottom-up IPRA dependency DAG (or an edgeless DAG when
+    /// IPRA is disabled) for work-stealing dynamic streaming.
+    pub fn compute_ipra_dag(&self, summaries: &[SelectedCallSummary]) -> StreamedIpraDag {
         let count = self.ordered_machines.len();
         if count == 0 {
-            return Vec::new();
+            return StreamedIpraDag {
+                entries: Vec::new(),
+                topo_order: Vec::new(),
+                dep_counts: Vec::new(),
+                dependent_offsets: vec![0],
+                dependent_targets: Vec::new(),
+            };
         }
         if !self.ipra_enabled() {
-            return vec![
-                (0..count)
+            return StreamedIpraDag {
+                entries: (0..count)
                     .map(|index| WaveFunctionSchedule {
                         index,
                         ipra_eligible: false,
                         has_direct_internal_nontail_caller: false,
                     })
                     .collect(),
-            ];
+                topo_order: (0..count).collect(),
+                dep_counts: vec![0; count],
+                dependent_offsets: vec![0; count + 1],
+                dependent_targets: Vec::new(),
+            };
         }
-        let waves = CallGraphWaves::compute(summaries, &self.contracts);
-        waves
-            .waves
-            .into_iter()
-            .map(|wave| {
-                wave.into_iter()
-                    .map(|entry| WaveFunctionSchedule {
-                        index: entry.index,
-                        ipra_eligible: entry.ipra_eligible,
-                        has_direct_internal_nontail_caller: entry
-                            .has_direct_internal_nontail_caller,
-                    })
-                    .collect()
-            })
-            .collect()
+        let dag = CallGraphDag::compute(summaries, &self.contracts);
+        StreamedIpraDag {
+            entries: dag
+                .entries
+                .into_iter()
+                .map(|entry| WaveFunctionSchedule {
+                    index: entry.index,
+                    ipra_eligible: entry.ipra_eligible,
+                    has_direct_internal_nontail_caller: entry.has_direct_internal_nontail_caller,
+                })
+                .collect(),
+            topo_order: dag.topo_order,
+            dep_counts: dag.dep_counts,
+            dependent_offsets: dag.dependent_offsets,
+            dependent_targets: dag.dependent_targets,
+        }
     }
 
     /// Run Stage 06 (register allocation + invariant verification + callee-save

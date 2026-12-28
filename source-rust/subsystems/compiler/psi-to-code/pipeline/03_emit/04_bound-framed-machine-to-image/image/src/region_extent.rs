@@ -8,7 +8,9 @@
 use diagnostics::Diagnostic;
 
 use crate::digest_encoder::DomainDigestEncoder;
-use crate::final_image::{FNV_OFFSET, byte_report_fingerprint, digest_bytes, fingerprint_bytes};
+use crate::final_image::{
+    FNV_OFFSET, byte_report_fingerprint, digest_bytes, digest_bytes_parallel, fingerprint_bytes,
+};
 
 pub trait ImageDigest: Copy + Eq {
     fn from_digest(digest: [u8; 32]) -> Self;
@@ -78,6 +80,10 @@ pub(crate) struct ExtentKind {
 impl ExtentKind {
     pub(crate) fn extent_digest<D: ImageDigest>(&self, bytes: &[u8]) -> D {
         D::from_digest(digest_bytes(self.extent_domain, bytes))
+    }
+
+    pub(crate) fn extent_digest_parallel<D: ImageDigest>(&self, bytes: &[u8]) -> D {
+        D::from_digest(digest_bytes_parallel(self.extent_domain, bytes))
     }
 
     fn gap<D: ImageDigest>(
@@ -199,22 +205,129 @@ impl ExtentKind {
         Ok((placed, gaps))
     }
 
-    /// Variant of [`Self::place`] retained for callers that previously dispatched
-    /// region placement across workers; executes sequentially on the calling thread.
+    /// Parallel variant of [`Self::place`]: validates bounds, ordering, and gap
+    /// partitions sequentially (preserving exact first-error diagnostics), then
+    /// computes per-region and per-gap BLAKE3 digests and FNV-1a fingerprints
+    /// across the worker budget pool.
     pub(crate) fn place_parallel<R, P, D, G>(
         &self,
         extent_name: &str,
         bytes: &[u8],
         base_address: u64,
         regions: impl IntoIterator<Item = R, IntoIter: ExactSizeIterator>,
-        place: impl Fn(R, u64, D, u64) -> P,
+        place: impl Fn(R, u64, D, u64) -> P + Sync,
     ) -> Result<(Vec<P>, Vec<PlacedGap<G>>), Diagnostic>
     where
-        R: Region,
-        D: ImageDigest,
-        G: ImageDigest,
+        R: Region + Send,
+        P: Send,
+        D: ImageDigest + Send,
+        G: ImageDigest + Send,
     {
-        self.place(extent_name, bytes, base_address, regions, place)
+        use worker_budget::prelude::*;
+
+        let iter = regions.into_iter();
+        if iter.len() < 64 || worker_budget::current_workers() <= 1 {
+            return self.place(extent_name, bytes, base_address, iter, place);
+        }
+
+        let mut planned_regions = Vec::with_capacity(iter.len());
+        let mut planned_gaps: Vec<(usize, u64, usize)> = Vec::new();
+        let mut cursor = 0usize;
+        for row in iter {
+            let region = |claim: &str| {
+                Diagnostic::error(format!(
+                    "final {extent_name} region `{}` {claim}",
+                    row.symbol()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+            };
+            if row.byte_count() == 0 {
+                return Err(region("has zero width"));
+            }
+            let start = row.section_offset();
+            let end = start
+                .checked_add(row.byte_count())
+                .ok_or_else(|| region("range overflows"))?;
+            if end > bytes.len() {
+                return Err(region(&format!(
+                    "[{start}..{end}) {}{}{}",
+                    self.exceeds_prefix,
+                    bytes.len(),
+                    self.exceeds_suffix,
+                )));
+            }
+            if start < cursor {
+                return Err(region(&format!("overlaps {}", self.preceding)));
+            }
+            if start > cursor {
+                let gap_address = base_address.checked_add(cursor as u64).ok_or_else(|| {
+                    Diagnostic::error(format!("final {} gap address overflows", self.name))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        )
+                })?;
+                planned_gaps.push((cursor, gap_address, start - cursor));
+            }
+            let address = base_address.checked_add(start as u64).ok_or_else(|| {
+                Diagnostic::error(format!("final {extent_name} region address overflows"))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+            })?;
+            cursor = end;
+            planned_regions.push((row, address, start, end));
+        }
+        if cursor < bytes.len() {
+            let gap_address = base_address.checked_add(cursor as u64).ok_or_else(|| {
+                Diagnostic::error(format!("final {} gap address overflows", self.name))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+            })?;
+            planned_gaps.push((cursor, gap_address, bytes.len() - cursor));
+        }
+
+        let region_domain = self.region_domain;
+        let gap_domain = self.gap_domain;
+        let placed: Vec<P> = planned_regions
+            .into_par_iter()
+            .map(|(row, address, start, end)| {
+                let region_bytes = &bytes[start..end];
+                let digest = D::from_digest(digest_bytes(region_domain, region_bytes));
+                let fingerprint = byte_report_fingerprint(region_bytes);
+                place(row, address, digest, fingerprint)
+            })
+            .collect();
+        let gaps: Vec<PlacedGap<G>> = if planned_gaps.len() >= 64 {
+            planned_gaps
+                .into_par_iter()
+                .map(|(section_offset, address, byte_count)| {
+                    let gap_bytes = &bytes[section_offset..section_offset + byte_count];
+                    PlacedGap {
+                        section_offset,
+                        address,
+                        byte_count,
+                        byte_digest: G::from_digest(digest_bytes(gap_domain, gap_bytes)),
+                        byte_report_fingerprint: byte_report_fingerprint(gap_bytes),
+                    }
+                })
+                .collect()
+        } else {
+            planned_gaps
+                .into_iter()
+                .map(|(section_offset, address, byte_count)| {
+                    let gap_bytes = &bytes[section_offset..section_offset + byte_count];
+                    PlacedGap {
+                        section_offset,
+                        address,
+                        byte_count,
+                        byte_digest: G::from_digest(digest_bytes(gap_domain, gap_bytes)),
+                        byte_report_fingerprint: byte_report_fingerprint(gap_bytes),
+                    }
+                })
+                .collect()
+        };
+        Ok((placed, gaps))
     }
 
     /// Replay a retained inventory against the final `bytes`: the whole-extent

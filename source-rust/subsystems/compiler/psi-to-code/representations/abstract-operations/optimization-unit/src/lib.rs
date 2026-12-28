@@ -80,7 +80,7 @@ pub(crate) use proof::RuntimeEvidenceCatalog;
 pub use proof::{
     AcceptedObligationFact, AcceptedObligationFactIndexError, AcceptedObligationOwner,
     SourceCheckedScalarReceiving, attach_accepted_obligation_facts, attach_verified_module_context,
-    validate_runtime_evidence_context,
+    validate_runtime_evidence_context, validate_runtime_evidence_context_in,
 };
 pub use structural_places::{
     Establishment, Position, declared_structural_type, dominators, field_evidence,

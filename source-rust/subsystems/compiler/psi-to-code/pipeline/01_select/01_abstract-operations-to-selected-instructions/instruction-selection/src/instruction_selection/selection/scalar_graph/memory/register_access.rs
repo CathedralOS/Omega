@@ -349,7 +349,7 @@ mod tests {
             builder
                 .definitions
                 .push((index, index_register, site, u32_ty));
-            assert!(emit(0, &msr_row, builder).unwrap());
+            assert!(emit(0, &msr_row, false, builder).unwrap());
             assert_eq!(builder.instructions.len(), 3);
             assert_eq!(
                 builder.instructions[0].kind,
@@ -395,7 +395,7 @@ mod tests {
                 .definitions
                 .push((index, index_register, site, u32_ty));
             assert!(
-                emit(0, &msr_row, builder).is_err(),
+                emit(0, &msr_row, false, builder).is_err(),
                 "aarch64 must refuse x86-64 sealed MSR entry write"
             );
         });

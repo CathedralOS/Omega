@@ -15,6 +15,7 @@ pub(crate) struct ForeignScalarBackingsIndex<'program> {
     incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search; only callers reachable from `external_entries`.
     external_entries: Vec<MachineId>, // Sorted machines callable from outside the closed direct-call graph.
     reachable: Vec<bool>, // Indexed by `program.scalar_functions` position; true when reachable from `external_entries`.
+    has_query_site: Vec<bool>, // True when a function contains any call with an IndirectLoan or WholeBorrow structural argument.
     unresolved_callable_ingress: bool, // True if any reachable indirect call has unresolved targets (forces fail-closed).
     callable_invocations:
         &'program terminal_semantics::callable_values::ReachableCallableInvocations,
@@ -71,8 +72,73 @@ struct Coordinate {
     backing: bool, // True once this coordinate reaches a concrete width-matched backing.
     next_in_bucket: u32, // Intrusive singly-linked list link within `(function, place)` bucket (`EMPTY_SLOT` terminates).
 }
+enum ExtractedCallEdge<'program> {
+    Direct {
+        callee_machine: MachineId,
+        callee_position: Option<usize>,
+        call: &'program LegalizedScalarCall,
+    },
+    Callable {
+        owner: target_vocabulary::CallSiteOwner,
+        call: &'program LegalizedScalarCall,
+    },
+    ExternalChecked {
+        callee_position: usize,
+    },
+}
+
+#[inline]
+fn structural_arg_is_backing_candidate(
+    argument: &target_vocabulary::TargetStructuralArgument,
+) -> bool {
+    use target_vocabulary::StructuralArgumentDerivation;
+    match &argument.derivation {
+        StructuralArgumentDerivation::IndirectLoan(slots) => {
+            slots.last().is_some_and(|slot| slot.scalar_descriptor)
+        }
+        StructuralArgumentDerivation::WholeBorrow => {
+            argument.shape.class == calling_conventions::ValueClass::BorrowedReference
+        }
+        StructuralArgumentDerivation::Owned
+        | StructuralArgumentDerivation::InlineLoan
+        | StructuralArgumentDerivation::PrimitiveLocal
+        | StructuralArgumentDerivation::FixedByteView
+        | StructuralArgumentDerivation::FixedElementView
+        | StructuralArgumentDerivation::ByteOwnerView => false,
+    }
+}
+
+#[inline]
+fn call_has_backing_candidate(call: &LegalizedScalarCall) -> bool {
+    call.arguments.iter().any(|argument| {
+        matches!(
+            argument,
+            LegalizedScalarArgument::Structural { target, .. }
+                if structural_arg_is_backing_candidate(target)
+        )
+    })
+}
+
 impl<'program> ForeignScalarBackingsIndex<'program> {
+    pub(crate) fn has_query_site(&self, index: usize) -> bool {
+        self.has_query_site[index]
+    }
+
     pub(crate) fn new(
+        program: &'program LegalizedOperationPlan,
+        functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
+        callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
+        external_entries: &[MachineId],
+    ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
+        Self::new_in::<legalized_operations::function_ranges::SingleRange>(
+            program,
+            functions,
+            callable_invocations,
+            external_entries,
+        )
+    }
+
+    pub(crate) fn new_in<Workers: legalized_operations::function_ranges::FunctionRanges>(
         program: &'program LegalizedOperationPlan,
         functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
@@ -98,74 +164,167 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
             .enumerate()
             .map(|(position, function)| (function.machine, position))
             .collect();
-        machine_positions.sort_unstable_by_key(|&(machine, _)| machine);
+        if !machine_positions.is_sorted_by_key(|&(machine, _)| machine) {
+            machine_positions.sort_unstable_by_key(|&(machine, _)| machine);
+        }
+
+        let lookup_position = |machine: MachineId| -> Option<usize> {
+            machine_positions
+                .binary_search_by_key(&machine, |&(id, _)| id)
+                .ok()
+                .map(|slot| machine_positions[slot].1)
+        };
+
+        // Scan every function's instructions and terminators in parallel once to extract
+        // compact outgoing call edges and detect whether each function has any foreign
+        // scalar backing candidate site.
+        let extracted_parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            functions.len(),
+            |range| {
+                let mut rows = Vec::with_capacity(range.len());
+                for &function in &functions[range] {
+                    let mut edges = Vec::new();
+                    let mut has_candidate = false;
+                    let record_call =
+                        |edges: &mut Vec<ExtractedCallEdge<'program>>,
+                         has_candidate: &mut bool,
+                         owner: target_vocabulary::CallSiteOwner,
+                         call: &'program LegalizedScalarCall| {
+                            if !*has_candidate && call_has_backing_candidate(call) {
+                                *has_candidate = true;
+                            }
+                            match call.target {
+                                target_vocabulary::NativeCallTarget::Machine(callee) => {
+                                    edges.push(ExtractedCallEdge::Direct {
+                                        callee_machine: callee,
+                                        callee_position: lookup_position(callee),
+                                        call,
+                                    });
+                                }
+                                target_vocabulary::NativeCallTarget::Callable { .. } => {
+                                    edges.push(ExtractedCallEdge::Callable { owner, call });
+                                }
+                            }
+                        };
+                    for block in &function.blocks {
+                        for instruction in &block.instructions {
+                            if let I::Call(call) = &instruction.kind {
+                                record_call(
+                                    &mut edges,
+                                    &mut has_candidate,
+                                    target_vocabulary::CallSiteOwner::Operation(
+                                        instruction.operation,
+                                    ),
+                                    call,
+                                );
+                            } else if let I::InstallStaticInterrupt { calls, .. } =
+                                &instruction.kind
+                            {
+                                for call in calls.iter() {
+                                    record_call(
+                                        &mut edges,
+                                        &mut has_candidate,
+                                        target_vocabulary::CallSiteOwner::Operation(
+                                            instruction.operation,
+                                        ),
+                                        call,
+                                    );
+                                }
+                            } else if let I::NormalizedForeignCall(call) = &instruction.kind
+                                && !has_candidate
+                                && call
+                                    .structural_arguments
+                                    .iter()
+                                    .any(structural_arg_is_backing_candidate)
+                            {
+                                has_candidate = true;
+                            }
+                        }
+                    }
+                    for block in &function.blocks {
+                        if let T::InvokeNoNormal { psi_edge, call, .. } = &block.terminator {
+                            record_call(
+                                &mut edges,
+                                &mut has_candidate,
+                                target_vocabulary::CallSiteOwner::InvokeNoNormal(*psi_edge),
+                                call,
+                            );
+                        } else if let T::ExternalCompletion {
+                            binding:
+                                target_vocabulary::ExternalCompletionBinding::Checked { callee, .. },
+                            ..
+                        } = &block.terminator
+                            && let Some(callee_position) = lookup_position(*callee)
+                        {
+                            edges.push(ExtractedCallEdge::ExternalChecked { callee_position });
+                        }
+                        for (owner, call) in block.terminator.cleanup_calls() {
+                            record_call(&mut edges, &mut has_candidate, *owner, call);
+                        }
+                    }
+                    rows.push((has_candidate, edges));
+                }
+                rows
+            },
+        );
+        let mut has_query_site = Vec::with_capacity(functions.len());
+        let mut extracted_edges = Vec::with_capacity(functions.len());
+        for part in extracted_parts {
+            for (has_candidate, edges) in part {
+                has_query_site.push(has_candidate);
+                extracted_edges.push(edges);
+            }
+        }
 
         let mut context = Self {
             incoming: Vec::new(),
             external_entries: roots,
             reachable: vec![false; functions.len()],
+            has_query_site,
             functions,
             unresolved_callable_ingress: false,
             callable_invocations,
         };
         let mut worklist = Vec::new();
         for &root in &context.external_entries {
-            if let Ok(slot) = machine_positions.binary_search_by_key(&root, |&(machine, _)| machine)
+            if let Some(position) = lookup_position(root)
+                && !context.reachable[position]
             {
-                let position = machine_positions[slot].1;
-                if !context.reachable[position] {
-                    context.reachable[position] = true;
-                    worklist.push(position);
-                }
+                context.reachable[position] = true;
+                worklist.push(position);
             }
         }
         while let Some(position) = worklist.pop() {
-            let function = context.functions[position];
-            for instruction in function.instructions() {
-                if let I::Call(call) = &instruction.kind {
-                    context.retain_call(
-                        position,
-                        target_vocabulary::CallSiteOwner::Operation(instruction.operation),
+            for edge in &extracted_edges[position] {
+                match *edge {
+                    ExtractedCallEdge::Direct {
+                        callee_machine,
+                        callee_position,
                         call,
-                        &machine_positions,
-                        &mut worklist,
-                    )?;
-                } else if let I::InstallStaticInterrupt { calls, .. } = &instruction.kind {
-                    for call in calls.iter() {
+                    } => {
+                        context.incoming.push((callee_machine, position, call));
+                        if let Some(target_position) = callee_position
+                            && !context.reachable[target_position]
+                        {
+                            context.reachable[target_position] = true;
+                            worklist.push(target_position);
+                        }
+                    }
+                    ExtractedCallEdge::Callable { owner, call } => {
                         context.retain_call(
                             position,
-                            target_vocabulary::CallSiteOwner::Operation(instruction.operation),
+                            owner,
                             call,
                             &machine_positions,
                             &mut worklist,
                         )?;
                     }
-                }
-            }
-            for block in &function.blocks {
-                if let T::InvokeNoNormal { psi_edge, call, .. } = &block.terminator {
-                    context.retain_call(
-                        position,
-                        target_vocabulary::CallSiteOwner::InvokeNoNormal(*psi_edge),
-                        call,
-                        &machine_positions,
-                        &mut worklist,
-                    )?;
-                } else if let T::ExternalCompletion {
-                    binding: target_vocabulary::ExternalCompletionBinding::Checked { callee, .. },
-                    ..
-                } = &block.terminator
-                {
-                    context.mark_reachable(*callee, &machine_positions, &mut worklist);
-                }
-                for (owner, call) in block.terminator.cleanup_calls() {
-                    context.retain_call(
-                        position,
-                        *owner,
-                        call,
-                        &machine_positions,
-                        &mut worklist,
-                    )?;
+                    ExtractedCallEdge::ExternalChecked { callee_position } => {
+                        if !context.reachable[callee_position] {
+                            context.reachable[callee_position] = true;
+                            worklist.push(callee_position);
+                        }
+                    }
                 }
             }
         }

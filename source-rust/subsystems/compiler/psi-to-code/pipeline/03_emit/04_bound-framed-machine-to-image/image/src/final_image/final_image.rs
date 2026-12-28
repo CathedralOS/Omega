@@ -30,7 +30,7 @@ mod executable_regions;
 mod exports;
 
 pub(crate) use executable_regions::{
-    FNV_OFFSET, byte_report_fingerprint, digest_bytes, fingerprint_bytes,
+    FNV_OFFSET, byte_report_fingerprint, digest_bytes, digest_bytes_parallel, fingerprint_bytes,
 };
 mod layout;
 

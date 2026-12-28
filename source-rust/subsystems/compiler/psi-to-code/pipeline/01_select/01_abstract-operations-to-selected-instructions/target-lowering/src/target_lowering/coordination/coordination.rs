@@ -145,13 +145,30 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         borrowed_layouts.layouts(),
     )
     .map_err(LoweringError::NonDenseStructuralTypes)?;
-    let mixed_by_function = plan
-        .functions
-        .iter()
-        .map(|function| {
-            derive_mixed_structural_scalar_function_abi(function, target, &structural_types)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let resolver = structural_types.worker_factory(target);
+    let mixed_by_function = {
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            plan.functions.len(),
+            |range| {
+                let worker_structural =
+                    resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+                let mut entries = Vec::with_capacity(range.len());
+                for function in &plan.functions[range] {
+                    entries.push(derive_mixed_structural_scalar_function_abi(
+                        function,
+                        target,
+                        &worker_structural,
+                    )?);
+                }
+                Ok::<_, LoweringError>(entries)
+            },
+        );
+        let mut all = Vec::with_capacity(plan.functions.len());
+        for part in parts {
+            all.extend(part?);
+        }
+        all
+    };
     let boundary_machines = plan
         .boundary_machines
         .iter()
@@ -162,7 +179,7 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     let installed_by_call =
         installed_provider_calls::index_installed_provider_calls(plan, installation)?;
     let (earliest_fma, boundary_calls) =
-        installed_provider_calls::scan_fma_and_boundary_calls(unit, verified_input);
+        installed_provider_calls::scan_fma_and_boundary_calls::<Workers>(unit, verified_input);
     if let Some(operation) = earliest_fma {
         return Err(LoweringError::UnsupportedIeeeFloatFmaRealization(operation));
     }
@@ -347,7 +364,6 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
                 .collect::<Vec<_>>(),
         ),
     };
-    let resolver = structural_types.worker_factory(target);
     drop(structural_types);
     let optimization_unit = unit.identity;
     let work_schedule = unit.work_schedule;

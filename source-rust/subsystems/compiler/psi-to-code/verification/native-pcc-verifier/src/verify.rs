@@ -26,8 +26,8 @@ use native_pcc_witness::{
     FUNCTION_FLAG_CONTAINS_CALL, FUNCTION_FLAG_VERBATIM_ASSEMBLY, FunctionWitnessHeader,
     HOME_FLAG_OP_RESULT, HomeEntry, HomeKind, OBLIGATION_FLAG_DOMINATING_BRANCH,
     OBLIGATION_FLAG_INLINED, OP_SPAN_FLAG_EPILOGUE, OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN,
-    OP_SPAN_FLAG_TAIL_CALL, ObligationEntry, ObligationKind, WitnessAbi, WitnessArchitecture,
-    WitnessCodecError, WitnessView, compute_text_digest,
+    OP_SPAN_FLAG_TAIL_CALL, ObligationEntry, ObligationKind, ParallelExecutor, SerialExecutor,
+    WitnessAbi, WitnessArchitecture, WitnessCodecError, WitnessView, compute_text_digest_with,
 };
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_codec::CanonicalTerminalArtifact;
@@ -249,7 +249,20 @@ pub fn verify_native_body_with_index(
     text_bytes: &[u8],
     witness_bytes: &[u8],
 ) -> Result<VerificationReport, NativePccError> {
-    let view = WitnessView::parse(witness_bytes)?;
+    verify_native_body_with_index_with(psi_index, text_bytes, witness_bytes, &SerialExecutor)
+}
+
+/// Parallel equivalent of [`verify_native_body_with_index`] dispatching outer
+/// BLAKE3 hashing and per-function decoding/verification onto the caller's
+/// existing worker pool via `ParallelExecutor`, preserving exact lowest-index
+/// deterministic error reporting.
+pub fn verify_native_body_with_index_with<Executor: ParallelExecutor>(
+    psi_index: &PsiVerificationIndex,
+    text_bytes: &[u8],
+    witness_bytes: &[u8],
+    executor: &Executor,
+) -> Result<VerificationReport, NativePccError> {
+    let view = WitnessView::parse_with(witness_bytes, executor)?;
     let header = view.header();
 
     let artifact_identity = psi_index.identity();
@@ -259,7 +272,7 @@ pub fn verify_native_body_with_index(
         return Err(NativePccError::PsiIdentityMismatch);
     }
 
-    let computed_text_digest = compute_text_digest(text_bytes);
+    let computed_text_digest = compute_text_digest_with(text_bytes, executor);
     if header.text_digest != computed_text_digest {
         return Err(NativePccError::TextDigestMismatch);
     }
@@ -335,7 +348,7 @@ pub fn verify_native_body_with_index(
         verify_inter_function_padding(header.architecture, &text_bytes[last_end..], last_end)?;
     }
 
-    let mut report = VerificationReport {
+    let empty_report = || VerificationReport {
         architecture: header.architecture,
         abi: header.abi,
         verified_functions: 0,
@@ -347,53 +360,139 @@ pub fn verify_native_body_with_index(
         verified_certificates: 0,
     };
 
-    for function_index in 0..view.function_count() {
-        let function = view.function(function_index)?;
-        let machine_id =
-            MachineId::new(function.machine_id).ok_or(NativePccError::UnknownMachineInPsi {
-                machine_id: function.machine_id,
-            })?;
-        let psi_summary =
-            psi_index
-                .machine(machine_id)
-                .ok_or(NativePccError::UnknownMachineInPsi {
+    let verify_one =
+        |function_index: usize, report: &mut VerificationReport| -> Result<(), NativePccError> {
+            let function = view.function(function_index)?;
+            let machine_id =
+                MachineId::new(function.machine_id).ok_or(NativePccError::UnknownMachineInPsi {
                     machine_id: function.machine_id,
                 })?;
+            let psi_summary =
+                psi_index
+                    .machine(machine_id)
+                    .ok_or(NativePccError::UnknownMachineInPsi {
+                        machine_id: function.machine_id,
+                    })?;
 
-        let start = function.section_offset as usize;
-        let end = start + function.code_byte_count as usize;
-        let code_bytes = &text_bytes[start..end];
+            let start = function.section_offset as usize;
+            let end = start + function.code_byte_count as usize;
+            let code_bytes = &text_bytes[start..end];
 
-        match header.architecture {
-            WitnessArchitecture::X86_64 => {
-                verify_x86_64_function(
-                    &view,
-                    &function,
-                    header.abi,
-                    code_bytes,
-                    machine_id,
-                    psi_summary,
-                    psi_index,
-                    &mut report,
-                )?;
+            match header.architecture {
+                WitnessArchitecture::X86_64 => {
+                    verify_x86_64_function(
+                        &view,
+                        &function,
+                        header.abi,
+                        code_bytes,
+                        machine_id,
+                        psi_summary,
+                        psi_index,
+                        report,
+                    )?;
+                }
+                WitnessArchitecture::Aarch64 => {
+                    verify_aarch64_function(
+                        &view,
+                        &function,
+                        header.abi,
+                        code_bytes,
+                        machine_id,
+                        psi_summary,
+                        psi_index,
+                        report,
+                    )?;
+                }
             }
-            WitnessArchitecture::Aarch64 => {
-                verify_aarch64_function(
-                    &view,
-                    &function,
-                    header.abi,
-                    code_bytes,
-                    machine_id,
-                    psi_summary,
-                    psi_index,
-                    &mut report,
-                )?;
-            }
+            report.verified_functions += 1;
+            Ok(())
+        };
+
+    let function_count = view.function_count();
+    let effective_workers = executor.workers().clamp(1, function_count.max(1));
+    if effective_workers <= 1 || function_count < 16 {
+        let mut report = empty_report();
+        for function_index in 0..function_count {
+            verify_one(function_index, &mut report)?;
         }
-        report.verified_functions += 1;
+        return Ok(report);
     }
 
-    Ok(report)
+    // Balance functions across workers by code byte length (greedy LPT),
+    // then sort each worker's indices ascending so any error reports the
+    // exact earliest failing function index deterministically.
+    let mut ranked: Vec<(u32, usize)> = Vec::with_capacity(function_count);
+    for function_index in 0..function_count {
+        let function = view.function(function_index)?;
+        ranked.push((function.code_byte_count, function_index));
+    }
+    ranked.sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    let mut worker_loads = vec![0u64; effective_workers];
+    let mut jobs: Vec<(
+        Vec<usize>,
+        Result<VerificationReport, (usize, NativePccError)>,
+    )> = (0..effective_workers)
+        .map(|_| {
+            (
+                Vec::with_capacity(function_count / effective_workers + 1),
+                Ok(empty_report()),
+            )
+        })
+        .collect();
+    for (byte_count, function_index) in ranked {
+        let mut best_worker = 0usize;
+        let mut best_load = worker_loads[0];
+        for (worker_index, &load) in worker_loads.iter().enumerate().skip(1) {
+            if load < best_load {
+                best_load = load;
+                best_worker = worker_index;
+            }
+        }
+        worker_loads[best_worker] += u64::from(byte_count);
+        jobs[best_worker].0.push(function_index);
+    }
+    for (bucket, _) in &mut jobs {
+        bucket.sort_unstable();
+    }
+
+    executor.for_each_indexed(&mut jobs, |_, (bucket, out)| {
+        let mut local = empty_report();
+        for &function_index in bucket.iter() {
+            if let Err(error) = verify_one(function_index, &mut local) {
+                *out = Err((function_index, error));
+                return;
+            }
+        }
+        *out = Ok(local);
+    });
+
+    let mut earliest_error: Option<(usize, NativePccError)> = None;
+    let mut combined = empty_report();
+    for (_, outcome) in jobs {
+        match outcome {
+            Ok(local) => {
+                combined.verified_functions += local.verified_functions;
+                combined.verified_instructions += local.verified_instructions;
+                combined.verified_op_spans += local.verified_op_spans;
+                combined.verified_homes += local.verified_homes;
+                combined.verified_obligations += local.verified_obligations;
+                combined.verified_traps += local.verified_traps;
+                combined.verified_certificates += local.verified_certificates;
+            }
+            Err((index, error)) => {
+                if earliest_error
+                    .as_ref()
+                    .is_none_or(|(best_index, _)| index < *best_index)
+                {
+                    earliest_error = Some((index, error));
+                }
+            }
+        }
+    }
+    if let Some((_, error)) = earliest_error {
+        return Err(error);
+    }
+    Ok(combined)
 }
 
 fn verify_inter_function_padding(
@@ -638,7 +737,7 @@ fn verify_x86_64_function(
         };
         if is_verbatim_assembly
             && span_psi_op.is_some_and(|op| op.is_cpu_nop)
-            && &code_bytes[span.code_offset as usize..span_end as usize] != [0x90]
+            && code_bytes[span.code_offset as usize..span_end as usize] != [0x90]
         {
             return Err(NativePccError::VerbatimAssemblyViolation {
                 machine_id,
@@ -2016,8 +2115,8 @@ fn verify_aarch64_function(
         };
         if is_verbatim_assembly
             && span_psi_op.is_some_and(|op| op.is_cpu_nop)
-            && &code_bytes[span.code_offset as usize..span_end as usize]
-                != &0xd503_201f_u32.to_le_bytes()
+            && code_bytes[span.code_offset as usize..span_end as usize]
+                != 0xd503_201f_u32.to_le_bytes()
         {
             return Err(NativePccError::VerbatimAssemblyViolation {
                 machine_id,
@@ -2051,8 +2150,8 @@ fn verify_aarch64_function(
                     })?;
                 if is_body_span
                     && decoded.kind == Aarch64InsnKind::Nop
-                    && &code_bytes[word_offset as usize..word_offset as usize + 4]
-                        == &0xd503_201f_u32.to_le_bytes()
+                    && code_bytes[word_offset as usize..word_offset as usize + 4]
+                        == 0xd503_201f_u32.to_le_bytes()
                 {
                     observed_verbatim_nops = observed_verbatim_nops.saturating_add(1);
                 }

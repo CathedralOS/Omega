@@ -442,6 +442,17 @@ pub(crate) fn scan_plan_streaming_facts(
     legalized: &BoundExecutionPlan<'_>,
     sources: &[&legalized_operations::LegalizedScalarFunction],
 ) -> PlanStreamingFacts {
+    scan_plan_streaming_facts_in::<legalized_operations::function_ranges::SingleRange>(
+        legalized, sources,
+    )
+}
+
+pub(crate) fn scan_plan_streaming_facts_in<
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
+    legalized: &BoundExecutionPlan<'_>,
+    sources: &[&legalized_operations::LegalizedScalarFunction],
+) -> PlanStreamingFacts {
     use legalized_operations::LegalizedScalarInstructionKind;
     let target = legalized.plan();
     let check_x86_probe = target.target.architecture == target::Architecture::X86_64;
@@ -461,62 +472,87 @@ pub(crate) fn scan_plan_streaming_facts(
     for &(machine, _) in &target.installation_operations {
         entries.push(machine);
     }
+    let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+        sources.len(),
+        |range| {
+            let mut local_entries = Vec::new();
+            let mut local_code_layout = Vec::new();
+            let mut local_dispatch = false;
+            let mut local_probe = false;
+            let mut local_fixed_activations = false;
+            for function in &sources[range] {
+                for block in &function.blocks {
+                    for instruction in &block.instructions {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                        )]
+                        match &instruction.kind {
+                            LegalizedScalarInstructionKind::MachineAddress { machine } => {
+                                local_entries.push(*machine);
+                            }
+                            LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
+                                machine,
+                                ..
+                            } => {
+                                local_entries.push(*machine);
+                                local_code_layout.push(*machine);
+                            }
+                            LegalizedScalarInstructionKind::NormalizedForeignCall(call)
+                                if !local_fixed_activations =>
+                            {
+                                if call.binding.fixed_activation().is_some() {
+                                    local_fixed_activations = true;
+                                }
+                            }
+                            LegalizedScalarInstructionKind::RegisterAccess { event, .. } => {
+                                if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                                    target,
+                                    ..
+                                } = event
+                                {
+                                    local_entries.push(*target);
+                                    local_code_layout.push(*target);
+                                }
+                                if check_x86_probe
+                                    && !local_dispatch
+                                    && let terminal_psi::RegisterOperation::CpuFeatureProbe(
+                                        target::CpuFeature::X86_64(feature),
+                                    ) = event.operation()
+                                {
+                                    local_probe = true;
+                                    if target::X86FeatureSet::from_feature(feature)
+                                        .with_implied()
+                                        .contains(target::X86TargetFeature::Avx)
+                                    {
+                                        local_dispatch = true;
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            (
+                local_dispatch,
+                local_probe,
+                local_fixed_activations,
+                local_entries,
+                local_code_layout,
+            )
+        },
+    );
     let mut dispatch = false;
     let mut has_any_x86_probe = false;
     let mut has_fixed_activations = false;
     let mut code_layout_machines = Vec::new();
-    for function in sources {
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-                )]
-                match &instruction.kind {
-                    LegalizedScalarInstructionKind::MachineAddress { machine } => {
-                        entries.push(*machine);
-                    }
-                    LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
-                        machine, ..
-                    } => {
-                        entries.push(*machine);
-                        code_layout_machines.push(*machine);
-                    }
-                    LegalizedScalarInstructionKind::NormalizedForeignCall(call)
-                        if !has_fixed_activations =>
-                    {
-                        if call.binding.fixed_activation().is_some() {
-                            has_fixed_activations = true;
-                        }
-                    }
-                    LegalizedScalarInstructionKind::RegisterAccess { event, .. } => {
-                        if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
-                            target,
-                            ..
-                        } = event
-                        {
-                            entries.push(*target);
-                            code_layout_machines.push(*target);
-                        }
-                        if check_x86_probe
-                            && !dispatch
-                            && let terminal_psi::RegisterOperation::CpuFeatureProbe(
-                                target::CpuFeature::X86_64(feature),
-                            ) = event.operation()
-                        {
-                            has_any_x86_probe = true;
-                            if target::X86FeatureSet::from_feature(feature)
-                                .with_implied()
-                                .contains(target::X86TargetFeature::Avx)
-                            {
-                                dispatch = true;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+    for (local_dispatch, local_probe, local_fixed, local_entries, local_code_layout) in parts {
+        dispatch |= local_dispatch;
+        has_any_x86_probe |= local_probe;
+        has_fixed_activations |= local_fixed;
+        entries.extend(local_entries);
+        code_layout_machines.extend(local_code_layout);
     }
     if code_layout_machines.len() > 1 {
         code_layout_machines.sort_unstable();

@@ -53,7 +53,10 @@ pub(crate) fn index_installed_provider_calls(
     Ok(installed_by_call)
 }
 
-pub(crate) fn scan_fma_and_boundary_calls<'a>(
+pub(crate) fn scan_fma_and_boundary_calls<
+    'a,
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     unit: &'a optimization_unit::PsiOptimizationUnit,
     input: Option<&AdmittedLoweringFacts>,
 ) -> (
@@ -118,17 +121,32 @@ pub(crate) fn scan_fma_and_boundary_calls<'a>(
                 )
             })
             .collect();
-        for function in &unit.functions {
-            let (function_fma, local_calls) = scan_function(function);
-            earliest_fma = match (earliest_fma, function_fma) {
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            unit.functions.len(),
+            |range| {
+                let mut part_fma: Option<semantic_vocabulary::OperationId> = None;
+                let mut part_calls = Vec::new();
+                for function in &unit.functions[range] {
+                    let (function_fma, local_calls) = scan_function(function);
+                    part_fma = match (part_fma, function_fma) {
+                        (Some(left), Some(right)) => Some(left.min(right)),
+                        (left, right) => left.or(right),
+                    };
+                    part_calls.extend(
+                        local_calls
+                            .into_iter()
+                            .map(|(key, op)| (key, BoundarySite::Live(op))),
+                    );
+                }
+                (part_fma, part_calls)
+            },
+        );
+        for (part_fma, part_calls) in parts {
+            earliest_fma = match (earliest_fma, part_fma) {
                 (Some(left), Some(right)) => Some(left.min(right)),
                 (left, right) => left.or(right),
             };
-            entries.extend(
-                local_calls
-                    .into_iter()
-                    .map(|(key, op)| (key, BoundarySite::Live(op))),
-            );
+            entries.extend(part_calls);
         }
         (earliest_fma, entries)
     };

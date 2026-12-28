@@ -550,7 +550,19 @@ impl RuntimeEvidenceCatalog {
 pub fn validate_runtime_evidence_context(
     unit: &super::PsiOptimizationUnit,
     expected: TerminalPsiIdentity,
-    module: &TerminalModule,
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), &'static str> {
+    validate_runtime_evidence_context_in::<optimization_core::function_ranges::SingleRange>(
+        unit, expected, module,
+    )
+}
+
+pub fn validate_runtime_evidence_context_in<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
+    unit: &super::PsiOptimizationUnit,
+    expected: TerminalPsiIdentity,
+    module: &terminal_psi::TerminalModule,
 ) -> Result<(), &'static str> {
     if unit.psi != expected
         || unit.identities != module.identities
@@ -573,35 +585,58 @@ pub fn validate_runtime_evidence_context(
     {
         return Err("optimizer runtime evidence catalog differs from admitted Terminal source");
     }
-    validate_owned_cleanup_evidence(unit)?;
+    validate_owned_cleanup_evidence_in::<Workers>(unit)?;
     let lanes_by_machine = index_machine_contract_lanes(module);
-    for function in &unit.functions {
-        let source = module
-            .machine(function.machine)
-            .ok_or("runtime evidence function has no verified source declaration")?;
-        let expected_digest = if lanes_by_machine.is_empty() {
-            function_contract_custody_digest(&source.contract, std::iter::empty())
-        } else {
-            let start =
-                lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
-            let end = start
-                + lanes_by_machine[start..]
-                    .partition_point(|&(machine, _)| machine == function.machine);
-            function_contract_custody_digest(
-                &source.contract,
-                lanes_by_machine[start..end]
-                    .iter()
-                    .map(|&(_, index)| &module.proofs.evidence_contract_lanes[index]),
-            )
+    let functions = &unit.functions[..];
+    let check_function_contract =
+        |function: &super::PsiOptimizationFunction| -> Result<(), &'static str> {
+            let source = module
+                .machine(function.machine)
+                .ok_or("runtime evidence function has no verified source declaration")?;
+            let expected_digest = if lanes_by_machine.is_empty() {
+                function_contract_custody_digest(&source.contract, std::iter::empty())
+            } else {
+                let start =
+                    lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
+                let end = start
+                    + lanes_by_machine[start..]
+                        .partition_point(|&(machine, _)| machine == function.machine);
+                function_contract_custody_digest(
+                    &source.contract,
+                    lanes_by_machine[start..end]
+                        .iter()
+                        .map(|&(_, index)| &module.proofs.evidence_contract_lanes[index]),
+                )
+            };
+            if function.contract_custody_digest != Some(expected_digest) {
+                return Err("optimizer changed verified evidence contract custody");
+            }
+            Ok(())
         };
-        if function.contract_custody_digest != Some(expected_digest) {
-            return Err("optimizer changed verified evidence contract custody");
+    if Workers::workers() <= 1 || functions.len() < 64 {
+        for function in functions {
+            check_function_contract(function)?;
+        }
+    } else {
+        let ranges = optimization_core::function_ranges::instruction_ranges(
+            functions.iter().map(|_| 1usize),
+            Workers::workers(),
+        );
+        for outcome in Workers::map(ranges, |(range, _)| {
+            for function in &functions[range] {
+                check_function_contract(function)?;
+            }
+            Ok::<(), &'static str>(())
+        }) {
+            outcome?;
         }
     }
     Ok(())
 }
 
-pub fn validate_owned_cleanup_evidence(
+pub fn validate_owned_cleanup_evidence_in<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     unit: &super::PsiOptimizationUnit,
 ) -> Result<(), &'static str> {
     if let Some(catalog) = &unit.runtime_evidence
@@ -636,7 +671,7 @@ pub fn validate_owned_cleanup_evidence(
         }
         Ok(())
     };
-    for function in &unit.functions {
+    let check_function = |function: &super::PsiOptimizationFunction| -> Result<(), &'static str> {
         for node in function.block_nodes() {
             if node.successors.is_empty() {
                 for (edge, actions) in node.operation.cleanup_rosters() {
@@ -651,6 +686,28 @@ pub fn validate_owned_cleanup_evidence(
                     )?;
                 }
             }
+        }
+        Ok(())
+    };
+    let functions = &unit.functions[..];
+    if Workers::workers() <= 1 || functions.len() < 64 {
+        for function in functions {
+            check_function(function)?;
+        }
+    } else {
+        let ranges = optimization_core::function_ranges::instruction_ranges(
+            functions
+                .iter()
+                .map(|function| function.blocks.len().max(1)),
+            Workers::workers(),
+        );
+        for outcome in Workers::map(ranges, |(range, _)| {
+            for function in &functions[range] {
+                check_function(function)?;
+            }
+            Ok::<(), &'static str>(())
+        }) {
+            outcome?;
         }
     }
     Ok(())
