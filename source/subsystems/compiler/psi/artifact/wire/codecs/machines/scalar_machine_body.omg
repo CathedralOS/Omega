@@ -781,7 +781,7 @@ public data ScalarBlock [copy] {
 public const NO_BLOCK_SLOT: u64 = 18446744073709551615u64;
 public const MAX_BLOCKS: u64 = |names|::PROGRAM_ROWS;
 public const MAX_BLOCKS_PER_MACHINE: u64 = 512;
-public const MAX_BLOCK_PARAMS: u64 = 1024;
+public const MAX_BLOCK_PARAMS: u64 = 16384;
 
 // Native scalar guards retain PSI value identities. Zero denotes an absent
 // term, never a decoded ValueId. The frontier must still be empty.

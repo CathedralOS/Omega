@@ -400,7 +400,7 @@ machine write_structural_domains(
                         && r_count <= input.domain_route_count - r_start && r_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
-                        mutable wire_routes: [|sdomain|::EstablishmentRouteWire; 64];
+                        mutable wire_routes: [|sdomain|::EstablishmentRouteWire; |canon|::CANONICAL_MAX_DOMAIN_ROUTES];
                         collect_domain_routes(input, scratch, r_start, r_count, 0u64, @mutable wire_routes[..]);
                         let wire_routes_write_status: u8 = |sdomain|::encode_structural_domain_minimal(
                             writer,

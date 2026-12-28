@@ -179,7 +179,7 @@ public data SemanticModuleResult [copy] {
 }
 
 // Execution indexes one zero-initialization shape per decoded type.
-public const MAX_STRUCTURAL_TYPES: u64 = 768;
+public const MAX_STRUCTURAL_TYPES: u64 = 8192;
 // Every scalar machine owns at least one row of the reader's shared block
 // table, so a larger directory needs a larger scalar MAX_BLOCKS as well.
 public const MAX_MACHINES: u64 = |prefix|::PROGRAM_ROWS;
