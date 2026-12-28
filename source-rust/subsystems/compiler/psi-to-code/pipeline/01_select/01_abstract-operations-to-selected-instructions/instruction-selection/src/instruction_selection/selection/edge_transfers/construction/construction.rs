@@ -52,7 +52,8 @@ pub(crate) fn prepare(
     x86_deployment_features: target::X86FeatureSet,
 ) -> Result<(), SelectedInstructionError> {
     let catalog = environment.constraints();
-    let allow_vector512_copy = allow_vector128_copy
+    let allow_vector512_copy = constraints.packed_copy_512_reg.is_some()
+        && allow_vector128_copy
         && function.blocks.iter().any(|block| {
             terminator_successors(&block.terminator)
                 .iter()
@@ -128,7 +129,44 @@ pub(crate) fn prepare(
     });
     let mut edge_work = EdgeWorkTable::new(edge_work);
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-    for source in &mut function.blocks {
+    let initial_memory_len = contracts.memory_accesses.len();
+    let mut seen_edge_snapshots = if contracts.local_storage_slots.iter().any(|slot| {
+        matches!(
+            slot.id,
+            selected_instructions::LocalStorageSlotId::EdgeSnapshot { .. }
+        )
+    }) {
+        super::descriptors::EdgeSnapshotSet::from_existing_slots(&contracts.local_storage_slots)
+    } else {
+        super::descriptors::EdgeSnapshotSet::default()
+    };
+    let mut address_local_index: Option<super::descriptors::AddressLocalIndex> = None;
+    for block_index in 0..source_count {
+        {
+            let block_ref = &function.blocks[block_index];
+            if !is_conditional_branch_terminator(&block_ref.terminator)
+                && terminator_successors(&block_ref.terminator)
+                    .iter()
+                    .all(|successor| {
+                        !(successor.role == SelectedSuccessorRole::Semantic
+                            && edge_work.has_work_for(successor))
+                            && successor.structural_case.is_none()
+                            && successor.bindings.iter().all(|binding| {
+                                !matches!(
+                                    binding.transport,
+                                    SelectedValueTransport::Registers { .. }
+                                )
+                            })
+                            && successor.structural_bindings.iter().all(|binding| {
+                                binding.transport
+                                    == selected_instructions::SelectedStructuralTransport::Unused
+                            })
+                    })
+            {
+                continue;
+            }
+        }
+        let source = &mut function.blocks[block_index];
         if has_conditional_branch {
             maybe_invert_branch_for_fallthrough(
                 source,
@@ -275,9 +313,14 @@ pub(crate) fn prepare(
             let mut transfers = Vec::with_capacity(active.len());
             let mut descriptors = Vec::new();
             let direct_descriptor_plan = if cleanup.is_empty() {
-                super::descriptors::plan_direct_stores(
+                let index = address_local_index.get_or_insert_with(|| {
+                    super::descriptors::AddressLocalIndex::build(
+                        &contracts.memory_accesses[..initial_memory_len],
+                    )
+                });
+                super::descriptors::plan_direct_stores_indexed(
                     &contracts.virtual_registers,
-                    &contracts.memory_accesses,
+                    index,
                     &successor.structural_bindings,
                 )
             } else {
@@ -385,6 +428,7 @@ pub(crate) fn prepare(
                         &mut emission,
                         &mut contracts.local_storage_slots,
                         &successor.structural_bindings,
+                        &mut seen_edge_snapshots,
                     )?;
                 }
                 let scalar_references = super::scalar_references::snapshot(

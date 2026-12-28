@@ -276,19 +276,27 @@ fn repeated_instruction_numbers_keep_each_functions_own_effects() {
         (second, SelectedInstructionId(0)),
         (second, SelectedInstructionId(1)),
     ];
-    let rows = owners
+    let footprints = store.snapshot_footprints();
+    let entries: Vec<machine_code::placed_body::PlacedInstructionEffectEntry> = owners
         .iter()
         .zip(&rows)
-        .map(|(&(machine, _), row)| {
-            PlacedInstructionEffects::from_footprint(
+        .map(
+            |(&(machine, _), row)| machine_code::placed_body::PlacedInstructionEffectEntry {
                 machine,
-                row.instruction,
-                &store,
-                row.footprint,
-            )
-        })
-        .collect::<Vec<_>>();
-    let indexed = index_encoded_rows(owners, &rows).unwrap();
+                instruction: row.instruction,
+                footprint_handle: row.footprint,
+            },
+        )
+        .collect();
+    let table = machine_code::placed_body::PlacedInstructionEffectsTable::from_parts(
+        std::sync::Arc::clone(&footprints),
+        entries.as_slice().into(),
+    );
+    let short_table = machine_code::placed_body::PlacedInstructionEffectsTable::from_parts(
+        footprints,
+        entries[..3].into(),
+    );
+    let indexed = index_encoded_rows(owners, &table).unwrap();
     let mut scalar = Footprint::default();
     scalar
         .decoded(
@@ -326,10 +334,10 @@ fn repeated_instruction_numbers_keep_each_functions_own_effects() {
             .registers()
             .contains(MachineRegister::X86Xmm(3))
     );
-    assert!(index_encoded_rows([owners[0], owners[2], owners[3]], &rows).is_err());
-    assert!(index_encoded_rows(owners, &rows[..3]).is_err());
-    assert!(index_encoded_rows(owners[..3].iter().copied(), &rows).is_err());
-    assert!(index_encoded_rows([owners[0], owners[1], owners[0], owners[1]], &rows).is_err());
+    assert!(index_encoded_rows([owners[0], owners[2], owners[3]], &table).is_err());
+    assert!(index_encoded_rows(owners, &short_table).is_err());
+    assert!(index_encoded_rows(owners[..3].iter().copied(), &table).is_err());
+    assert!(index_encoded_rows([owners[0], owners[1], owners[0], owners[1]], &table).is_err());
     assert!(encoded_row(&indexed, first, SelectedInstructionId(2)).is_none());
     assert!(
         encoded_row(

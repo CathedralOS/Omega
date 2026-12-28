@@ -101,10 +101,13 @@ pub(crate) fn compute_terminal_fixed_view_copies(
         {
             boundary_cursor += 1;
         }
-        boundaries.clear();
-        boundaries.extend(evidence.boundaries[start..boundary_cursor].iter());
         let next_instruction = next_instruction_id(function_index, source_function)?;
         let next_register = next_register_id(function_index, source_function)?;
+        if start == boundary_cursor {
+            continue;
+        }
+        boundaries.clear();
+        boundaries.extend(evidence.boundaries[start..boundary_cursor].iter());
         if matches!(
             policy,
             FixedViewCopyPolicy::SharedEntryAfterCompareBeforeBranchV1

@@ -61,10 +61,60 @@ fn spill_register_of_memory_access(role: SelectedMemoryAccessRole) -> Option<Vir
     }
 }
 
+const AEGRAPH_SCRATCH_BUFFER_BUDGET_BYTES: usize = 64 * 1024;
+
+fn trim_vec_to_l2<T>(buffer: &mut Vec<T>) {
+    let elem_size = std::mem::size_of::<T>().max(1);
+    let max_elems = AEGRAPH_SCRATCH_BUFFER_BUDGET_BYTES / elem_size;
+    if buffer.capacity() > max_elems {
+        buffer.clear();
+        buffer.shrink_to(max_elems);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AeGraphBodyScratch {
     region_scratch: Option<RegionScratch>,
     live_implicit: LiveImplicitUnits,
+    def_count: Vec<u32>,
+    is_gpr64: Vec<bool>,
+    is_vec128: Vec<bool>,
+    known_consts: Vec<Option<u64>>,
+    entry_ranges: Vec<Option<operation_evidence::value_ranges::ValueRange>>,
+    total_uses: Vec<u32>,
+    is_edge_transfer_arg: Vec<bool>,
+    initial_def_inst: Vec<Option<SelectedInstructionId>>,
+    entry_range_lanes: Vec<VectorLaneWidth>,
+    protected_foreign_ops: Vec<semantic_vocabulary::OperationId>,
+    mem_inst_ids: Vec<SelectedInstructionId>,
+    new_scratch_vregs: Vec<VirtualRegister>,
+    saved_ranges: Vec<(
+        usize,
+        Option<operation_evidence::value_ranges::ValueRange>,
+        VectorLaneWidth,
+    )>,
+    defining_inst: Vec<Option<(SelectedInstructionId, Option<u16>)>>,
+    surviving_insts: Vec<bool>,
+}
+
+impl AeGraphBodyScratch {
+    fn trim_to_l2_budget(&mut self) {
+        trim_vec_to_l2(&mut self.def_count);
+        trim_vec_to_l2(&mut self.is_gpr64);
+        trim_vec_to_l2(&mut self.is_vec128);
+        trim_vec_to_l2(&mut self.known_consts);
+        trim_vec_to_l2(&mut self.entry_ranges);
+        trim_vec_to_l2(&mut self.total_uses);
+        trim_vec_to_l2(&mut self.is_edge_transfer_arg);
+        trim_vec_to_l2(&mut self.initial_def_inst);
+        trim_vec_to_l2(&mut self.entry_range_lanes);
+        trim_vec_to_l2(&mut self.protected_foreign_ops);
+        trim_vec_to_l2(&mut self.mem_inst_ids);
+        trim_vec_to_l2(&mut self.new_scratch_vregs);
+        trim_vec_to_l2(&mut self.saved_ranges);
+        trim_vec_to_l2(&mut self.defining_inst);
+        trim_vec_to_l2(&mut self.surviving_insts);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -75,6 +125,8 @@ pub(crate) struct AeGraphTarget<'a> {
     pub(crate) proved_value_ranges: Option<EntryRanges<'a>>,
     pub(crate) model: &'a TargetCostModel,
     pub(crate) machine: &'a selected_instruction_analyses::FunctionMachineContext,
+    pub(crate) known_has_candidate: bool,
+    pub(crate) emit_rows: Option<&'a EmitRows<'a>>,
 }
 
 #[cfg(any(test, feature = "dag-trial"))]
@@ -99,6 +151,8 @@ impl AeGraphBodyScratch {
             proved_value_ranges,
             model,
             machine,
+            known_has_candidate,
+            emit_rows: pre_resolved_emit_rows,
         } = target;
         let _scope = GraphScope(GRAPH_MACHINE.replace(Some(function.machine.get())));
         graph_event(format_args!(
@@ -109,10 +163,18 @@ impl AeGraphBodyScratch {
         if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
             return false;
         }
-        let Some(emit_rows) = EmitRows::resolve(environment, keys, arch) else {
-            #[cfg(feature = "dag-bytes")]
-            byte_sites::bypass(arch, function, 'u');
-            return false;
+        let local_emit_rows;
+        let emit_rows = match pre_resolved_emit_rows {
+            Some(rows) => rows,
+            None => {
+                let Some(rows) = EmitRows::resolve(environment, keys, arch) else {
+                    #[cfg(feature = "dag-bytes")]
+                    byte_sites::bypass(arch, function, 'u');
+                    return false;
+                };
+                local_emit_rows = rows;
+                &local_emit_rows
+            }
         };
 
         let vreg_cap = function
@@ -126,20 +188,50 @@ impl AeGraphBodyScratch {
             byte_sites::bypass(arch, function, 'n');
             return false;
         }
+        #[cfg(all(
+            not(feature = "dag-bytes"),
+            not(feature = "dag-profile"),
+            not(feature = "dag-trial")
+        ))]
+        if !known_has_candidate {
+            use super::dp_extract::bitwise;
+            let has_candidate = function.blocks.iter().any(|block| {
+                let features = if arch == Architecture::X86_64 {
+                    machine.x86_features_at_block(block.id)
+                } else {
+                    target::X86FeatureSet::EMPTY
+                };
+                let check_bitwise =
+                    arch == Architecture::X86_64 && bitwise::has_any_eligible_feature(features);
+                block.instructions.iter().enumerate().any(|(idx, inst)| {
+                    super::admission::might_be_pure_aegraph_kind(inst.kind)
+                        || (check_bitwise && idx > 0 && bitwise::eligible_root(inst.kind, features))
+                })
+            });
+            if !has_candidate {
+                return false;
+            }
+        }
+        #[cfg(any(feature = "dag-bytes", feature = "dag-profile", feature = "dag-trial"))]
+        let _ = known_has_candidate;
 
-        // Dense per-vreg tables (zero HashMap/BTreeMap).
+        // Dense per-vreg tables (zero HashMap/BTreeMap), reused via L2-trimmed scratch.
         let vec128_class = emit_rows.vec128_class;
-        let mut def_count_buf: Vec<u32> = vec![0u32; vreg_cap];
-        let def_count = &mut def_count_buf;
-        let mut is_gpr64_buf: Vec<bool> = vec![false; vreg_cap];
-        let is_gpr64 = &mut is_gpr64_buf;
-        let mut is_vec128_buf: Vec<bool> = vec![false; vreg_cap];
-        let is_vec128 = &mut is_vec128_buf;
-        let mut known_consts_buf: Vec<Option<u64>> = vec![None; vreg_cap];
-        let known_consts = &mut known_consts_buf;
-        let mut entry_ranges_buf: Vec<Option<operation_evidence::value_ranges::ValueRange>> =
-            vec![None; vreg_cap];
-        let entry_ranges = &mut entry_ranges_buf;
+        let def_count = &mut body_scratch.def_count;
+        def_count.clear();
+        def_count.resize(vreg_cap, 0u32);
+        let is_gpr64 = &mut body_scratch.is_gpr64;
+        is_gpr64.clear();
+        is_gpr64.resize(vreg_cap, false);
+        let is_vec128 = &mut body_scratch.is_vec128;
+        is_vec128.clear();
+        is_vec128.resize(vreg_cap, false);
+        let known_consts = &mut body_scratch.known_consts;
+        known_consts.clear();
+        known_consts.resize(vreg_cap, None);
+        let entry_ranges = &mut body_scratch.entry_ranges;
+        entry_ranges.clear();
+        entry_ranges.resize(vreg_cap, None);
 
         for vr in &function.virtual_registers {
             let idx = vr.id.0 as usize;
@@ -165,8 +257,9 @@ impl AeGraphBodyScratch {
             }
         }
 
-        let mut total_uses_buf: Vec<u32> = vec![0u32; vreg_cap];
-        let total_uses = &mut total_uses_buf;
+        let total_uses = &mut body_scratch.total_uses;
+        total_uses.clear();
+        total_uses.resize(vreg_cap, 0u32);
         for vr in &function.virtual_registers {
             if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
                 let vr_idx = vr.id.0 as usize;
@@ -195,10 +288,12 @@ impl AeGraphBodyScratch {
                 }
             }
         }
-        let mut is_edge_transfer_arg_buf: Vec<bool> = vec![false; vreg_cap];
-        let is_edge_transfer_arg = &mut is_edge_transfer_arg_buf;
-        let mut initial_def_inst_buf: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
-        let initial_def_inst = &mut initial_def_inst_buf;
+        let is_edge_transfer_arg = &mut body_scratch.is_edge_transfer_arg;
+        is_edge_transfer_arg.clear();
+        is_edge_transfer_arg.resize(vreg_cap, false);
+        let initial_def_inst = &mut body_scratch.initial_def_inst;
+        initial_def_inst.clear();
+        initial_def_inst.resize(vreg_cap, None);
         let mut next_inst_id = 0u32;
         let mut has_foreign_call = false;
 
@@ -305,8 +400,9 @@ impl AeGraphBodyScratch {
         // Forward single-def SSA interval propagation across blocks and pure-region
         // barriers so loop bodies and multi-region blocks preserve proved scalar and
         // SIMD lane ranges on `External` / `ExternalVec` leaves.
-        let mut entry_range_lanes_buf: Vec<VectorLaneWidth> = vec![VectorLaneWidth::Any; vreg_cap];
-        let entry_range_lanes = &mut entry_range_lanes_buf;
+        let entry_range_lanes = &mut body_scratch.entry_range_lanes;
+        entry_range_lanes.clear();
+        entry_range_lanes.resize(vreg_cap, VectorLaneWidth::Any);
         propagate_function_vreg_ranges(
             function,
             def_count,
@@ -319,16 +415,16 @@ impl AeGraphBodyScratch {
         // normalized_foreign_calls, and non-entry-live-in virtual registers whose
         // origin anchors an unrelated instruction (so rewriting a pure region never
         // orphans their origin).
-        let mut protected_foreign_ops_buf: Vec<semantic_vocabulary::OperationId> = Vec::new();
-        let protected_foreign_ops = &mut protected_foreign_ops_buf;
+        let protected_foreign_ops = &mut body_scratch.protected_foreign_ops;
+        protected_foreign_ops.clear();
         if has_foreign_call || !function.normalized_foreign_calls.is_empty() {
             crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops_into(
                 function,
                 protected_foreign_ops,
             );
         }
-        let mut mem_inst_ids_buf: Vec<SelectedInstructionId> = Vec::new();
-        let mem_inst_ids = &mut mem_inst_ids_buf;
+        let mem_inst_ids = &mut body_scratch.mem_inst_ids;
+        mem_inst_ids.clear();
         mem_inst_ids.extend(function.memory_accesses.iter().map(|a| a.instruction));
         for vr in &function.virtual_registers {
             if vr.entry_fixed_view.is_none()
@@ -360,11 +456,11 @@ impl AeGraphBodyScratch {
             |instruction| {
                 is_pure_aegraph_inst(
                     instruction,
-                    &def_count,
-                    &is_gpr64,
-                    &is_vec128,
-                    &is_edge_transfer_arg,
-                    &mem_inst_ids,
+                    def_count,
+                    is_gpr64,
+                    is_vec128,
+                    is_edge_transfer_arg,
+                    mem_inst_ids,
                     protected_foreign_ops,
                     &emit_rows,
                 )
@@ -372,17 +468,13 @@ impl AeGraphBodyScratch {
         );
 
         let mut next_vreg_id = vreg_cap as u32;
-        let mut new_scratch_vregs_buf: Vec<VirtualRegister> = Vec::new();
-        let new_scratch_vregs = &mut new_scratch_vregs_buf;
+        let new_scratch_vregs = &mut body_scratch.new_scratch_vregs;
+        new_scratch_vregs.clear();
         let region_scratch = &mut body_scratch.region_scratch;
         let mut fn_implicit_liveness: Option<FunctionImplicitLiveness> = None;
         let live_implicit = &mut body_scratch.live_implicit;
-        let mut saved_ranges_buf: Vec<(
-            usize,
-            Option<operation_evidence::value_ranges::ValueRange>,
-            VectorLaneWidth,
-        )> = Vec::new();
-        let saved_ranges = &mut saved_ranges_buf;
+        let saved_ranges = &mut body_scratch.saved_ranges;
+        saved_ranges.clear();
         let mut any_changed = false;
 
         for block_idx in 0..function.blocks.len() {
@@ -407,11 +499,12 @@ impl AeGraphBodyScratch {
                 use crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op;
                 let block = &function.blocks[block_idx];
                 let features = machine.x86_features_at_block(block.id);
-                if block
-                    .instructions
-                    .iter()
-                    .skip(1)
-                    .any(|row| bitwise::eligible_root(row.kind, features))
+                if bitwise::has_any_eligible_feature(features)
+                    && block
+                        .instructions
+                        .iter()
+                        .skip(1)
+                        .any(|row| bitwise::eligible_root(row.kind, features))
                 {
                     live_implicit.populate(
                         block,
@@ -459,7 +552,7 @@ impl AeGraphBodyScratch {
                             is_edge_transfer_arg,
                             mem_inst_ids,
                             protected_foreign_ops,
-                            &emit_rows,
+                            emit_rows,
                         )
                     })
             else {
@@ -508,14 +601,26 @@ impl AeGraphBodyScratch {
                 }
             }
 
-            let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
-            scratch.prepare(vreg_cap);
-
-            // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
-            // ABI-preserved units) across successor blocks and within this block.
-            let fn_liveness = fn_implicit_liveness
-                .get_or_insert_with(|| FunctionImplicitLiveness::compute(&function.blocks));
-            live_implicit.populate(&function.blocks[block_idx], fn_liveness);
+            let mut block_prepared = false;
+            fn ensure_block_prepared<'scratch>(
+                block_prepared: &mut bool,
+                vreg_cap: usize,
+                blocks: &selected_instructions::SelectedBlocks,
+                block_idx: usize,
+                region_scratch: &'scratch mut Option<RegionScratch>,
+                fn_implicit_liveness: &mut Option<FunctionImplicitLiveness>,
+                live_implicit: &mut LiveImplicitUnits,
+            ) -> &'scratch mut RegionScratch {
+                let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
+                if !*block_prepared {
+                    scratch.prepare(vreg_cap);
+                    let fn_liveness = fn_implicit_liveness
+                        .get_or_insert_with(|| FunctionImplicitLiveness::compute(blocks));
+                    live_implicit.populate(&blocks[block_idx], fn_liveness);
+                    *block_prepared = true;
+                }
+                scratch
+            }
 
             // Partition block into maximal pure regions separated by barriers.
             // Allocate `new_block_insts` lazily on the first rewritten region so
@@ -533,7 +638,7 @@ impl AeGraphBodyScratch {
                     is_edge_transfer_arg,
                     mem_inst_ids,
                     protected_foreign_ops,
-                    &emit_rows,
+                    emit_rows,
                 ) {
                     if let Some(out) = &mut new_block_insts {
                         out.push(function.blocks[block_idx].instructions[i].clone());
@@ -560,7 +665,7 @@ impl AeGraphBodyScratch {
                         is_edge_transfer_arg,
                         mem_inst_ids,
                         protected_foreign_ops,
-                        &emit_rows,
+                        emit_rows,
                     )
                 {
                     let next_is_select = matches!(
@@ -586,12 +691,89 @@ impl AeGraphBodyScratch {
                 #[cfg(feature = "dag-profile")]
                 profile.start(start..end);
                 let region_slice = &function.blocks[block_idx].instructions[start..end];
-                live_implicit.collect_region_units(
-                    start,
-                    end,
-                    region_slice,
-                    &mut scratch.region_live_units,
+                let mut live_units_collected = false;
+                #[cfg(all(
+                    not(feature = "dag-bytes"),
+                    not(feature = "dag-profile"),
+                    not(feature = "dag-trial")
+                ))]
+                if region_slice.len() == 1
+                    && (!model.search.lookback || !region_has_select)
+                    && super::region::is_irreducible_single_inst(
+                        &region_slice[0],
+                        vreg_cap,
+                        total_uses,
+                        known_consts,
+                        entry_ranges,
+                        is_vec128,
+                        model,
+                    )
+                {
+                    let can_skip = if !model.search.lookback
+                        || !visibility::may_have_foldable_tail(
+                            &function.blocks[block_idx].instructions,
+                            previous_end,
+                            start,
+                            region_slice,
+                            total_uses,
+                        ) {
+                        true
+                    } else {
+                        let scratch = ensure_block_prepared(
+                            &mut block_prepared,
+                            vreg_cap,
+                            &function.blocks,
+                            block_idx,
+                            region_scratch,
+                            &mut fn_implicit_liveness,
+                            live_implicit,
+                        );
+                        live_implicit.collect_region_units(
+                            start,
+                            end,
+                            region_slice,
+                            &mut scratch.region_live_units,
+                        );
+                        live_units_collected = true;
+                        visibility::foldable_tail(
+                            &function.blocks[block_idx].instructions,
+                            previous_end,
+                            start,
+                            region_slice,
+                            new_block_insts.as_deref(),
+                            def_count,
+                            total_uses,
+                            is_edge_transfer_arg,
+                            live_implicit,
+                            protected_foreign_ops,
+                        )
+                        .is_none()
+                    };
+                    if can_skip {
+                        previous_end = end;
+                        if let Some(out) = &mut new_block_insts {
+                            out.extend(region_slice.iter().cloned());
+                        }
+                        continue;
+                    }
+                }
+                let scratch = ensure_block_prepared(
+                    &mut block_prepared,
+                    vreg_cap,
+                    &function.blocks,
+                    block_idx,
+                    region_scratch,
+                    &mut fn_implicit_liveness,
+                    live_implicit,
                 );
+                if !live_units_collected {
+                    live_implicit.collect_region_units(
+                        start,
+                        end,
+                        region_slice,
+                        &mut scratch.region_live_units,
+                    );
+                }
                 let known_flags = if region_has_select
                     && start > 0
                     && let Some((_, select_row)) = emit_rows.select_key
@@ -649,7 +831,7 @@ impl AeGraphBodyScratch {
                             entry_ranges,
                             entry_range_lanes: Some(entry_range_lanes),
                             is_vec128,
-                            emit_rows: &emit_rows,
+                            emit_rows,
                             model,
                             gpr64_class,
                         },
@@ -821,11 +1003,12 @@ impl AeGraphBodyScratch {
             // their anchor instruction was folded away, re-anchor them to the entry
             // block's first surviving instruction.
             let total_vregs = next_vreg_id as usize;
-            let mut defining_inst_buf: Vec<Option<(SelectedInstructionId, Option<u16>)>> =
-                vec![None; total_vregs];
-            let defining_inst = &mut defining_inst_buf;
-            let mut surviving_insts_buf: Vec<bool> = vec![false; next_inst_id as usize];
-            let surviving_insts = &mut surviving_insts_buf;
+            let defining_inst = &mut body_scratch.defining_inst;
+            defining_inst.clear();
+            defining_inst.resize(total_vregs, None);
+            let surviving_insts = &mut body_scratch.surviving_insts;
+            surviving_insts.clear();
+            surviving_insts.resize(next_inst_id as usize, false);
             for block in &function.blocks {
                 for inst in &block.instructions {
                     if let Some(slot) = surviving_insts.get_mut(inst.id.0 as usize) {
@@ -907,6 +1090,7 @@ impl AeGraphBodyScratch {
                 }
             }
         }
+        body_scratch.trim_to_l2_budget();
         any_changed
     }
 }
@@ -1053,6 +1237,8 @@ mod tests {
             proved_value_ranges: None,
             model: &model,
             machine: &machine,
+            known_has_candidate: false,
+            emit_rows: None,
         };
         assert!(
             optimize_graph_body(&mut dead_plain, aegraph_target),
@@ -1239,6 +1425,8 @@ mod tests {
                 proved_value_ranges: None,
                 model: &model,
                 machine: &machine,
+                known_has_candidate: false,
+                emit_rows: None,
             },
         ));
         assert_eq!(func.blocks[0].instructions.len(), 1);
@@ -1489,6 +1677,8 @@ mod tests {
                 proved_value_ranges: None,
                 model: &model,
                 machine: &machine,
+                known_has_candidate: false,
+                emit_rows: None,
             },
         ));
         assert_eq!(

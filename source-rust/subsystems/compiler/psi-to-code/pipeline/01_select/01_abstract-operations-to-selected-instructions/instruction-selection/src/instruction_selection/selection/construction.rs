@@ -153,6 +153,31 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     use selected_instruction_analyses::feature_availability::{
         X86DispatchAnalysis, dispatch_entries,
     };
+    let catalog = environment.constraints();
+    let materialize_class = scalar_graph::row(catalog, constraints.materialize_i64)
+        .map_err(|_| SelectedInstructionError::custody())?
+        .operands
+        .first()
+        .map(|operand| operand.class)
+        .ok_or_else(SelectedInstructionError::custody)?;
+    let target_facts = scalar_graph::TargetSelectionFacts {
+        materialize_class,
+        immediate_capabilities: scalar_graph::integer_arithmetic::ImmediateCapabilities {
+            architecture: environment.target().architecture,
+            add_i64_immediate: catalog.constraint(constraints.add_i64_immediate).is_some(),
+            subtract_i64_immediate: catalog
+                .constraint(constraints.subtract_i64_immediate)
+                .is_some(),
+            compare_i64_immediate: catalog
+                .constraint(constraints.compare_i64_immediate)
+                .is_some(),
+        },
+        float_reg_keys: scalar_graph::ieee_float_arithmetic::NativeFloatRegKeys::resolve(
+            environment.target().architecture,
+            constraints,
+            catalog,
+        ),
+    };
     let expected = caller_ranges::expected_sites(&base_contracts, legalized);
     let record = |facts: &mut caller_ranges::CallerFacts,
                   bundle: &scalar_graph::fact_transport::SelectedFunctionBundle| {
@@ -195,6 +220,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                             wide_features: None,
                             normalize_entry_integers,
                             defer_contracts,
+                            target_facts,
                         },
                         &mut cleanup_scratch,
                         &mut instructions,
@@ -289,6 +315,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                             normalize_entry_integers: base_contracts
                                 .requires_entry_integer_normalization(source.machine),
                             defer_contracts,
+                            target_facts,
                         },
                         &mut reselect_scratch,
                         &mut instructions,

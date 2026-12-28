@@ -27,6 +27,8 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
 pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchScratch {
     flags: crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
     mem_access_insts: StampSet,
+    settled_blocks: StampSet,
+    remove_indices: Vec<usize>,
     use_counts: StampMap<usize>,
     fallthrough_pred_counts: StampMap<usize>,
     fallthrough_next: StampMap<SelectedBlockId>,
@@ -51,32 +53,47 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     scratch: &mut BooleanBranchScratch,
 ) -> bool {
-    let mut has_bool_or_cmp = false;
+    let mut has_mat_bool = false;
+    let mut has_branch_if_nz = false;
     let mut has_cond_branch = false;
+    let mut has_potential_dead_cmp = false;
     for block in &function.blocks {
         if matches!(
             block.terminator,
             SelectedTerminator::ConditionalBranch { .. }
         ) {
             has_cond_branch = true;
+            if let SelectedTerminator::ConditionalBranch { instruction, .. } = &block.terminator
+                && instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+            {
+                has_branch_if_nz = true;
+            }
         }
-        if !has_bool_or_cmp
-            && block
-                .instructions
-                .iter()
-                .any(|inst| is_materialize_boolean(&inst.kind) || is_scalar_compare(&inst.kind))
-        {
-            has_bool_or_cmp = true;
-        }
-        if has_bool_or_cmp && has_cond_branch {
-            break;
+        let term_reads_flags = !terminator_instruction(&block.terminator)
+            .implicit_uses
+            .is_empty();
+        let inst_count = block.instructions.len();
+        for (inst_index, inst) in block.instructions.iter().enumerate() {
+            if is_materialize_boolean(&inst.kind) {
+                has_mat_bool = true;
+            } else if is_scalar_compare(&inst.kind) {
+                let feeds_next = if inst_index + 1 < inst_count {
+                    !block.instructions[inst_index + 1].implicit_uses.is_empty()
+                } else {
+                    term_reads_flags
+                };
+                if !feeds_next {
+                    has_potential_dead_cmp = true;
+                }
+            }
         }
     }
-    if !has_bool_or_cmp {
+    if !has_mat_bool && !has_potential_dead_cmp && !(has_branch_if_nz && has_cond_branch) {
         return false;
     }
 
-    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
+    let settled_blocks = &mut scratch.settled_blocks;
+    let has_settlements = collect_settled_blocks_into(function, settled_blocks);
     let keys = environment.selected_keys();
     let flag_units = environment
         .constraint(keys.compare_i64)
@@ -105,7 +122,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     collect_vreg_use_counts_into(function, use_counts);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
-    let mut remove_indices: Vec<usize> = Vec::new();
+    let remove_indices = &mut scratch.remove_indices;
+    remove_indices.clear();
 
     for block in &mut function.blocks {
         if has_settlements && settled_blocks.contains(block.id.0) {

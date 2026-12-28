@@ -247,6 +247,7 @@ fn scalar_zero_bytes_specializes_straight_line_and_tight_loops() {
             X86ByteLoopResult {
                 changed: false,
                 clobbered_gpr_mask: 1u16 << 10,
+                count_gpr_eliminated: None,
             }
         );
     }

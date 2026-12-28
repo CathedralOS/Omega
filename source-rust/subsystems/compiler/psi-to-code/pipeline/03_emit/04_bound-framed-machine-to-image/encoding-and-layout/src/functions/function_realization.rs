@@ -82,10 +82,11 @@ fn validate_frame_geometry(
 /// The exit record must describe the same frame and instructions that placement will write.
 pub(super) fn checked_exits(
     layout: &OptimizedMachineLayout,
-) -> Result<WholeFunctionExitContract, FunctionRelativeOptimizationRealizationError> {
+    retain: bool,
+) -> Result<Option<WholeFunctionExitContract>, FunctionRelativeOptimizationRealizationError> {
     let function_exits = crate::exit_contract::function_exits(layout);
     let layout_custody = function_exits.custody;
-    let exit_contract = check_exits(&function_exits)
+    let exit_contract = check_exits(&function_exits, retain)
         .map_err(FunctionRelativeOptimizationRealizationError::ExitContract)?;
     let program = &layout.program;
     let machine = &program.context.machine;
@@ -104,14 +105,26 @@ pub(super) fn checked_exits(
     let post = facts.record();
     let selected = &machine.selected;
     let post_allocation_run = program.context.phase;
-    let frame_matches = matches!(
-        &exit_contract.frame,
-        machine_code::WholeFunctionFrameDisposition::CanonicalFixedFrameV1 {
-            layout: exit_layout,
-            protocol: exit_protocol,
-        } if (Arc::ptr_eq(exit_layout, frame) || exit_layout == frame)
-            && (Arc::ptr_eq(exit_protocol, protocol) || exit_protocol == protocol)
-    );
+    let (frame_matches, contract_roots_match) = match (retain, exit_contract.as_ref()) {
+        (true, Some(contract)) => (
+            matches!(
+                &contract.frame,
+                machine_code::WholeFunctionFrameDisposition::CanonicalFixedFrameV1 {
+                    layout: exit_layout,
+                    protocol: exit_protocol,
+                } if (Arc::ptr_eq(exit_layout, frame) || exit_layout == frame)
+                    && (Arc::ptr_eq(exit_protocol, protocol) || exit_protocol == protocol)
+            ),
+            contract.post_allocation_machine == machine.plan
+                && contract.pre_layout == pre_layout_handle
+                && Arc::ptr_eq(&contract.resolved_layout, &program.layout)
+                && contract.layout_custody == layout_custody,
+        ),
+        (false, None) => (true, true),
+        (true, None) | (false, Some(_)) => {
+            return Err(FunctionRelativeOptimizationRealizationError::RootMismatch);
+        }
+    };
     if post_allocation_run.complete_selection() != selections.identity()
         || post_allocation_run.phase_selections() != post_allocation.identity()
         || post.selected != *selected
@@ -123,10 +136,7 @@ pub(super) fn checked_exits(
         || *layout.pre_layout() != pre_layout_handle
         || frame.post_allocation_machine != machine.plan
         || !(Arc::ptr_eq(&protocol.frame_layout, frame) || protocol.frame_layout == *frame)
-        || exit_contract.post_allocation_machine != machine.plan
-        || exit_contract.pre_layout != pre_layout_handle
-        || !Arc::ptr_eq(&exit_contract.resolved_layout, &program.layout)
-        || exit_contract.layout_custody != layout_custody
+        || !contract_roots_match
         || !frame_matches
     {
         return Err(FunctionRelativeOptimizationRealizationError::RootMismatch);

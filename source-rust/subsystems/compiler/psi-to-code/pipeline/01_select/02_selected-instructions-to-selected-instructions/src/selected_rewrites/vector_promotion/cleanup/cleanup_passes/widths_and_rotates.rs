@@ -904,6 +904,18 @@ fn compute_proved_u32_clean(
                     | SelectedInstructionKind::ZeroExtendU16
                     | SelectedInstructionKind::ZeroExtendU8
                     | SelectedInstructionKind::RotateRightI32Immediate { .. }
+                    | SelectedInstructionKind::SwapBytesU32
+                    | SelectedInstructionKind::CountOnesU32
+                    | SelectedInstructionKind::Sse42CountOnesU32
+                    | SelectedInstructionKind::TrailingZerosU32
+                    | SelectedInstructionKind::Bmi1TrailingZerosU32
+                    | SelectedInstructionKind::LeadingZerosU32
+                    | SelectedInstructionKind::MaterializeBooleanEqual
+                    | SelectedInstructionKind::MaterializeBooleanNotEqual
+                    | SelectedInstructionKind::MaterializeBooleanU64LessThan
+                    | SelectedInstructionKind::MaterializeBooleanI64LessThan
+                    | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                    | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
                     | SelectedInstructionKind::Load8 { .. }
                     | SelectedInstructionKind::Load16 { .. }
                     | SelectedInstructionKind::Load32 { .. }
@@ -933,12 +945,29 @@ fn compute_proved_u32_clean(
                     {
                         (Some(inst.operands[1].virtual_register), true)
                     }
-                    SelectedInstructionKind::ShiftRightU64Immediate { shift }
-                        if shift >= 32
+                    SelectedInstructionKind::BitwiseOrI64Immediate { mask }
+                    | SelectedInstructionKind::BitwiseXorI64Immediate { mask }
+                        if mask <= 0xffff_ffff
                             && inst.operands.len() == 2
+                            && inst.operands[0].access == RegisterOperandAccess::Use
                             && inst.operands[1].access == RegisterOperandAccess::Def =>
                     {
-                        (Some(inst.operands[1].virtual_register), true)
+                        let source_index = inst.operands[0].virtual_register.0 as usize;
+                        (
+                            Some(inst.operands[1].virtual_register),
+                            source_index < vreg_count && clean[source_index],
+                        )
+                    }
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                        if inst.operands.len() == 2
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def =>
+                    {
+                        let source_index = inst.operands[0].virtual_register.0 as usize;
+                        (
+                            Some(inst.operands[1].virtual_register),
+                            shift >= 32 || (source_index < vreg_count && clean[source_index]),
+                        )
                     }
                     SelectedInstructionKind::MaterializeI64 { value }
                         if inst.operands.len() == 1
@@ -967,6 +996,7 @@ fn compute_proved_u32_clean(
                     }
                     SelectedInstructionKind::BitwiseOrI64
                     | SelectedInstructionKind::BitwiseXorI64
+                    | SelectedInstructionKind::SelectI64 { .. }
                         if inst.operands.len() == 3
                             && inst.operands[2].access == RegisterOperandAccess::Def =>
                     {
@@ -1119,26 +1149,35 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
         .unwrap_or(&[]);
     let flags_live_on_entry =
         super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
-    let u32_clean = compute_proved_u32_clean(function, &is_multi_def);
+    let mut u32_clean = compute_proved_u32_clean(function, &is_multi_def);
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let mut mem_insts = StampSet::new();
     for access in &function.memory_accesses {
         mem_insts.insert(access.instruction.0);
     }
-    let mut shl_defs: StampMap<(usize, VirtualRegisterId, u8)> = StampMap::new();
+    let mut shl_defs: StampMap<(usize, VirtualRegisterId, u8, bool)> = StampMap::new();
     let mut shr_defs: StampMap<(usize, VirtualRegisterId, u8)> = StampMap::new();
+    let mut in_block_def: StampMap<usize> = StampMap::new();
+    let mut xor_node_of: StampMap<usize> = StampMap::new();
+    let mut low32_graph: Option<Low32UseGraph> = None;
+    let mut vreg_use_counts: Option<Vec<u32>> = None;
+    let mut rehome_origins: Vec<(SelectedInstructionId, u16, u16)> = Vec::new();
     let mut any_changed = false;
+    let block_count = function.blocks.len();
 
-    for block in &mut function.blocks {
-        if (has_settlements && settled_blocks.contains(block.id.0)) || !block_has_candidate(block) {
+    for block_index in 0..block_count {
+        if (has_settlements && settled_blocks.contains(function.blocks[block_index].id.0))
+            || !block_has_candidate(&function.blocks[block_index])
+        {
             continue;
         }
         shl_defs.clear();
         shr_defs.clear();
-        let len = block.instructions.len();
+        let mut block_changed = false;
+        let len = function.blocks[block_index].instructions.len();
         for inst_index in 0..len {
             let (kind, id, op_len, has_bad_flags, src0, src1, dst_opt) = {
-                let inst = &block.instructions[inst_index];
+                let inst = &function.blocks[block_index].instructions[inst_index];
                 let bad = !inst.implicit_uses.is_empty()
                     || mem_insts.contains(inst.id.0)
                     || inst.operands.iter().any(|operand| {
@@ -1160,7 +1199,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                     inst.operands.last().map(|operand| operand.virtual_register),
                 )
             };
-            let _ = id;
             let mut matched: Option<(VirtualRegisterId, SelectedInstructionKind)> = None;
             if !has_bad_flags
                 && op_len == 3
@@ -1170,15 +1208,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         | SelectedInstructionKind::BitwiseXorI64
                         | SelectedInstructionKind::WrappingAddI64
                 )
-                && let (Some(first_src), Some(second_src)) = (src0, src1)
-                && block.instructions[inst_index].provenance.edges.is_empty()
-                && !block.instructions[inst_index]
+                && let (Some(first_src), Some(second_src), Some(destination)) =
+                    (src0, src1, dst_opt)
+                && function.blocks[block_index].instructions[inst_index]
+                    .provenance
+                    .edges
+                    .is_empty()
+                && !function.blocks[block_index].instructions[inst_index]
                     .provenance
                     .has_any_obligations()
-                && !block.instructions[inst_index].operands[2].early_clobber
-                && block.instructions[inst_index].operands[0].access == RegisterOperandAccess::Use
-                && block.instructions[inst_index].operands[1].access == RegisterOperandAccess::Use
-                && block.instructions[inst_index].operands[2].access == RegisterOperandAccess::Def
+                && !function.blocks[block_index].instructions[inst_index].operands[2].early_clobber
+                && function.blocks[block_index].instructions[inst_index].operands[0].access
+                    == RegisterOperandAccess::Use
+                && function.blocks[block_index].instructions[inst_index].operands[1].access
+                    == RegisterOperandAccess::Use
+                && function.blocks[block_index].instructions[inst_index].operands[2].access
+                    == RegisterOperandAccess::Def
             {
                 let pair = match (shl_defs.get(first_src.0), shr_defs.get(second_src.0)) {
                     (Some(&shl), Some(&shr)) => Some((shl, shr)),
@@ -1187,8 +1232,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         _ => None,
                     },
                 };
-                if let Some(((shl_idx, shl_src, left_shift), (shr_idx, shr_src, right_shift))) =
-                    pair
+                if let Some((
+                    (shl_idx, shl_src, left_shift, is_masked32),
+                    (shr_idx, shr_src, right_shift),
+                )) = pair
                     && shl_src == shr_src
                     && !is_multi_def(shl_src)
                 {
@@ -1197,48 +1244,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         || (sum == 32
                             && (1..=31).contains(&right_shift)
                             && (shl_src.0 as usize) < u32_clean.len()
-                            && u32_clean[shl_src.0 as usize]);
-                    // Allow `ror_row.implicit_defs` / `ror_row.clobbers` (e.g. `rflags`) only
-                    // when already written/clobbered by the combiner or provably dead after it.
-                    let unit_safe_to_write = |unit: &register_model::RegisterUnitId| -> bool {
-                        if block.instructions[inst_index].implicit_defs.contains(unit)
-                            || block.instructions[inst_index].clobbers.contains(unit)
-                        {
-                            return true;
-                        }
-                        let mut killed = false;
-                        for after in block.instructions[inst_index + 1..]
-                            .iter()
-                            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-                        {
-                            if after.implicit_uses.contains(unit) {
-                                return false;
-                            }
-                            if after.implicit_defs.contains(unit) || after.clobbers.contains(unit) {
-                                killed = true;
-                                break;
-                            }
-                        }
-                        killed
-                            || (flag_units.contains(unit)
-                                && super::strength_reduce::flags_dead_into_successors(
-                                    &block.terminator,
-                                    &flags_live_on_entry,
-                                ))
-                    };
-                    let row_defs_ok = ror_row
-                        .implicit_defs
-                        .iter()
-                        .chain(ror_row.clobbers.iter())
-                        .all(unit_safe_to_write);
-                    let implicit_safe = row_defs_ok
-                        && block.instructions[inst_index]
-                            .implicit_defs
-                            .iter()
-                            .all(|unit| {
-                                ror_row.implicit_defs.contains(unit) || unit_safe_to_write(unit)
-                            });
-                    if src_ok_clean && implicit_safe {
+                            && u32_clean[shl_src.0 as usize]
+                            && (is_masked32
+                                || low32_graph
+                                    .get_or_insert_with(|| {
+                                        Low32UseGraph::build(function, &mem_insts)
+                                    })
+                                    .only_low32_bits_used(function, destination, &is_multi_def)));
+                    let block = &function.blocks[block_index];
+                    let row_defs_ok = ror_row_safe_at(
+                        block,
+                        inst_index,
+                        ror_row,
+                        flag_units,
+                        &flags_live_on_entry,
+                    );
+                    if src_ok_clean && row_defs_ok {
                         // Ensure `shl_src` is not redefined between the earlier shift and here.
                         let start = shl_idx.min(shr_idx) + 1;
                         let redefined = (start..inst_index).any(|prior_index| {
@@ -1267,19 +1288,29 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
 
             if let Some((ror_src, new_kind)) = matched {
                 let destination = dst_opt.expect("combiner has 3 operands");
-                let inst = &mut block.instructions[inst_index];
+                let inst = &mut function.blocks[block_index].instructions[inst_index];
                 inst.kind = new_kind;
                 inst.constraint = keys.extend_integer_word;
                 inst.operands = make_operands(ror_row, &[ror_src, destination]).into();
                 inst.implicit_uses = (ror_row.implicit_uses.as_slice()).into();
                 inst.implicit_defs = (ror_row.implicit_defs.as_slice()).into();
                 inst.clobbers = (ror_row.clobbers.as_slice()).into();
+                rehome_origins.push((id, 2, 1));
+                if matches!(
+                    new_kind,
+                    SelectedInstructionKind::RotateRightI32Immediate { .. }
+                ) && !is_multi_def(destination)
+                    && (destination.0 as usize) < u32_clean.len()
+                {
+                    u32_clean[destination.0 as usize] = true;
+                }
                 any_changed = true;
+                block_changed = true;
             }
 
             // Record shift definitions (and propagate `shl_defs` through `ZeroExtendU32` /
             // 32-bit masks so `(word << (32 - r)) & 0xffff_ffff | (word >> r)` fuses!).
-            let inst_ref = &block.instructions[inst_index];
+            let inst_ref = &function.blocks[block_index].instructions[inst_index];
             if !has_bad_flags && op_len == 2 {
                 let op0 = inst_ref.operands[0].virtual_register;
                 let op1 = inst_ref.operands[1].virtual_register;
@@ -1295,7 +1326,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
                         {
-                            shl_defs.insert(op1.0, (inst_index, op0, shift));
+                            shl_defs.insert(op1.0, (inst_index, op0, shift, false));
                         }
                         SelectedInstructionKind::ShiftRightU64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
@@ -1303,10 +1334,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                             shr_defs.insert(op1.0, (inst_index, op0, shift));
                         }
                         _ if is_u32_mask_kind(inst_ref.kind) => {
-                            if let Some(&(s_idx, s_src, left_shift)) = shl_defs.get(op0.0)
+                            if let Some(&(s_idx, s_src, left_shift, _)) = shl_defs.get(op0.0)
                                 && left_shift < 32
                             {
-                                shl_defs.insert(op1.0, (s_idx, s_src, left_shift));
+                                shl_defs.insert(op1.0, (s_idx, s_src, left_shift, true));
                             }
                         }
                         SelectedInstructionKind::CopyI64 => {
@@ -1322,6 +1353,1334 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                 }
             }
         }
+
+        if block_changed {
+            low32_graph = None;
+            vreg_use_counts = None;
+        }
+
+        // Second pass inside this block: fuse complementary shift pairs across
+        // single-use associative `BitwiseXorI64` trees (e.g. SHA-256 Sigma0/Sigma1
+        // `(e >> 6) ^ (e >> 11) ^ (e >> 25) ^ (e << 26) ^ (e << 21) ^ (e << 7)`).
+        let tree_changed = fuse_xor_tree_rotates_in_block(
+            function,
+            block_index,
+            expected_class,
+            ror_row,
+            keys,
+            flag_units,
+            &flags_live_on_entry,
+            &mem_insts,
+            &is_multi_def,
+            &mut u32_clean,
+            &mut shl_defs,
+            &mut shr_defs,
+            &mut in_block_def,
+            &mut xor_node_of,
+            &mut low32_graph,
+            &mut vreg_use_counts,
+            &mut rehome_origins,
+        );
+        if tree_changed {
+            any_changed = true;
+            low32_graph = None;
+            vreg_use_counts = None;
+        }
+    }
+
+    if !rehome_origins.is_empty() {
+        rehome_origins.sort_unstable_by_key(|&(inst_id, _, _)| inst_id.0);
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        for vreg in &mut contracts.virtual_registers {
+            if let VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand,
+            } = &mut vreg.origin
+                && let Ok(found) = rehome_origins
+                    .binary_search_by_key(&instruction.0, |&(inst_id, _, _)| inst_id.0)
+            {
+                let (_, from_operand, to_operand) = rehome_origins[found];
+                if *operand == from_operand {
+                    *operand = to_operand;
+                }
+            }
+        }
     }
     any_changed
+}
+
+fn ror_row_safe_at(
+    block: &SelectedBlock,
+    inst_index: usize,
+    ror_row: &register_model::RegisterInstructionConstraint,
+    flag_units: &[register_model::RegisterUnitId],
+    flags_live_on_entry: &[bool],
+) -> bool {
+    let unit_safe_to_write = |unit: &register_model::RegisterUnitId| -> bool {
+        if block.instructions[inst_index].implicit_defs.contains(unit)
+            || block.instructions[inst_index].clobbers.contains(unit)
+        {
+            return true;
+        }
+        let mut killed = false;
+        for after in block.instructions[inst_index + 1..]
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            if after.implicit_uses.contains(unit) {
+                return false;
+            }
+            if after.implicit_defs.contains(unit) || after.clobbers.contains(unit) {
+                killed = true;
+                break;
+            }
+        }
+        killed
+            || (flag_units.contains(unit)
+                && super::strength_reduce::flags_dead_into_successors(
+                    &block.terminator,
+                    flags_live_on_entry,
+                ))
+    };
+    ror_row
+        .implicit_defs
+        .iter()
+        .chain(ror_row.clobbers.iter())
+        .all(unit_safe_to_write)
+        && block.instructions[inst_index]
+            .implicit_defs
+            .iter()
+            .all(|unit| ror_row.implicit_defs.contains(unit) || unit_safe_to_write(unit))
+}
+
+fn count_vreg_uses(function: &SelectedFunction) -> Vec<u32> {
+    let vreg_cap = function
+        .virtual_registers
+        .iter()
+        .map(|reg| reg.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut uses = vec![0u32; vreg_cap];
+    for vr in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
+            if let Some(count) = uses.get_mut(vr.id.0 as usize) {
+                *count = count.saturating_add(1);
+            }
+            if let Some(count) = uses.get_mut(register.0 as usize) {
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let selected_instructions::LocalStorageSlotId::Spill { register } = slot.id
+            && let Some(count) = uses.get_mut(register.0 as usize)
+        {
+            *count = count.saturating_add(1);
+        }
+    }
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if op.access.reads()
+                    && let Some(count) = uses.get_mut(op.virtual_register.0 as usize)
+                {
+                    *count = count.saturating_add(1);
+                }
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        for op in &term.operands {
+            if op.access.reads()
+                && let Some(count) = uses.get_mut(op.virtual_register.0 as usize)
+            {
+                *count = count.saturating_add(1);
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            selected_instructions::compaction::successor_registers(succ, |role, reg| {
+                if matches!(
+                    role,
+                    selected_instructions::compaction::EdgeRegister::Argument
+                        | selected_instructions::compaction::EdgeRegister::Case
+                        | selected_instructions::compaction::EdgeRegister::Structural
+                ) && let Some(count) = uses.get_mut(reg.0 as usize)
+                {
+                    *count = count.saturating_add(1);
+                }
+            });
+        }
+    }
+    uses
+}
+
+fn is_clean_xor_node(
+    inst: &SelectedInstruction,
+    expected_class: register_model::RegisterClassId,
+    mem_insts: &StampSet,
+) -> bool {
+    inst.kind == SelectedInstructionKind::BitwiseXorI64
+        && inst.operands.len() == 3
+        && inst.implicit_uses.is_empty()
+        && !mem_insts.contains(inst.id.0)
+        && inst.provenance.edges.is_empty()
+        && !inst.provenance.has_any_obligations()
+        && inst.operands[0].access == RegisterOperandAccess::Use
+        && inst.operands[1].access == RegisterOperandAccess::Use
+        && inst.operands[2].access == RegisterOperandAccess::Def
+        && !inst.operands[2].early_clobber
+        && inst.operands.iter().all(|operand| {
+            operand.fixed_view.is_none()
+                && operand.tied_to.is_none()
+                && operand.class == expected_class
+                && (operand.access == RegisterOperandAccess::Def || !operand.early_clobber)
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fuse_xor_tree_rotates_in_block(
+    function: &mut SelectedFunction,
+    block_index: usize,
+    expected_class: register_model::RegisterClassId,
+    ror_row: &register_model::RegisterInstructionConstraint,
+    keys: &SelectedConstraintKeys,
+    flag_units: &[register_model::RegisterUnitId],
+    flags_live_on_entry: &[bool],
+    mem_insts: &StampSet,
+    is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+    u32_clean: &mut [bool],
+    shl_defs: &mut StampMap<(usize, VirtualRegisterId, u8, bool)>,
+    shr_defs: &mut StampMap<(usize, VirtualRegisterId, u8)>,
+    in_block_def: &mut StampMap<usize>,
+    xor_node_of: &mut StampMap<usize>,
+    low32_graph: &mut Option<Low32UseGraph>,
+    vreg_use_counts: &mut Option<Vec<u32>>,
+    rehome_origins: &mut Vec<(SelectedInstructionId, u16, u16)>,
+) -> bool {
+    let len = function.blocks[block_index].instructions.len();
+    let mut xor_count = 0usize;
+    let mut has_shl_def = false;
+    let mut has_shr_def = false;
+    in_block_def.clear();
+    xor_node_of.clear();
+    for (inst_index, inst) in function.blocks[block_index].instructions.iter().enumerate() {
+        for operand in &inst.operands {
+            if operand.access.writes() {
+                let reg_id = operand.virtual_register.0;
+                in_block_def.insert(reg_id, inst_index);
+                has_shl_def |= shl_defs.contains_key(reg_id);
+                has_shr_def |= shr_defs.contains_key(reg_id);
+            }
+        }
+        if inst.kind == SelectedInstructionKind::BitwiseXorI64 {
+            xor_count += 1;
+            if is_clean_xor_node(inst, expected_class, mem_insts) {
+                let dst = inst.operands[2].virtual_register;
+                if !is_multi_def(dst) {
+                    xor_node_of.insert(dst.0, inst_index);
+                }
+            }
+        }
+    }
+    if xor_count < 2 || !has_shl_def || !has_shr_def {
+        return false;
+    }
+
+    let mut consumed = StampSet::new();
+    let mut any_changed = false;
+    let mut xor_positions: Vec<usize> = Vec::new();
+    let mut leaves: Vec<VirtualRegisterId> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+
+    for root_index in (0..len).rev() {
+        if consumed.contains(root_index as u32) {
+            continue;
+        }
+        let root_ok = {
+            let inst = &function.blocks[block_index].instructions[root_index];
+            is_clean_xor_node(inst, expected_class, mem_insts)
+                && !is_multi_def(inst.operands[2].virtual_register)
+        };
+        if !root_ok {
+            continue;
+        }
+        let use_counts = vreg_use_counts.get_or_insert_with(|| count_vreg_uses(function));
+        xor_positions.clear();
+        leaves.clear();
+        stack.clear();
+        stack.push(root_index);
+        while let Some(node_index) = stack.pop() {
+            xor_positions.push(node_index);
+            let node_operands = &function.blocks[block_index].instructions[node_index].operands;
+            for input in [
+                node_operands[0].virtual_register,
+                node_operands[1].virtual_register,
+            ] {
+                if let Some(&child_index) = xor_node_of.get(input.0)
+                    && child_index < node_index
+                    && !consumed.contains(child_index as u32)
+                    && use_counts.get(input.0 as usize).copied().unwrap_or(0) == 1
+                {
+                    stack.push(child_index);
+                } else {
+                    leaves.push(input);
+                }
+            }
+        }
+        if xor_positions.len() < 2 {
+            continue;
+        }
+        let mut has_shl_leaf = false;
+        let mut has_shr_leaf = false;
+        for &leaf in &leaves {
+            has_shl_leaf |= shl_defs.get(leaf.0).is_some();
+            has_shr_leaf |= shr_defs.get(leaf.0).is_some();
+        }
+        if !has_shl_leaf || !has_shr_leaf {
+            continue;
+        }
+        xor_positions.sort_unstable();
+        let tree_len = xor_positions.len();
+        let root_dst = function.blocks[block_index].instructions[xor_positions[tree_len - 1]]
+            .operands[2]
+            .virtual_register;
+        let mut leaf_used = vec![false; leaves.len()];
+        let mut pairs: Vec<(VirtualRegisterId, SelectedInstructionKind, usize)> = Vec::new();
+        let mut root_low32_only: Option<bool> = None;
+
+        for shr_pos in 0..leaves.len() {
+            if leaf_used[shr_pos] {
+                continue;
+            }
+            let Some(&(shr_idx, shr_src, right_shift)) = shr_defs.get(leaves[shr_pos].0) else {
+                continue;
+            };
+            if is_multi_def(shr_src) {
+                continue;
+            }
+            let mut matched_shl: Option<(usize, SelectedInstructionKind)> = None;
+            for shl_pos in 0..leaves.len() {
+                if leaf_used[shl_pos] || shl_pos == shr_pos {
+                    continue;
+                }
+                let Some(&(_shl_idx, shl_src, left_shift, is_masked32)) =
+                    shl_defs.get(leaves[shl_pos].0)
+                else {
+                    continue;
+                };
+                if shl_src != shr_src {
+                    continue;
+                }
+                let sum = u16::from(left_shift) + u16::from(right_shift);
+                if sum == 64 && (1..=63).contains(&right_shift) {
+                    matched_shl = Some((
+                        shl_pos,
+                        SelectedInstructionKind::RotateRightI64Immediate { shift: right_shift },
+                    ));
+                    break;
+                }
+                if sum == 32
+                    && (1..=31).contains(&right_shift)
+                    && (shr_src.0 as usize) < u32_clean.len()
+                    && u32_clean[shr_src.0 as usize]
+                {
+                    let result_ok = is_masked32 || {
+                        *root_low32_only.get_or_insert_with(|| {
+                            low32_graph
+                                .get_or_insert_with(|| Low32UseGraph::build(function, mem_insts))
+                                .only_low32_bits_used(function, root_dst, is_multi_def)
+                        })
+                    };
+                    if result_ok {
+                        matched_shl = Some((
+                            shl_pos,
+                            SelectedInstructionKind::RotateRightI32Immediate { shift: right_shift },
+                        ));
+                        break;
+                    }
+                }
+            }
+            if let Some((shl_pos, new_kind)) = matched_shl {
+                leaf_used[shr_pos] = true;
+                leaf_used[shl_pos] = true;
+                let src_def_pos = in_block_def.get(shr_src.0).copied().unwrap_or(0);
+                let _ = shr_idx;
+                pairs.push((shr_src, new_kind, src_def_pos));
+            }
+        }
+        if pairs.is_empty() {
+            continue;
+        }
+        pairs.sort_unstable_by_key(|&(_, _, src_def_pos)| src_def_pos);
+
+        // Verify placement order and implicit-unit safety before mutating.
+        let pair_count = pairs.len();
+        let block = &function.blocks[block_index];
+        let mut safe = true;
+        for (pair_index, &(src, _, _)) in pairs.iter().enumerate() {
+            let slot_index = xor_positions[pair_index];
+            if let Some(&def_pos) = in_block_def.get(src.0)
+                && def_pos >= slot_index
+            {
+                safe = false;
+                break;
+            }
+            if !ror_row_safe_at(block, slot_index, ror_row, flag_units, flags_live_on_entry) {
+                safe = false;
+                break;
+            }
+        }
+        if !safe {
+            continue;
+        }
+
+        let tree_start = xor_positions[0];
+        let tree_end = xor_positions[tree_len - 1];
+        let mut unmatched: Vec<(Option<usize>, VirtualRegisterId)> = Vec::new();
+        for (leaf_index, &leaf) in leaves.iter().enumerate() {
+            if !leaf_used[leaf_index] {
+                if is_multi_def(leaf)
+                    && (tree_start..=tree_end).any(|inst_pos| {
+                        block.instructions[inst_pos].operands.iter().any(|operand| {
+                            operand.access.writes() && operand.virtual_register == leaf
+                        })
+                    })
+                {
+                    safe = false;
+                    break;
+                }
+                unmatched.push((in_block_def.get(leaf.0).copied(), leaf));
+            }
+        }
+        if !safe {
+            continue;
+        }
+        unmatched.sort_unstable_by_key(|&(def_pos, _)| def_pos.unwrap_or(0));
+
+        // Build schedule of operands for `xor_positions[pair_count..tree_len]`.
+        let mut rotated_vregs: Vec<VirtualRegisterId> = Vec::with_capacity(pair_count);
+        for &slot_index in &xor_positions[..pair_count] {
+            rotated_vregs.push(block.instructions[slot_index].operands[2].virtual_register);
+        }
+        let mut ready_items: Vec<(Option<usize>, VirtualRegisterId)> =
+            Vec::with_capacity(pair_count + unmatched.len());
+        for (pair_index, &ror_vreg) in rotated_vregs.iter().enumerate() {
+            ready_items.push((Some(xor_positions[pair_index]), ror_vreg));
+        }
+        ready_items.extend(unmatched);
+        ready_items.sort_unstable_by_key(|&(def_pos, _)| def_pos.unwrap_or(0));
+
+        let xor_slot_count = tree_len - pair_count;
+        debug_assert_eq!(ready_items.len(), xor_slot_count + 1);
+        let mut xor_schedule: Vec<(VirtualRegisterId, VirtualRegisterId)> =
+            Vec::with_capacity(xor_slot_count);
+        let (mut acc_def, mut acc_vreg) = ready_items[0];
+        for (step_index, &(next_def, next_vreg)) in ready_items[1..].iter().enumerate() {
+            let slot_index = xor_positions[pair_count + step_index];
+            if acc_def.is_some_and(|pos| pos >= slot_index)
+                || next_def.is_some_and(|pos| pos >= slot_index)
+            {
+                safe = false;
+                break;
+            }
+            xor_schedule.push((acc_vreg, next_vreg));
+            acc_def = Some(slot_index);
+            acc_vreg = block.instructions[slot_index].operands[2].virtual_register;
+        }
+        if !safe {
+            continue;
+        }
+
+        // All invariants verified — rewrite in place while keeping each remaining
+        // XOR slot's own constraint, implicit units, clobbers, and provenance.
+        for &slot_index in &xor_positions {
+            consumed.insert(slot_index as u32);
+        }
+        for (pair_index, &(ror_src, new_kind, _)) in pairs.iter().enumerate() {
+            let slot_index = xor_positions[pair_index];
+            let inst = &mut function.blocks[block_index].instructions[slot_index];
+            let dst = inst.operands[2].virtual_register;
+            let inst_id = inst.id;
+            inst.kind = new_kind;
+            inst.constraint = keys.extend_integer_word;
+            inst.operands = make_operands(ror_row, &[ror_src, dst]).into();
+            inst.implicit_uses = (ror_row.implicit_uses.as_slice()).into();
+            inst.implicit_defs = (ror_row.implicit_defs.as_slice()).into();
+            inst.clobbers = (ror_row.clobbers.as_slice()).into();
+            rehome_origins.push((inst_id, 2, 1));
+            if (dst.0 as usize) < u32_clean.len() {
+                u32_clean[dst.0 as usize] = matches!(
+                    new_kind,
+                    SelectedInstructionKind::RotateRightI32Immediate { .. }
+                );
+            }
+        }
+        for (step_index, &(lhs, rhs)) in xor_schedule.iter().enumerate() {
+            let slot_index = xor_positions[pair_count + step_index];
+            let inst = &mut function.blocks[block_index].instructions[slot_index];
+            inst.operands[0].virtual_register = lhs;
+            inst.operands[1].virtual_register = rhs;
+        }
+        any_changed = true;
+    }
+    any_changed
+}
+
+struct Low32UseGraph {
+    read_sites: Vec<Vec<(usize, usize)>>,
+    edge_targets: Vec<Vec<VirtualRegisterId>>,
+    used_in_terminator: Vec<bool>,
+    is_block_param: Vec<bool>,
+    inst_def_count: Vec<u32>,
+    mem_insts: StampSet,
+}
+
+impl Low32UseGraph {
+    fn build(function: &SelectedFunction, mem_insts: &StampSet) -> Self {
+        let vreg_cap = function
+            .virtual_registers
+            .iter()
+            .map(|reg| reg.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut read_sites: Vec<Vec<(usize, usize)>> = vec![Vec::new(); vreg_cap];
+        let mut edge_targets: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); vreg_cap];
+        let mut used_in_terminator = vec![false; vreg_cap];
+        let mut is_block_param = vec![false; vreg_cap];
+        let mut inst_def_count = vec![0u32; vreg_cap];
+
+        for reg in &function.virtual_registers {
+            let reg_index = reg.id.0 as usize;
+            if reg_index < vreg_cap
+                && matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+            {
+                is_block_param[reg_index] = true;
+            }
+            if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+                if reg_index < vreg_cap {
+                    used_in_terminator[reg_index] = true;
+                }
+                let spill_index = register.0 as usize;
+                if spill_index < vreg_cap {
+                    used_in_terminator[spill_index] = true;
+                }
+            }
+        }
+        for slot in &function.local_storage_slots {
+            if let selected_instructions::LocalStorageSlotId::Spill { register } = slot.id {
+                let spill_index = register.0 as usize;
+                if spill_index < vreg_cap {
+                    used_in_terminator[spill_index] = true;
+                }
+            }
+        }
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let term = terminator_instruction(&block.terminator);
+            for operand in &term.operands {
+                let reg_index = operand.virtual_register.0 as usize;
+                if reg_index < vreg_cap {
+                    if operand.access.writes() {
+                        inst_def_count[reg_index] = inst_def_count[reg_index].saturating_add(1);
+                    }
+                    if operand.access.reads() {
+                        used_in_terminator[reg_index] = true;
+                    }
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let selected_instructions::SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        let arg_index = argument.0 as usize;
+                        if arg_index < vreg_cap {
+                            edge_targets[arg_index].push(parameter);
+                        }
+                    }
+                }
+                selected_instructions::compaction::successor_registers(succ, |role, reg| {
+                    if matches!(
+                        role,
+                        selected_instructions::compaction::EdgeRegister::Case
+                            | selected_instructions::compaction::EdgeRegister::Structural
+                    ) {
+                        let reg_index = reg.0 as usize;
+                        if reg_index < vreg_cap {
+                            used_in_terminator[reg_index] = true;
+                        }
+                    }
+                });
+            }
+            for (inst_index, inst) in block.instructions.iter().enumerate() {
+                for operand in &inst.operands {
+                    let reg_index = operand.virtual_register.0 as usize;
+                    if reg_index >= vreg_cap {
+                        continue;
+                    }
+                    if operand.access.writes() {
+                        inst_def_count[reg_index] = inst_def_count[reg_index].saturating_add(1);
+                    }
+                    if operand.access.reads() {
+                        let list = &mut read_sites[reg_index];
+                        if list.last().copied() != Some((block_index, inst_index)) {
+                            list.push((block_index, inst_index));
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            read_sites,
+            edge_targets,
+            used_in_terminator,
+            is_block_param,
+            inst_def_count,
+            mem_insts: mem_insts.clone(),
+        }
+    }
+
+    fn only_low32_bits_used(
+        &self,
+        function: &SelectedFunction,
+        root: VirtualRegisterId,
+        is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+    ) -> bool {
+        let mut worklist = vec![root];
+        let mut seen = StampSet::new();
+        seen.insert(root.0);
+        while let Some(vreg) = worklist.pop() {
+            let reg_index = vreg.0 as usize;
+            if reg_index >= self.read_sites.len() {
+                return false;
+            }
+            if is_multi_def(vreg)
+                && !(self.is_block_param[reg_index] && self.inst_def_count[reg_index] == 0)
+            {
+                return false;
+            }
+            if self.used_in_terminator[reg_index] {
+                return false;
+            }
+            let mut saw_use = false;
+            for &(block_index, inst_index) in &self.read_sites[reg_index] {
+                let inst = &function.blocks[block_index].instructions[inst_index];
+                if inst.operands.iter().any(|operand| {
+                    operand.virtual_register == vreg
+                        && operand.access == RegisterOperandAccess::UseDef
+                }) {
+                    return false;
+                }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "narrow stores only persist low 8/16/32 bits when vreg is strictly the stored value"
+                )]
+                let is_narrow_store_value = match inst.kind {
+                    SelectedInstructionKind::Store { byte_size, .. }
+                        if byte_size < 8 && inst.operands.len() == 2 =>
+                    {
+                        inst.operands[0].virtual_register != vreg
+                            && inst.operands[1].virtual_register == vreg
+                            && inst.operands[1].access == RegisterOperandAccess::Use
+                    }
+                    SelectedInstructionKind::StoreIndexed { byte_size, .. }
+                        if byte_size < 8 && inst.operands.len() == 3 =>
+                    {
+                        inst.operands[0].virtual_register != vreg
+                            && inst.operands[1].virtual_register != vreg
+                            && inst.operands[2].virtual_register == vreg
+                            && inst.operands[2].access == RegisterOperandAccess::Use
+                    }
+                    SelectedInstructionKind::Store8Frame { .. }
+                    | SelectedInstructionKind::Store16Frame { .. }
+                    | SelectedInstructionKind::Store32Frame { .. }
+                        if inst.operands.len() == 1 =>
+                    {
+                        inst.operands[0].virtual_register == vreg
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                    }
+                    _ => false,
+                };
+                if is_narrow_store_value {
+                    saw_use = true;
+                    continue;
+                }
+                if self.mem_insts.contains(inst.id.0) {
+                    return false;
+                }
+                saw_use = true;
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "fail-closed check for consumers that discard bits 32..63"
+                )]
+                match inst.kind {
+                    SelectedInstructionKind::ZeroExtendU8
+                    | SelectedInstructionKind::ZeroExtendU16
+                    | SelectedInstructionKind::ZeroExtendU32
+                    | SelectedInstructionKind::SignExtendI8
+                    | SelectedInstructionKind::SignExtendI16
+                    | SelectedInstructionKind::SignExtendI32
+                        if inst.operands.len() == 2
+                            && inst.operands[0].virtual_register == vreg
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def => {}
+                    SelectedInstructionKind::BitwiseAndI64Mask { width }
+                        if width <= 32
+                            && inst.operands.len() == 2
+                            && inst.operands[0].virtual_register == vreg
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def => {}
+                    SelectedInstructionKind::BitwiseAndI64Immediate { mask }
+                        if mask <= 0xffff_ffff
+                            && inst.operands.len() == 2
+                            && inst.operands[0].virtual_register == vreg
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def => {}
+                    SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::BitwiseNotI64
+                    | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+                    | SelectedInstructionKind::BitwiseXorI64Immediate { .. }
+                    | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                    | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+                    | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                        if inst.operands.len() == 2
+                            && inst.operands[0].virtual_register == vreg
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def =>
+                    {
+                        let next = inst.operands[1].virtual_register;
+                        if is_multi_def(next) {
+                            return false;
+                        }
+                        if seen.insert(next.0) {
+                            worklist.push(next);
+                        }
+                    }
+                    SelectedInstructionKind::BitwiseOrI64
+                    | SelectedInstructionKind::BitwiseXorI64
+                    | SelectedInstructionKind::BitwiseAndI64
+                    | SelectedInstructionKind::WrappingAddI64
+                    | SelectedInstructionKind::WrappingSubtractI64
+                    | SelectedInstructionKind::WrappingMultiplyI64
+                        if inst.operands.len() == 3
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Use
+                            && inst.operands[2].access == RegisterOperandAccess::Def =>
+                    {
+                        let next = inst.operands[2].virtual_register;
+                        if is_multi_def(next) {
+                            return false;
+                        }
+                        if seen.insert(next.0) {
+                            worklist.push(next);
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            for &parameter in &self.edge_targets[reg_index] {
+                saw_use = true;
+                if seen.insert(parameter.0) {
+                    worklist.push(parameter);
+                }
+            }
+            if !saw_use && vreg != root {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+fn dst_only_low32_bits_used(
+    function: &SelectedFunction,
+    root: VirtualRegisterId,
+    is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+    mem_insts: &StampSet,
+) -> bool {
+    Low32UseGraph::build(function, mem_insts).only_low32_bits_used(function, root, is_multi_def)
+}
+
+#[cfg(test)]
+mod rotate_fusion_tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstructionProvenance, SelectedOperand, SelectedTerminator,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    fn make_vreg(
+        id: u32,
+        class: RegisterClassId,
+        scalar_type: ScalarType,
+        origin: VirtualRegisterOrigin,
+    ) -> VirtualRegister {
+        VirtualRegister {
+            id: VirtualRegisterId(id),
+            class,
+            scalar_type,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        }
+    }
+
+    fn make_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        constraint: RegisterConstraintKey,
+        operands: Vec<SelectedOperand>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn operand(
+        slot: u16,
+        reg: u32,
+        class: RegisterClassId,
+        access: RegisterOperandAccess,
+    ) -> SelectedOperand {
+        SelectedOperand {
+            operand: slot,
+            virtual_register: VirtualRegisterId(reg),
+            class,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn build_rotate_function(
+        class: RegisterClassId,
+        keys: &SelectedConstraintKeys,
+        xor_mask: u64,
+        mask_shl: bool,
+        mask_result: bool,
+        use_def_self_read: bool,
+    ) -> SelectedFunction {
+        let u32_ty = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        );
+        let u64_ty = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+        );
+        let entry_block = SelectedBlockId(0);
+        let mut insts = vec![
+            make_inst(
+                0,
+                SelectedInstructionKind::BitwiseXorI64Immediate { mask: xor_mask },
+                keys.extend_integer_word,
+                vec![
+                    operand(0, 0, class, RegisterOperandAccess::Use),
+                    operand(1, 1, class, RegisterOperandAccess::Def),
+                ],
+            ),
+            make_inst(
+                1,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 16 },
+                keys.extend_integer_word,
+                vec![
+                    operand(0, 1, class, RegisterOperandAccess::Use),
+                    operand(1, 2, class, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let mut shl_reg = 2u32;
+        let mut next_id = 2u32;
+        if mask_shl {
+            insts.push(make_inst(
+                next_id,
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xffff_ffff },
+                keys.extend_integer_word,
+                vec![
+                    operand(0, shl_reg, class, RegisterOperandAccess::Use),
+                    operand(1, 3, class, RegisterOperandAccess::Def),
+                ],
+            ));
+            shl_reg = 3;
+            next_id += 1;
+        }
+        insts.push(make_inst(
+            next_id,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 16 },
+            keys.extend_integer_word,
+            vec![
+                operand(0, 1, class, RegisterOperandAccess::Use),
+                operand(1, 4, class, RegisterOperandAccess::Def),
+            ],
+        ));
+        next_id += 1;
+        insts.push(make_inst(
+            next_id,
+            SelectedInstructionKind::BitwiseOrI64,
+            keys.subtract_i64,
+            vec![
+                operand(0, shl_reg, class, RegisterOperandAccess::Use),
+                operand(1, 4, class, RegisterOperandAccess::Use),
+                operand(2, 5, class, RegisterOperandAccess::Def),
+            ],
+        ));
+        next_id += 1;
+        let mut return_reg = 5u32;
+        if mask_result {
+            insts.push(make_inst(
+                next_id,
+                SelectedInstructionKind::ZeroExtendU32,
+                keys.copy_i64,
+                vec![
+                    operand(0, 5, class, RegisterOperandAccess::Use),
+                    operand(1, 6, class, RegisterOperandAccess::Def),
+                ],
+            ));
+            return_reg = 6;
+            next_id += 1;
+        }
+        if use_def_self_read {
+            insts.push(make_inst(
+                next_id,
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                vec![
+                    operand(0, 5, class, RegisterOperandAccess::UseDef),
+                    operand(1, 0, class, RegisterOperandAccess::Use),
+                ],
+            ));
+        }
+        let return_inst = make_inst(
+            99,
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            vec![operand(0, return_reg, class, RegisterOperandAccess::Use)],
+        );
+        let vregs = vec![
+            make_vreg(
+                0,
+                class,
+                u32_ty,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            make_vreg(
+                1,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+            ),
+            make_vreg(
+                2,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 0,
+                },
+            ),
+            make_vreg(
+                3,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 0,
+                },
+            ),
+            make_vreg(
+                4,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 0,
+                },
+            ),
+            make_vreg(
+                5,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(4),
+                    operand: 0,
+                },
+            ),
+            make_vreg(
+                6,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(5),
+                    operand: 0,
+                },
+            ),
+        ];
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block,
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: entry_block,
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions: insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: return_inst,
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                },
+            }]),
+        }
+    }
+
+    #[test]
+    fn rotate_right_32_fusion_respects_mask_xor_cleanliness_and_use_def_reads() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = environment.selected_keys();
+        let class = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+
+        let has_ror32 = |function: &SelectedFunction| {
+            function.blocks[0].instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::RotateRightI32Immediate { shift: 16 }
+                )
+            })
+        };
+
+        let mut masked_shl = build_rotate_function(class, &keys, 0x40, true, false, false);
+        assert!(fuse_rotate_right_in_place(
+            &mut masked_shl,
+            &environment,
+            &keys,
+            |_| false
+        ));
+        assert!(has_ror32(&masked_shl));
+
+        let mut masked_result = build_rotate_function(class, &keys, 0x40, false, true, false);
+        assert!(fuse_rotate_right_in_place(
+            &mut masked_result,
+            &environment,
+            &keys,
+            |_| false
+        ));
+        assert!(has_ror32(&masked_result));
+
+        let mut escaping_unmasked = build_rotate_function(class, &keys, 0x40, false, false, false);
+        assert!(!fuse_rotate_right_in_place(
+            &mut escaping_unmasked,
+            &environment,
+            &keys,
+            |_| false
+        ));
+        assert!(!has_ror32(&escaping_unmasked));
+
+        let mut dirty_xor = build_rotate_function(class, &keys, 0x1_0000_0040, true, false, false);
+        assert!(!fuse_rotate_right_in_place(
+            &mut dirty_xor,
+            &environment,
+            &keys,
+            |_| false
+        ));
+        assert!(!has_ror32(&dirty_xor));
+
+        let mut use_def_escape = build_rotate_function(class, &keys, 0x40, false, false, true);
+        assert!(!dst_only_low32_bits_used(
+            &use_def_escape,
+            VirtualRegisterId(5),
+            &|_| false,
+            &StampSet::new()
+        ));
+        assert!(!fuse_rotate_right_in_place(
+            &mut use_def_escape,
+            &environment,
+            &keys,
+            |_| false
+        ));
+        assert!(!has_ror32(&use_def_escape));
+    }
+
+    fn build_sigma1_xor_tree_function(
+        class: RegisterClassId,
+        keys: &SelectedConstraintKeys,
+        mask_input: bool,
+        mask_output: bool,
+        shift_right_output: bool,
+    ) -> SelectedFunction {
+        let u64_ty = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+        );
+        let entry_block = SelectedBlockId(0);
+        let mut insts = Vec::new();
+        let mut vregs = vec![make_vreg(
+            0,
+            class,
+            u64_ty,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+        )];
+        let mut next_inst = 0u32;
+        let mut next_vreg = 1u32;
+        let mut push_inst = |kind, constraint, ops: Vec<(u16, u32, RegisterOperandAccess)>| {
+            let id = next_inst;
+            next_inst += 1;
+            let op_recs = ops
+                .into_iter()
+                .map(|(slot, reg, access)| operand(slot, reg, class, access))
+                .collect();
+            insts.push(make_inst(id, kind, constraint, op_recs));
+            SelectedInstructionId(id)
+        };
+        let mut new_vreg = |id: u32, inst_id: SelectedInstructionId, op_slot: u16| {
+            vregs.push(make_vreg(
+                id,
+                class,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: inst_id,
+                    operand: op_slot,
+                },
+            ));
+            id
+        };
+
+        let src_reg = if mask_input {
+            let dst = next_vreg;
+            next_vreg += 1;
+            let id = push_inst(
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xffff_ffff },
+                keys.extend_integer_word,
+                vec![
+                    (0, 0, RegisterOperandAccess::Use),
+                    (1, dst, RegisterOperandAccess::Def),
+                ],
+            );
+            new_vreg(dst, id, 1)
+        } else {
+            0
+        };
+        let mut shift_regs = [0u32; 6];
+        let shifts = [
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 6 },
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 11 },
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 25 },
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 26 },
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 21 },
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 7 },
+        ];
+        for (slot, kind) in shifts.into_iter().enumerate() {
+            let dst = next_vreg;
+            next_vreg += 1;
+            let id = push_inst(
+                kind,
+                keys.extend_integer_word,
+                vec![
+                    (0, src_reg, RegisterOperandAccess::Use),
+                    (1, dst, RegisterOperandAccess::Def),
+                ],
+            );
+            shift_regs[slot] = new_vreg(dst, id, 1);
+        }
+        let mut acc = shift_regs[0];
+        for &rhs in &shift_regs[1..] {
+            let dst = next_vreg;
+            next_vreg += 1;
+            let id = push_inst(
+                SelectedInstructionKind::BitwiseXorI64,
+                keys.subtract_i64,
+                vec![
+                    (0, acc, RegisterOperandAccess::Use),
+                    (1, rhs, RegisterOperandAccess::Use),
+                    (2, dst, RegisterOperandAccess::Def),
+                ],
+            );
+            acc = new_vreg(dst, id, 2);
+        }
+        let mut ret_reg = acc;
+        if mask_output {
+            let sum_dst = next_vreg;
+            next_vreg += 1;
+            let sum_id = push_inst(
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                vec![
+                    (0, acc, RegisterOperandAccess::Use),
+                    (1, 0, RegisterOperandAccess::Use),
+                    (2, sum_dst, RegisterOperandAccess::Def),
+                ],
+            );
+            let sum_reg = new_vreg(sum_dst, sum_id, 2);
+            let mask_dst = next_vreg;
+            let mask_id = push_inst(
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xffff_ffff },
+                keys.extend_integer_word,
+                vec![
+                    (0, sum_reg, RegisterOperandAccess::Use),
+                    (1, mask_dst, RegisterOperandAccess::Def),
+                ],
+            );
+            ret_reg = new_vreg(mask_dst, mask_id, 1);
+        } else if shift_right_output {
+            let shr_dst = next_vreg;
+            let shr_id = push_inst(
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 1 },
+                keys.extend_integer_word,
+                vec![
+                    (0, acc, RegisterOperandAccess::Use),
+                    (1, shr_dst, RegisterOperandAccess::Def),
+                ],
+            );
+            ret_reg = new_vreg(shr_dst, shr_id, 1);
+        }
+        let return_inst = make_inst(
+            999,
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            vec![operand(0, ret_reg, class, RegisterOperandAccess::Use)],
+        );
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block,
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: entry_block,
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions: insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: return_inst,
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                },
+            }]),
+        }
+    }
+
+    #[test]
+    fn associative_xor_tree_fuses_sigma1_rotates_on_x86_64_and_aarch64() {
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+
+            let mut positive = build_sigma1_xor_tree_function(class, &keys, true, true, false);
+            let work_item = operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(
+                    semantic_vocabulary::OperationId::new(1).unwrap(),
+                ),
+                units: 3,
+            };
+            let internal_xor = positive.blocks[0]
+                .instructions
+                .iter_mut()
+                .find(|inst| inst.kind == SelectedInstructionKind::BitwiseXorI64)
+                .unwrap();
+            internal_xor.provenance.work.push(work_item);
+            assert!(
+                fuse_rotate_right_in_place(&mut positive, &environment, &keys, |_| false),
+                "expected Sigma1 XOR tree to fuse on {:?}",
+                target.architecture
+            );
+            assert!(
+                positive.blocks[0]
+                    .instructions
+                    .iter()
+                    .any(|inst| inst.provenance.work == vec![work_item]),
+                "expected in-place XOR tree fusion to preserve internal work provenance"
+            );
+            let mut ror_shifts: Vec<u8> = positive.blocks[0]
+                .instructions
+                .iter()
+                .filter_map(|inst| {
+                    if let SelectedInstructionKind::RotateRightI32Immediate { shift } = inst.kind {
+                        Some(shift)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            ror_shifts.sort_unstable();
+            assert_eq!(ror_shifts, vec![6, 11, 25]);
+            let xor_count = positive.blocks[0]
+                .instructions
+                .iter()
+                .filter(|inst| inst.kind == SelectedInstructionKind::BitwiseXorI64)
+                .count();
+            assert_eq!(xor_count, 2);
+            selected_instructions::verify_selected_function_invariants(&positive).unwrap();
+
+            let mut dirty_input = build_sigma1_xor_tree_function(class, &keys, false, true, false);
+            assert!(!fuse_rotate_right_in_place(
+                &mut dirty_input,
+                &environment,
+                &keys,
+                |_| false
+            ));
+
+            let mut unmasked_return =
+                build_sigma1_xor_tree_function(class, &keys, true, false, false);
+            assert!(!fuse_rotate_right_in_place(
+                &mut unmasked_return,
+                &environment,
+                &keys,
+                |_| false
+            ));
+
+            let mut shr_consumer = build_sigma1_xor_tree_function(class, &keys, true, false, true);
+            assert!(!fuse_rotate_right_in_place(
+                &mut shr_consumer,
+                &environment,
+                &keys,
+                |_| false
+            ));
+        }
+    }
 }

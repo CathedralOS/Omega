@@ -9,7 +9,8 @@ mod local_slot_forwarding;
 
 use float_constant_hoist::{delete_dead_pure_materializations, hoist_loop_float_constants};
 use local_slot_forwarding::{
-    eliminate_dead_local_slot_stores_with_indexes, forward_local_slot_loads_with_cfg_scratch,
+    LocalSlotScratch, eliminate_dead_local_slot_stores_with_indexes,
+    forward_local_slot_loads_with_cfg_scratch,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -172,7 +173,9 @@ pub(crate) struct CleanupScratch {
         crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedRangesScratch,
     desc_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)>,
     available_words: Vec<(DescriptorWordKey, VirtualRegisterId)>,
+    local_slot: LocalSlotScratch,
     pure_cse: PureCseScratch,
+    pub(crate) compaction: selected_instructions::compaction::CompactionScratch,
 }
 
 impl CleanupScratch {
@@ -577,6 +580,7 @@ pub(crate) fn cleanup(
         cfg_scratch,
         &mut index_pool,
         foreign_call_ops,
+        &mut scratch.local_slot,
     ) {
         any_changed = true;
     }
@@ -585,6 +589,7 @@ pub(crate) fn cleanup(
         shared_cfg.as_ref(),
         &mut index_pool,
         foreign_call_ops,
+        &mut scratch.local_slot,
     ) {
         any_changed = true;
     }
@@ -623,11 +628,21 @@ pub(crate) fn cleanup(
     }
 
     if let Some(flags) = register_flags {
-        selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags_and_scratch(
+            function,
+            flags,
+            &mut scratch.compaction,
+        );
     } else {
-        selected_instructions::compaction::prune_dead_metadata(function);
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            &mut scratch.compaction,
+        );
     }
-    selected_instructions::compaction::renumber_function(function);
+    selected_instructions::compaction::renumber_function_with_scratch(
+        function,
+        &mut scratch.compaction,
+    );
 }
 
 fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]) {
@@ -1974,48 +1989,104 @@ fn try_stage_merged_provenance(
     true
 }
 
-fn can_move_provenance_between(
-    block: &selected_instructions::SelectedBlock,
-    settlements: &[selected_instructions::SelectedBoundarySettlement],
-    src_pos: usize,
-    dst_pos: usize,
-    has_work: bool,
-    has_obl: bool,
-) -> bool {
-    let has_work_or_obl = has_work || has_obl;
-    if !settlements.is_empty() {
-        let (lo_s, hi_s) = if src_pos <= dst_pos {
-            (src_pos + 1, dst_pos)
-        } else {
-            (dst_pos, src_pos)
-        };
-        if settlements.iter().any(|s| {
-            if s.block != block.id {
+#[derive(Default)]
+struct ProvenanceBarrierPrefix {
+    ready: bool,
+    has_block_settlements: bool,
+    barrier_prefix: Vec<u32>,
+    settlement_prefix: Vec<u32>,
+}
+
+impl ProvenanceBarrierPrefix {
+    #[inline]
+    fn reset_block(&mut self) {
+        self.ready = false;
+        self.has_block_settlements = false;
+    }
+
+    fn ensure_built(
+        &mut self,
+        block: &selected_instructions::SelectedBlock,
+        settlements: &[selected_instructions::SelectedBoundarySettlement],
+    ) {
+        if self.ready {
+            return;
+        }
+        let len = block.instructions.len();
+        self.barrier_prefix.clear();
+        self.barrier_prefix.reserve(len + 1);
+        self.barrier_prefix.push(0);
+        let mut barrier_count = 0u32;
+        for inst in &block.instructions {
+            if inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap {
+                barrier_count += 1;
+            }
+            self.barrier_prefix.push(barrier_count);
+        }
+        self.has_block_settlements = false;
+        if !settlements.is_empty() {
+            let need = len + 2;
+            self.settlement_prefix.clear();
+            self.settlement_prefix.resize(need, 0u32);
+            for settlement in settlements {
+                if settlement.block == block.id {
+                    let idx = settlement.instruction_index as usize;
+                    if idx <= len {
+                        self.settlement_prefix[idx + 1] += 1;
+                        self.has_block_settlements = true;
+                    }
+                }
+            }
+            if self.has_block_settlements {
+                for pos in 1..need {
+                    self.settlement_prefix[pos] += self.settlement_prefix[pos - 1];
+                }
+            }
+        }
+        self.ready = true;
+    }
+
+    #[inline]
+    fn can_move_between(
+        &mut self,
+        block: &selected_instructions::SelectedBlock,
+        settlements: &[selected_instructions::SelectedBoundarySettlement],
+        src_pos: usize,
+        dst_pos: usize,
+        has_work: bool,
+        has_obl: bool,
+    ) -> bool {
+        let has_work_or_obl = has_work || has_obl;
+        if settlements.is_empty() && (!has_work_or_obl || src_pos == dst_pos) {
+            return true;
+        }
+        self.ensure_built(block, settlements);
+        if self.has_block_settlements {
+            if self.settlement_prefix[src_pos + 1] != self.settlement_prefix[src_pos] {
                 return false;
             }
-            let idx = s.instruction_index as usize;
-            idx == src_pos || (has_work_or_obl && idx >= lo_s && idx <= hi_s)
-        }) {
-            return false;
+            if has_work_or_obl {
+                let (lo_s, hi_s) = if src_pos <= dst_pos {
+                    (src_pos + 1, dst_pos)
+                } else {
+                    (dst_pos, src_pos)
+                };
+                if lo_s <= hi_s && self.settlement_prefix[hi_s + 1] != self.settlement_prefix[lo_s]
+                {
+                    return false;
+                }
+            }
         }
-    }
-    if !has_work_or_obl || src_pos == dst_pos {
-        return true;
-    }
-    let range = if src_pos < dst_pos {
-        (src_pos + 1)..dst_pos
-    } else {
-        dst_pos..src_pos
-    };
-    // Within a straight-line basic block with no intervening calls, barriers,
-    // traps, or boundary settlements, moving static obligation/work provenance
-    // across total non-call instructions is observationally equivalent.
-    for mid in &block.instructions[range] {
-        if mid.kind.is_call_or_barrier() || mid.kind.effect().may_trap {
-            return false;
+        if !has_work_or_obl || src_pos == dst_pos {
+            return true;
         }
+        let range = if src_pos < dst_pos {
+            (src_pos + 1)..dst_pos
+        } else {
+            dst_pos..src_pos
+        };
+        self.barrier_prefix[range.end] == self.barrier_prefix[range.start]
     }
-    true
 }
 
 fn flush_merged_terminator_provenance(

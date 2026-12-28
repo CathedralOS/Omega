@@ -9,10 +9,10 @@ use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, inst
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
-    SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
-    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
-    VirtualRegisterOrigin, terminator_instruction,
+    SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+    SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator, VirtualRegisterOrigin,
+    terminator_instruction,
 };
 use semantic_vocabulary::BlockId;
 
@@ -149,6 +149,9 @@ pub(crate) struct CfgCleanupScratch {
     fallthrough_pred_counts: StampMap<usize>,
     fallthrough_next: StampMap<SelectedBlockId>,
     reachable: StampSet,
+    claimed_blocks: StampSet,
+    pending_folds: ScratchArena<(usize, usize, usize)>,
+    fold_copies: ScratchArena<SelectedInstruction>,
 }
 
 /// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
@@ -160,14 +163,15 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     function: &mut SelectedFunction,
     copy_rows: &EdgeCopyRows<'_>,
     scratch: &mut CfgCleanupScratch,
-) -> Result<(), StructuralRewriteError> {
+) -> Result<bool, StructuralRewriteError> {
     if !function
         .blocks
         .iter()
         .any(|block| matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
     {
-        return Ok(());
+        return Ok(false);
     }
+    let mut changed = false;
     let index_by_id = &mut scratch.index_by_id;
     let pred_counts = &mut scratch.pred_counts;
     let removed = &mut scratch.removed;
@@ -191,11 +195,14 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
         block_param_pairs.sort_unstable_by_key(|&(block_id, _)| block_id);
     }
     let bypasses = scratch.bypasses.reset();
+    let pending_folds = scratch.pending_folds.reset();
+    let claimed_blocks = &mut scratch.claimed_blocks;
+    let fold_copies = scratch.fold_copies.reset();
     let mut next_inst_id: Option<u32> = None;
     loop {
         index_by_id.clear();
-        for (i, b) in function.blocks.iter().enumerate() {
-            index_by_id.insert(b.id.0, i);
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            index_by_id.insert(block.id.0, block_index);
         }
         pred_counts.clear();
         pred_counts.prepare_len(function.blocks.len());
@@ -207,7 +214,8 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             }
         }
         bypasses.clear();
-        let mut fold_action: Option<(usize, usize, usize)> = None;
+        pending_folds.clear();
+        claimed_blocks.clear();
         for (a_idx, a) in function.blocks.iter().enumerate() {
             if matches!(
                 a.origin,
@@ -274,7 +282,11 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                 bypasses.push((a_idx, e_idx));
                 continue;
             }
-            if !bypasses.is_empty() || fold_action.is_some() {
+            if !bypasses.is_empty()
+                || claimed_blocks.contains(a_idx as u32)
+                || claimed_blocks.contains(e_idx as u32)
+                || claimed_blocks.contains(b_idx as u32)
+            {
                 continue;
             }
             let has_register_binding = e_succ.bindings.iter().any(|binding| {
@@ -397,7 +409,10 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             if missing_param {
                 continue;
             }
-            fold_action = Some((a_idx, e_idx, b_idx));
+            claimed_blocks.insert(a_idx as u32);
+            claimed_blocks.insert(e_idx as u32);
+            claimed_blocks.insert(b_idx as u32);
+            pending_folds.push((a_idx, e_idx, b_idx));
         }
         if !bypasses.is_empty() {
             removed.clear();
@@ -417,12 +432,14 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                 removed.insert(e_idx as u32);
             }
             remove_blocks(&mut function.blocks, removed);
+            changed = true;
             continue;
         }
-        let Some((a_idx, e_idx, b_idx)) = fold_action else {
-            return Ok(());
-        };
-        let first_id = *next_inst_id.get_or_insert_with(|| {
+        if pending_folds.is_empty() {
+            return Ok(changed);
+        }
+        changed = true;
+        let mut next_copy_id = *next_inst_id.get_or_insert_with(|| {
             function
                 .blocks
                 .iter()
@@ -439,150 +456,137 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                 .unwrap_or(0)
                 + 1
         });
-        let a_id = function.blocks[a_idx].id;
-        let b_id = function.blocks[b_idx].id;
-        let e_id = function.blocks[e_idx].id;
-        let (a_edge, a_work, a_jump_edges) = {
-            let SelectedTerminator::Jump {
-                instruction,
-                successor,
-            } = &function.blocks[a_idx].terminator
-            else {
-                unreachable!("checked above")
-            };
-            (
-                successor.psi_edge,
-                successor.work.clone(),
-                instruction.provenance.edges.clone(),
-            )
-        };
-        let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
-        let e_inlined_machine = e_provenance.inlined_machine();
-        let e_inlined_call_chain = e_provenance.inlined_call_chain().to_vec();
-        let (e_edge, bindings) = (e_succ.psi_edge, e_succ.bindings);
-        let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
-        let mut copies = Vec::with_capacity(bindings.len());
-        let mut pending_work = Some(a_work);
-        let mut combined_jump_edges = a_jump_edges;
-        combined_jump_edges.extend(e_provenance.into_data().edges);
-        let mut pending_e_edges = Some(combined_jump_edges);
-        let mut next_copy_id = first_id;
-        for binding in &bindings {
-            let selected_instructions::SelectedValueTransport::Registers {
-                argument,
-                parameter,
-            } = binding.transport
-            else {
-                continue;
-            };
-            let id = SelectedInstructionId(next_copy_id);
-            next_copy_id += 1;
-            let mut provenance = SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    values: vec![binding.semantic.parameter],
-                    ..Default::default()
-                },
-            );
-            if let Some(inlined_machine) = e_inlined_machine {
-                provenance.set_inlined_machine(inlined_machine);
-            }
-            if !e_inlined_call_chain.is_empty() {
-                provenance.set_inlined_call_chain(e_inlined_call_chain.clone());
-            }
-            if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
-                provenance.edges.extend(a_edge);
-                merge_work_settlements(&mut provenance.work, work);
-            }
-            if let Some(extra_edges) = pending_e_edges.take() {
-                provenance.edges.extend(extra_edges);
-            }
-            provenance.edges.extend(e_edge);
-            provenance.edges.sort();
-            provenance.edges.dedup();
-            let class = function.virtual_registers[parameter.0 as usize].class;
-            let (kind, copy_row) = if class == copy_rows.copy_i64_class {
-                (SelectedInstructionKind::CopyI64, copy_rows.copy_i64_row)
-            } else if let Some((_, row, vec_class)) = copy_rows.copy_128
-                && class == vec_class
-            {
-                (SelectedInstructionKind::PackedCopy128Reg, row)
-            } else if let Some((_, row, vec_class)) = copy_rows.copy_256
-                && class == vec_class
-            {
-                (SelectedInstructionKind::PackedCopy256Reg, row)
-            } else if let Some((_, row, vector_class)) = copy_rows.copy_512
-                && class == vector_class
-            {
-                (SelectedInstructionKind::PackedCopy512Reg, row)
-            } else {
-                unreachable!("checked above")
-            };
-            copies.push(instruction_from_row(
-                id,
-                kind,
-                &[argument, parameter],
-                provenance,
-                copy_row,
-            )?);
-            function.virtual_registers[parameter.0 as usize].origin =
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: id,
-                    source_value: binding.semantic.parameter,
+        removed.clear();
+        for &(a_idx, e_idx, b_idx) in pending_folds.iter() {
+            let a_id = function.blocks[a_idx].id;
+            let b_id = function.blocks[b_idx].id;
+            let (a_edge, a_work, a_jump_edges) = {
+                let SelectedTerminator::Jump {
+                    instruction,
+                    successor,
+                } = &function.blocks[a_idx].terminator
+                else {
+                    unreachable!("checked above")
                 };
+                (
+                    successor.psi_edge,
+                    successor.work.clone(),
+                    instruction.provenance.edges.clone(),
+                )
+            };
+            let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
+            let e_inlined_machine = e_provenance.inlined_machine();
+            let e_inlined_call_chain = e_provenance.inlined_call_chain().to_vec();
+            let (e_edge, bindings) = (e_succ.psi_edge, e_succ.bindings);
+            let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
+            fold_copies.clear();
+            let mut pending_work = Some(a_work);
+            let mut combined_jump_edges = a_jump_edges;
+            combined_jump_edges.extend(e_provenance.into_data().edges);
+            let mut pending_e_edges = Some(combined_jump_edges);
+            for binding in &bindings {
+                let selected_instructions::SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                else {
+                    continue;
+                };
+                let id = SelectedInstructionId(next_copy_id);
+                next_copy_id += 1;
+                let mut provenance = SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![binding.semantic.parameter],
+                        ..Default::default()
+                    },
+                );
+                if let Some(inlined_machine) = e_inlined_machine {
+                    provenance.set_inlined_machine(inlined_machine);
+                }
+                if !e_inlined_call_chain.is_empty() {
+                    provenance.set_inlined_call_chain(e_inlined_call_chain.clone());
+                }
+                if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
+                    provenance.edges.extend(a_edge);
+                    merge_work_settlements(&mut provenance.work, work);
+                }
+                if let Some(extra_edges) = pending_e_edges.take() {
+                    provenance.edges.extend(extra_edges);
+                }
+                provenance.edges.extend(e_edge);
+                provenance.edges.sort();
+                provenance.edges.dedup();
+                let class = function.virtual_registers[parameter.0 as usize].class;
+                let (kind, copy_row) = if class == copy_rows.copy_i64_class {
+                    (SelectedInstructionKind::CopyI64, copy_rows.copy_i64_row)
+                } else if let Some((_, row, vec_class)) = copy_rows.copy_128
+                    && class == vec_class
+                {
+                    (SelectedInstructionKind::PackedCopy128Reg, row)
+                } else if let Some((_, row, vec_class)) = copy_rows.copy_256
+                    && class == vec_class
+                {
+                    (SelectedInstructionKind::PackedCopy256Reg, row)
+                } else if let Some((_, row, vector_class)) = copy_rows.copy_512
+                    && class == vector_class
+                {
+                    (SelectedInstructionKind::PackedCopy512Reg, row)
+                } else {
+                    unreachable!("checked above")
+                };
+                fold_copies.push(instruction_from_row(
+                    id,
+                    kind,
+                    &[argument, parameter],
+                    provenance,
+                    copy_row,
+                )?);
+                function.virtual_registers[parameter.0 as usize].origin =
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: id,
+                        source_value: binding.semantic.parameter,
+                    };
+            }
+            debug_assert!(pending_work.is_none_or(|work| work.is_empty()));
+            let a_len = (function.blocks[a_idx].instructions.len()
+                + e_instructions.len()
+                + fold_copies.len()) as u32;
+            let b_instructions = std::mem::take(&mut function.blocks[b_idx].instructions);
+            let mut b_terminator = function.blocks[b_idx].terminator.clone();
+            if let Some(extra_edges) = pending_e_edges.take().filter(|edges| !edges.is_empty())
+                && let SelectedTerminator::Jump { instruction, .. } = &mut b_terminator
+            {
+                let mut edges = extra_edges;
+                edges.extend(std::mem::take(&mut instruction.provenance.edges));
+                edges.sort();
+                edges.dedup();
+                instruction.provenance.edges = edges;
+            }
+            let a_block = &mut function.blocks[a_idx];
+            a_block.instructions.extend(e_instructions);
+            a_block.instructions.append(fold_copies);
+            a_block.instructions.extend(b_instructions);
+            a_block.terminator = b_terminator;
+            if settlement_blocks.contains(b_id.0) {
+                for settlement in &mut function.boundary_settlements {
+                    if settlement.block == b_id {
+                        settlement.block = a_id;
+                        settlement.instruction_index += a_len;
+                        settlement_blocks.insert(a_id.0);
+                    }
+                }
+            }
+            removed.insert(e_idx as u32);
+            removed.insert(b_idx as u32);
         }
         next_inst_id = Some(next_copy_id);
-        debug_assert!(pending_work.is_none_or(|work| work.is_empty()));
-        let a_len = (function.blocks[a_idx].instructions.len()
-            + e_instructions.len()
-            + copies.len()) as u32;
-        let b_instructions = std::mem::take(&mut function.blocks[b_idx].instructions);
-        let mut b_terminator = function.blocks[b_idx].terminator.clone();
-        if let Some(extra_edges) = pending_e_edges.take().filter(|edges| !edges.is_empty())
-            && let SelectedTerminator::Jump { instruction, .. } = &mut b_terminator
-        {
-            let mut edges = extra_edges;
-            edges.extend(std::mem::take(&mut instruction.provenance.edges));
-            edges.sort();
-            edges.dedup();
-            instruction.provenance.edges = edges;
-        }
-        let a_block = &mut function.blocks[a_idx];
-        a_block.instructions.extend(e_instructions);
-        a_block.instructions.extend(copies);
-        a_block.instructions.extend(b_instructions);
-        a_block.terminator = b_terminator;
-        for settlement in &mut function.boundary_settlements {
-            if settlement.block == b_id {
-                settlement.block = a_id;
-                settlement.instruction_index += a_len;
-                settlement_blocks.insert(a_id.0);
-            }
-        }
-        removed.clear();
-        for (idx, block) in function.blocks.iter().enumerate() {
-            if block.id == e_id || block.id == b_id {
-                removed.insert(idx as u32);
-            }
-        }
         remove_blocks(&mut function.blocks, removed);
     }
 }
 
-/// Removes blocks marked in `removed` in place while keeping the rest in order.
+/// Removes blocks marked in `removed` in place while keeping surviving `Arc<BlockEntry>` intact.
 fn remove_blocks(blocks: &mut SelectedBlocks, removed: &StampSet) {
-    let mut rows: Vec<&mut SelectedBlock> = blocks.iter_mut().collect();
-    let mut kept = 0;
-    for index in 0..rows.len() {
-        if removed.contains(index as u32) {
-            continue;
-        }
-        if kept != index {
-            let (front, back) = rows.split_at_mut(index);
-            std::mem::swap(&mut *front[kept], &mut *back[0]);
-        }
-        kept += 1;
-    }
-    blocks.truncate(kept);
+    blocks.retain_indexed(|index, _| !removed.contains(index as u32));
 }
 
 /// Extracts `(provenance, successor)` from a `Jump` terminator already verified above.
@@ -895,10 +899,11 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
 pub(crate) fn merge_single_predecessor_blocks_with_scratch(
     function: &mut SelectedFunction,
     scratch: &mut CfgCleanupScratch,
-) {
+) -> bool {
     if function.blocks.len() <= 1 {
-        return;
+        return false;
     }
+    let mut merged_any = false;
 
     let block_param_blocks = &mut scratch.block_param_blocks;
     block_param_blocks.clear();
@@ -1211,6 +1216,8 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
 
         if any_removed {
             remove_blocks(&mut function.blocks, removed);
+            merged_any = true;
         }
     }
+    merged_any
 }

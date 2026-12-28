@@ -557,12 +557,47 @@ fn all_protected_reachable_after_fold(
         .all(|&block_index| reachable[block_index])
 }
 
+#[derive(Default)]
+pub(crate) struct ConstBranchScratch {
+    non_global_const: StampSet,
+    global_consts: StampMap<u64>,
+    flags: super::strength_reduce::FlagLivenessScratch,
+    mem_access_insts: StampSet,
+    use_counts: StampMap<usize>,
+    protected_origin_insts: StampSet,
+    settlements: Vec<(SelectedBlockId, usize)>,
+    protected_blocks: Vec<usize>,
+    local_consts: StampMap<u64>,
+    copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    candidate_blocks: Vec<usize>,
+}
+
+#[cfg(test)]
 pub(crate) fn fold_constant_branches(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     preserve_calls: bool,
+) -> bool {
+    let mut scratch = ConstBranchScratch::default();
+    fold_constant_branches_with_scratch(
+        function,
+        environment,
+        keys,
+        is_multi_def,
+        preserve_calls,
+        &mut scratch,
+    )
+}
+
+pub(crate) fn fold_constant_branches_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    preserve_calls: bool,
+    scratch: &mut ConstBranchScratch,
 ) -> bool {
     let Some(jump_row) = environment.constraint(keys.jump) else {
         return false;
@@ -639,7 +674,8 @@ pub(crate) fn fold_constant_branches(
 
     // Exclude any register defined at entry, pinned to a fixed view, or defined
     // on any successor edge from global single-def constant tracking.
-    let mut non_global_const: StampSet = StampSet::new();
+    let non_global_const = &mut scratch.non_global_const;
+    non_global_const.clear();
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
             || reg.entry_fixed_view.is_some()
@@ -661,7 +697,10 @@ pub(crate) fn fold_constant_branches(
         is_multi_def(register) || non_global_const.contains(register.0)
     };
 
-    let mut global_consts: StampMap<u64> = StampMap::new();
+    let global_consts = &mut scratch.global_consts;
+    global_consts.clear();
+    let copy_edges = &mut scratch.copy_edges;
+    copy_edges.clear();
     let mut has_global_const = false;
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -672,25 +711,27 @@ pub(crate) fn fold_constant_branches(
             {
                 global_consts.insert(inst.operands[0].virtual_register.0, constant);
                 has_global_const = true;
+            } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                && inst.operands.len() == 2
+                && !is_non_global_const(inst.operands[1].virtual_register)
+            {
+                copy_edges.push((
+                    inst.operands[0].virtual_register,
+                    inst.operands[1].virtual_register,
+                ));
             }
         }
     }
-    // One propagation pass over single-def CopyI64 chains.
-    if has_global_const {
+    // Propagate single-def CopyI64 chains without rescanning all blocks.
+    if has_global_const && !copy_edges.is_empty() {
         for _ in 0..2 {
             let mut added = false;
-            for block in &function.blocks {
-                for inst in &block.instructions {
-                    if matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                        && inst.operands.len() == 2
-                        && !is_non_global_const(inst.operands[1].virtual_register)
-                        && !global_consts.contains_key(inst.operands[1].virtual_register.0)
-                        && let Some(&constant) =
-                            global_consts.get(inst.operands[0].virtual_register.0)
-                    {
-                        global_consts.insert(inst.operands[1].virtual_register.0, constant);
-                        added = true;
-                    }
+            for &(source, destination) in copy_edges.iter() {
+                if !global_consts.contains_key(destination.0)
+                    && let Some(&constant) = global_consts.get(source.0)
+                {
+                    global_consts.insert(destination.0, constant);
+                    added = true;
                 }
             }
             if !added {
@@ -699,20 +740,107 @@ pub(crate) fn fold_constant_branches(
         }
     }
 
+    // Fast block pre-filter: only compute flag liveness, use counts, origin
+    // protection, memory-access sets, and protected blocks if at least one block
+    // has a constant compare or constant branch target.
+    let local_consts = &mut scratch.local_consts;
+    let candidate_blocks = &mut scratch.candidate_blocks;
+    candidate_blocks.clear();
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        let mut block_has_local_mat = false;
+        let mut block_has_const_candidate = false;
+        for inst in &block.instructions {
+            if matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }) {
+                block_has_local_mat = true;
+                continue;
+            }
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset pre-filter over the full ISA catalog for constant-compare candidates.
+            match inst.kind {
+                SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
+                    let left_const = block_has_local_mat
+                        || global_consts.contains_key(inst.operands[0].virtual_register.0);
+                    let right_const = block_has_local_mat
+                        || global_consts.contains_key(inst.operands[1].virtual_register.0);
+                    if left_const && right_const {
+                        block_has_const_candidate = true;
+                        break;
+                    }
+                }
+                SelectedInstructionKind::CompareI64Immediate { .. }
+                | SelectedInstructionKind::CompareI64Zero
+                    if inst.operands.len() == 1
+                        && (block_has_local_mat
+                            || global_consts.contains_key(inst.operands[0].virtual_register.0)) =>
+                {
+                    block_has_const_candidate = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if !block_has_const_candidate {
+            match &block.terminator {
+                SelectedTerminator::ConditionalBranch { instruction, .. }
+                    if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+                        && instruction.operands.len() == 1 =>
+                {
+                    block_has_const_candidate = block_has_local_mat
+                        || global_consts.contains_key(instruction.operands[0].virtual_register.0);
+                }
+                SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                    if instruction.kind == SelectedInstructionKind::BranchIfZeroI64
+                        && instruction.operands.len() == 1 =>
+                {
+                    block_has_const_candidate = block_has_local_mat
+                        || global_consts.contains_key(instruction.operands[0].virtual_register.0);
+                }
+                SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::InvokeNoNormal { .. }
+                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => {}
+            }
+        }
+        if block_has_const_candidate {
+            candidate_blocks.push(block_idx);
+        }
+    }
+    if candidate_blocks.is_empty() {
+        return false;
+    }
+
     let flag_units = environment
         .constraint(keys.compare_i64)
         .map(|row| row.implicit_defs.as_slice())
         .unwrap_or(&[]);
-    let flags_live_on_entry =
-        super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
+    let flags_live_on_entry = scratch.flags.compute(&function.blocks, flag_units);
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let mut mem_access_insts = StampSet::new();
-    for access in &function.memory_accesses {
-        mem_access_insts.insert(access.instruction.0);
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
+    if has_mem_accesses {
+        for access in &function.memory_accesses {
+            mem_access_insts.insert(access.instruction.0);
+        }
     }
 
-    let use_counts = collect_vreg_use_counts(function);
-    let mut protected_origin_insts: StampSet = StampSet::new();
+    let use_counts = &mut scratch.use_counts;
+    super::collect_vreg_use_counts_into(function, use_counts);
+    let protected_origin_insts = &mut scratch.protected_origin_insts;
+    protected_origin_insts.clear();
     for register in &function.virtual_registers {
         if !use_counts.contains_key(register.id.0) {
             continue;
@@ -732,32 +860,27 @@ pub(crate) fn fold_constant_branches(
             | VirtualRegisterOrigin::BlockParameter { .. } => {}
         }
     }
-    let settlements: Vec<(SelectedBlockId, usize)> = function
-        .boundary_settlements
-        .iter()
-        .map(|settlement| (settlement.block, settlement.instruction_index as usize))
-        .collect();
+    let settlements = &mut scratch.settlements;
+    settlements.clear();
+    for settlement in &function.boundary_settlements {
+        settlements.push((settlement.block, settlement.instruction_index as usize));
+    }
 
-    let protected_blocks: Vec<usize> = if preserve_calls {
-        function
-            .blocks
-            .iter()
-            .enumerate()
-            .filter_map(|(block_index, block)| {
-                let has_call =
-                    block_instructions(block).any(|inst| inst.kind.call_target().is_some());
-                (has_call || block.id.0 < function.entry_block.0).then_some(block_index)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let protected_blocks = &mut scratch.protected_blocks;
+    protected_blocks.clear();
+    if preserve_calls {
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let has_call = block_instructions(block).any(|inst| inst.kind.call_target().is_some());
+            if has_call || block.id.0 < function.entry_block.0 {
+                protected_blocks.push(block_index);
+            }
+        }
+    }
 
     let mut changed = false;
     let mut any_branch_folded = false;
-    let mut local_consts: StampMap<u64> = StampMap::new();
 
-    for block_idx in 0..function.blocks.len() {
+    for &block_idx in candidate_blocks.iter() {
         let pending_fold = {
             let block = &mut function.blocks[block_idx];
             local_consts.clear();
@@ -807,7 +930,7 @@ pub(crate) fn fold_constant_branches(
                             inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                             inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                             inst.clobbers = (row.clobbers.as_slice()).into();
-                            if let Some(constant) = lookup(chosen, &local_consts) {
+                            if let Some(constant) = lookup(chosen, local_consts) {
                                 local_consts.insert(destination.0, constant);
                             } else {
                                 local_consts.remove(destination.0);
@@ -859,8 +982,8 @@ pub(crate) fn fold_constant_branches(
                 // Any non-compare instruction invalidates last_const_cmp if it writes flags or clobbers units.
                 match inst.kind {
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
-                        let left = lookup(inst.operands[0].virtual_register, &local_consts);
-                        let right = lookup(inst.operands[1].virtual_register, &local_consts);
+                        let left = lookup(inst.operands[0].virtual_register, local_consts);
+                        let right = lookup(inst.operands[1].virtual_register, local_consts);
                         if let (Some(left_value), Some(right_value)) = (left, right) {
                             last_const_cmp = Some((inst_index, left_value, right_value));
                             cmp_has_remaining_reader = false;
@@ -871,7 +994,7 @@ pub(crate) fn fold_constant_branches(
                     SelectedInstructionKind::CompareI64Immediate { immediate }
                         if inst.operands.len() == 1 =>
                     {
-                        let left = lookup(inst.operands[0].virtual_register, &local_consts);
+                        let left = lookup(inst.operands[0].virtual_register, local_consts);
                         let right = integer_value_to_u64(immediate);
                         if let (Some(left_value), Some(right_value)) = (left, right) {
                             last_const_cmp = Some((inst_index, left_value, right_value));
@@ -882,7 +1005,7 @@ pub(crate) fn fold_constant_branches(
                     }
                     SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
                         if let Some(left_value) =
-                            lookup(inst.operands[0].virtual_register, &local_consts)
+                            lookup(inst.operands[0].virtual_register, local_consts)
                         {
                             last_const_cmp = Some((inst_index, left_value, 0));
                             cmp_has_remaining_reader = false;
@@ -914,7 +1037,7 @@ pub(crate) fn fold_constant_branches(
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        if let Some(constant) = lookup(source, &local_consts) {
+                        if let Some(constant) = lookup(source, local_consts) {
                             local_consts.insert(destination.0, constant);
                         } else {
                             local_consts.remove(destination.0);
@@ -1187,7 +1310,7 @@ pub(crate) fn fold_constant_branches(
                 function.entry_block,
                 block_idx,
                 live_succ_owned.block,
-                &protected_blocks,
+                protected_blocks,
             )
         {
             continue;

@@ -2,6 +2,59 @@
 
 use super::*;
 
+/// Fast check that avoids computing block implicit liveness when no producer
+/// tail from the previous pure region could possibly fold into `consumers`.
+pub(super) fn may_have_foldable_tail(
+    instructions: &[SelectedInstruction],
+    previous_end: usize,
+    start: usize,
+    consumers: &[SelectedInstruction],
+    uses: &[u32],
+) -> bool {
+    use SelectedInstructionKind::*;
+    if previous_end == 0 || previous_end == start {
+        return false;
+    }
+    let producer = &instructions[previous_end - 1];
+    if producer.provenance.has_any_obligations()
+        || !producer.implicit_defs.is_empty()
+        || !matches!(
+            producer.kind,
+            CopyI64
+                | MaterializeI64 { .. }
+                | ShiftLeftI64Immediate { .. }
+                | ShiftRightU64Immediate { .. }
+                | ShiftRightI64Immediate { .. }
+                | BitwiseAndI64Mask { .. }
+                | ZeroExtendU8
+                | ZeroExtendU16
+                | ZeroExtendU32
+                | WrappingMultiplyI64
+                | WrappingAddI64
+                | WrappingSubtractI64
+        )
+    {
+        return false;
+    }
+    let Some(result) = producer
+        .operands
+        .last()
+        .map(|operand| operand.virtual_register)
+    else {
+        return false;
+    };
+    let required = uses[result.0 as usize];
+    if required == 0 {
+        return false;
+    }
+    consumers
+        .iter()
+        .flat_map(|instruction| instruction.vreg_uses())
+        .filter(|&input| input == result)
+        .count()
+        == required as usize
+}
+
 /// Only consider the tail of the previous pure region. All of its uses must
 /// belong to this consumer region. This keeps work linear in the block length
 /// and rules out duplicating a shared value or dropping a live output.

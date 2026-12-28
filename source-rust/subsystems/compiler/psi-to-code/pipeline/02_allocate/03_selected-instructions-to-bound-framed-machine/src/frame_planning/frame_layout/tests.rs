@@ -4,7 +4,8 @@ use super::{
     CalleeSaveFrameSlot, FrameAbiPreservationConvention, FrameContinuationCustody,
     FramePreservationPlacement, FrameUnwindPolicy, MAX_FRAME_BYTES, ReturnAddressFrameCustody,
     TargetFrameLayoutError, TargetFrameLayoutPolicy, call_site_stack_contract, frame_unwind_policy,
-    function_layout, minimal_aligned_extent, save_region_is_disjoint, stack_commit_granule_bytes,
+    function_layout, minimal_aligned_extent, resolve_target_frame_constants,
+    save_region_is_disjoint, stack_commit_granule_bytes,
 };
 use target::NativeTarget;
 
@@ -41,8 +42,7 @@ fn frame_with_saves(
     callee_save_slots: Vec<CalleeSaveFrameSlot>,
 ) -> Result<machine_code::FunctionTargetFrameLayout, TargetFrameLayoutError> {
     function_layout(
-        environment,
-        abi,
+        resolve_target_frame_constants(environment, abi)?,
         TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
         semantic_vocabulary::MachineId::new(1).unwrap(),
         contains_call.then_some(if abi == FrameAbiPreservationConvention::MicrosoftX64 {
@@ -333,8 +333,7 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
             .kind;
         let slots = [0, 1].map(spill);
         let layout = function_layout(
-            &environment,
-            abi,
+            resolve_target_frame_constants(&environment, abi).unwrap(),
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
             Some(if abi == FrameAbiPreservationConvention::MicrosoftX64 {
@@ -365,8 +364,7 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
         );
         assert!(
             function_layout(
-                &environment,
-                abi,
+                resolve_target_frame_constants(&environment, abi).unwrap(),
                 TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
                 semantic_vocabulary::MachineId::new(1).unwrap(),
                 Some(if abi == FrameAbiPreservationConvention::MicrosoftX64 {
@@ -908,8 +906,8 @@ fn red_zone_residency_requires_leaf_spill_only_sysv_storage() {
     // directed-rounding floats or `pushfq`) must commit their frame so those
     // temporary bytes cannot overwrite live red-zone spill slots.
     let committed_temp = function_layout(
-        &sysv,
-        FrameAbiPreservationConvention::SystemVAMD64,
+        resolve_target_frame_constants(&sysv, FrameAbiPreservationConvention::SystemVAMD64)
+            .unwrap(),
         TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
         semantic_vocabulary::MachineId::new(1).unwrap(),
         None,
@@ -1013,8 +1011,8 @@ fn private_windows_calls_align_the_stack_without_shadow_space_or_a_red_zone() {
         register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
             .unwrap();
     let layout = function_layout(
-        &environment,
-        FrameAbiPreservationConvention::MicrosoftX64,
+        resolve_target_frame_constants(&environment, FrameAbiPreservationConvention::MicrosoftX64)
+            .unwrap(),
         TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
         semantic_vocabulary::MachineId::new(1).unwrap(),
         Some(0),
@@ -1221,8 +1219,7 @@ fn aligned_local_padding_is_consumed_once_and_skips_overlays() {
         slots[1].alignment = 16;
         slots[1].byte_size = 16;
         let layout = function_layout(
-            &environment,
-            abi,
+            resolve_target_frame_constants(&environment, abi).unwrap(),
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
             None,
@@ -1300,8 +1297,7 @@ fn arm64_disjoint_arrays_use_one_reservation() {
     });
     let layout = |overlays: &[u32]| {
         function_layout(
-            &environment,
-            abi,
+            resolve_target_frame_constants(&environment, abi).unwrap(),
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
             None,

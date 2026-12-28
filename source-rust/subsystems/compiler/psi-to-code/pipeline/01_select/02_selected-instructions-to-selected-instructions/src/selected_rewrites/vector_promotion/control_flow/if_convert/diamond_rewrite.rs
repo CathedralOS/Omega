@@ -108,6 +108,7 @@ pub(super) fn if_convert_diamonds_core(
 
     // Fast CFG pre-check: avoid allocating vreg/use/memory/flag-liveness tables
     // unless at least one conditional branch has a diamond or return-diamond shape.
+    let has_publication = publication.is_some();
     let has_candidate_diamond = (0..function.blocks.len()).any(|header_idx| {
         let Some((branch_inst, _, taken, fallthrough, zero_cmp_vreg)) =
             extract_conditional_branch(&function.blocks[header_idx].terminator)
@@ -135,6 +136,7 @@ pub(super) fn if_convert_diamonds_core(
             index_by_id,
             block_states,
             block_has_params,
+            has_publication,
         ) else {
             return false;
         };
@@ -149,20 +151,35 @@ pub(super) fn if_convert_diamonds_core(
             index_by_id,
             block_states,
             block_has_params,
+            has_publication,
         ) else {
             return false;
         };
         if !else_ok {
             return false;
         }
-        join_idx == else_join_idx
-            || (matches!(
-                function.blocks[join_idx].terminator,
-                SelectedTerminator::Return { .. }
-            ) && matches!(
-                function.blocks[else_join_idx].terminator,
-                SelectedTerminator::Return { .. }
-            ))
+        if join_idx == else_join_idx {
+            return true;
+        }
+        if !matches!(
+            function.blocks[join_idx].terminator,
+            SelectedTerminator::Return { .. }
+        ) || !matches!(
+            function.blocks[else_join_idx].terminator,
+            SelectedTerminator::Return { .. }
+        ) {
+            return false;
+        }
+        let then_end = &function.blocks[join_idx].instructions;
+        let else_end = &function.blocks[else_join_idx].instructions;
+        then_end.len() <= MAX_RETURN_PER_ARM_INSTS + 6
+            && else_end.len() <= MAX_RETURN_PER_ARM_INSTS + 6
+            && then_end
+                .iter()
+                .all(|inst| arm_inst_may_be_convertible(inst, has_publication))
+            && else_end
+                .iter()
+                .all(|inst| arm_inst_may_be_convertible(inst, has_publication))
     });
     if !has_candidate_diamond {
         return false;
@@ -296,7 +313,6 @@ pub(super) fn if_convert_diamonds_core(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
-    let mut next_value_id = max_used_value_id(function).saturating_add(1);
 
     compute_flags_live_on_entry(&function.blocks, index_by_id, nzcv_units, block_states);
     let param_subst = &mut scratch.param_subst;
@@ -2132,6 +2148,7 @@ pub(super) fn if_convert_diamonds_core(
     }
 
     if !param_subst.is_empty() {
+        let mut next_value_id = max_used_value_id(function).saturating_add(1);
         replace_vreg_uses(function, param_subst, &mut next_value_id);
         function
             .virtual_registers

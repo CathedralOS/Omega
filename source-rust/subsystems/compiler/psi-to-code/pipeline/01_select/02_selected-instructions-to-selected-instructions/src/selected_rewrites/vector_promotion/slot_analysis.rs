@@ -136,6 +136,12 @@ pub(super) fn analyze_non_escaping_slots(
 }
 
 impl SlotScratch {
+    pub(super) fn empty(&mut self) -> &mut SlotAnalysis {
+        self.result.non_escaping_slots.clear();
+        self.result.structural_edge_read_slots.clear();
+        &mut self.result
+    }
+
     pub(super) fn analyze(
         &mut self,
         function: &SelectedFunction,
@@ -537,36 +543,98 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
     accessed_slots_buf: &mut Vec<LocalStorageSlotId>,
 ) -> (bool, bool) {
-    let has_active_et_binding = function.blocks.iter().any(|block| {
-        terminator_successors(&block.terminator)
-            .into_iter()
-            .any(|succ| {
-                !succ.structural_bindings.is_empty()
-                    && matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
-                    && succ.structural_bindings.iter().any(|sb| {
-                        !matches!(
-                            sb.transport,
-                            selected_instructions::SelectedStructuralTransport::Unused
-                        )
-                    })
-            })
-    });
+    let is_prunable_slot = |dest: LocalStorageSlotId| {
+        matches!(
+            dest,
+            LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
+                | LocalStorageSlotId::Inlined { .. }
+        )
+    };
+    let mut has_active_et_binding = false;
+    accessed_slots_buf.clear();
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            if succ.structural_bindings.is_empty()
+                || !matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
+            {
+                continue;
+            }
+            for sb in &succ.structural_bindings {
+                let dest = match sb.transport {
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue {
+                        destination,
+                        ..
+                    } => destination,
+                    selected_instructions::SelectedStructuralTransport::Unused => continue,
+                };
+                has_active_et_binding = true;
+                if non_escaping_slots.contains(&dest) || is_prunable_slot(dest) {
+                    accessed_slots_buf.push(dest);
+                }
+            }
+        }
+    }
     if !has_active_et_binding {
         return (false, false);
     }
+    if accessed_slots_buf.is_empty() {
+        return (false, true);
+    }
+    if accessed_slots_buf.len() > 1 {
+        if !accessed_slots_buf.is_sorted() {
+            accessed_slots_buf.sort_unstable();
+        }
+        accessed_slots_buf.dedup();
+    }
+    let candidates = accessed_slots_buf.as_slice();
+    let candidate_count = candidates.len();
+    let mut seen_low = 0u64;
+    let mut seen_high = if candidate_count > 64 {
+        vec![false; candidate_count]
+    } else {
+        Vec::new()
+    };
+    let mut remaining = candidate_count;
+    let mut mark_seen = |slot: LocalStorageSlotId| -> bool {
+        let Ok(position) = candidates.binary_search(&slot) else {
+            return false;
+        };
+        if candidate_count <= 64 {
+            let bit = 1u64 << position;
+            if (seen_low & bit) == 0 {
+                seen_low |= bit;
+                remaining -= 1;
+            }
+        } else if !seen_high[position] {
+            seen_high[position] = true;
+            remaining -= 1;
+        }
+        remaining == 0
+    };
 
-    accessed_slots_buf.clear();
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call
             .result
             .structural_home()
             .and_then(|home| home.operation_result())
-        {
-            accessed_slots_buf.push(LocalStorageSlotId::Structural {
+            && mark_seen(LocalStorageSlotId::Structural {
                 operation,
                 place: result.place,
-            });
+            })
+        {
+            return (false, true);
         }
     }
     for block in &function.blocks {
@@ -579,10 +647,11 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                         ..
                     },
                 )) => {
-                    if inst.operands.len() != 1
-                        || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0)
+                    if (inst.operands.len() != 1
+                        || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0))
+                        && mark_seen(s)
                     {
-                        accessed_slots_buf.push(s);
+                        return (false, true);
                     }
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(
@@ -603,7 +672,9 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                 | Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
                     slot: s, ..
                 }) => {
-                    accessed_slots_buf.push(s);
+                    if mark_seen(s) {
+                        return (false, true);
+                    }
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {
                     if matches!(
@@ -615,16 +686,18 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                             && let Some(&(FrameStorageSlotId::Local(s), _)) =
                                 frame_slot_ptr.get(inst.operands[0].virtual_register.0)
                             && !frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0)
+                            && mark_seen(s)
                         {
-                            accessed_slots_buf.push(s);
+                            return (false, true);
                         }
                     } else {
                         for op in &inst.operands {
                             if !matches!(op.access, RegisterOperandAccess::Def)
                                 && let Some(&(FrameStorageSlotId::Local(s), _)) =
                                     frame_slot_ptr.get(op.virtual_register.0)
+                                && mark_seen(s)
                             {
-                                accessed_slots_buf.push(s);
+                                return (false, true);
                             }
                         }
                     }
@@ -632,32 +705,43 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
             }
         }
         let term = terminator_instruction(&block.terminator);
-        if let Some(s) = term.kind.local_slot() {
-            accessed_slots_buf.push(s);
+        if let Some(s) = term.kind.local_slot()
+            && mark_seen(s)
+        {
+            return (false, true);
         }
         for op in &term.operands {
             if let Some(&(FrameStorageSlotId::Local(s), _)) =
                 frame_slot_ptr.get(op.virtual_register.0)
+                && mark_seen(s)
             {
-                accessed_slots_buf.push(s);
+                return (false, true);
             }
         }
         for succ in terminator_successors(&block.terminator) {
             let is_et_cont = matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
+            let mut all_seen = false;
             successor_registers(succ, |role, reg| {
+                if all_seen {
+                    return;
+                }
                 let accessed = matches!(role, EdgeRegister::Argument | EdgeRegister::Case)
                     || (matches!(role, EdgeRegister::Structural) && !is_et_cont);
                 if accessed
                     && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(reg.0)
                 {
-                    accessed_slots_buf.push(s);
+                    all_seen = mark_seen(s);
                 }
             });
+            if all_seen {
+                return (false, true);
+            }
             if let Some(case) = &succ.structural_case
                 && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
                     case.source
+                && mark_seen(slot)
             {
-                accessed_slots_buf.push(slot);
+                return (false, true);
             }
             if !matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
                 for sb in &succ.structural_bindings {
@@ -672,16 +756,22 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                             destination,
                             ..
                         } => {
-                            accessed_slots_buf.push(destination);
-                            if let selected_instructions::SelectedAddressBase::Local(s) = base {
-                                accessed_slots_buf.push(s);
+                            if mark_seen(destination) {
+                                return (false, true);
+                            }
+                            if let selected_instructions::SelectedAddressBase::Local(s) = base
+                                && mark_seen(s)
+                            {
+                                return (false, true);
                             }
                         }
                         selected_instructions::SelectedStructuralTransport::WholeValue {
                             destination,
                             ..
                         } => {
-                            accessed_slots_buf.push(destination);
+                            if mark_seen(destination) {
+                                return (false, true);
+                            }
                         }
                         selected_instructions::SelectedStructuralTransport::Unused => {}
                     }
@@ -690,13 +780,13 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
         }
     }
 
-    if accessed_slots_buf.len() > 1 {
-        if !accessed_slots_buf.is_sorted() {
-            accessed_slots_buf.sort_unstable();
+    let is_seen = |position: usize| {
+        if candidate_count <= 64 {
+            (seen_low & (1u64 << position)) != 0
+        } else {
+            seen_high[position]
         }
-        accessed_slots_buf.dedup();
-    }
-    let accessed_slots_slice = accessed_slots_buf.as_slice();
+    };
     let mut changed = false;
     for block in &mut function.blocks {
         for succ in
@@ -721,16 +811,8 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                     } => destination,
                     selected_instructions::SelectedStructuralTransport::Unused => continue,
                 };
-                let is_prunable_slot = matches!(
-                    dest,
-                    LocalStorageSlotId::Structural { .. }
-                        | LocalStorageSlotId::StructuralParameter { .. }
-                        | LocalStorageSlotId::StructuralBlockParameter { .. }
-                        | LocalStorageSlotId::EdgeSnapshot { .. }
-                        | LocalStorageSlotId::Inlined { .. }
-                );
-                if (non_escaping_slots.contains(&dest) || is_prunable_slot)
-                    && !accessed_slots_slice.binary_search(&dest).is_ok()
+                if let Ok(position) = candidates.binary_search(&dest)
+                    && !is_seen(position)
                 {
                     sb.transport = selected_instructions::SelectedStructuralTransport::Unused;
                     changed = true;

@@ -340,6 +340,9 @@ pub(in crate::selected_rewrites::vector_promotion) struct FlagReuseScratch {
     const_01: StampMap<u8>,
     bool_producers: StampMap<SelectI64Condition>,
     saved_bool_compares: StampMap<SavedBoolCompare>,
+    saved_bool_keys: Vec<VirtualRegisterId>,
+    consumer_rewrites: Vec<(usize, SelectedInstructionKind)>,
+    rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)>,
     delete: StampSet,
 }
 
@@ -369,21 +372,31 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
         return false;
     }
 
-    // Zero-allocation fast path: skip all setup when no block contains a scalar
-    // compare or select eligible for flag reuse, duplicate elision, or boolean
-    // select materialization.
-    let has_candidate_compare = function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|inst| {
-            matches!(
+    // Zero-allocation fast path: skip all setup when no block contains a
+    // `SelectI64`, `MaterializeBoolean*`, or at least two scalar compares.
+    let has_candidate_block = function.blocks.iter().any(|block| {
+        let mut compare_count = 0u32;
+        for inst in &block.instructions {
+            if matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. })
+                || SelectI64Condition::from_materialize_boolean(inst.kind).is_some()
+            {
+                return true;
+            }
+            if matches!(
                 inst.kind,
                 SelectedInstructionKind::CompareI64
                     | SelectedInstructionKind::CompareI64Zero
                     | SelectedInstructionKind::CompareI64Immediate { .. }
-                    | SelectedInstructionKind::SelectI64 { .. }
-            )
-        })
+            ) {
+                compare_count += 1;
+                if compare_count >= 2 {
+                    return true;
+                }
+            }
+        }
+        false
     });
-    if !has_candidate_compare {
+    if !has_candidate_block {
         return false;
     }
 
@@ -464,16 +477,17 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
             }
         }
     }
-    let mut rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)> = Vec::new();
+    let rehomed_origins = &mut scratch.rehomed_origins;
+    rehomed_origins.clear();
     let mut changed = false;
 
     // Reusable per-block O(1) scratch maps/buffers hoisted out of the block loop.
     let const_01 = &mut scratch.const_01;
     let bool_producers = &mut scratch.bool_producers;
     let saved_bool_compares = &mut scratch.saved_bool_compares;
-    let mut saved_bool_keys: Vec<VirtualRegisterId> = Vec::new();
+    let saved_bool_keys = &mut scratch.saved_bool_keys;
     let delete = &mut scratch.delete;
-    let mut consumer_rewrites: Vec<(usize, SelectedInstructionKind)> = Vec::new();
+    let consumer_rewrites = &mut scratch.consumer_rewrites;
 
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
@@ -1179,13 +1193,18 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         if kind == SelectedInstructionKind::MaterializeBooleanEqual
                             && let Some(neg_saved) = live_negated_bool
                         {
-                            record_saved(dst, neg_saved, saved_bool_compares, &mut saved_bool_keys);
+                            record_saved(
+                                dst,
+                                neg_saved,
+                                saved_bool_compares,
+                                &mut *saved_bool_keys,
+                            );
                         } else if let Some((cmp_idx, cmp)) = live_cmp {
                             record_saved(
                                 dst,
                                 SavedBoolCompare { cmp_idx, cmp, cond },
                                 saved_bool_compares,
-                                &mut saved_bool_keys,
+                                &mut *saved_bool_keys,
                             );
                         }
                     }
@@ -1313,7 +1332,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                                         cond: eff_cond,
                                     },
                                     saved_bool_compares,
-                                    &mut saved_bool_keys,
+                                    &mut *saved_bool_keys,
                                 );
                             }
                         }
@@ -1330,7 +1349,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         bool_producers.insert(dst.0, cond);
                     }
                     if let Some(&saved) = saved_bool_compares.get(src.0) {
-                        record_saved(dst, saved, saved_bool_compares, &mut saved_bool_keys);
+                        record_saved(dst, saved, saved_bool_compares, &mut *saved_bool_keys);
                     }
                     if let Some(&c) = const_01.get(src.0) {
                         const_01.insert(dst.0, c);

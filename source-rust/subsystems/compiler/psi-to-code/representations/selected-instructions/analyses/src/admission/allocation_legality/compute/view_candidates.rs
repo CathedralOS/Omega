@@ -35,12 +35,21 @@ pub(super) struct CandidateViewsScratch {
     cell_masks: Vec<RegisterMask>,
     read_boundaries: Vec<LiveRangePoint>,
     read_views: Vec<Arc<[RegisterViewId]>>,
-    /// Cached filtered views per `(active_mask, check_write_units)`.
+    read_run_ids: Vec<u32>,
+    /// Retained filtered views per `(active_mask, check_write_units)` for `retained_base_views`.
+    retained_base_views: Option<Arc<[RegisterViewId]>>,
     mask_views: Vec<(RegisterMask, bool, Arc<[RegisterViewId]>)>,
     /// Flat `[read_cells..., write_cells...]` when `!use_cell_masks`; write cells occupy
     /// `cell_count..2 * cell_count` only when `base.extra_writes` is true.
     cells: Vec<CellCandidates>,
     singleton_views: Vec<Option<Arc<[RegisterViewId]>>>,
+}
+
+impl CandidateViewsScratch {
+    pub(super) fn clear_mask_views(&mut self) {
+        self.retained_base_views = None;
+        self.mask_views.clear();
+    }
 }
 
 pub(super) struct CandidateViews<'a> {
@@ -96,6 +105,32 @@ impl<'a> CandidateViews<'a> {
                 }
             }
         }
+        if !buffers
+            .retained_base_views
+            .as_ref()
+            .is_some_and(|previous| Arc::ptr_eq(previous, &base.views))
+        {
+            buffers.mask_views.clear();
+            buffers.retained_base_views = Some(Arc::clone(&base.views));
+        }
+        buffers.read_boundaries.clear();
+        buffers.read_views.clear();
+        buffers.read_run_ids.clear();
+        if buffers.arch_unit_indices.is_empty() && base.masks.is_some() {
+            buffers.cell_masks.clear();
+            buffers.cell_masks.push(RegisterMask::EMPTY);
+            buffers.read_views.push(Arc::clone(&base.views));
+            buffers.read_run_ids.push(u32::MAX);
+            buffers.cells.clear();
+            buffers.singleton_views.clear();
+            return Self {
+                function,
+                physical,
+                reservations,
+                base,
+                buffers,
+            };
+        }
         if !buffers.boundaries.is_sorted() {
             buffers.boundaries.sort_unstable();
         }
@@ -112,9 +147,6 @@ impl<'a> CandidateViews<'a> {
             buffers.cell_masks.clear();
             false
         };
-        buffers.mask_views.clear();
-        buffers.read_boundaries.clear();
-        buffers.read_views.clear();
         if use_cell_masks {
             fill_merged_read_runs(
                 base,
@@ -124,6 +156,9 @@ impl<'a> CandidateViews<'a> {
                 &mut buffers.read_boundaries,
                 &mut buffers.read_views,
             );
+            buffers
+                .read_run_ids
+                .resize(buffers.read_views.len(), u32::MAX);
         }
         buffers.cells.clear();
         if !use_cell_masks {
@@ -159,6 +194,28 @@ impl<'a> CandidateViews<'a> {
     pub(super) fn read_runs(&self) -> Option<(&[LiveRangePoint], &[Arc<[RegisterViewId]>])> {
         (!self.buffers.read_views.is_empty())
             .then_some((&self.buffers.read_boundaries, &self.buffers.read_views))
+    }
+
+    /// Returns the pre-merged read run views together with its stable interned id
+    /// in `candidate_sets`, avoiding repeated linear scans in `intern_candidate_set`.
+    pub(super) fn read_run_views_and_id(
+        &mut self,
+        run_index: usize,
+        candidate_sets: &mut Vec<Arc<[RegisterViewId]>>,
+    ) -> (&Arc<[RegisterViewId]>, u32) {
+        let views = &self.buffers.read_views[run_index];
+        let slot = &mut self.buffers.read_run_ids[run_index];
+        let id = if *slot != u32::MAX {
+            *slot
+        } else {
+            let interned = register_homes::FunctionAllocationLegality::intern_candidate_set(
+                candidate_sets,
+                views,
+            );
+            *slot = interned;
+            interned
+        };
+        (views, id)
     }
 
     /// Borrow-split helper for `live_points`: returns the pre-merged read run at
@@ -379,88 +436,22 @@ impl<'a> CandidateViews<'a> {
     }
 }
 
-fn fill_merged_read_runs(
-    base: &ViewSet,
-    boundaries: &[LiveRangePoint],
-    cell_masks: &[RegisterMask],
-    mask_views: &mut Vec<(RegisterMask, bool, Arc<[RegisterViewId]>)>,
-    read_boundaries: &mut Vec<LiveRangePoint>,
-    read_views: &mut Vec<Arc<[RegisterViewId]>>,
-) {
-    read_boundaries.clear();
-    read_views.clear();
-    if boundaries.is_empty() || cell_masks.len() <= 1 {
-        let views = match cell_masks.first().copied() {
-            Some(mask) if mask != RegisterMask::EMPTY => resolve_mask_views(base, mask, mask_views),
-            Some(_) | None => Arc::clone(&base.views),
-        };
-        read_views.push(views);
-        return;
-    }
-    let masks = base
-        .masks
-        .as_ref()
-        .expect("cell_masks requires RegisterMask table");
-    let mut prev_mask = RegisterMask::EMPTY;
-    let mut prev_views = Arc::clone(&base.views);
-    let mut last_mask = RegisterMask::EMPTY;
-    let mut last_views = Arc::clone(&base.views);
-    for (cell_idx, &mask) in cell_masks.iter().enumerate() {
-        let views = if mask == RegisterMask::EMPTY {
-            Arc::clone(&base.views)
-        } else if mask == last_mask {
-            Arc::clone(&last_views)
-        } else {
-            let resolved = if let Some(entry_position) = mask_views
-                .iter()
-                .position(|&(entry_mask, is_write, _)| entry_mask == mask && !is_write)
-            {
-                Arc::clone(&mask_views[entry_position].2)
-            } else {
-                let filtered: Arc<[RegisterViewId]> = base
-                    .views
-                    .iter()
-                    .zip(masks.iter())
-                    .filter_map(|(&view_id, &(read_mask, _))| {
-                        (!read_mask.intersects(mask)).then_some(view_id)
-                    })
-                    .collect();
-                mask_views.push((mask, false, Arc::clone(&filtered)));
-                filtered
-            };
-            last_mask = mask;
-            last_views = Arc::clone(&resolved);
-            resolved
-        };
-        // Never merge an empty candidate cell across boundaries so `live_points`
-        // preserves exact single-point `after_direct_call` checks.
-        let can_merge = cell_idx > 0
-            && !views.is_empty()
-            && !prev_views.is_empty()
-            && (mask == prev_mask
-                || Arc::ptr_eq(&prev_views, &views)
-                || prev_views.as_ref() == views.as_ref());
-        if !can_merge {
-            if cell_idx > 0 {
-                read_boundaries.push(boundaries[cell_idx - 1]);
-            }
-            read_views.push(Arc::clone(&views));
-            prev_mask = mask;
-            prev_views = views;
-        }
-    }
-}
+const BASE_VIEW_SLOT: usize = usize::MAX;
 
-fn resolve_mask_views(
+#[inline]
+fn resolve_read_mask_slot(
     base: &ViewSet,
     mask: RegisterMask,
     mask_views: &mut Vec<(RegisterMask, bool, Arc<[RegisterViewId]>)>,
-) -> Arc<[RegisterViewId]> {
+) -> usize {
+    if mask == RegisterMask::EMPTY {
+        return BASE_VIEW_SLOT;
+    }
     if let Some(entry_position) = mask_views
         .iter()
         .position(|&(entry_mask, is_write, _)| entry_mask == mask && !is_write)
     {
-        return Arc::clone(&mask_views[entry_position].2);
+        return entry_position;
     }
     let masks = base
         .masks
@@ -472,8 +463,111 @@ fn resolve_mask_views(
         .zip(masks.iter())
         .filter_map(|(&view_id, &(read_mask, _))| (!read_mask.intersects(mask)).then_some(view_id))
         .collect();
-    mask_views.push((mask, false, Arc::clone(&filtered)));
-    filtered
+    let slot = mask_views.len();
+    mask_views.push((mask, false, filtered));
+    slot
+}
+
+#[inline]
+fn view_arc_for_slot<'a>(
+    slot: usize,
+    base: &'a ViewSet,
+    mask_views: &'a [(RegisterMask, bool, Arc<[RegisterViewId]>)],
+) -> &'a Arc<[RegisterViewId]> {
+    if slot == BASE_VIEW_SLOT {
+        &base.views
+    } else {
+        &mask_views[slot].2
+    }
+}
+
+fn fill_merged_read_runs(
+    base: &ViewSet,
+    boundaries: &[LiveRangePoint],
+    cell_masks: &[RegisterMask],
+    mask_views: &mut Vec<(RegisterMask, bool, Arc<[RegisterViewId]>)>,
+    read_boundaries: &mut Vec<LiveRangePoint>,
+    read_views: &mut Vec<Arc<[RegisterViewId]>>,
+) {
+    read_boundaries.clear();
+    read_views.clear();
+    if boundaries.is_empty() || cell_masks.len() <= 1 {
+        let slot = match cell_masks.first().copied() {
+            Some(mask) => resolve_read_mask_slot(base, mask, mask_views),
+            None => BASE_VIEW_SLOT,
+        };
+        read_views.push(Arc::clone(view_arc_for_slot(slot, base, mask_views)));
+        return;
+    }
+    let mut prev_mask = RegisterMask::EMPTY;
+    let mut prev_slot = BASE_VIEW_SLOT;
+    let mut prev_empty = base.views.is_empty();
+    let mut last_mask = RegisterMask::EMPTY;
+    let mut last_slot = BASE_VIEW_SLOT;
+    for (cell_idx, &mask) in cell_masks.iter().enumerate() {
+        if cell_idx > 0 && mask == prev_mask && !prev_empty {
+            continue;
+        }
+        let slot = if mask == RegisterMask::EMPTY {
+            BASE_VIEW_SLOT
+        } else if mask == last_mask {
+            last_slot
+        } else {
+            let resolved = resolve_read_mask_slot(base, mask, mask_views);
+            last_mask = mask;
+            last_slot = resolved;
+            resolved
+        };
+        let views = view_arc_for_slot(slot, base, mask_views);
+        let current_empty = views.is_empty();
+        // Never merge an empty candidate cell across boundaries so `live_points`
+        // preserves exact single-point `after_direct_call` checks.
+        let can_merge = cell_idx > 0
+            && !current_empty
+            && !prev_empty
+            && (mask == prev_mask
+                || slot == prev_slot
+                || view_arc_for_slot(prev_slot, base, mask_views).as_ref() == views.as_ref());
+        if !can_merge {
+            if cell_idx > 0 {
+                read_boundaries.push(boundaries[cell_idx - 1]);
+            }
+            read_views.push(Arc::clone(views));
+            prev_mask = mask;
+            prev_slot = slot;
+            prev_empty = current_empty;
+        }
+    }
+}
+
+#[inline]
+fn advance_domain(
+    domains: &[selected_instructions::BlockPointDomain],
+    cursor: &mut usize,
+    point: LiveRangePoint,
+) {
+    let mut index = *cursor;
+    for _ in 0..4 {
+        if index >= domains.len() || domains[index].end > point {
+            *cursor = index;
+            return;
+        }
+        index += 1;
+    }
+    *cursor = index + domains[index..].partition_point(|domain| domain.end <= point);
+}
+
+#[inline]
+fn advance_point(boundaries: &[LiveRangePoint], cursor: &mut usize, target: LiveRangePoint) {
+    let mut index = *cursor;
+    for _ in 0..4 {
+        if index >= boundaries.len() || boundaries[index] >= target {
+            *cursor = index;
+            return;
+        }
+        index += 1;
+    }
+    *cursor = index + boundaries[index..].partition_point(|&boundary| boundary < target);
 }
 
 fn fill_disjoint_cell_masks(
@@ -514,9 +608,7 @@ fn fill_disjoint_cell_masks(
             if fragment.start >= fragment.end {
                 continue;
             }
-            while dom_cursor < domains.len() && domains[dom_cursor].end <= fragment.start {
-                dom_cursor += 1;
-            }
+            advance_domain(domains, &mut dom_cursor, fragment.start);
             if dom_cursor >= domains.len() {
                 cell_masks.clear();
                 return false;
@@ -526,18 +618,14 @@ fn fill_disjoint_cell_masks(
                 cell_masks.clear();
                 return false;
             }
-            while bound_cursor < boundaries.len() && boundaries[bound_cursor] < fragment.start {
-                bound_cursor += 1;
-            }
+            advance_point(boundaries, &mut bound_cursor, fragment.start);
             if bound_cursor >= boundaries.len() || boundaries[bound_cursor] != fragment.start {
                 cell_masks.clear();
                 return false;
             }
             let low = bound_cursor + 1;
             let mut end_cursor = bound_cursor;
-            while end_cursor < boundaries.len() && boundaries[end_cursor] < fragment.end {
-                end_cursor += 1;
-            }
+            advance_point(boundaries, &mut end_cursor, fragment.end);
             if end_cursor >= boundaries.len() || boundaries[end_cursor] != fragment.end {
                 cell_masks.clear();
                 return false;
@@ -555,9 +643,7 @@ fn fill_disjoint_cell_masks(
                 cell_masks.clear();
                 return false;
             };
-            while act_dom_cursor < domains.len() && domains[act_dom_cursor].end <= action.point {
-                act_dom_cursor += 1;
-            }
+            advance_domain(domains, &mut act_dom_cursor, action.point);
             if act_dom_cursor >= domains.len() {
                 cell_masks.clear();
                 return false;
@@ -567,10 +653,7 @@ fn fill_disjoint_cell_masks(
                 cell_masks.clear();
                 return false;
             }
-            while act_bound_cursor < boundaries.len() && boundaries[act_bound_cursor] < action.point
-            {
-                act_bound_cursor += 1;
-            }
+            advance_point(boundaries, &mut act_bound_cursor, action.point);
             if act_bound_cursor >= boundaries.len() || boundaries[act_bound_cursor] != action.point
             {
                 cell_masks.clear();

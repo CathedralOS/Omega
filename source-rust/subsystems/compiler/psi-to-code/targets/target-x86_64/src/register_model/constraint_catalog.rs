@@ -53,10 +53,20 @@ pub fn x86_64_register_constraint_catalog(
     let physical = model.model();
     assert_eq!(physical.architecture, Architecture::X86_64);
 
+    let mut view_index: Vec<(&str, usize)> = physical
+        .views
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.name.as_ref(), index))
+        .collect();
+    if !view_index.is_sorted_by_key(|&(name, _)| name) {
+        view_index.sort_unstable_by_key(|&(name, _)| name);
+    }
     let view = |name: &str| {
-        physical
-            .view_named(name)
-            .unwrap_or_else(|| panic!("validated x86-64 model must define {name}"))
+        let position = view_index
+            .binary_search_by_key(&name, |&(entry_name, _)| entry_name)
+            .unwrap_or_else(|_| panic!("validated x86-64 model must define {name}"));
+        &physical.views[view_index[position].1]
     };
     let units = |names: &[&str]| {
         sorted_units(
@@ -143,7 +153,7 @@ pub fn x86_64_register_constraint_catalog(
     let sysv = convention("system-v-amd64");
     let microsoft = convention("microsoft-x64");
     let all_units: Vec<_> = physical.units.iter().map(|unit| unit.id).collect();
-    let mut constraints = Vec::new();
+    let mut constraints = Vec::with_capacity(1150);
     let row =
         |key, operands, implicit_uses, implicit_defs, clobbers| RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
@@ -565,7 +575,7 @@ pub fn x86_64_register_constraint_catalog(
             })
             .collect(),
         rip_units.clone(),
-        rip_units,
+        rip_units.clone(),
         units(&["rcx", "r11", "rflags"]),
     ));
     constraints.push(row(
@@ -914,22 +924,20 @@ pub fn x86_64_register_constraint_catalog(
     );
 
     // Hosted runtime, float bitcasts, IEEE float, and scalar float rows.
-    push(
-        &mut constraints,
+    constraints.push(row(
         X86_64_HOSTED_WRITE_BYTE_I32,
         role_ops(&[UseGpr]),
-        &["rsp", "rip"],
-        &[],
-        &["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"],
-    );
-    push(
-        &mut constraints,
+        control_defs.clone(),
+        Vec::new(),
+        units(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]),
+    ));
+    constraints.push(row(
         X86_64_HOSTED_EXIT_PROCESS_I32,
         role_ops(&[UseGpr]),
-        &["rip"],
-        &[],
-        &["rax", "rdi", "rcx", "r11", "rflags"],
-    );
+        rip_units,
+        Vec::new(),
+        units(&["rax", "rdi", "rcx", "r11", "rflags"]),
+    ));
     push_group(
         &mut constraints,
         &[X86_64_FLOAT32_TO_BITS, X86_64_FLOAT64_TO_BITS],

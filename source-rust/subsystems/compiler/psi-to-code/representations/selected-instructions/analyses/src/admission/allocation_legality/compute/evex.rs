@@ -15,23 +15,34 @@ pub(crate) struct EvexVl<'a> {
     entry: Vec<X86FeatureSet>,
 }
 
+pub(crate) fn function_has_avx512vl_probe(
+    function: &selected_instructions::SelectedFunction,
+) -> bool {
+    function.blocks.has_avx512vl_probe()
+}
+
 impl<'a> EvexVl<'a> {
     pub(crate) fn new_pair(
         prev_plan: &'a SelectedInstructionPlan,
         next_plan: &'a SelectedInstructionPlan,
     ) -> (Self, Self) {
+        let mut next_probes = vec![None; next_plan.functions.len()];
+        Self::new_pair_with_known_probes(prev_plan, next_plan, &[], &mut next_probes)
+    }
+
+    /// Builds `EvexVl` proofs for `(prev_plan, next_plan)` while reusing known
+    /// per-function `Avx512vl` probe bits for `prev_plan` and any storage-shared
+    /// function in `next_plan`. Writes newly observed `next_plan` probe states
+    /// into `next_known_probes` (`None` when skipped via deployment guarantee).
+    pub(crate) fn new_pair_with_known_probes(
+        prev_plan: &'a SelectedInstructionPlan,
+        next_plan: &'a SelectedInstructionPlan,
+        prev_known_probes: &[Option<bool>],
+        next_known_probes: &mut [Option<bool>],
+    ) -> (Self, Self) {
         let prev_deployment = prev_plan.contracts.x86_deployment_features().with_implied();
         let next_deployment = next_plan.contracts.x86_deployment_features().with_implied();
-        let has_probe = |function: &selected_instructions::SelectedFunction| {
-            function.instructions().any(|row| {
-                matches!(
-                    row.kind,
-                    Kind::RegisterAccess {
-                        operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(Avx512vl))
-                    }
-                )
-            })
-        };
+        next_known_probes.fill(None);
         if prev_plan.target.architecture != Architecture::X86_64
             && next_plan.target.architecture != Architecture::X86_64
         {
@@ -48,54 +59,64 @@ impl<'a> EvexVl<'a> {
         }
         let mut next_has_probe = next_deployment.contains(Avx512vl);
         let mut prev_has_probe = prev_deployment.contains(Avx512vl);
-        if !next_has_probe || !prev_has_probe {
-            let shared_len = prev_plan.functions.len().min(next_plan.functions.len());
-            for index in 0..shared_len {
-                let shared = prev_plan
-                    .functions
-                    .shares_function_storage(&next_plan.functions, index);
-                if shared {
-                    if !next_has_probe && !prev_has_probe {
-                        if has_probe(&next_plan.functions[index]) {
-                            next_has_probe = true;
-                            prev_has_probe = true;
-                            break;
-                        }
-                    } else if !next_has_probe {
-                        if has_probe(&next_plan.functions[index]) {
-                            next_has_probe = true;
-                            break;
-                        }
-                    } else if has_probe(&prev_plan.functions[index]) {
-                        prev_has_probe = true;
-                        break;
-                    }
+        let prev_len = prev_plan.functions.len();
+        let next_len = next_plan.functions.len();
+        let shared_len = prev_len.min(next_len);
+        for index in 0..shared_len {
+            let shared = prev_plan
+                .functions
+                .shares_function_storage(&next_plan.functions, index);
+            let known_prev = prev_known_probes.get(index).copied().flatten();
+            if shared {
+                let known = if let Some(known) = known_prev {
+                    known
+                } else if !prev_has_probe || !next_has_probe {
+                    function_has_avx512vl_probe(&next_plan.functions[index])
                 } else {
-                    if !next_has_probe && has_probe(&next_plan.functions[index]) {
-                        next_has_probe = true;
-                    }
-                    if !prev_has_probe && has_probe(&prev_plan.functions[index]) {
+                    continue;
+                };
+                next_known_probes[index] = Some(known);
+                if known {
+                    prev_has_probe = true;
+                    next_has_probe = true;
+                }
+            } else {
+                if !prev_has_probe {
+                    let known = known_prev.unwrap_or_else(|| {
+                        function_has_avx512vl_probe(&prev_plan.functions[index])
+                    });
+                    if known {
                         prev_has_probe = true;
                     }
-                    if next_has_probe && prev_has_probe {
-                        break;
+                }
+                if !next_has_probe {
+                    let known = function_has_avx512vl_probe(&next_plan.functions[index]);
+                    next_known_probes[index] = Some(known);
+                    if known {
+                        next_has_probe = true;
                     }
                 }
             }
-            if !prev_has_probe {
-                for index in shared_len..prev_plan.functions.len() {
-                    if has_probe(&prev_plan.functions[index]) {
-                        prev_has_probe = true;
-                        break;
-                    }
+        }
+        if !prev_has_probe {
+            for index in shared_len..prev_len {
+                let known = prev_known_probes
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .unwrap_or_else(|| function_has_avx512vl_probe(&prev_plan.functions[index]));
+                if known {
+                    prev_has_probe = true;
+                    break;
                 }
             }
-            if !next_has_probe {
-                for index in shared_len..next_plan.functions.len() {
-                    if has_probe(&next_plan.functions[index]) {
-                        next_has_probe = true;
-                        break;
-                    }
+        }
+        if !next_has_probe {
+            for index in shared_len..next_len {
+                let known = function_has_avx512vl_probe(&next_plan.functions[index]);
+                next_known_probes[index] = Some(known);
+                if known {
+                    next_has_probe = true;
                 }
             }
         }

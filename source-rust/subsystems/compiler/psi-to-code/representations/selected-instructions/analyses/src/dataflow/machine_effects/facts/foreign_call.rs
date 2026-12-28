@@ -15,12 +15,14 @@ pub(super) fn constraint<'catalog>(
     record: Option<&selected_instructions::SelectedCallContract>,
     foreign_record: Option<&selected_instructions::SelectedNormalizedForeignCall>,
     physical: &ValidatedPhysicalRegisterModel,
-    catalog: &'catalog super::compute::ConstraintLookupTable<'catalog>,
+    catalog: &'catalog register_model::PreparedRegisterConstraintCatalog,
 ) -> Result<Cow<'catalog, RegisterInstructionConstraint>, MachineEffectError> {
     let invalid = || MachineEffectError::ConstraintEffectMismatch {
         instruction: instruction.id,
     };
-    let base = catalog.find(instruction.constraint).ok_or_else(invalid)?;
+    let base = catalog
+        .constraint(instruction.constraint)
+        .ok_or_else(invalid)?;
     if let Some(target) = instruction.kind.call_target() {
         use selected_instructions::calls::{dynamic, private_inputs, tail_call};
         let row = if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {

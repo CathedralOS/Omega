@@ -3806,7 +3806,12 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
         },
     );
     assert_eq!(
-        super::x86_64_row_liveness_transfer(&syscall_row, None, false),
+        super::x86_64_row_liveness_transfer(
+            &syscall_row,
+            super::DEFAULT_X86_RETURN_LIVE,
+            None,
+            false,
+        ),
         (0, 0xffff),
         "NormalizedForeignCall without direct fixup (syscall/table dispatch) must keep r10/r11 live"
     );
@@ -3826,9 +3831,18 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
             target: selected_instructions::SelectedCallTarget::Machine(callee_machine),
         },
     );
-    let (keep_without_ipra, _) =
-        super::x86_64_row_liveness_transfer(&internal_call_row, None, false);
-    let (keep_with_ipra, _) = super::x86_64_row_liveness_transfer(&internal_call_row, None, true);
+    let (keep_without_ipra, _) = super::x86_64_row_liveness_transfer(
+        &internal_call_row,
+        super::DEFAULT_X86_RETURN_LIVE,
+        None,
+        false,
+    );
+    let (keep_with_ipra, _) = super::x86_64_row_liveness_transfer(
+        &internal_call_row,
+        super::DEFAULT_X86_RETURN_LIVE,
+        None,
+        true,
+    );
     assert_eq!(keep_without_ipra, 0);
     assert_eq!(
         keep_with_ipra, 0xffff,
@@ -3966,6 +3980,7 @@ fn x86_64_backward_liveness_preserves_win64_rsi_and_rdi_restores() {
         super::compute_x86_64_live_in_out_into(
             &fragment,
             None,
+            super::DEFAULT_X86_RETURN_LIVE,
             false,
             &mut scratch,
             &mut row_transfers,

@@ -5,6 +5,83 @@ use register_model::RegisterOperandAccess;
 use selected_instructions::{SelectedInstruction, SelectedInstructionId, SelectedInstructionKind};
 use semantic_vocabulary::IntegerValue;
 
+/// Fast read-only pre-check matching the exact superset of instruction kinds
+/// accepted by `admits_instruction_kind` (both vector and scalar) so candidate-free
+/// functions can exit before initializing per-vreg tables or range propagation.
+// Subset pre-filter over the 600+ variant ISA `SelectedInstructionKind` catalog matching `admits_instruction_kind`.
+#[allow(clippy::wildcard_enum_match_arm)]
+pub(crate) fn might_be_pure_aegraph_kind(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::PackedMaterializeZero
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::PackedAddI16x8Reg
+            | SelectedInstructionKind::PackedSubI16x8Reg
+            | SelectedInstructionKind::PackedMulI16x8Reg
+            | SelectedInstructionKind::PackedMulAddI16x8Reg
+            | SelectedInstructionKind::PackedMulSubI16x8Reg
+            | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
+            | SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+            | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | SelectedInstructionKind::PackedAddU32x4Reg
+            | SelectedInstructionKind::PackedSubI32x4Reg
+            | SelectedInstructionKind::PackedMulI32x4Reg
+            | SelectedInstructionKind::PackedMulAddI32x4Reg
+            | SelectedInstructionKind::PackedMulSubI32x4Reg
+            | SelectedInstructionKind::PackedAddF32x4Reg
+            | SelectedInstructionKind::PackedSubF32x4Reg
+            | SelectedInstructionKind::PackedMulF32x4Reg
+            | SelectedInstructionKind::PackedFmaF32x4Reg
+            | SelectedInstructionKind::PackedAddF64x2Reg
+            | SelectedInstructionKind::PackedSubF64x2Reg
+            | SelectedInstructionKind::PackedMulF64x2Reg
+            | SelectedInstructionKind::PackedFmaF64x2Reg
+            | SelectedInstructionKind::PackedBitXorU64x2Reg
+            | SelectedInstructionKind::PackedBitXorU32x4Reg
+            | SelectedInstructionKind::PackedBitAndU32x4Reg
+            | SelectedInstructionKind::PackedBitOrU32x4Reg
+            | SelectedInstructionKind::PackedBitAndI16x8Reg
+            | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | SelectedInstructionKind::PackedSaturatingAddI16x8Reg
+            | SelectedInstructionKind::PackedSaturatingSubI16x8Reg
+            | SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::BitwiseNotI64
+            | SelectedInstructionKind::ZeroExtendU8
+            | SelectedInstructionKind::ZeroExtendU16
+            | SelectedInstructionKind::ZeroExtendU32
+            | SelectedInstructionKind::SignExtendI8
+            | SelectedInstructionKind::SignExtendI16
+            | SelectedInstructionKind::SignExtendI32
+            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::ExtractBitsU64 { .. }
+            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+            | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+            | SelectedInstructionKind::WrappingAddI64
+            | SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::WrappingSubtractI64
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+            | SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::ExactMultiplyI64 { .. }
+            | SelectedInstructionKind::BitwiseAndI64
+            | SelectedInstructionKind::BitwiseOrI64
+            | SelectedInstructionKind::BitwiseXorI64
+            | SelectedInstructionKind::AddShiftedLeftI64 { .. }
+            | SelectedInstructionKind::ShiftedAluI64 { .. }
+            | SelectedInstructionKind::MultiplyAddI64
+            | SelectedInstructionKind::SelectI64 { .. }
+    )
+}
+
 /// Returns `true` iff `inst` is a pure, side-effect-free, non-trapping 64-bit
 /// scalar or 128-bit vector operation eligible for `AeGraph` construction.
 pub(super) fn is_pure_aegraph_inst(

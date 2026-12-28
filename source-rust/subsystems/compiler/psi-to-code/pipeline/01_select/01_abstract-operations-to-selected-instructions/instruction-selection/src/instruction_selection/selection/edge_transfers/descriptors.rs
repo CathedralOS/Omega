@@ -20,10 +20,83 @@ pub(crate) struct Snapshot {
     source_byte_offset: u32, // Original offset within the source place, preserved for memory-access lineage.
 }
 
+/// Flat open-addressed set of `(EdgeId, binding_index)` pairs avoiding O(N^2)
+/// linear duplicate scans when materializing `EdgeSnapshot` local slots.
+/// `EdgeId` is `NonZeroU64`, so `edge_raw == 0` marks an empty slot.
+#[derive(Default)]
+pub(crate) struct EdgeSnapshotSet {
+    slots: Vec<(u64, u32)>,
+    count: usize,
+}
+
+impl EdgeSnapshotSet {
+    pub(crate) fn from_existing_slots(slots: &[SelectedLocalStorageSlot]) -> Self {
+        let mut set = Self::default();
+        for existing in slots {
+            if let LocalStorageSlotId::EdgeSnapshot {
+                edge,
+                binding_index,
+            } = existing.id
+            {
+                let _ = set.insert(edge, binding_index);
+            }
+        }
+        set
+    }
+
+    #[inline]
+    fn hash(edge_raw: u64, binding_index: u32) -> usize {
+        let mixed = (edge_raw ^ (u64::from(binding_index).wrapping_mul(0x9e37_79b9_7f4a_7c15)))
+            .wrapping_mul(0x517c_c1b7_2722_0a95);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn grow(&mut self) {
+        let new_len = (self.slots.len().saturating_mul(2)).max(16);
+        let mask = new_len - 1;
+        let mut new_slots = vec![(0u64, 0u32); new_len];
+        for &(edge_raw, binding_index) in &self.slots {
+            if edge_raw == 0 {
+                continue;
+            }
+            let mut slot_index = Self::hash(edge_raw, binding_index) & mask;
+            while new_slots[slot_index].0 != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            new_slots[slot_index] = (edge_raw, binding_index);
+        }
+        self.slots = new_slots;
+    }
+
+    /// Returns `true` if inserted, `false` if already present.
+    #[inline]
+    pub(crate) fn insert(&mut self, edge: semantic_vocabulary::EdgeId, binding_index: u32) -> bool {
+        if self.count.saturating_mul(2) >= self.slots.len() {
+            self.grow();
+        }
+        let edge_raw = edge.get();
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash(edge_raw, binding_index) & mask;
+        loop {
+            let entry = self.slots[slot_index];
+            if entry.0 == 0 {
+                self.slots[slot_index] = (edge_raw, binding_index);
+                self.count += 1;
+                return true;
+            }
+            if entry.0 == edge_raw && entry.1 == binding_index {
+                return false;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+}
+
 pub(crate) fn snapshot(
     emission: &mut Emission<'_>,
     slots: &mut Vec<SelectedLocalStorageSlot>,
     bindings: &[SelectedStructuralBinding],
+    seen_edge_snapshots: &mut EdgeSnapshotSet,
 ) -> Result<Vec<Snapshot>, SelectedInstructionError> {
     let function = emission.function;
     let mut snapshots = Vec::new();
@@ -33,11 +106,12 @@ pub(crate) fn snapshot(
         else {
             continue;
         };
+        let binding_index_u32 = u32::try_from(binding_index).map_err(|_| invalid(function))?;
         let slot = LocalStorageSlotId::EdgeSnapshot {
             edge: emission.edge,
-            binding_index: u32::try_from(binding_index).map_err(|_| invalid(function))?,
+            binding_index: binding_index_u32,
         };
-        if slots.iter().any(|existing| existing.id == slot) {
+        if !seen_edge_snapshots.insert(emission.edge, binding_index_u32) {
             return Err(invalid(function));
         }
         slots.push(SelectedLocalStorageSlot {
@@ -70,11 +144,60 @@ pub(crate) fn snapshot(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ResolvedSourceSlot {
+pub(crate) enum ResolvedSourceSlot {
     Unseen,
     Parameter,
     Unique(LocalStorageSlotId),
     Ambiguous,
+}
+
+/// Dense `SelectedInstructionId -> ResolvedSourceSlot` table built once from
+/// the immutable pre-bridge `memory_accesses` prefix so `plan_direct_stores`
+/// resolves every binding in O(1) instead of rescanning all memory accesses.
+pub(crate) struct AddressLocalIndex {
+    slots: Vec<ResolvedSourceSlot>,
+}
+
+impl AddressLocalIndex {
+    pub(crate) fn build(memory: &[SelectedMemoryAccess]) -> Self {
+        let mut max_inst_id = 0usize;
+        let mut any = false;
+        for access in memory {
+            if matches!(access.role, SelectedMemoryAccessRole::AddressLocal { .. }) {
+                max_inst_id = max_inst_id.max(access.instruction.0 as usize);
+                any = true;
+            }
+        }
+        if !any {
+            return Self { slots: Vec::new() };
+        }
+        let mut slots = vec![ResolvedSourceSlot::Unseen; max_inst_id + 1];
+        for access in memory {
+            let SelectedMemoryAccessRole::AddressLocal { slot } = access.role else {
+                continue;
+            };
+            let entry = &mut slots[access.instruction.0 as usize];
+            *entry = match *entry {
+                ResolvedSourceSlot::Unseen => ResolvedSourceSlot::Unique(slot),
+                ResolvedSourceSlot::Unique(_) | ResolvedSourceSlot::Ambiguous => {
+                    ResolvedSourceSlot::Ambiguous
+                }
+                ResolvedSourceSlot::Parameter => ResolvedSourceSlot::Parameter,
+            };
+        }
+        Self { slots }
+    }
+
+    #[inline]
+    fn resolve(
+        &self,
+        instruction: selected_instructions::SelectedInstructionId,
+    ) -> ResolvedSourceSlot {
+        match self.slots.get(instruction.0 as usize).copied() {
+            Some(slot) => slot,
+            None => ResolvedSourceSlot::Ambiguous,
+        }
+    }
 }
 
 /// Result of verifying that stored structural bindings on an edge can be
@@ -115,7 +238,6 @@ struct PendingBindingSlot {
     binding_index: usize,
     source_byte_offset: u32,
     destination: LocalStorageSlotId,
-    lookup_instruction: Option<selected_instructions::SelectedInstructionId>,
     resolved: ResolvedSourceSlot,
 }
 
@@ -124,12 +246,12 @@ struct PendingBindingSlot {
 /// known slot or parameter and no source is another binding's destination,
 /// each descriptor is copied straight into its destination.
 ///
-/// Resolves all binding source instructions in at most a single pass over
-/// `memory`, and records zero-offset self-copies so `store_direct_planned`
-/// avoids rescanning `memory`.
-pub(crate) fn plan_direct_stores(
+/// Resolves all binding source instructions in O(1) via `address_index`, and
+/// records zero-offset self-copies so `store_direct_planned` avoids rescanning
+/// `memory`.
+pub(crate) fn plan_direct_stores_indexed(
     registers: &[selected_instructions::VirtualRegister],
-    memory: &[SelectedMemoryAccess],
+    address_index: &AddressLocalIndex,
     bindings: &[SelectedStructuralBinding],
 ) -> Option<DirectDescriptorPlan> {
     // Avoid heap allocation on the common case of <= 8 whole-value structural
@@ -141,13 +263,11 @@ pub(crate) fn plan_direct_stores(
         destination: LocalStorageSlotId::WideScalar {
             value: semantic_vocabulary::ValueId::new(1).expect("non-zero placeholder"),
         },
-        lookup_instruction: None,
         resolved: ResolvedSourceSlot::Unseen,
     };
     let mut inline_entries = [empty_entry; INLINE_CAP];
     let mut inline_len = 0usize;
     let mut overflow_entries: Vec<PendingBindingSlot> = Vec::new();
-    let mut needs_memory_scan = false;
 
     for (binding_index, binding) in bindings.iter().enumerate() {
         let Some((argument, source_byte_offset, destination, _, _)) =
@@ -155,16 +275,15 @@ pub(crate) fn plan_direct_stores(
         else {
             continue;
         };
-        let (lookup_instruction, resolved) = match registers.get(argument.0 as usize)?.origin {
+        let resolved = match registers.get(argument.0 as usize)?.origin {
             selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. } => {
-                (None, ResolvedSourceSlot::Parameter)
+                ResolvedSourceSlot::Parameter
             }
             selected_instructions::VirtualRegisterOrigin::InstructionResult {
                 instruction, ..
             }
             | selected_instructions::VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
-                needs_memory_scan = true;
-                (Some(instruction), ResolvedSourceSlot::Unseen)
+                address_index.resolve(instruction)
             }
             selected_instructions::VirtualRegisterOrigin::ActivationOwner
             | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
@@ -174,11 +293,16 @@ pub(crate) fn plan_direct_stores(
             | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
             | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. } => return None,
         };
+        if matches!(
+            resolved,
+            ResolvedSourceSlot::Unseen | ResolvedSourceSlot::Ambiguous
+        ) {
+            return None;
+        }
         let entry = PendingBindingSlot {
             binding_index,
             source_byte_offset,
             destination,
-            lookup_instruction,
             resolved,
         };
         if overflow_entries.is_empty() && inline_len < INLINE_CAP {
@@ -202,34 +326,6 @@ pub(crate) fn plan_direct_stores(
         &mut overflow_entries[..]
     };
 
-    if needs_memory_scan {
-        for access in memory {
-            let SelectedMemoryAccessRole::AddressLocal { slot } = access.role else {
-                continue;
-            };
-            for entry in entries.iter_mut() {
-                if entry.lookup_instruction == Some(access.instruction) {
-                    entry.resolved = match entry.resolved {
-                        ResolvedSourceSlot::Unseen => ResolvedSourceSlot::Unique(slot),
-                        ResolvedSourceSlot::Unique(_) | ResolvedSourceSlot::Ambiguous => {
-                            ResolvedSourceSlot::Ambiguous
-                        }
-                        ResolvedSourceSlot::Parameter => ResolvedSourceSlot::Parameter,
-                    };
-                }
-            }
-        }
-    }
-
-    for entry in entries.iter() {
-        if matches!(
-            entry.resolved,
-            ResolvedSourceSlot::Unseen | ResolvedSourceSlot::Ambiguous
-        ) {
-            return None;
-        }
-    }
-
     for index in 0..entries.len() {
         let destination = entries[index].destination;
         for (other, entry) in entries.iter().enumerate() {
@@ -251,6 +347,16 @@ pub(crate) fn plan_direct_stores(
         }
     }
     Some(plan)
+}
+
+#[cfg(test)]
+pub(crate) fn plan_direct_stores(
+    registers: &[selected_instructions::VirtualRegister],
+    memory: &[SelectedMemoryAccess],
+    bindings: &[SelectedStructuralBinding],
+) -> Option<DirectDescriptorPlan> {
+    let address_index = AddressLocalIndex::build(memory);
+    plan_direct_stores_indexed(registers, &address_index, bindings)
 }
 
 #[cfg(test)]

@@ -18,8 +18,8 @@ pub(crate) fn instruction(
     provenance: SelectedInstructionProvenance,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<SelectedInstruction, SelectedInstructionError> {
-    let row = row(catalog, key)?;
-    instruction_from_row(id, kind, registers, provenance, row)
+    let (constraint_row, units) = row_with_units(catalog, key)?;
+    instruction_from_row_with_units(id, kind, registers, provenance, constraint_row, units)
 }
 
 pub(crate) fn instruction_from_row(
@@ -28,6 +28,22 @@ pub(crate) fn instruction_from_row(
     registers: &[VirtualRegisterId],
     provenance: SelectedInstructionProvenance,
     row: &RegisterInstructionConstraint,
+) -> Result<SelectedInstruction, SelectedInstructionError> {
+    let units = register_model::ConstraintUnitLists {
+        implicit_uses: selected_instructions::RegisterUnitList::from_slice(&row.implicit_uses),
+        implicit_defs: selected_instructions::RegisterUnitList::from_slice(&row.implicit_defs),
+        clobbers: selected_instructions::RegisterUnitList::from_slice(&row.clobbers),
+    };
+    instruction_from_row_with_units(id, kind, registers, provenance, row, units)
+}
+
+pub(crate) fn instruction_from_row_with_units(
+    id: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    registers: &[VirtualRegisterId],
+    provenance: SelectedInstructionProvenance,
+    row: &RegisterInstructionConstraint,
+    units: register_model::ConstraintUnitLists,
 ) -> Result<SelectedInstruction, SelectedInstructionError> {
     let key = row.key;
     if row.operands.len() != registers.len() {
@@ -41,9 +57,9 @@ pub(crate) fn instruction_from_row(
             &row.operands,
             registers,
         ),
-        implicit_uses: selected_instructions::RegisterUnitList::from_slice(&row.implicit_uses),
-        implicit_defs: selected_instructions::RegisterUnitList::from_slice(&row.implicit_defs),
-        clobbers: selected_instructions::RegisterUnitList::from_slice(&row.clobbers),
+        implicit_uses: units.implicit_uses,
+        implicit_defs: units.implicit_defs,
+        clobbers: units.clobbers,
         provenance,
     })
 }
@@ -75,6 +91,21 @@ pub(crate) fn row(
 ) -> Result<&RegisterInstructionConstraint, SelectedInstructionError> {
     catalog
         .constraint(key)
+        .ok_or(SelectedInstructionError::MissingConstraint(key))
+}
+
+pub(crate) fn row_with_units(
+    catalog: &PreparedRegisterConstraintCatalog,
+    key: RegisterConstraintKey,
+) -> Result<
+    (
+        &RegisterInstructionConstraint,
+        register_model::ConstraintUnitLists,
+    ),
+    SelectedInstructionError,
+> {
+    catalog
+        .constraint_with_units(key)
         .ok_or(SelectedInstructionError::MissingConstraint(key))
 }
 

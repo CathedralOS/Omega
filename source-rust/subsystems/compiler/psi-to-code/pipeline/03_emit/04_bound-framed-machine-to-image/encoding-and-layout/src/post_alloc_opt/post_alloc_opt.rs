@@ -110,6 +110,7 @@ pub(crate) struct PostAllocScratch {
     row_transfers: Vec<(u32, u32)>,
     live_after_row: Vec<u32>,
     aarch64_words: Vec<Option<u32>>,
+    x86_live_after: Vec<u32>,
 }
 
 impl PostAllocScratch {
@@ -121,6 +122,7 @@ impl PostAllocScratch {
             + self.row_transfers.capacity() * size_of::<(u32, u32)>()
             + self.live_after_row.capacity() * size_of::<u32>()
             + self.aarch64_words.capacity() * size_of::<Option<u32>>()
+            + self.x86_live_after.capacity() * size_of::<u32>()
     }
 
     /// Optimize a framed `FunctionFragment` in place, reusing `self` scratch
@@ -287,6 +289,7 @@ fn optimize_fragment_into(
         let contracts = placement.as_ref().and_then(|context| context.contracts);
         changed |= aarch64::vector_copy::fold(fragment, &successors);
         changed |= aarch64::neon::fold_shift_add(fragment, &successors, contracts);
+        changed |= aarch64::neon::fold_vec_rotates_and_lane_ext(fragment, &successors, contracts);
     } else if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
         let entry_avx_proven = frame_layout.is_some_and(|frame| frame.use_vex_xmm_saves);
@@ -299,18 +302,24 @@ fn optimize_fragment_into(
     }
     scratch.row_transfers.clear();
     scratch.liveness.has_row_transfers = false;
-    if architecture == Architecture::X86_64 {
+    let x86_return_live = if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
+        let return_live = x86_64_return_live_out(fragment.machine, contracts);
         compute_x86_64_live_in_out_into(
             fragment,
             contracts,
+            return_live,
             ipra_enabled,
             &mut scratch.liveness,
             &mut scratch.row_transfers,
         );
-    } else if architecture != Architecture::Aarch64 {
-        scratch.liveness.clear_blocks();
-    }
+        return_live
+    } else {
+        if architecture != Architecture::Aarch64 {
+            scratch.liveness.clear_blocks();
+        }
+        DEFAULT_X86_RETURN_LIVE
+    };
     let mut rebuilt_escape = None;
     if architecture == Architecture::X86_64
         && !preserve_unwritten_volatiles
@@ -344,21 +353,19 @@ fn optimize_fragment_into(
             compute_x86_64_live_in_out_into(
                 fragment,
                 contracts,
+                x86_return_live,
                 ipra_enabled,
                 &mut scratch.liveness,
                 &mut scratch.row_transfers,
             );
         }
     }
-    let deployment = placement
-        .as_ref()
-        .and_then(|context| context.contracts)
-        .map_or(target::X86FeatureSet::EMPTY, |contracts| {
-            contracts.x86_deployment_features()
-        });
+    let contracts = placement.as_ref().and_then(|context| context.contracts);
+    let deployment = contracts.map_or(target::X86FeatureSet::EMPTY, |contracts| {
+        contracts.x86_deployment_features()
+    });
     let single_block = fragment.blocks.len() == 1;
     let aarch64_return_live = if architecture == Architecture::Aarch64 {
-        let contracts = placement.as_ref().and_then(|context| context.contracts);
         let return_live = aarch64_return_live_out(fragment.machine, contracts);
         compute_aarch64_live_in_out_into(
             fragment,
@@ -373,6 +380,7 @@ fn optimize_fragment_into(
     };
     scratch.live_after_row.clear();
     scratch.aarch64_words.clear();
+    scratch.x86_live_after.clear();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         let block_liveness = scratch.liveness.blocks.get(block_idx);
         let block_live_out = block_liveness.map(|b| b.live_out).unwrap_or(
@@ -396,12 +404,16 @@ fn optimize_fragment_into(
             architecture,
             block_live_out,
             aarch64_return_live,
+            x86_return_live,
+            contracts,
+            ipra_enabled,
             &escape,
             deployment,
             &mut scratch.foreign_sites,
             single_block,
             &mut scratch.live_after_row,
             &mut scratch.aarch64_words,
+            &mut scratch.x86_live_after,
             &mut scratch.sched,
             block_row_transfers,
         );
@@ -911,6 +923,7 @@ fn compute_aarch64_live_in_out_into(
 fn compute_x86_64_live_in_out_into(
     fragment: &FunctionFragment,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    return_live_out: u32,
     ipra_enabled: bool,
     scratch: &mut LivenessScratch,
     row_transfers: &mut Vec<(u32, u32)>,
@@ -952,10 +965,20 @@ fn compute_x86_64_live_in_out_into(
             if matches!(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
-                    | FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+            ) {
+                exit_mask |= return_live_out;
+                terminated = true;
+            } else if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::EliminateEmpty { .. }
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
+            ) {
+                exit_mask |= X86_64_CALLEE_SAVED_UNION_AND_RSP;
+                terminated = true;
+            } else if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::TailCall { .. }
                     | FunctionFragmentControlProvenance::PrivilegeExit { .. }
                     | FunctionFragmentControlProvenance::HostedExitProcess { .. }
                     | FunctionFragmentControlProvenance::InternalCall {
@@ -1076,7 +1099,7 @@ fn compute_x86_64_live_in_out_into(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
             ) {
-                exit_live |= (1u32 << 0) | (1u32 << 2) | X86_64_CALLEE_SAVED_UNION_AND_RSP;
+                exit_live |= return_live_out;
                 terminated = true;
             } else if matches!(
                 row.control,
@@ -1122,27 +1145,13 @@ fn compute_x86_64_live_in_out_into(
             row_transfers.resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
         }
         for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
-            let (keep, use_mask) = x86_64_row_liveness_transfer(row, contracts, ipra_enabled);
+            let (keep, use_mask) =
+                x86_64_row_liveness_transfer(row, return_live_out, contracts, ipra_enabled);
             pass &= keep;
             gen_mask = (gen_mask & keep) | use_mask;
             if transfers_ok {
-                // `step_backward_x86_64_liveness` passes `contracts = None` for calls;
-                // store the exact `optimize_block` pair for non-call rows and the
-                // conservative call pair when `row.control` is `InternalCall`.
-                let row_pair = if !row.bytes.is_empty()
-                    && matches!(
-                        row.control,
-                        FunctionFragmentControlProvenance::InternalCall {
-                            target: selected_instructions::SelectedCallTarget::Machine(_),
-                            ..
-                        }
-                    ) {
-                    (0, 0xffff)
-                } else {
-                    (keep, use_mask)
-                };
                 let dst = block_row_start + (block.instructions.len() - 1 - rev_offset);
-                row_transfers[dst] = row_pair;
+                row_transfers[dst] = (keep, use_mask);
             }
         }
         let mut row_transfer_start = 0u32;
@@ -1329,7 +1338,18 @@ fn x86_64_call_arg_live_mask(
                     }
                 }
                 ValueLocation::Stack { .. } => {}
-                ValueLocation::Indirect { .. } => return 0xffff,
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Register(register),
+                    ..
+                } => {
+                    if let Some(index) = x86_64_gpr_bit(*register) {
+                        live |= 1u32 << index;
+                    }
+                }
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Stack { .. },
+                    ..
+                } => {}
             }
         }
     }
@@ -1348,9 +1368,85 @@ fn x86_64_call_arg_live_mask(
     live
 }
 
+const DEFAULT_X86_RETURN_LIVE: u32 = (1u32 << 0) | (1u32 << 2) | X86_64_CALLEE_SAVED_UNION_AND_RSP;
+
+/// Conservative live-out GPR bitmask at an x86-64 `Return`.
+/// When the callee's ABI is known and has no custom assembly return/entry
+/// contract or callback materialization, only the declared GPR result
+/// registers (or `rax` for an indirect sret pointer) plus the System V/Win64
+/// callee-saved union and `rsp` stay live.
+fn x86_64_return_live_out(
+    machine: semantic_vocabulary::MachineId,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> u32 {
+    use calling_conventions::ValueLocation;
+    let Some(abi) = contracts.and_then(|c| c.function_abi(machine)) else {
+        return DEFAULT_X86_RETURN_LIVE;
+    };
+    if !abi.call_plan.callback_materializations.is_empty()
+        || abi.assembly_return.is_some()
+        || abi.assembly_hardware_entry.is_some()
+        || !abi.assembly_register_versions.is_empty()
+    {
+        return DEFAULT_X86_RETURN_LIVE;
+    }
+    let mut live = X86_64_CALLEE_SAVED_UNION_AND_RSP;
+    if let Some(result) = &abi.call_plan.result {
+        for loc in &result.locations {
+            match loc {
+                ValueLocation::Register { register, .. } => {
+                    if let Some(index) = x86_64_gpr_bit(*register) {
+                        live |= 1u32 << index;
+                    }
+                }
+                ValueLocation::Stack { .. } => {}
+                ValueLocation::Indirect { .. } => {
+                    // System V AMD64 and Win64 both return the hidden sret address in rax (bit 0), never rdx.
+                    live |= 1u32 << 0;
+                }
+            }
+        }
+    }
+    live
+}
+
+fn x86_64_call_result_def_mask(
+    callee: semantic_vocabulary::MachineId,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> u32 {
+    use calling_conventions::ValueLocation;
+    let Some(abi) = contracts.and_then(|c| c.function_abi(callee)) else {
+        return 0;
+    };
+    if !abi.call_plan.callback_materializations.is_empty()
+        || abi.assembly_return.is_some()
+        || abi.assembly_hardware_entry.is_some()
+        || !abi.assembly_register_versions.is_empty()
+    {
+        return 0;
+    }
+    let mut defs = 0u32;
+    if let Some(result) = &abi.call_plan.result {
+        for loc in &result.locations {
+            if let ValueLocation::Register {
+                register,
+                byte_size,
+                ..
+            } = loc
+                && *byte_size >= 4
+                && let Some(index) = x86_64_gpr_bit(*register)
+            {
+                defs |= 1u32 << index;
+            }
+        }
+    }
+    defs
+}
+
 #[inline]
 fn x86_64_row_liveness_transfer(
     row: &FunctionFragmentInstructionSpan,
+    return_live_out: u32,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     ipra_enabled: bool,
 ) -> (u32, u32) {
@@ -1371,7 +1467,11 @@ fn x86_64_row_liveness_transfer(
                 target: selected_instructions::SelectedCallTarget::Machine(callee),
                 ..
             } => (
-                if ipra_enabled { 0xffff } else { 0 },
+                if ipra_enabled {
+                    0xffff & !x86_64_call_result_def_mask(callee, contracts)
+                } else {
+                    0
+                },
                 x86_64_call_arg_live_mask(callee, contracts),
             ),
             FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
@@ -1385,8 +1485,8 @@ fn x86_64_row_liveness_transfer(
                 };
                 (0, mask)
             }
-            FunctionFragmentControlProvenance::Return { .. }
-            | FunctionFragmentControlProvenance::TailCall { .. }
+            FunctionFragmentControlProvenance::Return { .. } => (0, return_live_out),
+            FunctionFragmentControlProvenance::TailCall { .. }
             | FunctionFragmentControlProvenance::InternalCall {
                 target: selected_instructions::SelectedCallTarget::Callable { .. },
                 ..
@@ -1435,8 +1535,15 @@ fn x86_64_row_liveness_transfer(
     (0, LIVE_ALL_MASK)
 }
 
-fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u32) {
-    let (keep, use_mask) = x86_64_row_liveness_transfer(row, None, true);
+fn step_backward_x86_64_liveness(
+    row: &FunctionFragmentInstructionSpan,
+    return_live_out: u32,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    ipra_enabled: bool,
+    live: &mut u32,
+) {
+    let (keep, use_mask) =
+        x86_64_row_liveness_transfer(row, return_live_out, contracts, ipra_enabled);
     *live = (*live & keep) | use_mask;
 }
 
@@ -1611,12 +1718,16 @@ fn optimize_block(
     architecture: Architecture,
     block_live_out: u32,
     aarch64_return_live_out: u32,
+    x86_return_live_out: u32,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    ipra_enabled: bool,
     escape: &spill_reload::StackEscapeInfo,
     deployment: target::X86FeatureSet,
     foreign_sites: &mut ForeignSiteSet,
     foreign_sites_populated: bool,
     live_after_row: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
+    x86_live_after: &mut Vec<u32>,
     sched_scratch: &mut scheduler::SchedulerScratch,
     row_transfers: Option<&[(u32, u32)]>,
 ) -> bool {
@@ -1657,7 +1768,13 @@ fn optimize_block(
         } else {
             for idx in (0..rows.len()).rev() {
                 live_after_row[idx] = live;
-                step_backward_x86_64_liveness(&rows[idx], &mut live);
+                step_backward_x86_64_liveness(
+                    &rows[idx],
+                    x86_return_live_out,
+                    contracts,
+                    ipra_enabled,
+                    &mut live,
+                );
             }
         }
     }
@@ -1719,6 +1836,7 @@ fn optimize_block(
             escape,
             live_after_row,
             aarch64_words,
+            x86_live_after,
             sched_scratch,
         );
         start = end;
@@ -1736,6 +1854,7 @@ fn optimize_region(
     escape: &spill_reload::StackEscapeInfo,
     aarch64_row_counts: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
+    x86_live_after: &mut Vec<u32>,
     sched_scratch: &mut scheduler::SchedulerScratch,
 ) -> bool {
     let mut changed = false;
@@ -1812,7 +1931,13 @@ fn optimize_region(
     // Pass 1 (x86-64): redundant `test` elision, `mov r32, 0 -> xor r32, r32`,
     // double-`sete` collapse, and memory-operand folding.
     let live_x86_gpr = (live_gpr_at_end & 0xffff) as u16;
-    if x86::peephole::optimize_with_branch(region, flags_dead_at_end, live_x86_gpr, final_branch) {
+    if x86::peephole::optimize_with_branch_with_scratch(
+        region,
+        flags_dead_at_end,
+        live_x86_gpr,
+        final_branch,
+        x86_live_after,
+    ) {
         changed = true;
     }
 
@@ -2133,10 +2258,14 @@ mod worklist_liveness_tests {
             Architecture::Aarch64,
             scratch.blocks[0].live_out,
             1u32 << 0,
+            0,
+            None,
+            true,
             &escape,
             X86FeatureSet::EMPTY,
             &mut ForeignSiteSet::default(),
             false,
+            &mut Vec::new(),
             &mut Vec::new(),
             &mut Vec::new(),
             &mut SchedulerScratch::default(),
@@ -2234,10 +2363,14 @@ mod worklist_liveness_tests {
             Architecture::Aarch64,
             scratch.blocks[0].live_out,
             AARCH64_ALL_GPRS,
+            0,
+            None,
+            true,
             &escape,
             X86FeatureSet::EMPTY,
             &mut ForeignSiteSet::default(),
             false,
+            &mut Vec::new(),
             &mut Vec::new(),
             &mut Vec::new(),
             &mut SchedulerScratch::default(),

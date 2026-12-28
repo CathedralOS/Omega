@@ -55,7 +55,7 @@ mod tests;
 mod unit_list;
 
 pub use constraint_catalog::{
-    PreparedRegisterConstraintCatalog, RegisterConstraintCatalog,
+    ConstraintUnitLists, PreparedRegisterConstraintCatalog, RegisterConstraintCatalog,
     RegisterConstraintCatalogValidationError, RegisterConstraintFamily, RegisterConstraintId,
     RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
     RegisterOperandConstraint, TargetRegisterEnvironmentConstraintKeys, call_constraint_keys,

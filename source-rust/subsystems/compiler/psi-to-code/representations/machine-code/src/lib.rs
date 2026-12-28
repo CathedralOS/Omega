@@ -58,7 +58,6 @@ pub mod storage;
 pub mod test_support;
 
 pub(crate) use ::wire::digest_encoder;
-pub(crate) use identity_encoding::encode_units;
 
 pub(crate) use ::wire::codec_bytes;
 

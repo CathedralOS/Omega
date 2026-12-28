@@ -836,6 +836,12 @@ pub(crate) struct BranchUseSummary {
 }
 
 impl BranchUseSummary {
+    pub(crate) fn empty() -> Self {
+        Self {
+            by_value: Vec::new(),
+        }
+    }
+
     pub(crate) fn analyze(
         source: &legalized_operations::LegalizedScalarFunction,
         is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,

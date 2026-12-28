@@ -69,7 +69,7 @@ pub(super) const fn materialize_boolean_kind(
 }
 
 /// Resolved target constraint rows used when emitting extracted `ENode`s.
-pub(super) struct EmitRows<'env> {
+pub(crate) struct EmitRows<'env> {
     pub(super) arch: Architecture,
     pub(super) vec128_class: Option<RegisterClassId>,
     pub(super) mat_key: RegisterConstraintKey,
@@ -94,7 +94,7 @@ pub(super) struct EmitRows<'env> {
 }
 
 impl<'env> EmitRows<'env> {
-    pub(super) fn resolve(
+    pub(crate) fn resolve(
         env: &'env ValidatedTargetRegisterEnvironment,
         keys: &SelectedConstraintKeys,
         arch: Architecture,

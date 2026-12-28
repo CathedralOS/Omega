@@ -22,7 +22,24 @@ enum SplitStore32Val {
 pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreScratch {
     flags: crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
     frame_ptr: StampMap<(LocalStorageSlotId, u32)>,
+    fptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
+    fptr_worklist: Vec<VirtualRegisterId>,
+    escaped_local: FlatSet<LocalStorageSlotId>,
+    edge_only_escaped: FlatSet<LocalStorageSlotId>,
     obligation_read_insts: StampSet,
+    zero_gpr_vregs: StampSet,
+    zero_vec_vregs: StampSet,
+    zero_high64_vec_vregs: StampSet,
+    block_idx_by_id: StampMap<usize>,
+    stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val>,
+    stores64_vec: FlatMap<(LocalStorageSlotId, u32), StoredVec64>,
+    edge_defs: StampSet,
+}
+
+#[derive(Clone, Copy)]
+enum StoredVec64 {
+    Low(VirtualRegisterId),
+    High(VirtualRegisterId),
 }
 
 #[derive(Clone, Copy)]
@@ -220,80 +237,81 @@ impl SplitStoreScratch {
         }
 
         // Track local frame pointers (`FrameAddress { slot: Local(s), byte_offset }`,
-        // propagated through `CopyI64` and `AddressOffset`).
+        // propagated through `CopyI64` and `AddressOffset`) in one block scan + worklist.
         let frame_ptr = &mut scratch.frame_ptr;
         frame_ptr.clear();
+        let fptr_edges = &mut scratch.fptr_edges;
+        fptr_edges.clear();
+        let fptr_worklist = &mut scratch.fptr_worklist;
+        fptr_worklist.clear();
         let mut frame_ptr_count = 0usize;
-        for _ in 0..4 {
-            let prev_len = frame_ptr_count;
-            for block in &function.blocks {
-                for inst in &block.instructions {
-                    // Only tracks frame pointer provenance through FrameAddress, CopyI64, and AddressOffset.
-                    if let SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
-                        byte_offset,
-                    } = inst.kind
-                        && !inst.operands.is_empty()
-                    {
-                        let dst = inst.operands[0].virtual_register;
-                        if !is_multi_def(dst) {
-                            if !frame_ptr.contains_key(dst.0) {
-                                frame_ptr_count += 1;
-                            }
-                            frame_ptr.insert(dst.0, (slot, byte_offset));
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if let SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } = inst.kind
+                    && !inst.operands.is_empty()
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    if !is_multi_def(dst) {
+                        if frame_ptr.insert(dst.0, (slot, byte_offset)).is_none() {
+                            frame_ptr_count += 1;
                         }
-                    } else if let SelectedInstructionKind::CopyI64 = inst.kind
-                        && inst.operands.len() == 2
-                    {
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && let Some(&orig) = frame_ptr.get(inst.operands[0].virtual_register.0)
-                        {
-                            if !frame_ptr.contains_key(dst.0) {
-                                frame_ptr_count += 1;
-                            }
-                            frame_ptr.insert(dst.0, orig);
-                        }
-                    } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
-                        && inst.operands.len() == 2
-                    {
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && let Some(&(slot, off)) =
-                                frame_ptr.get(inst.operands[0].virtual_register.0)
-                            && let Some(sum) = off.checked_add(byte_offset)
-                        {
-                            if !frame_ptr.contains_key(dst.0) {
-                                frame_ptr_count += 1;
-                            }
-                            frame_ptr.insert(dst.0, (slot, sum));
-                        }
+                        fptr_worklist.push(dst);
+                    }
+                } else if let SelectedInstructionKind::CopyI64 = inst.kind
+                    && inst.operands.len() == 2
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        fptr_edges.push((src, dst, 0));
+                    }
+                } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
+                    && inst.operands.len() == 2
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        fptr_edges.push((src, dst, byte_offset));
                     }
                 }
-            }
-            if frame_ptr_count == prev_len {
-                break;
             }
         }
         if frame_ptr_count == 0 {
             return forwarded_slots;
         }
+        if !fptr_edges.is_empty() {
+            if fptr_edges.len() > 1 {
+                fptr_edges.sort_unstable_by_key(|&(src, _, _)| src);
+            }
+            while let Some(src) = fptr_worklist.pop() {
+                let Some(&(slot, off)) = frame_ptr.get(src.0) else {
+                    continue;
+                };
+                let start = fptr_edges.partition_point(|&(edge_src, _, _)| edge_src < src);
+                for &(edge_src, dst, delta) in &fptr_edges[start..] {
+                    if edge_src != src {
+                        break;
+                    }
+                    if let Some(sum) = off.checked_add(delta)
+                        && !frame_ptr.contains_key(dst.0)
+                    {
+                        frame_ptr.insert(dst.0, (slot, sum));
+                        fptr_worklist.push(dst);
+                    }
+                }
+            }
+        }
 
         // Determine which local slots never escape (never passed to calls, never
         // returned, never stored into memory, never used in successor edges, and
         // never derived into an untracked register).
-        let mut escaped_local: Vec<LocalStorageSlotId> = Vec::new();
-        let mut edge_only_escaped: Vec<LocalStorageSlotId> = Vec::new();
-        let mut mark_escaped = |slot: LocalStorageSlotId| {
-            if !escaped_local.contains(&slot) {
-                escaped_local.push(slot);
-            }
-        };
-        let mut mark_edge_escaped = |slot: LocalStorageSlotId| {
-            if !edge_only_escaped.contains(&slot) {
-                edge_only_escaped.push(slot);
-            }
-        };
+        let escaped_local = &mut scratch.escaped_local;
+        escaped_local.clear();
+        let edge_only_escaped = &mut scratch.edge_only_escaped;
+        edge_only_escaped.clear();
         for block in &function.blocks {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::FrameAddress {
@@ -303,13 +321,13 @@ impl SplitStoreScratch {
                     && (inst.operands.is_empty()
                         || !frame_ptr.contains_key(inst.operands[0].virtual_register.0))
                 {
-                    mark_escaped(slot);
+                    escaped_local.insert(slot);
                 } else if let Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
                     slot,
                     ..
                 }) = inst.kind.slot_ref()
                 {
-                    mark_escaped(slot);
+                    escaped_local.insert(slot);
                 }
                 for (pos, op) in inst.operands.iter().enumerate() {
                     if matches!(op.access, RegisterOperandAccess::Def) {
@@ -336,17 +354,17 @@ impl SplitStoreScratch {
                     let safe_copy_src =
                         pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes);
                     if !safe_use && !safe_copy_src {
-                        mark_escaped(slot);
+                        escaped_local.insert(slot);
                     }
                 }
             }
             let term = terminator_instruction(&block.terminator);
             if let Some(slot) = term.kind.local_slot() {
-                mark_edge_escaped(slot);
+                edge_only_escaped.insert(slot);
             }
             for op in &term.operands {
                 if let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) {
-                    mark_edge_escaped(slot);
+                    edge_only_escaped.insert(slot);
                 }
             }
             for succ in terminator_successors(&block.terminator) {
@@ -354,7 +372,7 @@ impl SplitStoreScratch {
                     if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
                         && let Some(&(slot, _)) = frame_ptr.get(r.0)
                     {
-                        mark_edge_escaped(slot);
+                        edge_only_escaped.insert(slot);
                     }
                 });
                 if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
@@ -372,7 +390,7 @@ impl SplitStoreScratch {
                             base: selected_instructions::SelectedAddressBase::Local(slot),
                             ..
                         } => {
-                            mark_edge_escaped(slot);
+                            edge_only_escaped.insert(slot);
                         }
                         selected_instructions::SelectedStructuralTransport::Address { .. }
                         | selected_instructions::SelectedStructuralTransport::ScalarReference {
@@ -388,7 +406,7 @@ impl SplitStoreScratch {
                     && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
                         case.source
                 {
-                    mark_edge_escaped(slot);
+                    edge_only_escaped.insert(slot);
                 }
             }
         }
@@ -407,7 +425,8 @@ impl SplitStoreScratch {
             .constraint(keys.compare_i64)
             .map(|row| row.implicit_defs.as_slice())
             .unwrap_or(&[]);
-        let flags_live_on_entry = scratch.flags.compute(&function.blocks, flag_units);
+        let flags_scratch = &mut scratch.flags;
+        let mut flags_live_on_entry: Option<Vec<bool>> = None;
         let obligation_read_insts = &mut scratch.obligation_read_insts;
         obligation_read_insts.clear();
         for access in &function.memory_accesses {
@@ -419,7 +438,10 @@ impl SplitStoreScratch {
             |remaining: &[SelectedInstruction],
              terminator: &SelectedTerminator,
              original: &SelectedInstruction,
-             replacement_rows: &[&RegisterInstructionConstraint]| {
+             replacement_rows: &[&RegisterInstructionConstraint],
+             flags_scratch: &mut crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
+             blocks: &selected_instructions::SelectedBlocks,
+             flags_live_on_entry: &mut Option<Vec<bool>>| {
                 for row in replacement_rows {
                     for unit in row.implicit_defs.iter().chain(row.clobbers.iter()) {
                         if original.implicit_defs.contains(unit) || original.clobbers.contains(unit)
@@ -439,14 +461,17 @@ impl SplitStoreScratch {
                                 break;
                             }
                         }
-                        if !killed
-                            && !(flag_units.contains(unit)
-                                && super::strength_reduce::flags_dead_into_successors(
-                                    terminator,
-                                    flags_live_on_entry,
-                                ))
-                        {
-                            return false;
+                        if !killed {
+                            if !flag_units.contains(unit) {
+                                return false;
+                            }
+                            let live = flags_live_on_entry.get_or_insert_with(|| {
+                                flags_scratch.compute(blocks, flag_units).to_vec()
+                            });
+                            if !super::strength_reduce::flags_dead_into_successors(terminator, live)
+                            {
+                                return false;
+                            }
                         }
                     }
                 }
@@ -454,9 +479,12 @@ impl SplitStoreScratch {
             };
 
         let is_aarch64 = environment.target().architecture == target::Architecture::Aarch64;
-        let mut zero_gpr_vregs = StampSet::new();
-        let mut zero_vec_vregs = StampSet::new();
-        let mut zero_high64_vec_vregs = StampSet::new();
+        let zero_gpr_vregs = &mut scratch.zero_gpr_vregs;
+        zero_gpr_vregs.clear();
+        let zero_vec_vregs = &mut scratch.zero_vec_vregs;
+        zero_vec_vregs.clear();
+        let zero_high64_vec_vregs = &mut scratch.zero_high64_vec_vregs;
+        zero_high64_vec_vregs.clear();
         let mut has_zero_init = false;
         for block in &function.blocks {
             for inst in &block.instructions {
@@ -503,11 +531,6 @@ impl SplitStoreScratch {
                 }
             }
         }
-        #[derive(Clone, Copy)]
-        enum StoredVec64 {
-            Low(VirtualRegisterId),
-            High(VirtualRegisterId),
-        }
         let (has_settlements, settled_blocks) = collect_settled_blocks(function);
         let block_count = function.blocks.len();
         let has_any_jump = block_count > 1
@@ -526,7 +549,8 @@ impl SplitStoreScratch {
             Vec::new()
         };
         let mut has_any_single_pred_jump = false;
-        let mut block_idx_by_id: StampMap<usize> = StampMap::new();
+        let block_idx_by_id = &mut scratch.block_idx_by_id;
+        block_idx_by_id.clear();
         if has_any_jump {
             for (idx, block) in function.blocks.iter().enumerate() {
                 block_idx_by_id.insert(block.id.0, idx);
@@ -600,9 +624,9 @@ impl SplitStoreScratch {
                 }
             }
         }
-        let mut stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val> = FlatMap::new();
-        let mut stores64_vec: FlatMap<(LocalStorageSlotId, u32), StoredVec64> = FlatMap::new();
-        let mut edge_defs: StampSet = StampSet::new();
+        let stores32 = &mut scratch.stores32;
+        let stores64_vec = &mut scratch.stores64_vec;
+        let edge_defs = &mut scratch.edge_defs;
         for block_idx in visit_order {
             if has_settlements && settled_blocks.contains(function.blocks[block_idx].id.0) {
                 continue;
@@ -638,11 +662,14 @@ impl SplitStoreScratch {
                     }
                 }
             }
-            let block = &mut function.blocks[block_idx];
-            let mut out: Vec<SelectedInstruction> = Vec::with_capacity(block.instructions.len());
-
-            let mut iter = std::mem::take(&mut block.instructions).into_iter();
-            while let Some(inst) = iter.next() {
+            let block_len = function.blocks[block_idx].instructions.len();
+            let mut out: Option<Vec<SelectedInstruction>> = None;
+            let mut inst_idx = 0usize;
+            while inst_idx < block_len {
+                let inst_ref = &function.blocks[block_idx].instructions[inst_idx];
+                let inst = inst_ref;
+                let remaining = &function.blocks[block_idx].instructions[inst_idx + 1..];
+                let terminator = &function.blocks[block_idx].terminator;
                 // 0. Forward `Store { byte_size: 4 }` / `Store32Frame` directly into
                 //    a matching same-block `Load32` / `Load32Frame` on a non-escaping
                 //    local slot (eliminating 4-byte stack STLF stalls such as
@@ -697,13 +724,25 @@ impl SplitStoreScratch {
                         SplitStore32Val::Gpr(g_val)
                             if gpr_combine_ok
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[copy_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ZeroExtendU32,
                                 constraint: keys.copy_i64,
@@ -711,7 +750,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                                 clobbers: (copy_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !forwarded_slots.contains(&slot) {
@@ -721,18 +760,31 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         SplitStore32Val::Zero
                             if let Some(zero_row) = mat_row
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[zero_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::MaterializeI64 {
                                     value: IntegerValue::Unsigned(0),
@@ -742,7 +794,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
                                 clobbers: (zero_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !forwarded_slots.contains(&slot) {
@@ -752,18 +804,31 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         SplitStore32Val::Xmm(x_val)
                             if let Some((f2b_key, f2b_row)) = vec_to_gpr32
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[f2b_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::Float32ToBits,
                                 constraint: f2b_key,
@@ -771,7 +836,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
                                 clobbers: (f2b_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !forwarded_slots.contains(&slot) {
@@ -781,16 +846,20 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         SplitStore32Val::Xmm(x_val)
                             if gpr_combine_ok
                                 && let Some((f2b_kind, f2b_key, f2b_row)) = vec_to_gpr64
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[f2b_row, copy_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
                             let raw_id = SelectedInstructionId(*next_inst_id);
@@ -808,7 +877,16 @@ impl SplitStoreScratch {
                                 definition_site: None,
                                 entry_fixed_view: None,
                             });
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len + 1);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: raw_id,
                                 kind: f2b_kind,
                                 constraint: f2b_key,
@@ -818,7 +896,7 @@ impl SplitStoreScratch {
                                 clobbers: (f2b_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             });
-                            out.push(SelectedInstruction {
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ZeroExtendU32,
                                 constraint: keys.copy_i64,
@@ -826,7 +904,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                                 clobbers: (copy_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !forwarded_slots.contains(&slot) {
@@ -836,6 +914,7 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         SplitStore32Val::Gpr(_)
@@ -868,14 +947,26 @@ impl SplitStoreScratch {
                     && let Some(&StoredVec64::Low(v_src)) = stores64_vec.get(&(slot, off))
                     && zero_high64_vec_vregs.contains(v_src.0)
                     && replacement_units_dead_after(
-                        iter.as_slice(),
-                        &block.terminator,
-                        &inst,
+                        remaining,
+                        terminator,
+                        inst,
                         &[copy_row],
+                        flags_scratch,
+                        &function.blocks,
+                        &mut flags_live_on_entry,
                     )
                 {
                     let dst = inst.operands[1].virtual_register;
-                    out.push(SelectedInstruction {
+                    let buf = out.get_or_insert_with(|| {
+                        let mut buffer = Vec::with_capacity(block_len);
+                        buffer.extend(
+                            function.blocks[block_idx].instructions[..inst_idx]
+                                .iter()
+                                .cloned(),
+                        );
+                        buffer
+                    });
+                    buf.push(SelectedInstruction {
                         id: inst.id,
                         kind: SelectedInstructionKind::PackedCopy128Reg,
                         constraint: copy_key,
@@ -883,7 +974,7 @@ impl SplitStoreScratch {
                         implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                         implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                         clobbers: (copy_row.clobbers.as_slice()).into(),
-                        provenance: inst.provenance,
+                        provenance: inst.provenance.clone(),
                     });
                     on_delete_mem(inst.id);
                     if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
@@ -896,6 +987,7 @@ impl SplitStoreScratch {
                     stores64_vec.retain(|_, v| match *v {
                         StoredVec64::Low(r) | StoredVec64::High(r) => r != dst,
                     });
+                    inst_idx += 1;
                     continue;
                 }
 
@@ -959,13 +1051,25 @@ impl SplitStoreScratch {
                         };
                         if let Some((kind, move_key, move_row, v_src)) = direct_move
                             && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
+                                remaining,
+                                terminator,
+                                inst,
                                 &[move_row],
+                                flags_scratch,
+                                &function.blocks,
+                                &mut flags_live_on_entry,
                             )
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind,
                                 constraint: move_key,
@@ -973,7 +1077,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (move_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (move_row.implicit_defs.as_slice()).into(),
                                 clobbers: (move_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !forwarded_slots.contains(&slot) {
@@ -983,6 +1087,7 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                     }
@@ -1002,13 +1107,25 @@ impl SplitStoreScratch {
                         (SplitStore32Val::Zero, SplitStore32Val::Zero)
                             if let Some(zero_row) = mat_row
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[zero_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::MaterializeI64 {
                                     value: IntegerValue::Unsigned(0),
@@ -1018,7 +1135,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
                                 clobbers: (zero_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !edge_only_escaped.contains(&slot)
@@ -1030,18 +1147,31 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         (SplitStore32Val::Gpr(g_lo), SplitStore32Val::Zero)
                             if gpr_combine_ok
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[copy_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ZeroExtendU32,
                                 constraint: keys.copy_i64,
@@ -1049,7 +1179,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                                 clobbers: (copy_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !edge_only_escaped.contains(&slot)
@@ -1061,18 +1191,31 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         (SplitStore32Val::Zero, SplitStore32Val::Gpr(g_hi))
                             if gpr_combine_ok
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[ext_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
                                 constraint: keys.extend_integer_word,
@@ -1080,7 +1223,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
                                 clobbers: (ext_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !edge_only_escaped.contains(&slot)
@@ -1092,16 +1235,20 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         (SplitStore32Val::Xmm(x_lo), SplitStore32Val::Xmm(x_hi))
                             if let Some((shuf_key, shuf_row, f2b_kind, f2b_key, f2b_row)) =
                                 xmm_combine
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[shuf_row, f2b_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
                             let shuf_id = SelectedInstructionId(*next_inst_id);
@@ -1119,7 +1266,16 @@ impl SplitStoreScratch {
                                 definition_site: None,
                                 entry_fixed_view: None,
                             });
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len + 1);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
                                 id: shuf_id,
                                 kind: SelectedInstructionKind::PackedShuffleI16x8Reg {
                                     lanes: [0, 1, 8, 9, 2, 3, 10, 11],
@@ -1131,7 +1287,7 @@ impl SplitStoreScratch {
                                 clobbers: (shuf_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             });
-                            out.push(SelectedInstruction {
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: f2b_kind,
                                 constraint: f2b_key,
@@ -1139,7 +1295,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
                                 clobbers: (f2b_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !edge_only_escaped.contains(&slot)
@@ -1151,15 +1307,19 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         (SplitStore32Val::Gpr(g_lo), SplitStore32Val::Gpr(g_hi))
                             if gpr_combine_ok
                                 && replacement_units_dead_after(
-                                    iter.as_slice(),
-                                    &block.terminator,
-                                    &inst,
+                                    remaining,
+                                    terminator,
+                                    inst,
                                     &[copy_row, ext_row, or_row],
+                                    flags_scratch,
+                                    &function.blocks,
+                                    &mut flags_live_on_entry,
                                 ) =>
                         {
                             let zext_id = SelectedInstructionId(*next_inst_id);
@@ -1177,16 +1337,6 @@ impl SplitStoreScratch {
                                 definition_site: None,
                                 entry_fixed_view: None,
                             });
-                            out.push(SelectedInstruction {
-                                id: zext_id,
-                                kind: SelectedInstructionKind::ZeroExtendU32,
-                                constraint: keys.copy_i64,
-                                operands: make_operands(copy_row, &[g_lo, t_lo]).into(),
-                                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                                clobbers: (copy_row.clobbers.as_slice()).into(),
-                                provenance: SelectedInstructionProvenance::default(),
-                            });
                             let shl_id = SelectedInstructionId(*next_inst_id);
                             *next_inst_id += 1;
                             let t_hi = VirtualRegisterId(*next_vreg_id);
@@ -1202,7 +1352,26 @@ impl SplitStoreScratch {
                                 definition_site: None,
                                 entry_fixed_view: None,
                             });
-                            out.push(SelectedInstruction {
+                            let buf = out.get_or_insert_with(|| {
+                                let mut buffer = Vec::with_capacity(block_len + 2);
+                                buffer.extend(
+                                    function.blocks[block_idx].instructions[..inst_idx]
+                                        .iter()
+                                        .cloned(),
+                                );
+                                buffer
+                            });
+                            buf.push(SelectedInstruction {
+                                id: zext_id,
+                                kind: SelectedInstructionKind::ZeroExtendU32,
+                                constraint: keys.copy_i64,
+                                operands: make_operands(copy_row, &[g_lo, t_lo]).into(),
+                                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                                clobbers: (copy_row.clobbers.as_slice()).into(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            });
+                            buf.push(SelectedInstruction {
                                 id: shl_id,
                                 kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
                                 constraint: keys.extend_integer_word,
@@ -1212,7 +1381,7 @@ impl SplitStoreScratch {
                                 clobbers: (ext_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             });
-                            out.push(SelectedInstruction {
+                            buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::BitwiseOrI64,
                                 constraint: keys.subtract_i64,
@@ -1220,7 +1389,7 @@ impl SplitStoreScratch {
                                 implicit_uses: (or_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (or_row.implicit_defs.as_slice()).into(),
                                 clobbers: (or_row.clobbers.as_slice()).into(),
-                                provenance: inst.provenance,
+                                provenance: inst.provenance.clone(),
                             });
                             on_delete_mem(inst.id);
                             if !edge_only_escaped.contains(&slot)
@@ -1232,6 +1401,7 @@ impl SplitStoreScratch {
                                 SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                                 SplitStore32Val::Zero => true,
                             });
+                            inst_idx += 1;
                             continue;
                         }
                         (SplitStore32Val::Xmm(_), _)
@@ -1459,13 +1629,19 @@ impl SplitStoreScratch {
                         });
                     }
                 }
-                out.push(inst);
+                if let Some(buf) = out.as_mut() {
+                    buf.push(inst.clone());
+                }
+                inst_idx += 1;
             }
 
-            block.instructions = out;
+            if let Some(buf) = out {
+                function.blocks[block_idx].instructions = buf;
+            }
             if has_any_single_pred_jump
                 && !stores32.is_empty()
-                && let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                && let SelectedTerminator::Jump { successor, .. } =
+                    &function.blocks[block_idx].terminator
                 && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
                 && is_jump_target_with_single_pred[target_idx]
                 && single_pred_jump[target_idx] == Some(block_idx)

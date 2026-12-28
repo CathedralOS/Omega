@@ -68,37 +68,6 @@ pub(crate) fn supports_target(environment: &ValidatedTargetRegisterEnvironment) 
     PackedRegKeys::from_keys(&environment.selected_keys(), environment).is_some()
 }
 
-pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
-    function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|inst| {
-            packed_op_spec(&inst.kind).is_some()
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::PackedLoad512 { .. }
-                        | SelectedInstructionKind::PackedStore512 { .. }
-                )
-                || vec256_promotion::is_vec256_instruction(&inst.kind)
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::PackedLoad128 { .. }
-                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                        | SelectedInstructionKind::PackedStore128 { .. }
-                        | SelectedInstructionKind::PackedToGpr64
-                        | SelectedInstructionKind::PackedHighToGpr64
-                        | SelectedInstructionKind::PackedLaneToGpr { .. }
-                        | SelectedInstructionKind::PackedMovemaskU8x16Reg
-                        | SelectedInstructionKind::PackedMovemaskU8x32Reg
-                        | SelectedInstructionKind::PackedMovemaskU32x4Reg
-                        | SelectedInstructionKind::PackedMovemaskU64x2Reg
-                        | SelectedInstructionKind::PackedReduceIntReg { .. }
-                        | SelectedInstructionKind::PackedReduceFloatReg { .. }
-                        | SelectedInstructionKind::PackedFromGpr64Pair
-                )
-        })
-    })
-}
-
 fn is_checked_assembly_function(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     machine: semantic_vocabulary::MachineId,
@@ -172,6 +141,13 @@ pub(crate) fn promote_and_simplify_functions(
     }
     let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
     let gpr64_class = copy_row.operands[0].class;
+    let target_arch = environment.target().architecture;
+    let aegraph_emit_rows = matches!(
+        target_arch,
+        target::Architecture::Aarch64 | target::Architecture::X86_64
+    )
+    .then(|| crate::aegraph::EmitRows::resolve(environment, &keys, target_arch))
+    .flatten();
     encoded_scalar_specialization::specialize_encoded_scalar_codecs(
         functions,
         contracts,
@@ -234,7 +210,7 @@ pub(crate) fn promote_and_simplify_functions(
         let ranges = contracts.and_then(|contracts| {
             crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
         });
-        facts.may_have_mutated |= promote_function(
+        let (promoted_mutated, cfg_is_acyclic) = promote_function(
             function,
             environment,
             &keys,
@@ -243,12 +219,14 @@ pub(crate) fn promote_and_simplify_functions(
             gpr64_class,
             PromotionMode::Explicit(ranges, admitted),
             search_policy,
+            aegraph_emit_rows.as_ref(),
             promote_scratch,
         )?;
+        facts.may_have_mutated |= promoted_mutated;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
         // remains responsible for the last partial vector.
-        if isa != LoopIsa::Unavailable {
+        if isa != LoopIsa::Unavailable && !cfg_is_acyclic {
             use selected_instruction_analyses::auto_vectorize::{
                 LoopPass, VectorizationError, vectorize_scalar_loops,
             };
@@ -431,6 +409,7 @@ impl BaselineScratch {
                 non_escaping_slots: &FlatSet::new(),
                 structural_edge_read_slots: &FlatMap::new(),
                 allow_store_forwarding: false,
+                run_dse: false,
             },
             &|register| self.multiple.contains(register.0),
             &|_| false,
@@ -495,14 +474,28 @@ pub(crate) fn normalize_baseline_addressing(
             ScratchRows::default(),
             address_mode_fold::AddressFoldScratch::default(),
             address_cse::AddressCseScratch::default(),
+            selected_instructions::compaction::CompactionScratch::default(),
+            cleanup::ReconcileScratch::default(),
         )
     };
     // Mutate disjoint rows directly. The roster detaches only shared storage
     // when a validator has retained the original selection.
     let plan = std::sync::Arc::make_mut(&mut program.plan);
+    let target_arch = environment.target().architecture;
+    let is_aarch64 = target_arch == target::Architecture::Aarch64;
+    let is_x86_64 = target_arch == target::Architecture::X86_64;
     let functions: Vec<_> = plan.functions.iter_mut().collect();
     let changes = functions.into_par_iter().map_init(scratch, |workspace, function| {
-        let (if_convert_scratch, cfg_cleanup_scratch, baseline, mem_remap, address_fold_scratch, address_cse_scratch) = workspace;
+        let (
+            if_convert_scratch,
+            cfg_cleanup_scratch,
+            baseline,
+            mem_remap,
+            address_fold_scratch,
+            address_cse_scratch,
+            compaction_scratch,
+            reconcile_scratch,
+        ) = workspace;
         let mut any_changed = false;
         if is_checked_assembly_function(Some(&contracts), function.machine) {
             return None;
@@ -521,7 +514,8 @@ pub(crate) fn normalize_baseline_addressing(
         ) {
             changed = true;
         }
-        if allow_address_offset_fold
+        if is_aarch64
+            && allow_address_offset_fold
             && address_cse::split_aarch64_large_address_offsets(function, environment)
         {
             changed = true;
@@ -530,32 +524,47 @@ pub(crate) fn normalize_baseline_addressing(
         if changed {
             baseline.refresh_definitions(function);
         }
-        if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
-            address_fold_scratch,
-            function,
-            environment,
-            &keys,
-            |register| baseline.multiple.contains(register.0),
-            |load_id, consumer_id| {
-                let row = mem_remap.row(load_id);
-                row.clear();
-                row.push((true, consumer_id));
-            },
-        ) {
+        if is_x86_64
+            && address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
+                address_fold_scratch,
+                function,
+                environment,
+                &keys,
+                |register| baseline.multiple.contains(register.0),
+                |load_id, consumer_id| {
+                    let row = mem_remap.row(load_id);
+                    row.clear();
+                    row.push((true, consumer_id));
+                },
+            )
+        {
             changed = true;
         }
-        for (old_id, entry) in
-            cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, &keys)
-        {
-            mem_remap.row(old_id).push(entry);
-            changed = true;
+        if is_aarch64 {
+            for (old_id, entry) in
+                cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, &keys)
+            {
+                mem_remap.row(old_id).push(entry);
+                changed = true;
+            }
         }
         if changed {
             any_changed = true;
             baseline.run_dce(function);
-            reconcile_memory_accesses_with(function, |id| mem_remap.get(&id), |_| false);
-            prune_dead_metadata(function);
-            renumber_function(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |id| mem_remap.get(&id),
+                |_| false,
+                reconcile_scratch,
+            );
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
         }
         if normalize_scalar {
             let mut if_converted = false;
@@ -580,7 +589,10 @@ pub(crate) fn normalize_baseline_addressing(
                     break;
                 }
                 if_converted = true;
-                prune_dead_metadata(function);
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                     function,
                     cfg_cleanup_scratch,
@@ -596,17 +608,39 @@ pub(crate) fn normalize_baseline_addressing(
                     if_convert::fold_select_flag_reuse(function, environment, &keys);
                 }
                 baseline.run_dce(function);
-                reconcile_memory_accesses_with(function, |_| None, |_| false);
-                prune_dead_metadata(function);
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    reconcile_scratch,
+                );
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 cleanup::fuse_compare_zero_branches(function, environment, &keys);
-                renumber_function(function);
+                selected_instructions::compaction::renumber_function_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 any_changed = true;
             }
             if loop_unroll::unroll_tiny_constant_loops(function, environment, &keys, gpr64_class) {
                 baseline.run_dce(function);
-                reconcile_memory_accesses_with(function, |_| None, |_| false);
-                prune_dead_metadata(function);
-                renumber_function(function);
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    reconcile_scratch,
+                );
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
+                selected_instructions::compaction::renumber_function_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 any_changed = true;
             }
             let strength_reduced =
@@ -623,9 +657,20 @@ pub(crate) fn normalize_baseline_addressing(
                 ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
                 baseline.run_dce(function);
-                reconcile_memory_accesses_with(function, |_| None, |_| false);
-                prune_dead_metadata(function);
-                renumber_function(function);
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    reconcile_scratch,
+                );
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
+                selected_instructions::compaction::renumber_function_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 any_changed = true;
             }
             if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
@@ -633,15 +678,24 @@ pub(crate) fn normalize_baseline_addressing(
                 None,
                 address_cse_scratch,
             ) {
-                prune_dead_metadata(function);
-                renumber_function(function);
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
+                selected_instructions::compaction::renumber_function_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 any_changed = true;
             }
             baseline.refresh_definitions(function);
             if licm::hoist_scalar_bits(function, environment, |register| {
                 baseline.multiple.contains(register.0)
             }) {
-                renumber_function(function);
+                selected_instructions::compaction::renumber_function_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 any_changed = true;
             }
             if cleanup::eliminate_redundant_extensions(
@@ -652,17 +706,35 @@ pub(crate) fn normalize_baseline_addressing(
                 proved_value_ranges,
             ) {
                 baseline.run_dce(function);
-                reconcile_memory_accesses_with(function, |_| None, |_| false);
-                prune_dead_metadata(function);
-                renumber_function(function);
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    reconcile_scratch,
+                );
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
+                selected_instructions::compaction::renumber_function_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
                 any_changed = true;
             }
         }
         if byte_store_fusion::fuse_with_scratch(function, environment, &keys, baseline)
-            | pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys)
+            | (is_aarch64
+                && pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys))
         {
-            prune_dead_metadata(function);
-            renumber_function(function);
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
             any_changed = true;
         }
         (any_changed && proved_value_ranges.and_then(crate::aegraph::EntryRanges::selected).is_some()).then_some(function.machine)

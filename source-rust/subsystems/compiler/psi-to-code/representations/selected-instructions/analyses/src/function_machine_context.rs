@@ -11,6 +11,7 @@
 
 use crate::feature_availability::{
     FeatureAvailability, analyze_feature_availability_with_entry, compute_x86_entry_features,
+    refresh_feature_availability_into,
 };
 use crate::loop_optimization::legality::LoopVectorBank;
 use crate::simd_cost::{RegisterBudget, SimdProfile};
@@ -28,6 +29,7 @@ pub struct FunctionMachineContext {
     calling_policy: CallingPolicy,
     deployment_x86_features: X86FeatureSet,
     feature_availability: FeatureAvailability,
+    refresh_worklist: Vec<usize>,
     entry: X86FeatureSet,
     gpr_capacity: u16,
     baseline_vector_capacity: u16,
@@ -147,6 +149,7 @@ impl FunctionMachineContext {
             calling_policy,
             deployment_x86_features,
             feature_availability,
+            refresh_worklist: Vec::new(),
             entry,
             gpr_capacity,
             baseline_vector_capacity,
@@ -157,10 +160,24 @@ impl FunctionMachineContext {
 
     /// Refresh block proofs after a CFG rewrite without recounting physical units.
     pub fn refresh(&mut self, function: &SelectedFunction) {
-        self.feature_availability = analyze_feature_availability_with_entry(
+        refresh_feature_availability_into(
+            &mut self.feature_availability,
+            &mut self.refresh_worklist,
             function,
-            self.feature_availability.policies(),
             Some(CpuFeatureSet::X86_64(self.entry)),
+            false,
+        );
+    }
+
+    /// Refresh block proofs when the caller guarantees `function` contains no
+    /// `RegisterOperation::CpuFeatureProbe` instructions, skipping the probe scan.
+    pub fn refresh_without_probes(&mut self, function: &SelectedFunction) {
+        refresh_feature_availability_into(
+            &mut self.feature_availability,
+            &mut self.refresh_worklist,
+            function,
+            Some(CpuFeatureSet::X86_64(self.entry)),
+            true,
         );
     }
 

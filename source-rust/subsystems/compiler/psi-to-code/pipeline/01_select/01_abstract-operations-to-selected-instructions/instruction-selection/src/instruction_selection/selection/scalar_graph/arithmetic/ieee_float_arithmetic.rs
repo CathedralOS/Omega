@@ -117,7 +117,7 @@ impl NativeFloatRegKeys {
         }
     }
 
-    fn resolve(
+    pub(crate) fn resolve(
         architecture: target::Architecture,
         keys: &SelectedConstraintKeys,
         catalog: &register_model::PreparedRegisterConstraintCatalog,
@@ -488,6 +488,15 @@ pub(crate) struct ScalarFloatPlan {
 }
 
 impl ScalarFloatPlan {
+    pub(crate) fn empty_with_keys(keys: Option<NativeFloatRegKeys>) -> Self {
+        Self {
+            keys,
+            vec_only_values: Vec::new(),
+            entry_vec_only_values: Vec::new(),
+            float64_values: Vec::new(),
+        }
+    }
+
     pub(crate) fn analyze(
         source: &LegalizedScalarFunction,
         target: target::NativeTarget,

@@ -36,7 +36,12 @@ impl OriginInstructionIndex {
             }
         }
         if has_spill_address {
-            include_spill_address_targets(&function.virtual_registers, &mut referenced_vregs);
+            let mut extra_vregs = Vec::new();
+            include_spill_address_targets(
+                &function.virtual_registers,
+                &mut referenced_vregs,
+                &mut extra_vregs,
+            );
         }
 
         let mut pairs = Vec::new();
@@ -124,31 +129,67 @@ pub fn rebind_origin_instructions(
     }
 }
 
+/// Hoisted per-worker scratch buffers reused across `prune_dead_metadata_with_scratch`
+/// and `renumber_function_with_scratch` calls so repeated compaction passes avoid
+/// reallocating bitsets, slot lists, and renumbering arrays.
+#[derive(Default)]
+pub struct CompactionScratch {
+    live_blocks: DenseIdSet,
+    live_vregs: DenseIdSet,
+    live_non_tail_insts: DenseIdSet,
+    live_slots: Vec<LocalStorageSlotId>,
+    live_outgoing_slots: Vec<crate::OutgoingArgumentSlotId>,
+    live_non_tail_sites: Vec<semantic_vocabulary::InvocationSite>,
+    extra_vregs: Vec<u32>,
+    vreg_numbers: DenseRenumbering,
+    block_numbers: DenseRenumbering,
+    instruction_numbers: DenseRenumbering,
+}
+
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
-    prune_dead_metadata_inner(function, None);
+    let mut scratch = CompactionScratch::default();
+    prune_dead_metadata_inner(function, None, &mut scratch);
+}
+
+pub fn prune_dead_metadata_with_scratch(
+    function: &mut SelectedFunction,
+    scratch: &mut CompactionScratch,
+) {
+    prune_dead_metadata_inner(function, None, scratch);
 }
 
 pub fn prune_dead_metadata_with_register_flags(
     function: &mut SelectedFunction,
     register_flags: &mut Vec<bool>,
 ) {
-    prune_dead_metadata_inner(function, Some(register_flags));
+    let mut scratch = CompactionScratch::default();
+    prune_dead_metadata_inner(function, Some(register_flags), &mut scratch);
+}
+
+pub fn prune_dead_metadata_with_register_flags_and_scratch(
+    function: &mut SelectedFunction,
+    register_flags: &mut Vec<bool>,
+    scratch: &mut CompactionScratch,
+) {
+    prune_dead_metadata_inner(function, Some(register_flags), scratch);
 }
 
 fn prune_dead_metadata_inner(
     function: &mut SelectedFunction,
     register_flags: Option<&mut Vec<bool>>,
+    scratch: &mut CompactionScratch,
 ) {
-    let mut live_blocks = DenseIdSet::with_capacity(
-        function
-            .blocks
-            .iter()
-            .map(|block| block.id.0)
-            .max()
-            .map_or(0, |max_id| max_id as usize + 1),
-    );
+    let max_block_limit = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0)
+        .max()
+        .map_or(0, |max_id| max_id as usize + 1);
+    let live_blocks = &mut scratch.live_blocks;
+    live_blocks.reset(max_block_limit);
     let (max_vreg_id, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
-    let mut live_vregs = DenseIdSet::with_capacity(max_vreg_id);
+    let live_vregs = &mut scratch.live_vregs;
+    live_vregs.reset(max_vreg_id);
     let is_prunable_slot = |slot: LocalStorageSlotId| {
         matches!(
             slot,
@@ -163,10 +204,13 @@ fn prune_dead_metadata_inner(
         .local_storage_slots
         .iter()
         .any(|slot| is_prunable_slot(slot.id));
-    let mut live_slots = Vec::new();
+    let live_slots = &mut scratch.live_slots;
+    live_slots.clear();
     let has_outgoing_slots = !function.outgoing_arguments.is_empty();
-    let mut live_outgoing_slots = Vec::new();
-    let mut live_non_tail_insts = DenseIdSet::with_capacity(if has_outgoing_slots {
+    let live_outgoing_slots = &mut scratch.live_outgoing_slots;
+    live_outgoing_slots.clear();
+    let live_non_tail_insts = &mut scratch.live_non_tail_insts;
+    live_non_tail_insts.reset(if has_outgoing_slots {
         function
             .calls
             .iter()
@@ -260,10 +304,10 @@ fn prune_dead_metadata_inner(
                 live_slots.push(slot);
             }
         }
-        let sorted_slots = sort_dedup_if_large(&mut live_slots);
+        let sorted_slots = sort_dedup_if_large(live_slots);
         function.local_storage_slots.retain(|slot| {
             !is_prunable_slot(slot.id)
-                || contains_small_or_sorted(&live_slots, sorted_slots, &slot.id)
+                || contains_small_or_sorted(live_slots, sorted_slots, &slot.id)
         });
     }
 
@@ -278,7 +322,8 @@ fn prune_dead_metadata_inner(
                 live_outgoing_slots.push(slot);
             }
         }
-        let mut live_non_tail_sites: Vec<semantic_vocabulary::InvocationSite> = Vec::new();
+        let live_non_tail_sites = &mut scratch.live_non_tail_sites;
+        live_non_tail_sites.clear();
         for call in &function.calls {
             if !live_non_tail_insts.contains(call.instruction.0) {
                 continue;
@@ -309,12 +354,12 @@ fn prune_dead_metadata_inner(
                 live_non_tail_sites.push(foreign.invocation_site);
             }
         }
-        let sorted_slots = sort_dedup_if_large(&mut live_outgoing_slots);
-        let sorted_sites = sort_dedup_if_large(&mut live_non_tail_sites);
+        let sorted_slots = sort_dedup_if_large(live_outgoing_slots);
+        let sorted_sites = sort_dedup_if_large(live_non_tail_sites);
         function.outgoing_arguments.retain(|slot| {
-            contains_small_or_sorted(&live_outgoing_slots, sorted_slots, &slot.id)
+            contains_small_or_sorted(live_outgoing_slots, sorted_slots, &slot.id)
                 || contains_small_or_sorted(
-                    &live_non_tail_sites,
+                    live_non_tail_sites,
                     sorted_sites,
                     &slot.id.invocation_site,
                 )
@@ -323,7 +368,11 @@ fn prune_dead_metadata_inner(
 
     // Also retain any register referenced by a surviving SpillAddress origin.
     if has_spill_address {
-        include_spill_address_targets(&function.virtual_registers, &mut live_vregs);
+        include_spill_address_targets(
+            &function.virtual_registers,
+            live_vregs,
+            &mut scratch.extra_vregs,
+        );
     }
 
     // Retain every live virtual register even if a pass left its origin
@@ -392,7 +441,8 @@ fn prune_dead_metadata_inner(
     if all_identity {
         return;
     }
-    let mut vreg_numbers = DenseRenumbering::with_limit(kept_vreg_id_limit);
+    let vreg_numbers = &mut scratch.vreg_numbers;
+    vreg_numbers.reset(kept_vreg_id_limit);
     for (register_index, reg) in function.virtual_registers.iter_mut().enumerate() {
         let new_raw = register_index as u32;
         vreg_numbers.assign(reg.id.0, new_raw);
@@ -548,6 +598,14 @@ pub fn successor_registers(
 }
 
 pub fn renumber_function(function: &mut SelectedFunction) {
+    let mut scratch = CompactionScratch::default();
+    renumber_function_with_scratch(function, &mut scratch);
+}
+
+pub fn renumber_function_with_scratch(
+    function: &mut SelectedFunction,
+    scratch: &mut CompactionScratch,
+) {
     let blocks_dense = function
         .blocks
         .iter()
@@ -562,34 +620,46 @@ pub fn renumber_function(function: &mut SelectedFunction) {
         return;
     }
 
-    let block_numbers = (!blocks_dense).then(|| {
-        let mut numbers = DenseRenumbering::sized(function.blocks.iter().map(|block| block.id.0));
+    let block_numbers = if !blocks_dense {
+        let max_block_limit = function
+            .blocks
+            .iter()
+            .map(|block| block.id.0)
+            .max()
+            .map_or(0, |largest| largest as usize + 1);
+        scratch.block_numbers.reset(max_block_limit);
         for (block_index, block) in function.blocks.iter().enumerate() {
-            numbers.assign(block.id.0, block_index as u32);
+            scratch.block_numbers.assign(block.id.0, block_index as u32);
         }
-        numbers
-    });
-    if let Some(ref numbers) = block_numbers {
+        Some(&scratch.block_numbers)
+    } else {
+        None
+    };
+    if let Some(numbers) = block_numbers {
         function.entry_block = SelectedBlockId(numbers.get(function.entry_block.0));
     }
 
-    let mut instruction_numbers = (!insts_dense).then(|| {
-        DenseRenumbering::sized(
-            function
-                .instructions_and_terminators()
-                .map(|instruction| instruction.id.0),
-        )
-    });
+    let instruction_numbers = if !insts_dense {
+        let max_inst_limit = function
+            .instructions_and_terminators()
+            .map(|instruction| instruction.id.0)
+            .max()
+            .map_or(0, |largest| largest as usize + 1);
+        scratch.instruction_numbers.reset(max_inst_limit);
+        Some(&mut scratch.instruction_numbers)
+    } else {
+        None
+    };
     let mut next_inst_id = 0u32;
 
-    for (block_index, block) in function.blocks.iter_mut().enumerate() {
-        if let Some(ref numbers) = block_numbers {
-            block.id = SelectedBlockId(block_index as u32);
-            for succ in terminator_successors_mut(&mut block.terminator) {
-                succ.block = SelectedBlockId(numbers.get(succ.block.0));
+    if let Some(numbers) = instruction_numbers {
+        for (block_index, block) in function.blocks.iter_mut().enumerate() {
+            if let Some(block_map) = block_numbers {
+                block.id = SelectedBlockId(block_index as u32);
+                for succ in terminator_successors_mut(&mut block.terminator) {
+                    succ.block = SelectedBlockId(block_map.get(succ.block.0));
+                }
             }
-        }
-        if let Some(ref mut numbers) = instruction_numbers {
             for inst in &mut block.instructions {
                 numbers.assign(inst.id.0, next_inst_id);
                 inst.id = SelectedInstructionId(next_inst_id);
@@ -600,21 +670,30 @@ pub fn renumber_function(function: &mut SelectedFunction) {
             term_inst.id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
         }
+    } else if let Some(block_map) = block_numbers {
+        for (block_index, block) in function.blocks.iter_mut().enumerate() {
+            block.id = SelectedBlockId(block_index as u32);
+            for succ in terminator_successors_mut(&mut block.terminator) {
+                succ.block = SelectedBlockId(block_map.get(succ.block.0));
+            }
+        }
     }
 
     for reg in &mut function.virtual_registers {
         if let Some(instruction) = reg.origin.origin_instruction_mut() {
-            if let Some(ref numbers) = instruction_numbers {
-                *instruction = SelectedInstructionId(numbers.get(instruction.0));
+            if !insts_dense {
+                *instruction =
+                    SelectedInstructionId(scratch.instruction_numbers.get(instruction.0));
             }
         } else if let VirtualRegisterOrigin::BlockParameter { block, .. } = &mut reg.origin
-            && let Some(ref numbers) = block_numbers
+            && let Some(numbers) = block_numbers
         {
             *block = SelectedBlockId(numbers.get(block.0));
         }
     }
 
-    if let Some(ref numbers) = instruction_numbers {
+    if !insts_dense {
+        let numbers = &scratch.instruction_numbers;
         for call in &mut function.calls {
             call.instruction = SelectedInstructionId(numbers.get(call.instruction.0));
         }
@@ -629,7 +708,7 @@ pub fn renumber_function(function: &mut SelectedFunction) {
             access.instruction = SelectedInstructionId(numbers.get(access.instruction.0));
         }
     }
-    if let Some(ref numbers) = block_numbers {
+    if let Some(numbers) = block_numbers {
         for settlement in &mut function.boundary_settlements {
             settlement.block = SelectedBlockId(numbers.get(settlement.block.0));
         }
@@ -650,8 +729,12 @@ fn scan_vreg_limits(virtual_registers: &[VirtualRegister]) -> (usize, bool) {
     (max_vreg_id, has_spill_address)
 }
 
-fn include_spill_address_targets(virtual_registers: &[VirtualRegister], set: &mut DenseIdSet) {
-    let mut extra_vregs = Vec::new();
+fn include_spill_address_targets(
+    virtual_registers: &[VirtualRegister],
+    set: &mut DenseIdSet,
+    extra_vregs: &mut Vec<u32>,
+) {
+    extra_vregs.clear();
     for register in virtual_registers {
         if let VirtualRegisterOrigin::SpillAddress {
             register: target, ..
@@ -661,7 +744,7 @@ fn include_spill_address_targets(virtual_registers: &[VirtualRegister], set: &mu
             extra_vregs.push(target.0);
         }
     }
-    for target in extra_vregs {
+    for &target in extra_vregs.iter() {
         set.insert(target);
     }
 }
@@ -695,6 +778,12 @@ enum DenseIdSet {
     Heap(Vec<u64>),
 }
 
+impl Default for DenseIdSet {
+    fn default() -> Self {
+        Self::Inline([0; Self::INLINE_WORDS])
+    }
+}
+
 impl DenseIdSet {
     const INLINE_WORDS: usize = 4;
     const INLINE_BITS: usize = Self::INLINE_WORDS * 64;
@@ -704,6 +793,23 @@ impl DenseIdSet {
             Self::Inline([0; Self::INLINE_WORDS])
         } else {
             Self::Heap(vec![0; id_limit.div_ceil(64)])
+        }
+    }
+
+    fn reset(&mut self, id_limit: usize) {
+        let needed_words = id_limit.div_ceil(64);
+        match self {
+            Self::Inline(words) => {
+                if needed_words <= Self::INLINE_WORDS {
+                    *words = [0; Self::INLINE_WORDS];
+                } else {
+                    *self = Self::Heap(vec![0; needed_words]);
+                }
+            }
+            Self::Heap(words) => {
+                words.clear();
+                words.resize(needed_words, 0);
+            }
         }
     }
 
@@ -757,10 +863,20 @@ enum DenseRenumbering {
     Heap(Vec<u32>), // Indexed by old ID for functions with > 64 IDs; `ABSENT` marks undefined slots.
 }
 
+impl Default for DenseRenumbering {
+    fn default() -> Self {
+        Self::Inline {
+            slots: [Self::ABSENT; Self::INLINE_CAP],
+            len: 0,
+        }
+    }
+}
+
 impl DenseRenumbering {
     const ABSENT: u32 = u32::MAX;
     const INLINE_CAP: usize = 64;
 
+    #[cfg(test)]
     fn with_limit(length: usize) -> Self {
         if length <= Self::INLINE_CAP {
             Self::Inline {
@@ -772,9 +888,27 @@ impl DenseRenumbering {
         }
     }
 
+    #[cfg(test)]
     fn sized(old_ids: impl Iterator<Item = u32>) -> Self {
         let length = old_ids.max().map_or(0, |largest| largest as usize + 1);
         Self::with_limit(length)
+    }
+
+    fn reset(&mut self, length: usize) {
+        match self {
+            Self::Inline { slots, len } => {
+                if length <= Self::INLINE_CAP {
+                    slots[..length].fill(Self::ABSENT);
+                    *len = length;
+                } else {
+                    *self = Self::Heap(vec![Self::ABSENT; length]);
+                }
+            }
+            Self::Heap(slots) => {
+                slots.clear();
+                slots.resize(length, Self::ABSENT);
+            }
+        }
     }
 
     #[inline]
@@ -1376,5 +1510,37 @@ mod tests {
         prune_dead_metadata(&mut with_live_ref);
         assert_eq!(with_live_ref.outgoing_arguments.len(), 1);
         assert_eq!(with_live_ref.outgoing_arguments[0].id, live_slot.id);
+    }
+
+    #[test]
+    fn dense_id_set_and_renumbering_shrink_reset_clears_stale_entries() {
+        let mut set = DenseIdSet::default();
+        set.reset(400);
+        assert!(matches!(set, DenseIdSet::Heap(_)));
+        set.insert(300);
+        set.insert(5);
+        assert!(set.contains(300) && set.contains(5));
+
+        set.reset(64);
+        assert!(!set.contains(300));
+        assert!(!set.contains(5));
+        set.insert(10);
+        assert!(set.contains(10) && !set.contains(300));
+
+        let mut renum = DenseRenumbering::default();
+        renum.reset(128);
+        assert!(matches!(renum, DenseRenumbering::Heap(_)));
+        renum.assign(100, 7);
+        renum.assign(10, 1);
+        assert_eq!((renum.get(100), renum.get(10)), (7, 1));
+
+        renum.reset(32);
+        renum.assign(10, 2);
+        assert_eq!(renum.get(10), 2);
+        let stale_lookup = std::panic::catch_unwind(|| renum.get(100));
+        assert!(
+            stale_lookup.is_err(),
+            "stale slot past shrunk length must not remain readable"
+        );
     }
 }

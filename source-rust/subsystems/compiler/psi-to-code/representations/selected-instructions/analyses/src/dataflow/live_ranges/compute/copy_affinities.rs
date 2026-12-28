@@ -63,6 +63,95 @@ pub(super) fn finalize_consecutive_tuples(tuples: &mut Vec<ConsecutiveRegisterTu
     }
 }
 
+#[inline]
+pub(super) fn push_instruction_affinity(
+    function_index: usize,
+    block_id: selected_instructions::SelectedBlockId,
+    instruction: &selected_instructions::SelectedInstruction,
+    rows: &mut Vec<CopyAffinity>,
+) -> Result<(), LiveRangeError> {
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for copy-affinity forms.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match instruction.kind {
+        SelectedInstructionKind::CopyI64
+        | SelectedInstructionKind::CopyFloat64
+        | SelectedInstructionKind::Float64ToVector128
+        | SelectedInstructionKind::Vector128ToFloat64
+        | SelectedInstructionKind::PackedCopy128Reg
+        | SelectedInstructionKind::PackedCopy512Reg
+        | SelectedInstructionKind::PackedCopy256Reg => {
+            let [source, destination] = instruction.operands.as_slice() else {
+                return Err(LiveRangeError::FunctionMismatch {
+                    function: function_index,
+                });
+            };
+            if source.virtual_register != destination.virtual_register {
+                rows.push(CopyAffinity {
+                    block: block_id,
+                    instruction: instruction.id,
+                    source: source.virtual_register,
+                    destination: destination.virtual_register,
+                });
+            }
+        }
+        SelectedInstructionKind::Vpternlogd128 { .. }
+        | SelectedInstructionKind::Vpternlogd256 { .. }
+        | SelectedInstructionKind::Vpternlogd512 { .. }
+        | SelectedInstructionKind::PackedFmaF32x16
+        | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+        | SelectedInstructionKind::PackedFmaF32x4Reg
+        | SelectedInstructionKind::PackedFmaF64x2Reg
+        | SelectedInstructionKind::PackedMulAddI32x4Reg
+        | SelectedInstructionKind::PackedMulSubI32x4Reg
+        | SelectedInstructionKind::PackedMulAddI16x8Reg
+        | SelectedInstructionKind::PackedMulSubI16x8Reg
+        | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
+        | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
+        | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
+        | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
+        | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
+            if let [_, _, source, destination] = instruction.operands.as_slice()
+                && source.virtual_register != destination.virtual_register
+            {
+                rows.push(CopyAffinity {
+                    block: block_id,
+                    instruction: instruction.id,
+                    source: source.virtual_register,
+                    destination: destination.virtual_register,
+                });
+            }
+        }
+        SelectedInstructionKind::PackedFmaF32x8Reg
+        | SelectedInstructionKind::PackedBitSelectF32x4Reg
+        | SelectedInstructionKind::PackedBitSelectI16x8Reg => {
+            if let [source, _, _, destination] = instruction.operands.as_slice()
+                && source.virtual_register != destination.virtual_register
+            {
+                rows.push(CopyAffinity {
+                    block: block_id,
+                    instruction: instruction.id,
+                    source: source.virtual_register,
+                    destination: destination.virtual_register,
+                });
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn finalize_affinities(rows: &mut [CopyAffinity]) {
+    if rows.windows(2).any(|pair| pair[0] > pair[1]) {
+        rows.sort_unstable();
+    }
+}
+
 pub(super) fn derive(
     function_index: usize,
     selected: &SelectedFunction,
@@ -81,83 +170,9 @@ pub(super) fn derive(
             continue;
         }
         for instruction in &block.instructions {
-            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for copy-affinity forms.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            match instruction.kind {
-                SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::CopyFloat64
-                | SelectedInstructionKind::Float64ToVector128
-                | SelectedInstructionKind::Vector128ToFloat64
-                | SelectedInstructionKind::PackedCopy128Reg
-                | SelectedInstructionKind::PackedCopy512Reg
-                | SelectedInstructionKind::PackedCopy256Reg => {
-                    let [source, destination] = instruction.operands.as_slice() else {
-                        return Err(LiveRangeError::FunctionMismatch {
-                            function: function_index,
-                        });
-                    };
-                    if source.virtual_register != destination.virtual_register {
-                        rows.push(CopyAffinity {
-                            block: block.id,
-                            instruction: instruction.id,
-                            source: source.virtual_register,
-                            destination: destination.virtual_register,
-                        });
-                    }
-                }
-                SelectedInstructionKind::Vpternlogd128 { .. }
-                | SelectedInstructionKind::Vpternlogd256 { .. }
-                | SelectedInstructionKind::Vpternlogd512 { .. }
-                | SelectedInstructionKind::PackedFmaF32x16
-                | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
-                | SelectedInstructionKind::PackedFmaF32x4Reg
-                | SelectedInstructionKind::PackedFmaF64x2Reg
-                | SelectedInstructionKind::PackedMulAddI32x4Reg
-                | SelectedInstructionKind::PackedMulSubI32x4Reg
-                | SelectedInstructionKind::PackedMulAddI16x8Reg
-                | SelectedInstructionKind::PackedMulSubI16x8Reg
-                | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
-                | SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
-                | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
-                | SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
-                | SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
-                | SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
-                | SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
-                | SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
-                | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
-                | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
-                | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
-                    if let [_, _, source, destination] = instruction.operands.as_slice()
-                        && source.virtual_register != destination.virtual_register
-                    {
-                        rows.push(CopyAffinity {
-                            block: block.id,
-                            instruction: instruction.id,
-                            source: source.virtual_register,
-                            destination: destination.virtual_register,
-                        });
-                    }
-                }
-                SelectedInstructionKind::PackedFmaF32x8Reg
-                | SelectedInstructionKind::PackedBitSelectF32x4Reg
-                | SelectedInstructionKind::PackedBitSelectI16x8Reg => {
-                    if let [source, _, _, destination] = instruction.operands.as_slice()
-                        && source.virtual_register != destination.virtual_register
-                    {
-                        rows.push(CopyAffinity {
-                            block: block.id,
-                            instruction: instruction.id,
-                            source: source.virtual_register,
-                            destination: destination.virtual_register,
-                        });
-                    }
-                }
-                _ => {}
-            }
+            push_instruction_affinity(function_index, block.id, instruction, &mut rows)?;
         }
     }
-    if rows.windows(2).any(|pair| pair[0] > pair[1]) {
-        rows.sort_unstable();
-    }
+    finalize_affinities(&mut rows);
     Ok(rows)
 }

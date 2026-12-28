@@ -1207,6 +1207,149 @@ pub(super) fn is_gpr_dead_from(
     (live_gpr_at_end & reg_bit16) == 0
 }
 
+pub(super) const REGION_LIVE_FLAGS_BIT: u32 = 1 << 16;
+
+/// Compute exact backward liveness across `region` in one O(L) pass.
+/// `live_after[index]` holds the conservative GPR (bits `0..15`) and `RFLAGS`
+/// (bit `16`) liveness across `region[index + 1..]` plus exit live state,
+/// matching `is_gpr_dead_from` and `FlagsLivenessCursor::is_dead_from`.
+pub(super) fn compute_region_liveness_after(
+    region: &[FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
+    live_after: &mut Vec<u32>,
+) {
+    live_after.resize(region.len(), 0);
+    let mut live = u32::from(live_gpr_at_end)
+        | (1u32 << 4)
+        | if flags_dead_at_end {
+            0
+        } else {
+            REGION_LIVE_FLAGS_BIT
+        };
+    for index in (0..region.len()).rev() {
+        live_after[index] = live;
+        let bytes = region[index].bytes.as_slice();
+        if bytes.is_empty() {
+            continue;
+        }
+        let decoded = crate::post_alloc_opt::x86::decode::decode_liveness(bytes);
+        if !decoded.is_barrier {
+            if !is_partial_gpr_write(bytes) {
+                live &= !((decoded.writes as u32) & 0xffef);
+            }
+            if (decoded.writes & REG_FLAGS) != 0 {
+                live &= !REGION_LIVE_FLAGS_BIT;
+            }
+            live |= (decoded.reads as u32) & 0xffff;
+            if (decoded.reads & REG_FLAGS) != 0 {
+                live |= REGION_LIVE_FLAGS_BIT;
+            }
+        } else if bytes == [0xc5, 0xf8, 0x77] {
+            // `vzeroupper` preserves `RFLAGS` (matching `FlagsLivenessCursor`)
+            // while remaining conservative on GPRs (matching `is_gpr_dead_from`).
+            live |= 0xffff;
+        } else if let Some(gpr_reads) = decode_vex_simd_gpr_reads(bytes) {
+            live |= u32::from(gpr_reads);
+        } else {
+            live = 0xffff | REGION_LIVE_FLAGS_BIT;
+        }
+        live |= 1u32 << 4;
+    }
+}
+
+#[inline]
+pub(super) fn ensure_region_liveness(
+    region: &[FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
+    live_after: &mut Vec<u32>,
+    valid: &mut bool,
+) {
+    if !*valid {
+        compute_region_liveness_after(region, flags_dead_at_end, live_gpr_at_end, live_after);
+        *valid = true;
+    }
+}
+
+#[inline]
+pub(super) fn gpr_dead_after(live_after: &[u32], index: usize, reg: u8) -> bool {
+    reg != 4 && (live_after[index] & (1u32 << (reg & 15))) == 0
+}
+
+#[inline]
+pub(super) fn flags_dead_after(live_after: &[u32], index: usize) -> bool {
+    (live_after[index] & REGION_LIVE_FLAGS_BIT) == 0
+}
+
+pub(super) const LIVENESS_TABLE_MIN_LEN: usize = 24;
+
+#[inline]
+pub(super) fn query_gpr_dead_after(
+    region: &[FunctionFragmentInstructionSpan],
+    index: usize,
+    reg: u8,
+    flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
+    live_after: &mut Vec<u32>,
+    liveness_valid: &mut bool,
+) -> bool {
+    if reg == 4 {
+        return false;
+    }
+    if region.len() < LIVENESS_TABLE_MIN_LEN {
+        return is_gpr_dead_from(region, index + 1, reg, live_gpr_at_end);
+    }
+    ensure_region_liveness(
+        region,
+        flags_dead_at_end,
+        live_gpr_at_end,
+        live_after,
+        liveness_valid,
+    );
+    gpr_dead_after(live_after, index, reg)
+}
+
+#[inline]
+pub(super) fn query_flags_dead_after(
+    region: &[FunctionFragmentInstructionSpan],
+    index: usize,
+    flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
+    live_after: &mut Vec<u32>,
+    liveness_valid: &mut bool,
+) -> bool {
+    if region.len() < LIVENESS_TABLE_MIN_LEN {
+        return FlagsLivenessCursor::default().is_dead_from(region, index + 1, flags_dead_at_end);
+    }
+    ensure_region_liveness(
+        region,
+        flags_dead_at_end,
+        live_gpr_at_end,
+        live_after,
+        liveness_valid,
+    );
+    flags_dead_after(live_after, index)
+}
+
+#[inline]
+pub(super) fn gpr_dead_after_or_scan(
+    region: &[FunctionFragmentInstructionSpan],
+    index: usize,
+    reg: u8,
+    live_gpr_at_end: u16,
+    live_after: &[u32],
+) -> bool {
+    if reg == 4 {
+        return false;
+    }
+    if live_after.is_empty() {
+        is_gpr_dead_from(region, index + 1, reg, live_gpr_at_end)
+    } else {
+        gpr_dead_after(live_after, index, reg)
+    }
+}
+
 impl MemAddr {
     pub(super) fn base_and_offset(&self) -> Option<(u8, i64)> {
         if self.rex_x != 0 || !matches!(self.sib, None | Some(0x24)) {

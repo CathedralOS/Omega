@@ -259,7 +259,8 @@ pub fn publish_function_body(
     let contracts = contracts.into_placement(&layout.program).ok_or(Placement(
         RelocationFreeTextSectionPlacementError::ArtifactMismatch,
     ))?;
-    let exits = function_realization::checked_exits(&layout).map_err(Realization)?;
+    let exits = function_realization::checked_exits(&layout, contracts.retain_original)
+        .map_err(Realization)?;
     let program = &layout.program;
     fragments_entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let selections = program.context.publication.selections().identity();
@@ -269,11 +270,14 @@ pub fn publish_function_body(
         .selections()
         .contains(optimization_core::Optimization::TailCallTrampolineBypass);
     let finish_body = frame_application::prepare_placed_body_evidence(program);
-    let (program, retained) = if contracts.retain_original {
-        (program.clone(), Some((layout, exits)))
-    } else {
-        drop(exits);
-        (layout.program, None)
+    let (program, retained) = match (contracts.retain_original, exits) {
+        (true, Some(exits)) => (program.clone(), Some((layout, exits))),
+        (false, None) => (layout.program, None),
+        (true, None) | (false, Some(_)) => {
+            return Err(Placement(
+                RelocationFreeTextSectionPlacementError::ArtifactMismatch,
+            ));
+        }
     };
     let fragment_emission::FramedFunctions {
         application,

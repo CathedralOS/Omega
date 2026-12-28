@@ -1298,6 +1298,64 @@ fn recover_single_function_pass(
 
             let remat_result = if roster.is_remat_inadmissible(register) {
                 None
+            } else if pending_spills.is_empty()
+                && pending_cold_splits.is_empty()
+                && (!pending_pressure.is_empty() || needs_more_rematerializations)
+            {
+                match crate::allocation::rewrites::runtime_rematerialization::admission::admit_with_context(
+                    &selected,
+                    function,
+                    register,
+                    environment,
+                    budget,
+                    dominance,
+                    pending_remats.added_uses(),
+                    None,
+                ) {
+                    Ok(admitted) if admitted.can_batch_zero_input() => {
+                        pending_remats.push(function, admitted.into_owned_template());
+                        recorded.push(
+                            PostAllocationSelectedTransformation::RuntimeRematerialization,
+                        );
+                        if let Some(next_failure) = advance_round(
+                            domain.as_ref(),
+                            register,
+                            PostAllocationSelectedTransformation::RuntimeRematerialization,
+                            &mut pending_pressure,
+                            &mut round,
+                            round_index,
+                            round_ranges,
+                            pressured,
+                        ) {
+                            failure = next_failure;
+                            continue;
+                        }
+                        drop(domain);
+                        current = flush_pending_remats(current, pending_remats)?;
+                        refresh = true;
+                        continue;
+                    }
+                    Ok(_) => {
+                        match rematerialize_selected_runtime_value(
+                            &selected,
+                            function,
+                            register,
+                            environment,
+                            budget,
+                            dominance,
+                        ) {
+                            Ok(rewrite) => Some(rewrite),
+                            Err(_) => {
+                                roster.mark_remat_inadmissible(register);
+                                None
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        roster.mark_remat_inadmissible(register);
+                        None
+                    }
+                }
             } else {
                 match rematerialize_selected_runtime_value(
                     &selected,

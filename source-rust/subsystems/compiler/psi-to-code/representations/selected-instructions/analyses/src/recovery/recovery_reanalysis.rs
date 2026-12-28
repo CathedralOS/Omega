@@ -21,6 +21,8 @@ pub struct ReanalysisScratch {
     legality: allocation_legality::compute::LegalityScratch,
     evex_eligible: Vec<bool>,
     evex_scratch: Vec<Option<bool>>,
+    prev_probes: Vec<Option<bool>>,
+    next_probes: Vec<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub struct NoCandidateViewsSite {
 const FLAG_LIVENESS_MATERIALIZED: u8 = 1 << 0;
 const FLAG_RANGE_CARRIED: u8 = 1 << 1;
 const FLAG_LEGALITY_CARRIED: u8 = 1 << 2;
+const FLAG_AVX512VL_PROBE_KNOWN: u8 = 1 << 3;
+const FLAG_HAS_AVX512VL_PROBE: u8 = 1 << 4;
 
 #[inline]
 const fn pack_function_flags(
@@ -58,6 +62,24 @@ const fn pack_function_flags(
         } else {
             0
         })
+}
+
+#[inline]
+const fn probe_bits(probe: Option<bool>) -> u8 {
+    match probe {
+        None => 0,
+        Some(false) => FLAG_AVX512VL_PROBE_KNOWN,
+        Some(true) => FLAG_AVX512VL_PROBE_KNOWN | FLAG_HAS_AVX512VL_PROBE,
+    }
+}
+
+#[inline]
+const fn decode_probe_bits(flags: u8) -> Option<bool> {
+    if (flags & FLAG_AVX512VL_PROBE_KNOWN) == 0 {
+        None
+    } else {
+        Some((flags & FLAG_HAS_AVX512VL_PROBE) != 0)
+    }
 }
 
 #[derive(Clone)]
@@ -433,8 +455,22 @@ impl ReanalysisScratch {
         let next_plan = selected.selected_plan();
         let count = next_plan.functions.len();
         let availability_unchanged = current.availability == availability.receipt().identity();
+        self.prev_probes.clear();
+        self.prev_probes.extend(
+            current
+                .function_flags
+                .iter()
+                .map(|&flags| decode_probe_bits(flags)),
+        );
+        self.next_probes.clear();
+        self.next_probes.resize(count, None);
         let (previous_evex, evex) =
-            allocation_legality::compute::EvexVl::new_pair(prev_plan, next_plan);
+            allocation_legality::compute::EvexVl::new_pair_with_known_probes(
+                prev_plan,
+                next_plan,
+                &self.prev_probes,
+                &mut self.next_probes,
+            );
         let mut next = UnsealedRecoveryFacts {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
@@ -521,11 +557,13 @@ impl ReanalysisScratch {
                     .map_err(RecoveryReanalysisError::Legality)?;
                 (Arc::new(legality), false)
             };
+            let known_probe = scratch.next_probes.get(index).copied().flatten();
             Ok::<_, RecoveryReanalysisError>((
                 liveness,
                 ranges,
                 legality,
-                pack_function_flags(materialized, range_carried, legality_carried),
+                pack_function_flags(materialized, range_carried, legality_carried)
+                    | probe_bits(known_probe),
             ))
         };
         for index in 0..count {

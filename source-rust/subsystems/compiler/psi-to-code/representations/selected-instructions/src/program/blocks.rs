@@ -357,6 +357,8 @@ struct BlockLookup {
     upward_virtual_uses_bits: SparseBitSet,
     virtual_kills_bits: SparseBitSet,
     has_constraint_operands: bool,
+    has_avx512vl_probe: bool,
+    pure_copy_indices: Vec<u32>,
     register_instruction_spans: OnceLock<RegisterSpans>,
     copy_affinities: Vec<CopyAffinity>,
     has_malformed_copy: bool,
@@ -501,6 +503,18 @@ impl BlockEntry {
             let mut copy_affinities = Vec::new();
             let mut has_malformed_copy = false;
             let terminator = crate::terminator_instruction(&self.block.terminator);
+            let is_avx512vl_probe = |kind: crate::SelectedInstructionKind| {
+                matches!(
+                    kind,
+                    crate::SelectedInstructionKind::RegisterAccess {
+                        operation: crate::RegisterOperation::CpuFeatureProbe(
+                            target::CpuFeature::X86_64(target::X86TargetFeature::Avx512vl)
+                        )
+                    }
+                )
+            };
+            let mut has_avx512vl_probe = is_avx512vl_probe(terminator.kind);
+            let mut pure_copy_indices = Vec::new();
             let mut maximum = terminator.id;
             let mut operand_count = Some(terminator.operands.len());
             for (index, instruction) in self.block.instructions.iter().enumerate() {
@@ -511,6 +525,20 @@ impl BlockEntry {
                 instruction_ids.push(instruction.id.0);
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
+                }
+                if is_avx512vl_probe(instruction.kind) {
+                    has_avx512vl_probe = true;
+                }
+                if matches!(
+                    instruction.kind,
+                    crate::SelectedInstructionKind::CopyI64
+                        | crate::SelectedInstructionKind::CopyFloat64
+                        | crate::SelectedInstructionKind::PackedCopy128Reg
+                        | crate::SelectedInstructionKind::PackedCopy256Reg
+                        | crate::SelectedInstructionKind::PackedCopy512Reg
+                ) {
+                    pure_copy_indices
+                        .push(u32::try_from(index).expect("block instruction index fits u32"));
                 }
                 // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for copy-affinity forms.
                 let mut push_affinity = |source: VirtualRegisterId, dest: VirtualRegisterId| {
@@ -659,6 +687,8 @@ impl BlockEntry {
                 upward_virtual_uses_bits: scratch.upward_virtual_uses_bits.finish(),
                 virtual_kills_bits: scratch.virtual_kills_bits.finish(),
                 has_constraint_operands: scratch.has_constraint_operands,
+                has_avx512vl_probe,
+                pure_copy_indices,
                 register_instruction_spans: OnceLock::new(),
                 copy_affinities,
                 has_malformed_copy,
@@ -1107,6 +1137,43 @@ impl SelectedBlocks {
             .is_some_and(|entry| entry.lookup().has_constraint_operands)
     }
 
+    pub fn block_has_avx512vl_probe(&self, block_index: usize) -> bool {
+        let Some(entry) = self.0.get(block_index) else {
+            return false;
+        };
+        if let Some(lookup) = entry.lookup.get() {
+            return lookup.has_avx512vl_probe;
+        }
+        let is_probe = |kind: crate::SelectedInstructionKind| {
+            matches!(
+                kind,
+                crate::SelectedInstructionKind::RegisterAccess {
+                    operation: crate::RegisterOperation::CpuFeatureProbe(
+                        target::CpuFeature::X86_64(target::X86TargetFeature::Avx512vl)
+                    )
+                }
+            )
+        };
+        entry
+            .block
+            .instructions
+            .iter()
+            .any(|instruction| is_probe(instruction.kind))
+            || is_probe(crate::terminator_instruction(&entry.block.terminator).kind)
+    }
+
+    pub fn has_avx512vl_probe(&self) -> bool {
+        (0..self.0.len()).any(|block_index| self.block_has_avx512vl_probe(block_index))
+    }
+
+    pub fn block_pure_copy_indices(&self, block_index: usize) -> Option<&[u32]> {
+        self.0
+            .get(block_index)?
+            .lookup
+            .get()
+            .map(|lookup| lookup.pure_copy_indices.as_slice())
+    }
+
     pub fn block_unit_writer_indices(&self, block_index: usize) -> Option<&[usize]> {
         Some(&self.0.get(block_index)?.lookup().unit_writer_indices)
     }
@@ -1172,6 +1239,15 @@ impl SelectedBlocks {
 
     pub fn truncate(&mut self, length: usize) {
         self.0.truncate(length);
+    }
+
+    pub fn retain_indexed<F: FnMut(usize, &SelectedBlock) -> bool>(&mut self, mut keep: F) {
+        let mut block_index = 0usize;
+        self.0.retain(|entry| {
+            let keep_entry = keep(block_index, &entry.block);
+            block_index += 1;
+            keep_entry
+        });
     }
 
     #[cfg(test)]

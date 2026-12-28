@@ -31,7 +31,7 @@ use selected_instruction_analyses::simd_cost::{
 use selected_instructions::{InstructionSchedulingClass, SelectedBlockId};
 use target::{Architecture, NativeTarget};
 
-pub(super) mod bitwise;
+pub(crate) mod bitwise;
 mod bounded;
 mod simd;
 pub(super) use simd::{placed_gpr_pressure, placed_score};

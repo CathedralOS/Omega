@@ -45,7 +45,6 @@ pub(crate) struct FunctionCallTables {
 }
 
 impl FunctionCallTables {
-    #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self {
             scalar_types: ScalarTypeMap::Sorted(Box::new([])),

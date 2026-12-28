@@ -174,12 +174,12 @@ pub(in crate::post_alloc_opt) fn unused(
     loop {
         let (block, offset) = current;
         let rows = &blocks[block].instructions[offset..];
-        let Some(left) = budget.checked_sub(rows.len()) else {
-            return false;
-        };
-        budget = left;
         let mut killed = false;
         for (row_index, row) in rows.iter().enumerate() {
+            if budget == 0 {
+                return false;
+            }
+            budget -= 1;
             if matches!(row.control, Control::Return { .. }) {
                 if !discard_on_return
                     || row_index + 1 != rows.len()
@@ -255,6 +255,208 @@ pub(in crate::post_alloc_opt) fn unused(
     }
 }
 
+fn next_non_empty_row(
+    rows: &[machine_code::FunctionFragmentInstructionSpan],
+    start: usize,
+) -> Option<usize> {
+    (start..rows.len()).find(|&row_index| !rows[row_index].bytes.is_empty())
+}
+
+fn match_vec_ushr_4s(word: u32) -> Option<(u32, u32, u32)> {
+    if (word & 0xffe0_fc00) != 0x6f20_0400 {
+        return None;
+    }
+    let imm = (word >> 16) & 0x3f;
+    if !(33..=63).contains(&imm) {
+        return None;
+    }
+    let destination = word & REG;
+    let source = (word >> 5) & REG;
+    Some((destination, source, imm))
+}
+
+fn match_vec_shl_4s(word: u32) -> Option<(u32, u32, u32)> {
+    if (word & 0xffe0_fc00) != 0x4f20_5400 {
+        return None;
+    }
+    let imm = (word >> 16) & 0x3f;
+    if !(33..=63).contains(&imm) {
+        return None;
+    }
+    let destination = word & REG;
+    let source = (word >> 5) & REG;
+    Some((destination, source, imm))
+}
+
+fn match_vec_orr_16b(word: u32) -> Option<(u32, u32, u32)> {
+    if (word & 0xffe0_fc00) != 0x4ea0_1c00 {
+        return None;
+    }
+    let destination = word & REG;
+    let left = (word >> 5) & REG;
+    let right = (word >> 16) & REG;
+    Some((destination, left, right))
+}
+
+fn match_ins_lane_s(word: u32) -> Option<(u32, u32, u32, u32)> {
+    if (word & 0xffe0_8400) != 0x6e00_0400 {
+        return None;
+    }
+    let destination = word & REG;
+    let source = (word >> 5) & REG;
+    let dst_lane = (word >> 19) & 3;
+    let src_lane = (word >> 13) & 3;
+    // Ensure remaining imm5/imm4 bits encode exact 32-bit `.S` lane move.
+    if word != (0x6e04_0400 | (dst_lane << 19) | (src_lane << 13) | (source << 5) | destination) {
+        return None;
+    }
+    Some((destination, source, dst_lane, src_lane))
+}
+
+/// Fuse 128-bit NEON 32-bit lane rotates (`ushr.4s + shl.4s + orr.16b` ->
+/// single `rev32.8h` for rotate-by-16, or `ushr.4s + sli.4s` for other counts)
+/// and 4-lane cyclic rotations (`4x ins Vd.s[lane], Vn.s[(lane + r) & 3]` ->
+/// single `ext Vd.16b, Vn.16b, Vn.16b, #(4 * r)`).
+pub(in crate::post_alloc_opt) fn fold_vec_rotates_and_lane_ext(
+    fragment: &mut FunctionFragment,
+    edges: &SuccessorGraph,
+    contracts: Option<&SelectedProgramContracts>,
+) -> bool {
+    let disposable = return_scratch(fragment, contracts);
+    let blocks = &mut fragment.blocks;
+    let mut changed = false;
+    let mut sites = ForeignSiteSet::default();
+    for block_index in 0..blocks.len() {
+        let mut checked_sites = false;
+        let row_len = blocks[block_index].instructions.len();
+        let mut row_index = 0usize;
+        while row_index < row_len {
+            let rows = &blocks[block_index].instructions;
+            let Some(first_word) = read_u32_le(&rows[row_index].bytes) else {
+                row_index += 1;
+                continue;
+            };
+            // Pattern 2: `4x ins Vd.s[lane], Vn.s[(lane + rot) & 3]` -> `ext`.
+            if let Some((dst_reg, src_reg, 0, src_lane0)) = match_ins_lane_s(first_word)
+                && dst_reg != src_reg
+                && (1..=3).contains(&src_lane0)
+                && let Some(row1) = next_non_empty_row(rows, row_index + 1)
+                && let Some(row2) = next_non_empty_row(rows, row1 + 1)
+                && let Some(row3) = next_non_empty_row(rows, row2 + 1)
+                && let Some(word1) = read_u32_le(&rows[row1].bytes)
+                && let Some(word2) = read_u32_le(&rows[row2].bytes)
+                && let Some(word3) = read_u32_le(&rows[row3].bytes)
+                && match_ins_lane_s(word1) == Some((dst_reg, src_reg, 1, (1 + src_lane0) & 3))
+                && match_ins_lane_s(word2) == Some((dst_reg, src_reg, 2, (2 + src_lane0) & 3))
+                && match_ins_lane_s(word3) == Some((dst_reg, src_reg, 3, (3 + src_lane0) & 3))
+            {
+                if !checked_sites {
+                    sites.populate_from_rows(rows);
+                    checked_sites = true;
+                }
+                if is_region_eligible(&rows[row_index], Architecture::Aarch64, &sites)
+                    && is_region_eligible(&rows[row1], Architecture::Aarch64, &sites)
+                    && is_region_eligible(&rows[row2], Architecture::Aarch64, &sites)
+                    && is_region_eligible(&rows[row3], Architecture::Aarch64, &sites)
+                {
+                    let imm4 = src_lane0 * 4;
+                    let ext_word =
+                        0x6e00_0000 | (src_reg << 16) | (imm4 << 11) | (src_reg << 5) | dst_reg;
+                    let rows_mut = &mut blocks[block_index].instructions;
+                    rows_mut[row_index]
+                        .bytes
+                        .copy_from_slice(&ext_word.to_le_bytes());
+                    rows_mut[row1].bytes.clear();
+                    rows_mut[row2].bytes.clear();
+                    rows_mut[row3].bytes.clear();
+                    changed = true;
+                    row_index = row3 + 1;
+                    continue;
+                }
+            }
+            // Pattern 1: `ushr.4s + shl.4s + orr.16b` (either shift order).
+            let pair_match = if let Some((dst1, src1, imm1)) = match_vec_ushr_4s(first_word) {
+                next_non_empty_row(rows, row_index + 1).and_then(|row1| {
+                    let second_word = read_u32_le(&rows[row1].bytes)?;
+                    let (dst2, src2, imm2) = match_vec_shl_4s(second_word)?;
+                    if src1 == src2 && imm1 == imm2 && dst1 != src1 && dst1 != dst2 {
+                        Some((row1, dst1, dst2, src1, imm1))
+                    } else {
+                        None
+                    }
+                })
+            } else if let Some((dst1, src1, imm1)) = match_vec_shl_4s(first_word) {
+                next_non_empty_row(rows, row_index + 1).and_then(|row1| {
+                    let second_word = read_u32_le(&rows[row1].bytes)?;
+                    let (dst2, src2, imm2) = match_vec_ushr_4s(second_word)?;
+                    if src1 == src2 && imm1 == imm2 && dst1 != src1 && dst1 != dst2 {
+                        Some((row1, dst1, dst2, src1, imm1))
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+            if let Some((row1, dst1, dst2, src_reg, imm)) = pair_match
+                && let Some(row2) = next_non_empty_row(rows, row1 + 1)
+                && let Some(orr_word) = read_u32_le(&rows[row2].bytes)
+                && let Some((out_reg, left, right)) = match_vec_orr_16b(orr_word)
+                && ((left == dst1 && right == dst2) || (left == dst2 && right == dst1))
+            {
+                if !checked_sites {
+                    sites.populate_from_rows(rows);
+                    checked_sites = true;
+                }
+                let is_rev32 = imm == 0x30;
+                if (is_rev32 || out_reg != src_reg)
+                    && is_region_eligible(&rows[row_index], Architecture::Aarch64, &sites)
+                    && is_region_eligible(&rows[row1], Architecture::Aarch64, &sites)
+                    && is_region_eligible(&rows[row2], Architecture::Aarch64, &sites)
+                {
+                    let temps_dead = [dst1, dst2].into_iter().all(|temp_reg| {
+                        temp_reg == out_reg
+                            || unused(
+                                blocks,
+                                edges,
+                                block_index,
+                                row2 + 1,
+                                temp_reg,
+                                disposable & (1 << temp_reg) != 0,
+                            )
+                    });
+                    if temps_dead {
+                        let rows_mut = &mut blocks[block_index].instructions;
+                        if is_rev32 {
+                            let rev32_word = 0x6e60_0800 | (src_reg << 5) | out_reg;
+                            rows_mut[row_index].bytes.clear();
+                            rows_mut[row1].bytes.clear();
+                            rows_mut[row2]
+                                .bytes
+                                .copy_from_slice(&rev32_word.to_le_bytes());
+                        } else {
+                            let ushr_word = 0x6f00_0400 | (imm << 16) | (src_reg << 5) | out_reg;
+                            let sli_word = 0x6f00_5400 | (imm << 16) | (src_reg << 5) | out_reg;
+                            rows_mut[row_index]
+                                .bytes
+                                .copy_from_slice(&ushr_word.to_le_bytes());
+                            rows_mut[row1]
+                                .bytes
+                                .copy_from_slice(&sli_word.to_le_bytes());
+                            rows_mut[row2].bytes.clear();
+                        }
+                        changed = true;
+                        row_index = row2 + 1;
+                        continue;
+                    }
+                }
+            }
+            row_index += 1;
+        }
+    }
+    changed
+}
+
 // Some(true) proves a full overwrite. None means this word can be skipped.
 fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
     let destination = word & REG;
@@ -267,8 +469,41 @@ fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
     if matches!(transfer, 0x9e67_0000 | 0x4e18_1c00) {
         return (destination == temp_reg).then_some(transfer == 0x9e67_0000);
     }
+    // `rev32 Vd.8h, Vn.8h` reads Vn and fully overwrites Vd.
+    if (word & 0xffff_fc00) == 0x6e60_0800 {
+        return if source == temp_reg {
+            Some(false)
+        } else {
+            (destination == temp_reg).then_some(true)
+        };
+    }
+    // `ext Vd.16b, Vn.16b, Vm.16b, #imm4` reads Vn and Vm and fully overwrites Vd.
+    if (word & 0xffe0_8400) == 0x6e00_0000 {
+        let rhs = (word >> 16) & REG;
+        return if source == temp_reg || rhs == temp_reg {
+            Some(false)
+        } else {
+            (destination == temp_reg).then_some(true)
+        };
+    }
+    // `sli`/`sri` (Q=1) read both Vn and Vd.
+    if (word & 0xff80_ec00) == 0x6f00_4400 && shift_imm_size(word).is_some() {
+        return (source == temp_reg || destination == temp_reg).then_some(false);
+    }
     if is_vec_shr_imm(word).is_some() || is_vec_shl_imm(word) {
         return if source == temp_reg {
+            Some(false)
+        } else {
+            (destination == temp_reg).then_some(true)
+        };
+    }
+    // Write-only 128-bit bitwise three-same (`orr`/`eor`/`and`/`bic .16b`).
+    if matches!(
+        word & 0xffe0_fc00,
+        0x4ea0_1c00 | 0x6e20_1c00 | 0x4e20_1c00 | 0x4e60_1c00
+    ) {
+        let rhs = (word >> 16) & REG;
+        return if source == temp_reg || rhs == temp_reg {
             Some(false)
         } else {
             (destination == temp_reg).then_some(true)
@@ -291,7 +526,7 @@ fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{accumulate, ends_lifetime};
+    use super::{accumulate, ends_lifetime, fold_vec_rotates_and_lane_ext};
 
     #[test]
     fn accumulates_ssra_and_usra_across_all_128bit_lane_widths() {
@@ -319,8 +554,100 @@ mod tests {
         // add.2d / sub.16b overwrite v0 without accumulating.
         assert_eq!(ends_lifetime(0x4ee3_8440, 0), Some(true));
         assert_eq!(ends_lifetime(0x6e23_8440, 0), Some(true));
+        // eor/orr/and/bic.16b overwrite destination without reading old destination.
+        assert_eq!(ends_lifetime(0x6e20_1c64, 4), Some(true));
+        assert_eq!(ends_lifetime(0x4ea4_1c43, 3), Some(true));
+        assert_eq!(ends_lifetime(0x4ea4_1c63, 3), Some(false));
+        assert_eq!(ends_lifetime(0x4e20_1c64, 0), Some(false));
+        // rev32.8h, ext.16b, and sli.4s preserve exact read/write semantics.
+        assert_eq!(ends_lifetime(0x6e60_0883, 3), Some(true));
+        assert_eq!(ends_lifetime(0x6e60_0883, 4), Some(false));
+        assert_eq!(ends_lifetime(0x6e02_2041, 1), Some(true));
+        assert_eq!(ends_lifetime(0x6e02_2041, 2), Some(false));
+        assert_eq!(ends_lifetime(0x6f34_5481, 1), Some(false));
+        assert_eq!(ends_lifetime(0x6f34_5481, 4), Some(false));
+        assert_eq!(ends_lifetime(0x6f34_5481, 3), None);
         // mla.4s (accumulating three-same) must fail closed as Some(false).
         assert_eq!(ends_lifetime(0x4ea3_9440, 0), Some(false));
+    }
+
+    #[test]
+    fn folds_neon_rev32_ushr_sli_and_lane_ext_and_rejects_live_temp() {
+        use super::{Block, Control, FunctionFragment};
+        use selected_instructions::SelectedBlockId;
+        use semantic_vocabulary::MachineId;
+
+        let make_inst = |id, word: u32| {
+            crate::post_alloc_opt::tests::make_row(
+                id,
+                u64::from(id * 4),
+                word.to_le_bytes().to_vec(),
+                Control::None,
+            )
+        };
+        let make_frag = |words: &[u32]| {
+            let instructions: Vec<_> = words
+                .iter()
+                .enumerate()
+                .map(|(index, &word)| make_inst(index as u32, word))
+                .collect();
+            let byte_count = (words.len() * 4) as u64;
+            FunctionFragment {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                byte_count,
+                bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+                blocks: vec![Block {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count,
+                    instructions,
+                }],
+            }
+        };
+
+        // rev32: ushr v3.4s, v4.4s, #16; shl v4.4s, v4.4s, #16; orr v3.16b, v3.16b, v4.16b; eor v4.16b, v1.16b, v2.16b
+        let mut rev_frag = make_frag(&[0x6f30_0483, 0x4f30_5484, 0x4ea4_1c63, 0x6e22_1c24]);
+        let edges = crate::post_alloc_opt::spill_reload::build_successors(&rev_frag).unwrap();
+        assert!(fold_vec_rotates_and_lane_ext(&mut rev_frag, &edges, None));
+        assert!(rev_frag.blocks[0].instructions[0].bytes.is_empty());
+        assert!(rev_frag.blocks[0].instructions[1].bytes.is_empty());
+        assert_eq!(
+            rev_frag.blocks[0].instructions[2].bytes.as_slice(),
+            0x6e60_0883_u32.to_le_bytes()
+        );
+
+        // ushr+sli: ushr v1.4s, v4.4s, #12; shl v4.4s, v4.4s, #20; orr v1.16b, v1.16b, v4.16b; eor v4.16b, v0.16b, v2.16b
+        let mut sli_frag = make_frag(&[0x6f34_0481, 0x4f34_5484, 0x4ea4_1c21, 0x6e22_1c04]);
+        let edges = crate::post_alloc_opt::spill_reload::build_successors(&sli_frag).unwrap();
+        assert!(fold_vec_rotates_and_lane_ext(&mut sli_frag, &edges, None));
+        assert_eq!(
+            sli_frag.blocks[0].instructions[0].bytes.as_slice(),
+            0x6f34_0481_u32.to_le_bytes()
+        );
+        assert_eq!(
+            sli_frag.blocks[0].instructions[1].bytes.as_slice(),
+            0x6f34_5481_u32.to_le_bytes()
+        );
+        assert!(sli_frag.blocks[0].instructions[2].bytes.is_empty());
+
+        // Live temp rejected: v4 is read by subsequent instruction instead of overwritten.
+        let mut live_frag = make_frag(&[0x6f34_0481, 0x4f34_5484, 0x4ea4_1c21, 0x6e24_1c00]);
+        let edges = crate::post_alloc_opt::spill_reload::build_successors(&live_frag).unwrap();
+        assert!(!fold_vec_rotates_and_lane_ext(&mut live_frag, &edges, None));
+
+        // 4x ins -> ext: mov v1.s[0..3], v2.s[1..0] -> ext v1.16b, v2.16b, v2.16b, #4
+        let mut ext_frag = make_frag(&[0x6e04_2441, 0x6e0c_4441, 0x6e14_6441, 0x6e1c_0441]);
+        let edges = crate::post_alloc_opt::spill_reload::build_successors(&ext_frag).unwrap();
+        assert!(fold_vec_rotates_and_lane_ext(&mut ext_frag, &edges, None));
+        assert_eq!(
+            ext_frag.blocks[0].instructions[0].bytes.as_slice(),
+            0x6e02_2041_u32.to_le_bytes()
+        );
+        assert!(ext_frag.blocks[0].instructions[1].bytes.is_empty());
+        assert!(ext_frag.blocks[0].instructions[2].bytes.is_empty());
+        assert!(ext_frag.blocks[0].instructions[3].bytes.is_empty());
     }
 
     #[test]
@@ -354,5 +681,86 @@ mod tests {
         let edges = crate::post_alloc_opt::spill_reload::build_successors(&fragment).unwrap();
         assert!(!unused(&fragment.blocks, &edges, 0, 0, 0, false));
         assert!(unused(&fragment.blocks, &edges, 0, 1, 0, false));
+    }
+
+    #[test]
+    fn unused_scans_prefix_of_blocks_longer_than_budget() {
+        use super::{Block, Control, FunctionFragment, unused};
+        use selected_instructions::SelectedBlockId;
+        use semantic_vocabulary::MachineId;
+
+        let make_block = |second_after_start: u32| {
+            let mut instructions = Vec::with_capacity(140);
+            // Unrelated NEON `eor v0.16b, v1.16b, v2.16b` filler does not touch v4.
+            let neutral = 0x6e22_1c20_u32;
+            instructions.push(crate::post_alloc_opt::tests::make_row(
+                0,
+                0,
+                neutral.to_le_bytes().to_vec(),
+                Control::None,
+            ));
+            instructions.push(crate::post_alloc_opt::tests::make_row(
+                1,
+                4,
+                neutral.to_le_bytes().to_vec(),
+                Control::None,
+            ));
+            instructions.push(crate::post_alloc_opt::tests::make_row(
+                2,
+                8,
+                second_after_start.to_le_bytes().to_vec(),
+                Control::None,
+            ));
+            for index in 3..140u32 {
+                instructions.push(crate::post_alloc_opt::tests::make_row(
+                    index,
+                    u64::from(index * 4),
+                    neutral.to_le_bytes().to_vec(),
+                    Control::None,
+                ));
+            }
+            let byte_count = (instructions.len() * 4) as u64;
+            let bytes = instructions
+                .iter()
+                .flat_map(|row| row.bytes.iter().copied())
+                .collect();
+            FunctionFragment {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                byte_count,
+                bytes,
+                blocks: vec![Block {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count,
+                    instructions,
+                }],
+            }
+        };
+
+        // Positive: `eor v4.16b, v1.16b, v2.16b` overwrites v4 two rows after start.
+        let overwrite_frag = make_block(0x6e22_1c24);
+        let overwrite_edges =
+            crate::post_alloc_opt::spill_reload::build_successors(&overwrite_frag).unwrap();
+        assert!(unused(
+            &overwrite_frag.blocks,
+            &overwrite_edges,
+            0,
+            0,
+            4,
+            false
+        ));
+
+        // Negative: `eor v0.16b, v1.16b, v4.16b` reads v4 two rows after start.
+        let read_frag = make_block(0x6e24_1c20);
+        let read_edges = crate::post_alloc_opt::spill_reload::build_successors(&read_frag).unwrap();
+        assert!(!unused(&read_frag.blocks, &read_edges, 0, 0, 4, false));
+
+        // Budget bound: overwrite placed beyond 128 scanned rows still fails closed.
+        let mut far_frag = make_block(0x6e22_1c20);
+        far_frag.blocks[0].instructions[135].bytes = 0x6e22_1c24_u32.to_le_bytes().to_vec().into();
+        let far_edges = crate::post_alloc_opt::spill_reload::build_successors(&far_frag).unwrap();
+        assert!(!unused(&far_frag.blocks, &far_edges, 0, 0, 4, false));
     }
 }

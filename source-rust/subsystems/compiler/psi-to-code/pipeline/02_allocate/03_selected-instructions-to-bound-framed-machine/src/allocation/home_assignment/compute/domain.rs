@@ -70,6 +70,10 @@ use selected_instructions::scratch::StampMap;
 pub(crate) struct DomainScratch {
     positions: StampMap<u32>,
     domains: arena::Arena<AllocationDomain>,
+    member_head: Vec<u32>,
+    member_next: Vec<u32>,
+    clobbered_leaders: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
+    extra_indices: Vec<usize>,
 }
 
 pub(crate) fn build_domains_reusing<'a>(
@@ -137,30 +141,34 @@ pub(crate) fn build_domains_reusing<'a>(
         return Ok(scratch.domains.storage_slice());
     }
 
-    let (member_head, member_next) =
-        validate_and_group_tied_components(function, legality, ranges, scratch)?;
+    validate_and_group_tied_components(function, legality, ranges, scratch)?;
     let vregs = &legality.virtual_registers;
-    for &first_idx in &member_head {
+    let mut extra_refs: Vec<&VirtualRegisterAllocationLegality> = Vec::new();
+    for &first_idx in &scratch.member_head {
         if first_idx == u32::MAX {
             continue;
         }
         let mut leader = &vregs[first_idx as usize];
-        let mut next_idx = member_next[first_idx as usize];
-        let mut extra = Vec::new();
+        let mut next_idx = scratch.member_next[first_idx as usize];
+        scratch.extra_indices.clear();
         while next_idx != u32::MAX {
-            extra.push(&vregs[next_idx as usize]);
-            next_idx = member_next[next_idx as usize];
+            scratch.extra_indices.push(next_idx as usize);
+            next_idx = scratch.member_next[next_idx as usize];
         }
-        if leader.spans.is_empty() && extra.iter().all(|member| member.spans.is_empty()) {
+        extra_refs.clear();
+        for &member_idx in &scratch.extra_indices {
+            extra_refs.push(&vregs[member_idx]);
+        }
+        if leader.spans.is_empty() && extra_refs.iter().all(|member| member.spans.is_empty()) {
             continue;
         }
-        match build_domain(function, legality, &mut leader, &mut extra) {
+        match build_domain(function, legality, &mut leader, &mut extra_refs) {
             Ok((first_point, cands)) => {
                 scratch.domains.append(AllocationDomain {
                     leader: leader.virtual_register,
                     class: leader.class,
-                    extra_members: extra
-                        .into_iter()
+                    extra_members: extra_refs
+                        .iter()
                         .map(|member| member.virtual_register)
                         .collect(),
                     first_point,
@@ -172,7 +180,7 @@ pub(crate) fn build_domains_reusing<'a>(
                 let edge = || {
                     ranges.edge_transfers.iter().find(|edge| {
                         leader.virtual_register == edge.parameter
-                            || extra
+                            || extra_refs
                                 .iter()
                                 .any(|member| member.virtual_register == edge.parameter)
                     })
@@ -197,7 +205,7 @@ fn validate_and_group_tied_components(
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
     scratch: &mut DomainScratch,
-) -> Result<(Vec<u32>, Vec<u32>), RegisterHomeError> {
+) -> Result<(), RegisterHomeError> {
     scratch.positions.clear();
     scratch
         .positions
@@ -244,8 +252,12 @@ fn validate_and_group_tied_components(
     let components =
         crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
     let vlen = legality.virtual_registers.len();
-    let mut member_head = vec![u32::MAX; vlen];
-    let mut member_next = vec![u32::MAX; vlen];
+    scratch.member_head.clear();
+    scratch.member_head.resize(vlen, u32::MAX);
+    scratch.member_next.clear();
+    scratch.member_next.resize(vlen, u32::MAX);
+    let member_head = &mut scratch.member_head;
+    let member_next = &mut scratch.member_next;
     // Iterate in reverse so prepending to each intrusive list preserves
     // ascending `legality.virtual_registers` order within every component.
     for register_position in (0..vlen).rev() {
@@ -259,7 +271,8 @@ fn validate_and_group_tied_components(
         member_next[register_position] = member_head[leader_pos];
         member_head[leader_pos] = register_position as u32;
     }
-    let mut clobbered_leaders = Vec::new();
+    scratch.clobbered_leaders.clear();
+    let clobbered_leaders = &mut scratch.clobbered_leaders;
     if !ranges.early_clobbers.is_empty() {
         for early in &ranges.early_clobbers {
             let def_leader = components.leader(early.def_virtual_register);
@@ -299,7 +312,7 @@ fn validate_and_group_tied_components(
             }
             false
         };
-        for &head in &member_head {
+        for &head in member_head.iter() {
             if head == u32::MAX {
                 continue;
             }
@@ -372,7 +385,7 @@ fn validate_and_group_tied_components(
             }
         }
     }
-    Ok((member_head, member_next))
+    Ok(())
 }
 
 fn build_domain<'a>(

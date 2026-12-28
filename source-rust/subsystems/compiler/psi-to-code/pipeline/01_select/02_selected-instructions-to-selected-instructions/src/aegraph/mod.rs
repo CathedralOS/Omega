@@ -26,7 +26,7 @@
 // `bytes/`, and optional profiling/trial instrumentation is gated behind the
 // `dag-bytes`, `dag-profile`, and `dag-trial` crate features.
 
-mod admission;
+pub(crate) mod admission;
 mod body;
 #[cfg(feature = "dag-bytes")]
 #[path = "bytes/byte_capture.rs"]
@@ -109,6 +109,7 @@ mod visibility;
 mod vreg_ranges;
 
 pub(crate) use self::body::{AeGraphBodyScratch, AeGraphTarget};
+pub(crate) use self::emit_rows::EmitRows;
 pub(crate) use entry_ranges::EntryRanges;
 
 #[cfg(test)]
@@ -120,7 +121,7 @@ use self::dp_extract::DpExtraction;
 #[cfg(any(test, feature = "dag-bytes"))]
 use self::dp_extract::TargetCostModel;
 use self::egraph::{AeGraph, EClassId, ENode, RegFileClass};
-use self::emit_rows::{EmitRows, integer_value_to_u64};
+use self::emit_rows::integer_value_to_u64;
 #[cfg(test)]
 use self::emit_rows::{checked_arithmetic_kind, make_operands, merge_provenance_into};
 use self::liveness::LiveImplicitUnits;
@@ -208,6 +209,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
             proved_value_ranges,
             model,
             machine,
+            known_has_candidate: false,
+            emit_rows: None,
         },
     )
 }

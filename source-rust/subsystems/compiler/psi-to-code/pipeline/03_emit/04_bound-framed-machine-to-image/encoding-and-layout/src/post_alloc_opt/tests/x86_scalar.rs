@@ -402,6 +402,9 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             Architecture::X86_64,
             if flags_live { 0x1ffff } else { 0xffff },
             0xffff,
+            0xffff,
+            None,
+            true,
             &crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
                 &crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]),
                 Architecture::X86_64,
@@ -410,6 +413,7 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             X86FeatureSet::from_feature(feature),
             &mut ForeignSiteSet::default(),
             false,
+            &mut Vec::new(),
             &mut Vec::new(),
             &mut Vec::new(),
             &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
@@ -874,4 +878,647 @@ fn dead_lea_is_eliminated_after_address_fold_and_preserves_live_dest() {
     );
     assert_eq!(blocked[0], lea_rbp);
     assert_eq!(blocked[2], load_eax_from_rbp);
+}
+
+#[test]
+fn dead_count_mov_eliminated_before_specialized_zero_bytes_and_preserved_when_live() {
+    use super::super::x86::peephole::optimize_with_branch;
+    use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey};
+
+    // mov $0x138, %eax
+    let mov_eax_138: &[u8] = &[0xb8, 0x38, 0x01, 0x00, 0x00];
+    // Canonical 54-byte scalar ZeroBytes with destination=rdi(7), count=rax(0), cursor=rcx(1).
+    let canonical_zero_bytes: &[u8] = &[
+        0x40, 0xb9, 0x08, 0x00, 0x00, 0x00, // mov ecx, 8
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x77, 0x14, // ja word_done
+        0x48, 0xc7, 0x44, 0x0f, 0xf8, 0x00, 0x00, 0x00, 0x00, // mov qword [rdi+rcx-8], 0
+        0x48, 0x83, 0xc1, 0x08, // add rcx, 8
+        0x72, 0x05, // jc word_done
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x76, 0xec, // jbe word_loop
+        0x48, 0x83, 0xe9, 0x08, // sub rcx, 8
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x73, 0x0e, // jae done
+        0x40, 0xc6, 0x44, 0x0f, 0x00, 0x00, // mov byte [rdi+rcx+0], 0
+        0x48, 0xff, 0xc1, // inc rcx
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x72, 0xf2, // jb byte_loop
+    ];
+    assert_eq!(canonical_zero_bytes.len(), 54);
+
+    let zero_key = MachineAlternativeKey {
+        family: MachineAlternativeFamily::ZeroBytes,
+        variant: 0,
+    };
+
+    // Positive twin: rax dead after ZeroBytes -> `mov $0x138, %eax` eliminated.
+    let mut dead_fragment = make_x86_single_block_fragment(&[mov_eax_138, canonical_zero_bytes]);
+    dead_fragment.blocks[0].instructions[1].alternative = zero_key;
+    optimize_with_branch(&mut dead_fragment.blocks[0].instructions, true, 0, None);
+    assert!(
+        dead_fragment.blocks[0].instructions[0].bytes.is_empty(),
+        "dead count setup mov $0x138, %eax should be cleared after scalar ZeroBytes specialization"
+    );
+    assert!(
+        dead_fragment.blocks[0].instructions[1].bytes.len() < canonical_zero_bytes.len(),
+        "scalar ZeroBytes should specialize for constant 0x138"
+    );
+
+    // Negative twin: rax live after ZeroBytes -> `mov $0x138, %eax` preserved.
+    let mut live_fragment = make_x86_single_block_fragment(&[mov_eax_138, canonical_zero_bytes]);
+    live_fragment.blocks[0].instructions[1].alternative = zero_key;
+    optimize_with_branch(
+        &mut live_fragment.blocks[0].instructions,
+        true,
+        1 << 0,
+        None,
+    );
+    assert_eq!(
+        live_fragment.blocks[0].instructions[0].bytes, mov_eax_138,
+        "count setup mov must stay when rax is live after specialized ZeroBytes"
+    );
+    assert!(
+        live_fragment.blocks[0].instructions[1].bytes.len() < canonical_zero_bytes.len(),
+        "scalar ZeroBytes should still specialize when count register stays live"
+    );
+}
+
+#[test]
+fn movslq_pair_cmp_folds_across_compound_jcc_jmp_and_rejects_unsigned() {
+    use super::super::x86::peephole::optimize_with_branch;
+
+    let movslq_rcx: &[u8] = &[0x48, 0x63, 0xc9]; // movslq %ecx, %rcx
+    let movslq_rdx: &[u8] = &[0x48, 0x63, 0xd2]; // movslq %edx, %rdx
+    let cmp_rdx_rcx: &[u8] = &[0x48, 0x39, 0xca]; // cmp %rcx, %rdx
+
+    // Positive twin: signed `jl rel8; jmp rel32` compound terminator.
+    let jl_jmp: &[u8] = &[0x7c, 0x05, 0xe9, 0x1c, 0x00, 0x00, 0x00];
+    let mut signed = make_x86_single_block_fragment(&[movslq_rcx, movslq_rdx, cmp_rdx_rcx]);
+    optimize_with_branch(&mut signed.blocks[0].instructions, false, 0, Some(jl_jmp));
+    assert!(signed.blocks[0].instructions[0].bytes.is_empty());
+    assert!(signed.blocks[0].instructions[1].bytes.is_empty());
+    assert_eq!(
+        signed.blocks[0].instructions[2].bytes,
+        &[0x39, 0xca],
+        "expected 64-bit cmp %rcx, %rdx to narrow to cmp %ecx, %edx"
+    );
+
+    // Negative twin: unsigned `jb rel8; jmp rel32` must not fold movslq pair.
+    let jb_jmp: &[u8] = &[0x72, 0x05, 0xe9, 0x1c, 0x00, 0x00, 0x00];
+    let mut unsigned = make_x86_single_block_fragment(&[movslq_rcx, movslq_rdx, cmp_rdx_rcx]);
+    optimize_with_branch(&mut unsigned.blocks[0].instructions, false, 0, Some(jb_jmp));
+    assert_eq!(unsigned.blocks[0].instructions[0].bytes, movslq_rcx);
+    assert_eq!(unsigned.blocks[0].instructions[1].bytes, movslq_rdx);
+    assert_eq!(unsigned.blocks[0].instructions[2].bytes, cmp_rdx_rcx);
+}
+
+fn x86_sysv_contracts(
+    entry: semantic_vocabulary::MachineId,
+    callee: semantic_vocabulary::MachineId,
+    entry_returns_rdx: bool,
+    callee_takes_rax: bool,
+) -> selected_instructions::SelectedProgramContracts {
+    use calling_conventions::{
+        CallSignature, CallingPolicy, MachineRegister, ValueLocation, ValueShape,
+        evaluate_call_plan,
+    };
+    use semantic_vocabulary::MachineId;
+    use std::sync::Arc;
+    use target_vocabulary::{
+        LegalizedFunctionAbi, NativeExecutionFacts, NativeExecutionRoots,
+        NativeFunctionPublication, NativePublicationFacts,
+    };
+
+    let make_abi = |machine: MachineId, takes_gpr: bool, returns_pair: bool| {
+        let parameters = if takes_gpr {
+            vec![ValueShape::integer(8, 8)]
+        } else {
+            Vec::new()
+        };
+        let result = returns_pair.then_some(ValueShape::integer(16, 8));
+        let mut call_plan = evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature { parameters, result },
+        )
+        .unwrap();
+        if takes_gpr {
+            call_plan.parameters[0].locations = vec![ValueLocation::Register {
+                register: MachineRegister::X86Rax,
+                value_byte_offset: 0,
+                byte_size: 8,
+            }];
+        }
+        LegalizedFunctionAbi {
+            ordinary_entry: None,
+            machine,
+            call_plan,
+            entry_scalar_codecs: if takes_gpr {
+                Arc::from([Some(0)])
+            } else {
+                Arc::from([])
+            },
+            scalar_parameters: Arc::from([]),
+            structural_parameters: Arc::from([]),
+            scalar: None,
+            mixed_structural_scalar: None,
+            assembly_return: None,
+            assembly_register_versions: Arc::from([]),
+            assembly_hardware_entry: None,
+        }
+    };
+    let abis = [
+        make_abi(entry, false, entry_returns_rdx),
+        make_abi(callee, callee_takes_rax, false),
+    ];
+    let publication = [
+        NativeFunctionPublication {
+            machine: entry,
+            operation_count: 0,
+            sites: Vec::new(),
+            call_targets: Vec::new(),
+            byte_literals: Vec::new(),
+        },
+        NativeFunctionPublication {
+            machine: callee,
+            operation_count: 0,
+            sites: Vec::new(),
+            call_targets: Vec::new(),
+            byte_literals: Vec::new(),
+        },
+    ];
+    let summary = Arc::new(
+        target_vocabulary::execution_facts::ReachableCallableInvocations {
+            roots: vec![entry],
+            reached_machines: vec![entry, callee],
+            invocations: Vec::new(),
+            inputs: Vec::new(),
+        },
+    );
+    let execution = NativeExecutionFacts::seal(
+        NativeExecutionRoots {
+            psi: terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
+            },
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+            work_schedule: semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+            selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
+            entry,
+        },
+        summary,
+        Vec::new(),
+    )
+    .unwrap();
+    selected_instructions::SelectedProgramContracts::new(
+        Default::default(),
+        None,
+        Arc::from(abis),
+        NativePublicationFacts::seal(publication.into(), Default::default()).unwrap(),
+        Some(execution),
+    )
+    .unwrap()
+}
+
+#[test]
+fn single_block_x86_liveness_drops_dead_mov_before_zero_bytes_and_call() {
+    use super::super::{LivenessScratch, compute_x86_64_live_in_out_into, x86_64_return_live_out};
+    use super::make_row;
+    use machine_code::{
+        FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,
+    };
+    use selected_instructions::{
+        MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId, SelectedCallTarget,
+    };
+    use semantic_vocabulary::MachineId;
+
+    let entry = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let mov_eax_138: &[u8] = &[0xb8, 0x38, 0x01, 0x00, 0x00];
+    let zero_key = MachineAlternativeKey {
+        family: MachineAlternativeFamily::ZeroBytes,
+        variant: 0,
+    };
+    // Canonical 54-byte scalar ZeroBytes with destination=rdi(7), count=rax(0), cursor=rcx(1).
+    let canonical_zero_bytes: &[u8] = &[
+        0x40, 0xb9, 0x08, 0x00, 0x00, 0x00, // mov ecx, 8
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x77, 0x14, // ja word_done
+        0x48, 0xc7, 0x44, 0x0f, 0xf8, 0x00, 0x00, 0x00, 0x00, // mov qword [rdi+rcx-8], 0
+        0x48, 0x83, 0xc1, 0x08, // add rcx, 8
+        0x72, 0x05, // jc word_done
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x76, 0xec, // jbe word_loop
+        0x48, 0x83, 0xe9, 0x08, // sub rcx, 8
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x73, 0x0e, // jae done
+        0x40, 0xc6, 0x44, 0x0f, 0x00, 0x00, // mov byte [rdi+rcx+0], 0
+        0x48, 0xff, 0xc1, // inc rcx
+        0x48, 0x39, 0xc1, // cmp rcx, rax
+        0x72, 0xf2, // jb byte_loop
+    ];
+    let call_bytes: &[u8] = &[0xe8, 0x00, 0x00, 0x00, 0x00];
+    let ret_bytes: &[u8] = &[0xc3];
+
+    let build_fragment = || {
+        let mut zero_row = make_row(
+            1,
+            5,
+            canonical_zero_bytes.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        );
+        zero_row.alternative = zero_key;
+        let call_row = make_row(
+            2,
+            59,
+            call_bytes.to_vec(),
+            FunctionFragmentControlProvenance::InternalCall {
+                target: SelectedCallTarget::Machine(callee),
+                owner: target_vocabulary::CallSiteOwner::Operation(
+                    semantic_vocabulary::OperationId::new(1).unwrap(),
+                ),
+            },
+        );
+        let ret_row = make_row(
+            3,
+            64,
+            ret_bytes.to_vec(),
+            FunctionFragmentControlProvenance::Return {
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            },
+        );
+        FunctionFragment {
+            machine: entry,
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 65,
+            bytes: Vec::new(),
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: 65,
+                instructions: vec![
+                    make_row(
+                        0,
+                        0,
+                        mov_eax_138.to_vec(),
+                        FunctionFragmentControlProvenance::None,
+                    ),
+                    zero_row,
+                    call_row,
+                    ret_row,
+                ],
+            }],
+        }
+    };
+
+    let run = |contracts: Option<&selected_instructions::SelectedProgramContracts>| {
+        let mut frag = build_fragment();
+        let return_live = x86_64_return_live_out(entry, contracts);
+        let mut scratch = LivenessScratch::default();
+        let mut row_transfers = Vec::new();
+        let escape = crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
+            &frag,
+            Architecture::X86_64,
+            None,
+        );
+        compute_x86_64_live_in_out_into(
+            &frag,
+            contracts,
+            return_live,
+            true,
+            &mut scratch,
+            &mut row_transfers,
+        );
+        optimize_block(
+            &mut frag.blocks[0].instructions,
+            Architecture::X86_64,
+            scratch.blocks[0].live_out,
+            0,
+            return_live,
+            contracts,
+            true,
+            &escape,
+            X86FeatureSet::EMPTY,
+            &mut ForeignSiteSet::default(),
+            false,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
+            None,
+        );
+        frag
+    };
+
+    // Positive: callee takes no rax arg and entry returns void -> mov $0x138, %eax is deleted.
+    let no_rax_contracts = x86_sysv_contracts(entry, callee, false, false);
+    let optimized = run(Some(&no_rax_contracts));
+    assert!(
+        optimized.blocks[0].instructions[0].bytes.is_empty(),
+        "expected dead mov $0x138, %eax to be deleted when callee does not read rax"
+    );
+
+    // Negative twin 1: callee reads rax -> mov $0x138, %eax must be preserved.
+    let rax_arg_contracts = x86_sysv_contracts(entry, callee, false, true);
+    let preserved_arg = run(Some(&rax_arg_contracts));
+    assert_eq!(preserved_arg.blocks[0].instructions[0].bytes, mov_eax_138);
+
+    // Negative twin 2: unknown contracts -> mov $0x138, %eax must be preserved.
+    let preserved_none = run(None);
+    assert_eq!(preserved_none.blocks[0].instructions[0].bytes, mov_eax_138);
+}
+
+#[test]
+fn multi_block_x86_return_liveness_folds_movslq_pair_unless_rdx_returned() {
+    use super::super::{LivenessScratch, compute_x86_64_live_in_out_into, x86_64_return_live_out};
+    use super::make_row;
+    use machine_code::{
+        FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
+        FunctionFragmentConditionalBranchEvidence, FunctionFragmentConditionalBranchPredicate,
+        FunctionFragmentControlProvenance,
+    };
+    use selected_instructions::{MachineEncodedEffects, SelectedBlockId};
+    use semantic_vocabulary::MachineId;
+    use std::sync::Arc;
+
+    let entry = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let movslq_rcx: &[u8] = &[0x48, 0x63, 0xc9];
+    let movslq_rdx: &[u8] = &[0x48, 0x63, 0xd2];
+    let cmp_rdx_rcx: &[u8] = &[0x48, 0x39, 0xca];
+    let jl_bytes: &[u8] = &[0x7c, 0x01];
+    let ret_bytes: &[u8] = &[0xc3];
+
+    let build_fragment = || {
+        let mut cond_row = make_row(
+            3,
+            9,
+            jl_bytes.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        );
+        cond_row.branch = Some(Arc::new(FunctionFragmentBranchEvidence::Conditional(
+            FunctionFragmentConditionalBranchEvidence {
+                predicate: FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
+                source_block: SelectedBlockId(0),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(1),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(2),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_effects: Arc::new(MachineEncodedEffects::fallthrough_v1(vec![], vec![])),
+                decoded_register_reads: Arc::from([]),
+            },
+        )));
+        let ret_control = || FunctionFragmentControlProvenance::Return {
+            psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        };
+        FunctionFragment {
+            machine: entry,
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 13,
+            bytes: Vec::new(),
+            blocks: vec![
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count: 11,
+                    instructions: vec![
+                        make_row(
+                            0,
+                            0,
+                            movslq_rcx.to_vec(),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                        make_row(
+                            1,
+                            3,
+                            movslq_rdx.to_vec(),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                        make_row(
+                            2,
+                            6,
+                            cmp_rdx_rcx.to_vec(),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                        cond_row,
+                    ],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(1),
+                    offset: 11,
+                    byte_count: 1,
+                    instructions: vec![make_row(4, 11, ret_bytes.to_vec(), ret_control())],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(2),
+                    offset: 12,
+                    byte_count: 1,
+                    instructions: vec![make_row(5, 12, ret_bytes.to_vec(), ret_control())],
+                },
+            ],
+        }
+    };
+
+    let run = |returns_rdx: bool| {
+        let contracts = x86_sysv_contracts(entry, callee, returns_rdx, false);
+        let return_live = x86_64_return_live_out(entry, Some(&contracts));
+        assert_eq!((return_live & (1 << 2)) != 0, returns_rdx);
+        let mut frag = build_fragment();
+        let mut scratch = LivenessScratch::default();
+        let mut row_transfers = Vec::new();
+        let escape = crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
+            &frag,
+            Architecture::X86_64,
+            None,
+        );
+        compute_x86_64_live_in_out_into(
+            &frag,
+            Some(&contracts),
+            return_live,
+            true,
+            &mut scratch,
+            &mut row_transfers,
+        );
+        let range = scratch.blocks[0].row_transfer_start as usize
+            ..scratch.blocks[0].row_transfer_end as usize;
+        optimize_block(
+            &mut frag.blocks[0].instructions,
+            Architecture::X86_64,
+            scratch.blocks[0].live_out,
+            0,
+            return_live,
+            Some(&contracts),
+            true,
+            &escape,
+            X86FeatureSet::EMPTY,
+            &mut ForeignSiteSet::default(),
+            false,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
+            Some(&row_transfers[range]),
+        );
+        frag
+    };
+
+    let folded = run(false);
+    assert!(folded.blocks[0].instructions[0].bytes.is_empty());
+    assert!(folded.blocks[0].instructions[1].bytes.is_empty());
+    assert_eq!(folded.blocks[0].instructions[2].bytes, &[0x39, 0xca]);
+
+    let kept = run(true);
+    assert_eq!(kept.blocks[0].instructions[0].bytes, movslq_rcx);
+    assert_eq!(kept.blocks[0].instructions[1].bytes, movslq_rdx);
+    assert_eq!(kept.blocks[0].instructions[2].bytes, cmp_rdx_rcx);
+}
+
+#[test]
+fn x86_64_indirect_parameter_and_return_liveness_stay_precise() {
+    use super::super::{
+        X86_64_CALLEE_SAVED_UNION_AND_RSP, x86_64_call_arg_live_mask, x86_64_return_live_out,
+    };
+    use calling_conventions::{
+        CallSignature, CallingPolicy, IndirectPointerLocation, MachineRegister, ValueLocation,
+        ValueShape, evaluate_call_plan,
+    };
+    use semantic_vocabulary::MachineId;
+    use std::sync::Arc;
+    use target_vocabulary::{
+        LegalizedFunctionAbi, NativeExecutionFacts, NativeExecutionRoots,
+        NativeFunctionPublication, NativePublicationFacts,
+    };
+
+    let entry = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let stack_callee = MachineId::new(3).unwrap();
+
+    let mut entry_plan = evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: Some(ValueShape::integer(16, 8)),
+        },
+    )
+    .unwrap();
+    entry_plan.result.as_mut().unwrap().locations = vec![ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Register(MachineRegister::X86Rdi),
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    }];
+
+    let mut callee_plan = evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: vec![ValueShape::integer(8, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    callee_plan.parameters[0].locations = vec![ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Register(MachineRegister::X86Rdi),
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    }];
+
+    let mut stack_callee_plan = evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: vec![ValueShape::integer(8, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    stack_callee_plan.parameters[0].locations = vec![ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Stack {
+            stack_byte_offset: 0,
+            alignment: 8,
+        },
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    }];
+
+    let make_abi = |machine: MachineId, call_plan, entry_scalar_codecs| LegalizedFunctionAbi {
+        ordinary_entry: None,
+        machine,
+        call_plan,
+        entry_scalar_codecs,
+        scalar_parameters: Arc::from([]),
+        structural_parameters: Arc::from([]),
+        scalar: None,
+        mixed_structural_scalar: None,
+        assembly_return: None,
+        assembly_register_versions: Arc::from([]),
+        assembly_hardware_entry: None,
+    };
+
+    let abis = [
+        make_abi(entry, entry_plan, Arc::from([])),
+        make_abi(callee, callee_plan, Arc::from([Some(0)])),
+        make_abi(stack_callee, stack_callee_plan, Arc::from([Some(0)])),
+    ];
+    let publication = [entry, callee, stack_callee].map(|machine| NativeFunctionPublication {
+        machine,
+        operation_count: 0,
+        sites: Vec::new(),
+        call_targets: Vec::new(),
+        byte_literals: Vec::new(),
+    });
+    let summary = Arc::new(
+        target_vocabulary::execution_facts::ReachableCallableInvocations {
+            roots: vec![entry],
+            reached_machines: vec![entry, callee, stack_callee],
+            invocations: Vec::new(),
+            inputs: Vec::new(),
+        },
+    );
+    let execution = NativeExecutionFacts::seal(
+        NativeExecutionRoots {
+            psi: terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
+            },
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+            work_schedule: semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+            selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
+            entry,
+        },
+        summary,
+        Vec::new(),
+    )
+    .unwrap();
+    let contracts = selected_instructions::SelectedProgramContracts::new(
+        Default::default(),
+        None,
+        Arc::from(abis),
+        NativePublicationFacts::seal(publication.into(), Default::default()).unwrap(),
+        Some(execution),
+    )
+    .unwrap();
+
+    let call_live = x86_64_call_arg_live_mask(callee, Some(&contracts));
+    assert_eq!(call_live, X86_64_CALLEE_SAVED_UNION_AND_RSP | (1u32 << 7));
+    assert_eq!(call_live & (1u32 << 0), 0, "rax must not be forced live");
+    assert_eq!(call_live & (1u32 << 2), 0, "rdx must not be forced live");
+
+    let stack_call_live = x86_64_call_arg_live_mask(stack_callee, Some(&contracts));
+    assert_eq!(stack_call_live, X86_64_CALLEE_SAVED_UNION_AND_RSP);
+
+    let return_live = x86_64_return_live_out(entry, Some(&contracts));
+    assert_eq!(return_live, X86_64_CALLEE_SAVED_UNION_AND_RSP | (1u32 << 0));
+    assert_eq!(
+        return_live & (1u32 << 2),
+        0,
+        "indirect sret return must not keep rdx live"
+    );
 }

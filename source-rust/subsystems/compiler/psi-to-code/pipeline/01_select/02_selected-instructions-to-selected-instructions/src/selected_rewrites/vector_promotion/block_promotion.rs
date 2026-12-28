@@ -629,6 +629,7 @@ pub(super) struct PromoteScratch {
     split_store: cleanup::SplitStoreScratch,
     cfg_cleanup: crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch,
     boolean_branches: cleanup::BooleanBranchScratch,
+    const_branch: cleanup::ConstBranchScratch,
     address_fold: address_mode_fold::AddressFoldScratch,
     address_cse: address_cse::AddressCseScratch,
     multi_def: slot_analysis::MultiDefScratch,
@@ -636,6 +637,296 @@ pub(super) struct PromoteScratch {
     slot_sizes: SlotMap<usize>,
     mem_delete: InstSet,
     folded_ext_load_ids: InstSet,
+    compaction: selected_instructions::compaction::CompactionScratch,
+    reconcile: cleanup::ReconcileScratch,
+    cycle_succ_buf: Vec<usize>,
+    cycle_succ_ranges: Vec<(usize, usize)>,
+    cycle_color: Vec<u8>,
+    cycle_stack: Vec<(usize, usize)>,
+}
+
+const OP_SHIFT_IMM: u32 = 1 << 0;
+const OP_MULTIPLY: u32 = 1 << 1;
+const OP_SELECT: u32 = 1 << 2;
+const OP_COMPARE_OR_BOOL: u32 = 1 << 3;
+const OP_ADDR_OR_MEM: u32 = 1 << 4;
+const OP_LOCAL_SLOT_STORE: u32 = 1 << 5;
+const OP_COND_BRANCH: u32 = 1 << 6;
+const OP_WIDE_LOAD: u32 = 1 << 7;
+const OP_FOREIGN_CALL: u32 = 1 << 8;
+const OP_CONST_IMM: u32 = 1 << 9;
+const OP_SPLIT_STORE: u32 = 1 << 10;
+const OP_ADDR_CSE: u32 = 1 << 11;
+const OP_WIDTH_EXT_OR_MASK: u32 = 1 << 12;
+const OP_BITWISE_OR: u32 = 1 << 13;
+const OP_BYTE_STORE: u32 = 1 << 14;
+const OP_PACKED: u32 = 1 << 15;
+const OP_CPU_PROBE: u32 = 1 << 16;
+const OP_AEGRAPH_PURE: u32 = 1 << 17;
+const OP_AEGRAPH_BITWISE_ROOT: u32 = 1 << 18;
+
+#[inline]
+fn inst_is_packed_op(kind: &SelectedInstructionKind) -> bool {
+    packed_op_spec(kind).is_some()
+        || matches!(
+            kind,
+            SelectedInstructionKind::PackedLoad512 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. }
+        )
+        || vec256_promotion::is_vec256_instruction(kind)
+        || matches!(
+            kind,
+            SelectedInstructionKind::PackedLoad128 { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedToGpr64
+                | SelectedInstructionKind::PackedHighToGpr64
+                | SelectedInstructionKind::PackedLaneToGpr { .. }
+                | SelectedInstructionKind::PackedMovemaskU8x16Reg
+                | SelectedInstructionKind::PackedMovemaskU8x32Reg
+                | SelectedInstructionKind::PackedMovemaskU32x4Reg
+                | SelectedInstructionKind::PackedMovemaskU64x2Reg
+                | SelectedInstructionKind::PackedReduceIntReg { .. }
+                | SelectedInstructionKind::PackedReduceFloatReg { .. }
+                | SelectedInstructionKind::PackedFromGpr64Pair
+        )
+}
+
+fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
+    let mut mask = 0u32;
+    for block in &function.blocks {
+        if !matches!(
+            block.terminator,
+            selected_instructions::SelectedTerminator::Jump { .. }
+                | selected_instructions::SelectedTerminator::Return { .. }
+                | selected_instructions::SelectedTerminator::TailCall { .. }
+                | selected_instructions::SelectedTerminator::Crash { .. }
+                | selected_instructions::SelectedTerminator::InvokeNoNormal { .. }
+        ) {
+            mask |= OP_COND_BRANCH;
+        }
+        for (inst_idx, inst) in block.instructions.iter().enumerate() {
+            if (mask & OP_PACKED) == 0 && inst_is_packed_op(&inst.kind) {
+                mask |= OP_PACKED;
+            }
+            if (mask & OP_AEGRAPH_PURE) == 0
+                && crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind)
+            {
+                mask |= OP_AEGRAPH_PURE;
+            }
+            if (mask & OP_AEGRAPH_BITWISE_ROOT) == 0
+                && inst_idx > 0
+                && crate::aegraph::dp_extract::bitwise::might_be_eligible_root(inst.kind)
+            {
+                mask |= OP_AEGRAPH_BITWISE_ROOT;
+            }
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset summary over SelectedInstructionKind for conservative pass gating"
+            )]
+            match inst.kind {
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_),
+                } => {
+                    mask |= OP_CPU_PROBE;
+                }
+                SelectedInstructionKind::NormalizedForeignCall { .. } => {
+                    mask |= OP_FOREIGN_CALL;
+                }
+                SelectedInstructionKind::MaterializeI64 { .. } => {
+                    mask |= OP_CONST_IMM | OP_ADDR_CSE;
+                }
+                SelectedInstructionKind::SignExtendI8
+                | SelectedInstructionKind::SignExtendI16
+                | SelectedInstructionKind::SignExtendI32
+                | SelectedInstructionKind::ZeroExtendU8
+                | SelectedInstructionKind::ZeroExtendU16
+                | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                | SelectedInstructionKind::BitwiseAndI64Mask { .. } => {
+                    mask |= OP_WIDTH_EXT_OR_MASK;
+                }
+                SelectedInstructionKind::BitwiseOrI64 => {
+                    mask |= OP_BITWISE_OR;
+                }
+                SelectedInstructionKind::ExtractBitsU64 {
+                    shift: 0,
+                    width: 32,
+                    ..
+                } => {
+                    mask |= OP_SHIFT_IMM | OP_WIDTH_EXT_OR_MASK;
+                }
+                SelectedInstructionKind::ExtractBitsU64 { shift: 0, .. } => {
+                    mask |= OP_WIDTH_EXT_OR_MASK;
+                }
+                SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+                | SelectedInstructionKind::ShiftedAluI64 { .. }
+                | SelectedInstructionKind::AddShiftedLeftI64 { .. }
+                | SelectedInstructionKind::ShiftedAluI32 {
+                    op: selected_instructions::ShiftedAluOp::BitwiseAnd,
+                    ..
+                }
+                | SelectedInstructionKind::ExtractBitsU64 { width: 32, .. } => {
+                    mask |= OP_SHIFT_IMM;
+                }
+                SelectedInstructionKind::WrappingMultiplyI64
+                | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
+                    mask |= OP_MULTIPLY;
+                }
+                SelectedInstructionKind::SelectI64 { .. } => {
+                    mask |= OP_SELECT;
+                }
+                SelectedInstructionKind::MaterializeBooleanEqual
+                | SelectedInstructionKind::MaterializeBooleanNotEqual
+                | SelectedInstructionKind::MaterializeBooleanU64LessThan
+                | SelectedInstructionKind::MaterializeBooleanI64LessThan
+                | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+                | SelectedInstructionKind::CompareI64
+                | SelectedInstructionKind::CompareI64Immediate { .. }
+                | SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareShiftedI64 { .. }
+                | SelectedInstructionKind::CompareShiftedI32 { .. }
+                | SelectedInstructionKind::TestShiftedI64 { .. }
+                | SelectedInstructionKind::TestShiftedI32 { .. }
+                | SelectedInstructionKind::ConditionalCompareI64 { .. }
+                | SelectedInstructionKind::ConditionalCompareI64Immediate { .. } => {
+                    mask |= OP_COMPARE_OR_BOOL;
+                }
+                SelectedInstructionKind::Store32Frame { .. }
+                | SelectedInstructionKind::PackedStore32 { .. } => {
+                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
+                }
+                SelectedInstructionKind::Store { byte_size: 4, .. } => {
+                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
+                }
+                SelectedInstructionKind::Store { byte_size: 1, .. }
+                | SelectedInstructionKind::StoreIndexed {
+                    byte_size: 1,
+                    byte_offset: 0,
+                    scale: 1,
+                } => {
+                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_BYTE_STORE;
+                }
+                SelectedInstructionKind::Store8Frame { .. }
+                | SelectedInstructionKind::Store16Frame { .. }
+                | SelectedInstructionKind::PackedStore128Frame { .. }
+                | SelectedInstructionKind::PackedStore256Frame { .. }
+                | SelectedInstructionKind::PackedStore512Frame { .. }
+                | SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::StoreIndexed { .. }
+                | SelectedInstructionKind::Store64 { .. }
+                | SelectedInstructionKind::PackedStore64 { .. }
+                | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedStore256 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. }
+                | SelectedInstructionKind::ZeroBytes
+                | SelectedInstructionKind::CopyBytes => {
+                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE;
+                }
+                SelectedInstructionKind::Load64 { .. }
+                | SelectedInstructionKind::Load64Frame { .. }
+                | SelectedInstructionKind::LoadIndexed { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad128 { .. }
+                | SelectedInstructionKind::PackedLoad128Frame { .. }
+                | SelectedInstructionKind::PackedLoad256 { .. }
+                | SelectedInstructionKind::PackedLoad256Frame { .. }
+                | SelectedInstructionKind::PackedLoad512 { .. }
+                | SelectedInstructionKind::PackedLoad512Frame { .. } => {
+                    mask |= OP_ADDR_OR_MEM | OP_WIDE_LOAD;
+                }
+                SelectedInstructionKind::AddressOffset { .. } => {
+                    mask |= OP_ADDR_OR_MEM | OP_ADDR_CSE;
+                }
+                SelectedInstructionKind::FrameAddress { .. }
+                | SelectedInstructionKind::Load8 { .. }
+                | SelectedInstructionKind::Load16 { .. }
+                | SelectedInstructionKind::Load32 { .. }
+                | SelectedInstructionKind::Load8Frame { .. }
+                | SelectedInstructionKind::Load16Frame { .. }
+                | SelectedInstructionKind::Load32Frame { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed => {
+                    mask |= OP_ADDR_OR_MEM;
+                }
+                _ => {}
+            }
+        }
+    }
+    mask
+}
+
+fn cfg_has_cycle_with_scratch(
+    function: &SelectedFunction,
+    succ_buf: &mut Vec<usize>,
+    succ_ranges: &mut Vec<(usize, usize)>,
+    color: &mut Vec<u8>,
+    stack: &mut Vec<(usize, usize)>,
+) -> bool {
+    let block_count = function.blocks.len();
+    if block_count == 0 {
+        return false;
+    }
+    if block_count == 1 {
+        let entry_id = function.blocks[0].id;
+        return terminator_successors(&function.blocks[0].terminator)
+            .into_iter()
+            .any(|successor| successor.block == entry_id);
+    }
+    // Assume cyclic (fail safe) if block IDs are not dense positions.
+    let ids_are_positions = function
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(position, block)| block.id.0 as usize == position);
+    if !ids_are_positions {
+        return true;
+    }
+    let entry_index = function.entry_block.0 as usize;
+    if entry_index >= block_count {
+        return true;
+    }
+    succ_buf.clear();
+    succ_ranges.clear();
+    for block in &function.blocks {
+        let start = succ_buf.len();
+        for successor in terminator_successors(&block.terminator) {
+            let target = successor.block.0 as usize;
+            if target < block_count {
+                succ_buf.push(target);
+            }
+        }
+        succ_ranges.push((start, succ_buf.len()));
+    }
+    // 0 = unvisited, 1 = on DFS stack, 2 = finished.
+    color.clear();
+    color.resize(block_count, 0u8);
+    stack.clear();
+    color[entry_index] = 1;
+    stack.push((entry_index, succ_ranges[entry_index].0));
+    while let Some((node, next_edge)) = stack.last_mut() {
+        let end = succ_ranges[*node].1;
+        if *next_edge < end {
+            let target = succ_buf[*next_edge];
+            *next_edge += 1;
+            match color[target] {
+                1 => return true,
+                0 => {
+                    color[target] = 1;
+                    stack.push((target, succ_ranges[target].0));
+                }
+                _ => {}
+            }
+        } else {
+            color[*node] = 2;
+            stack.pop();
+        }
+    }
+    false
 }
 
 pub(super) fn promote_function(
@@ -647,11 +938,15 @@ pub(super) fn promote_function(
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
     search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
+    emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     scratch: &mut PromoteScratch,
-) -> Result<bool, StructuralRewriteError> {
+) -> Result<(bool, bool), StructuralRewriteError> {
     if function.blocks.is_empty() {
-        return Ok(false);
+        return Ok((false, true));
     }
+    let target_arch = environment.target().architecture;
+    let is_aarch64 = target_arch == target::Architecture::Aarch64;
+    let is_x86_64 = target_arch == target::Architecture::X86_64;
     let dce_scratch = &mut scratch.dce;
     let aegraph_scratch = &mut scratch.aegraph;
     let if_convert_scratch = &mut scratch.if_convert;
@@ -664,10 +959,12 @@ pub(super) fn promote_function(
     let address_fold_scratch = &mut scratch.address_fold;
     let address_cse_scratch = &mut scratch.address_cse;
     let multi_def_scratch = &mut scratch.multi_def;
-    let multi_def_vregs = &mut scratch.multi_def_set;
+    let multi_def_set = &mut scratch.multi_def_set;
     let slot_sizes = &mut scratch.slot_sizes;
     let mem_delete = &mut scratch.mem_delete;
     let folded_ext_load_ids = &mut scratch.folded_ext_load_ids;
+    let compaction_scratch = &mut scratch.compaction;
+    let reconcile_scratch = &mut scratch.reconcile;
     let mut baseline;
     let (proved_value_ranges, fold_rotates, publication, machine) = match mode {
         PromotionMode::Explicit(ranges, Some((program, machine))) => {
@@ -678,15 +975,10 @@ pub(super) fn promote_function(
             (ranges, true, None, &mut baseline)
         }
     };
-    let has_foreign_call = function.blocks.iter().any(|b| {
-        b.instructions.iter().any(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            )
-        })
-    });
-    let mut has_packed_op = function_has_packed_op(function);
+    let mut op_mask = scan_function_op_mask(function);
+    let initial_has_probe = (op_mask & OP_CPU_PROBE) != 0;
+    let has_foreign_call = (op_mask & OP_FOREIGN_CALL) != 0;
+    let mut has_packed_op = (op_mask & OP_PACKED) != 0;
     if has_foreign_call && !has_packed_op {
         let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
         let changed = aegraph_scratch.optimize_function(
@@ -698,33 +990,53 @@ pub(super) fn promote_function(
                 proved_value_ranges,
                 model: &model,
                 machine,
+                known_has_candidate: (op_mask & OP_AEGRAPH_PURE) != 0,
+                emit_rows,
             },
         );
         if changed {
-            prune_dead_metadata(function);
-            renumber_function(function);
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
         }
-        return Ok(changed);
+        let cfg_is_acyclic = !cfg_has_cycle_with_scratch(
+            function,
+            &mut scratch.cycle_succ_buf,
+            &mut scratch.cycle_succ_ranges,
+            &mut scratch.cycle_color,
+            &mut scratch.cycle_stack,
+        );
+        return Ok((changed, cfg_is_acyclic));
     }
 
     let original_parameters = proved_value_ranges
         .and_then(crate::aegraph::EntryRanges::selected)
         .filter(|ranges| !ranges.register_ranges.is_empty())
         .map(|_| crate::aegraph::EntryRanges::snapshot_parameters(function));
-    slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-    cleanup::fold_scalar_immediates_with_scratch(
+    let mut mutated = false;
+    slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_set);
+    let multi_def_vregs = multi_def_set;
+    mutated |= cleanup::fold_scalar_immediates_with_scratch(
         function,
         environment,
         keys,
         |v| multi_def_vregs.contains(&v),
         scalar_imm_scratch,
     );
-    if cleanup::fold_boolean_branches_with_scratch(
-        function,
-        environment,
-        |v| multi_def_vregs.contains(&v),
-        boolean_branch_scratch,
-    ) {
+    if (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
+        && cleanup::fold_boolean_branches_with_scratch(
+            function,
+            environment,
+            |v| multi_def_vregs.contains(&v),
+            boolean_branch_scratch,
+        )
+    {
+        mutated = true;
         cleanup::fold_scalar_immediates_with_scratch(
             function,
             environment,
@@ -733,16 +1045,22 @@ pub(super) fn promote_function(
             scalar_imm_scratch,
         );
     }
-    let pre_ror = cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
-        multi_def_vregs.contains(&v)
-    });
-    if cleanup::fold_constant_branches(
-        function,
-        environment,
-        keys,
-        |v| multi_def_vregs.contains(&v),
-        true,
-    ) {
+    let pre_ror = (op_mask & OP_SHIFT_IMM) != 0
+        && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
+            multi_def_vregs.contains(&v)
+        });
+    mutated |= pre_ror;
+    if (op_mask & OP_COND_BRANCH) != 0
+        && cleanup::fold_constant_branches_with_scratch(
+            function,
+            environment,
+            keys,
+            |v| multi_def_vregs.contains(&v),
+            true,
+            &mut scratch.const_branch,
+        )
+    {
+        mutated = true;
         let copy_i64_row = environment
             .constraint(keys.copy_i64)
             .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
@@ -770,49 +1088,82 @@ pub(super) fn promote_function(
             copy_256,
             copy_512,
         };
-        reconcile_memory_accesses_with(function, |_| None, |_| false);
-        prune_dead_metadata(function);
-        renumber_function(function);
-        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+        cleanup::reconcile_memory_accesses_with_scratch(
             function,
-            cfg_cleanup_scratch,
+            |_| None,
+            |_| false,
+            reconcile_scratch,
         );
-        crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains_with_scratch(
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
             function,
-            &edge_copy_rows,
-            cfg_cleanup_scratch,
-        )?;
-        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
             function,
-            cfg_cleanup_scratch,
+            compaction_scratch,
         );
         crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
             function,
             cfg_cleanup_scratch,
         );
-        reconcile_memory_accesses_with(function, |_| None, |_| false);
-        prune_dead_metadata(function);
-        renumber_function(function);
+        let et_folded =
+            crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains_with_scratch(
+                function,
+                &edge_copy_rows,
+                cfg_cleanup_scratch,
+            )?;
+        let merged_blocks =
+            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+        if et_folded || merged_blocks {
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+        }
+        cleanup::reconcile_memory_accesses_with_scratch(
+            function,
+            |_| None,
+            |_| false,
+            reconcile_scratch,
+        );
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     slot_sizes.clear();
     for slot in &function.local_storage_slots {
         slot_sizes.insert(slot.id, slot.byte_size as usize);
     }
-    let pre_slot_analysis = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
-    let pre_dce_changed = dce_scratch.run(
+    let pre_slot_analysis = if function.local_storage_slots.is_empty() {
+        scratch.slots.empty()
+    } else {
+        scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+    };
+    let pre_dce = dce_scratch.run_detailed(
         function,
         cleanup::DceInputs {
             slot_sizes,
             non_escaping_slots: &pre_slot_analysis.non_escaping_slots,
             structural_edge_read_slots: &pre_slot_analysis.structural_edge_read_slots,
             allow_store_forwarding: true,
+            run_dse: true,
         },
         &|v| multi_def_vregs.contains(&v),
         &|_| false,
     );
+    let pre_dce_changed = pre_dce.changed;
+    mutated |= pre_dce_changed;
 
-    let slot_analysis = if pre_dce_changed {
+    let slot_analysis = if pre_dce.deleted_mem_or_addr && !function.local_storage_slots.is_empty() {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     } else {
@@ -820,46 +1171,63 @@ pub(super) fn promote_function(
     };
     let mut dirty_for_machine = pre_dce_changed || pre_ror;
     let mut dirty_since_renumber = pre_dce_changed || pre_ror;
-    let mut multi_def_dirty = false;
-    let mut next_inst_id = function
-        .blocks
-        .iter()
-        .flat_map(|block| {
-            block
-                .instructions
+    let mut multi_def_dirty = pre_dce_changed && !pre_dce.deleted_mem_or_addr;
+    let mut next_ids: Option<(u32, u32)> = None;
+    fn ensure_next_ids<'a>(
+        next_ids: &'a mut Option<(u32, u32)>,
+        function: &SelectedFunction,
+    ) -> &'a mut (u32, u32) {
+        next_ids.get_or_insert_with(|| {
+            let next_inst_id = function
+                .blocks
                 .iter()
-                .map(|inst| inst.id.0)
-                .chain(std::iter::once(
-                    terminator_instruction(&block.terminator).id.0,
-                ))
+                .flat_map(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .map(|inst| inst.id.0)
+                        .chain(std::iter::once(
+                            terminator_instruction(&block.terminator).id.0,
+                        ))
+                })
+                .max()
+                .map_or(0, |max_id| max_id + 1);
+            let next_vreg_id = function
+                .virtual_registers
+                .iter()
+                .map(|register| register.id.0)
+                .max()
+                .map_or(0, |max_id| max_id + 1);
+            (next_inst_id, next_vreg_id)
         })
-        .max()
-        .map_or(0, |max_id| max_id + 1);
-    let mut next_vreg_id = function
-        .virtual_registers
-        .iter()
-        .map(|register| register.id.0)
-        .max()
-        .map_or(0, |max_id| max_id + 1);
+    }
     mem_delete.clear();
 
     let all_non_escaping = &mut slot_analysis.non_escaping_slots;
-    let split_forwarded_slots = split_store_scratch.forward_split_store32_to_load64(
-        function,
-        cleanup::SplitStoreTarget {
-            environment,
-            keys,
-            packed_keys,
-            vec128_class,
-            gpr64_class,
-        },
-        |v| multi_def_vregs.contains(&v),
-        &mut next_inst_id,
-        &mut next_vreg_id,
-        |id| {
-            mem_delete.insert(id);
-        },
-    );
+    let split_forwarded_slots = if !function.local_storage_slots.is_empty()
+        && (op_mask & OP_SPLIT_STORE) != 0
+        && (op_mask & OP_WIDE_LOAD) != 0
+    {
+        let (next_inst_id, next_vreg_id) = ensure_next_ids(&mut next_ids, function);
+        split_store_scratch.forward_split_store32_to_load64(
+            function,
+            cleanup::SplitStoreTarget {
+                environment,
+                keys,
+                packed_keys,
+                vec128_class,
+                gpr64_class,
+            },
+            |v| multi_def_vregs.contains(&v),
+            next_inst_id,
+            next_vreg_id,
+            |id| {
+                mem_delete.insert(id);
+            },
+        )
+    } else {
+        Vec::new()
+    };
     let split_forwarded_any = !split_forwarded_slots.is_empty();
     has_packed_op |= split_forwarded_any;
     let has_mem_delete = !mem_delete.is_empty();
@@ -870,6 +1238,7 @@ pub(super) fn promote_function(
     // `pre_dce` already converged to a fixed point on `slot_analysis.non_escaping_slots`;
     // only re-run when `forward_split_store32_to_load64` created new work or deletions.
     if split_forwarded_any || has_mem_delete {
+        mutated = true;
         dirty_for_machine = true;
         dirty_since_renumber = true;
         multi_def_dirty = true;
@@ -880,6 +1249,7 @@ pub(super) fn promote_function(
                 non_escaping_slots: all_non_escaping,
                 structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
@@ -888,22 +1258,36 @@ pub(super) fn promote_function(
 
     // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
     // out of call-free natural loops.
-    machine.refresh(function);
-    let mut machine_fresh = true;
-    let licm1_outcome = licm::hoist_invariants_for_machine(
-        machine,
+    let (mut machine_fresh, cfg_is_acyclic, licm1_outcome) = if cfg_has_cycle_with_scratch(
         function,
-        environment,
-        vec128_class,
-        |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
-        |vreg| multi_def_vregs.contains(&vreg),
-        licm::LicmHoistOptions {
-            publication,
-            scratch: Some(licm_scratch),
-        },
-    );
-    let cfg_is_acyclic = licm1_outcome == licm::HoistOutcome::Acyclic;
+        &mut scratch.cycle_succ_buf,
+        &mut scratch.cycle_succ_ranges,
+        &mut scratch.cycle_color,
+        &mut scratch.cycle_stack,
+    ) {
+        if initial_has_probe {
+            machine.refresh(function);
+        } else {
+            machine.refresh_without_probes(function);
+        }
+        let outcome = licm::hoist_invariants_for_machine(
+            machine,
+            function,
+            environment,
+            vec128_class,
+            |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
+            |vreg| multi_def_vregs.contains(&vreg),
+            licm::LicmHoistOptions {
+                publication,
+                scratch: Some(licm_scratch),
+            },
+        );
+        (true, outcome == licm::HoistOutcome::Acyclic, outcome)
+    } else {
+        (false, true, licm::HoistOutcome::Acyclic)
+    };
     if licm1_outcome == licm::HoistOutcome::Changed {
+        mutated = true;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -915,6 +1299,7 @@ pub(super) fn promote_function(
                 non_escaping_slots: all_non_escaping,
                 structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
@@ -925,14 +1310,18 @@ pub(super) fn promote_function(
     // non-escaping staging slot and retarget staged interleave outputs to their
     // copy-out destination; store-to-load forwarding and dead-store elimination
     // then keep the planes in vector registers.
-    if structure_transpose::promote_structure_transposes(
-        function,
-        environment,
-        packed_keys,
-        all_non_escaping,
-        all_edge_reads,
-        |v| multi_def_vregs.contains(&v),
-    ) {
+    if is_aarch64
+        && has_packed_op
+        && structure_transpose::promote_structure_transposes(
+            function,
+            environment,
+            packed_keys,
+            all_non_escaping,
+            all_edge_reads,
+            |v| multi_def_vregs.contains(&v),
+        )
+    {
+        mutated = true;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -944,6 +1333,7 @@ pub(super) fn promote_function(
                 non_escaping_slots: all_non_escaping,
                 structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
@@ -957,6 +1347,7 @@ pub(super) fn promote_function(
             multi_def_vregs.contains(&v)
         })
     {
+        mutated = true;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -968,6 +1359,7 @@ pub(super) fn promote_function(
                 non_escaping_slots: all_non_escaping,
                 structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
@@ -977,16 +1369,20 @@ pub(super) fn promote_function(
     if multi_def_dirty {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let split_tbl = has_packed_op
-        && cleanup::split_x86_tbl_u8x16(
+    let split_tbl = if has_packed_op {
+        let (next_inst_id, next_vreg_id) = ensure_next_ids(&mut next_ids, function);
+        cleanup::split_x86_tbl_u8x16(
             function,
             environment,
             keys,
             publication,
             vec128_class,
             |v| multi_def_vregs.contains(&v),
-            (&mut next_inst_id, &mut next_vreg_id, folded_ext_load_ids),
-        );
+            (next_inst_id, next_vreg_id, folded_ext_load_ids),
+        )
+    } else {
+        false
+    };
     let elided_mul = has_packed_op
         && cleanup::elide_x86_mul_high_round_scale_clamp(
             function,
@@ -1005,6 +1401,7 @@ pub(super) fn promote_function(
             scalar_imm_scratch,
         );
     let mid_bool = run_mid_scalar
+        && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,
             environment,
@@ -1012,19 +1409,23 @@ pub(super) fn promote_function(
             boolean_branch_scratch,
         );
     let mid_const = run_mid_scalar
-        && cleanup::fold_constant_branches(
+        && (op_mask & OP_COND_BRANCH) != 0
+        && cleanup::fold_constant_branches_with_scratch(
             function,
             environment,
             keys,
             |v| multi_def_vregs.contains(&v),
             true,
+            &mut scratch.const_branch,
         );
     let mid_ror = run_mid_scalar
+        && (op_mask & OP_SHIFT_IMM) != 0
         && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
             multi_def_vregs.contains(&v)
         });
     let mid_rewrote = split_tbl || elided_mul || mid_fold || mid_bool || mid_const || mid_ror;
     if mid_rewrote {
+        mutated = true;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -1037,6 +1438,7 @@ pub(super) fn promote_function(
                 non_escaping_slots: all_non_escaping,
                 structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: split_tbl || elided_mul || mid_const,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
@@ -1050,6 +1452,7 @@ pub(super) fn promote_function(
             multi_def_vregs,
         );
     if movemask_fused {
+        mutated = true;
         dce_scratch.run(
             function,
             cleanup::DceInputs {
@@ -1057,12 +1460,14 @@ pub(super) fn promote_function(
                 non_escaping_slots: all_non_escaping,
                 structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
         );
     }
     if mid_dce_changed || movemask_fused {
+        mutated = true;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -1070,193 +1475,256 @@ pub(super) fn promote_function(
 
     // Reconcile memory_accesses after rewrites/deletions before contraction/renumbering.
     if dirty_since_renumber || has_mem_delete {
-        reconcile_memory_accesses_with(function, |_| None, |id| mem_delete.contains(&id));
-        prune_dead_metadata(function);
-        renumber_function(function);
+        cleanup::reconcile_memory_accesses_with_scratch(
+            function,
+            |_| None,
+            |id| mem_delete.contains(&id),
+            reconcile_scratch,
+        );
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
     }
 
     // Contract empty EdgeTransfer/Jump blocks left by vector promotion and merge
     // single-predecessor jump chains, then run one final boolean/DCE cleanup.
-    let copy_i64_row = environment
-        .constraint(keys.copy_i64)
-        .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
-    let copy_128 = packed_keys.copy_128_reg.and_then(|key| {
-        environment
-            .constraint(key)
-            .map(|row| (key, row, vec128_class))
-    });
-    let copy_256 = keys.packed_copy_256_reg.and_then(|key| {
-        environment
-            .constraint(key)
-            .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
-    });
-    let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
-        environment.constraint(key).and_then(|row| {
-            row.operands
-                .first()
-                .map(|operand| (key, row, operand.class))
-        })
-    });
-    let edge_copy_rows = crate::selected_rewrites::cfg_cleanup::EdgeCopyRows {
-        copy_i64_row,
-        copy_i64_class: gpr64_class,
-        copy_128,
-        copy_256,
-        copy_512,
-    };
     let blocks_before = function.blocks.len();
-    let threaded = crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
-        function,
-        cfg_cleanup_scratch,
-    );
-    crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains_with_scratch(
-        function,
-        &edge_copy_rows,
-        cfg_cleanup_scratch,
-    )?;
-    crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
-        function,
-        cfg_cleanup_scratch,
-    );
-    let threaded_after =
-        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
-            function,
-            cfg_cleanup_scratch,
-        );
-    let mut multi_def_fresh = false;
-    let mut cfg_mutated = false;
-    if threaded || threaded_after || function.blocks.len() != blocks_before {
-        machine_fresh = false;
-        cfg_mutated = true;
-        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        let inner_fold1 = cleanup::fold_scalar_immediates_with_scratch(
-            function,
-            environment,
-            keys,
-            |v| multi_def_vregs.contains(&v),
-            scalar_imm_scratch,
-        );
-        let inner_bool1 = cleanup::fold_boolean_branches_with_scratch(
-            function,
-            environment,
-            |v| multi_def_vregs.contains(&v),
-            boolean_branch_scratch,
-        );
-        let inner_dce1 = dce_scratch.run(
-            function,
-            cleanup::DceInputs {
-                slot_sizes,
-                non_escaping_slots: all_non_escaping,
-                structural_edge_read_slots: all_edge_reads,
-                allow_store_forwarding: true,
-            },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
-        );
-        let inner_fold2 = (inner_bool1 || inner_dce1)
-            && cleanup::fold_scalar_immediates_with_scratch(
-                function,
-                environment,
-                keys,
-                |v| multi_def_vregs.contains(&v),
-                scalar_imm_scratch,
-            );
-        let inner_bool2 = (inner_dce1 || inner_fold2)
-            && cleanup::fold_boolean_branches_with_scratch(
-                function,
-                environment,
-                |v| multi_def_vregs.contains(&v),
-                boolean_branch_scratch,
-            );
-        let inner_const2 = cleanup::fold_constant_branches(
-            function,
-            environment,
-            keys,
-            |v| multi_def_vregs.contains(&v),
-            true,
-        );
-        let inner_dce2 = (inner_bool2 || inner_const2)
-            && dce_scratch.run(
-                function,
-                cleanup::DceInputs {
-                    slot_sizes,
-                    non_escaping_slots: all_non_escaping,
-                    structural_edge_read_slots: all_edge_reads,
-                    allow_store_forwarding: true,
-                },
-                &|v| multi_def_vregs.contains(&v),
-                &|id| folded_ext_load_ids.contains(&id),
-            );
-        let blocks_before_merge = function.blocks.len();
-        let threaded_inner =
+    let cfg_body_signature = |body: &SelectedFunction| -> (usize, usize) {
+        let mut inst_count = 0usize;
+        let mut edge_payload_count = 0usize;
+        for block in &body.blocks {
+            inst_count += block.instructions.len();
+            for successor in terminator_successors(&block.terminator) {
+                edge_payload_count += successor.bindings.len()
+                    + successor.structural_bindings.len()
+                    + usize::from(successor.structural_case.is_some());
+            }
+        }
+        (inst_count, edge_payload_count)
+    };
+    let body_sig_before = if blocks_before > 1 {
+        cfg_body_signature(function)
+    } else {
+        (0, 0)
+    };
+    let (threaded, et_folded, merged_blocks, threaded_after) = if blocks_before > 1 {
+        let copy_i64_row = environment
+            .constraint(keys.copy_i64)
+            .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
+        let copy_128 = packed_keys.copy_128_reg.and_then(|key| {
+            environment
+                .constraint(key)
+                .map(|row| (key, row, vec128_class))
+        });
+        let copy_256 = keys.packed_copy_256_reg.and_then(|key| {
+            environment
+                .constraint(key)
+                .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
+        });
+        let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
+            environment.constraint(key).and_then(|row| {
+                row.operands
+                    .first()
+                    .map(|operand| (key, row, operand.class))
+            })
+        });
+        let edge_copy_rows = crate::selected_rewrites::cfg_cleanup::EdgeCopyRows {
+            copy_i64_row,
+            copy_i64_class: gpr64_class,
+            copy_128,
+            copy_256,
+            copy_512,
+        };
+        let threaded =
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                 function,
                 cfg_cleanup_scratch,
             );
-        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
-            function,
-            cfg_cleanup_scratch,
-        );
-        let inner_mutated = inner_fold1
-            || inner_bool1
-            || inner_dce1
-            || inner_fold2
-            || inner_bool2
-            || inner_const2
-            || inner_dce2
-            || threaded_inner
-            || function.blocks.len() != blocks_before_merge;
-        if inner_mutated {
+        let et_folded =
+            crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains_with_scratch(
+                function,
+                &edge_copy_rows,
+                cfg_cleanup_scratch,
+            )?;
+        let merged_blocks =
+            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+        let threaded_after = if et_folded || merged_blocks {
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            )
+        } else {
+            false
+        };
+        (threaded, et_folded, merged_blocks, threaded_after)
+    } else {
+        (false, false, false, false)
+    };
+    let mut multi_def_fresh = false;
+    let mut cfg_mutated = false;
+    if threaded
+        || et_folded
+        || merged_blocks
+        || threaded_after
+        || function.blocks.len() != blocks_before
+    {
+        machine_fresh = false;
+        cfg_mutated = true;
+        // Redirecting edges over empty trivial jump blocks without concatenating
+        // bodies, folding edge transfers, or pruning instructions/bindings cannot
+        // expose new intra-block folds, DCE, split-store, or rotate opportunities.
+        if !et_folded && !merged_blocks && cfg_body_signature(function) == body_sig_before {
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
+        } else {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
                 multi_def_scratch,
                 multi_def_vregs,
             );
-        }
-        let mut post_merge_mem_del = false;
-        let post_merge_forwarded = split_store_scratch.forward_split_store32_to_load64(
-            function,
-            cleanup::SplitStoreTarget {
-                environment,
-                keys,
-                packed_keys,
-                vec128_class,
-                gpr64_class,
-            },
-            |v| multi_def_vregs.contains(&v),
-            &mut next_inst_id,
-            &mut next_vreg_id,
-            |id| {
-                mem_delete.insert(id);
-                post_merge_mem_del = true;
-            },
-        );
-        let post_merge_split = !post_merge_forwarded.is_empty() || post_merge_mem_del;
-        all_non_escaping.extend(post_merge_forwarded);
-        let post_merge_ror =
-            cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
-                multi_def_vregs.contains(&v)
-            });
-        if post_merge_split || post_merge_ror {
-            dce_scratch.run(
-                function,
-                cleanup::DceInputs {
-                    slot_sizes,
-                    non_escaping_slots: all_non_escaping,
-                    structural_edge_read_slots: all_edge_reads,
-                    allow_store_forwarding: true,
-                },
-                &|v| multi_def_vregs.contains(&v),
-                &|id| folded_ext_load_ids.contains(&id),
-            );
-            cleanup::fold_scalar_immediates_with_scratch(
+            let inner_fold1 = cleanup::fold_scalar_immediates_with_scratch(
                 function,
                 environment,
                 keys,
                 |v| multi_def_vregs.contains(&v),
                 scalar_imm_scratch,
             );
-            if post_merge_split {
+            let inner_bool1 = (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
+                && cleanup::fold_boolean_branches_with_scratch(
+                    function,
+                    environment,
+                    |v| multi_def_vregs.contains(&v),
+                    boolean_branch_scratch,
+                );
+            let inner_dce1 = dce_scratch.run(
+                function,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: all_non_escaping,
+                    structural_edge_read_slots: all_edge_reads,
+                    allow_store_forwarding: true,
+                    run_dse: true,
+                },
+                &|v| multi_def_vregs.contains(&v),
+                &|id| folded_ext_load_ids.contains(&id),
+            );
+            let inner_fold2 = (inner_bool1 || inner_dce1)
+                && cleanup::fold_scalar_immediates_with_scratch(
+                    function,
+                    environment,
+                    keys,
+                    |v| multi_def_vregs.contains(&v),
+                    scalar_imm_scratch,
+                );
+            let inner_bool2 = (inner_dce1 || inner_fold2)
+                && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
+                && cleanup::fold_boolean_branches_with_scratch(
+                    function,
+                    environment,
+                    |v| multi_def_vregs.contains(&v),
+                    boolean_branch_scratch,
+                );
+            let inner_const2 = (op_mask & OP_COND_BRANCH) != 0
+                && cleanup::fold_constant_branches_with_scratch(
+                    function,
+                    environment,
+                    keys,
+                    |v| multi_def_vregs.contains(&v),
+                    true,
+                    &mut scratch.const_branch,
+                );
+            let inner_dce2 = (inner_bool2 || inner_const2)
+                && dce_scratch.run(
+                    function,
+                    cleanup::DceInputs {
+                        slot_sizes,
+                        non_escaping_slots: all_non_escaping,
+                        structural_edge_read_slots: all_edge_reads,
+                        allow_store_forwarding: true,
+                        run_dse: inner_const2,
+                    },
+                    &|v| multi_def_vregs.contains(&v),
+                    &|id| folded_ext_load_ids.contains(&id),
+                );
+            let blocks_before_merge = function.blocks.len();
+            let threaded_inner =
+                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
+            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+            let inner_mutated = inner_fold1
+                || inner_bool1
+                || inner_dce1
+                || inner_fold2
+                || inner_bool2
+                || inner_const2
+                || inner_dce2
+                || threaded_inner
+                || function.blocks.len() != blocks_before_merge;
+            if inner_mutated {
+                slot_analysis::collect_multi_def_vregs_into(
+                    function,
+                    multi_def_scratch,
+                    multi_def_vregs,
+                );
+            }
+            let mut post_merge_mem_del = false;
+            let post_merge_forwarded = if !function.local_storage_slots.is_empty()
+                && (op_mask & OP_SPLIT_STORE) != 0
+                && (op_mask & OP_WIDE_LOAD) != 0
+            {
+                let (next_inst_id, next_vreg_id) = ensure_next_ids(&mut next_ids, function);
+                split_store_scratch.forward_split_store32_to_load64(
+                    function,
+                    cleanup::SplitStoreTarget {
+                        environment,
+                        keys,
+                        packed_keys,
+                        vec128_class,
+                        gpr64_class,
+                    },
+                    |v| multi_def_vregs.contains(&v),
+                    next_inst_id,
+                    next_vreg_id,
+                    |id| {
+                        mem_delete.insert(id);
+                        post_merge_mem_del = true;
+                    },
+                )
+            } else {
+                Vec::new()
+            };
+            let post_merge_split = !post_merge_forwarded.is_empty() || post_merge_mem_del;
+            all_non_escaping.extend(post_merge_forwarded);
+            let post_merge_ror = (op_mask & OP_SHIFT_IMM) != 0
+                && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
+                    multi_def_vregs.contains(&v)
+                });
+            if post_merge_split || post_merge_ror {
                 dce_scratch.run(
                     function,
                     cleanup::DceInputs {
@@ -1264,24 +1732,60 @@ pub(super) fn promote_function(
                         non_escaping_slots: all_non_escaping,
                         structural_edge_read_slots: all_edge_reads,
                         allow_store_forwarding: true,
+                        run_dse: post_merge_split,
                     },
                     &|v| multi_def_vregs.contains(&v),
                     &|id| folded_ext_load_ids.contains(&id),
                 );
+                cleanup::fold_scalar_immediates_with_scratch(
+                    function,
+                    environment,
+                    keys,
+                    |v| multi_def_vregs.contains(&v),
+                    scalar_imm_scratch,
+                );
+                if post_merge_split {
+                    dce_scratch.run(
+                        function,
+                        cleanup::DceInputs {
+                            slot_sizes,
+                            non_escaping_slots: all_non_escaping,
+                            structural_edge_read_slots: all_edge_reads,
+                            allow_store_forwarding: true,
+                            run_dse: true,
+                        },
+                        &|v| multi_def_vregs.contains(&v),
+                        &|id| folded_ext_load_ids.contains(&id),
+                    );
+                }
             }
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
         }
-        reconcile_memory_accesses_with(function, |_| None, |_| false);
-        prune_dead_metadata(function);
-        renumber_function(function);
     } else if mid_dce_changed || movemask_fused {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        if cleanup::fold_constant_branches(
-            function,
-            environment,
-            keys,
-            |v| multi_def_vregs.contains(&v),
-            true,
-        ) {
+        if (op_mask & OP_COND_BRANCH) != 0
+            && cleanup::fold_constant_branches_with_scratch(
+                function,
+                environment,
+                keys,
+                |v| multi_def_vregs.contains(&v),
+                true,
+                &mut scratch.const_branch,
+            )
+        {
             machine_fresh = false;
             cfg_mutated = true;
             dce_scratch.run(
@@ -1291,6 +1795,7 @@ pub(super) fn promote_function(
                     non_escaping_slots: all_non_escaping,
                     structural_edge_read_slots: all_edge_reads,
                     allow_store_forwarding: true,
+                    run_dse: true,
                 },
                 &|v| multi_def_vregs.contains(&v),
                 &|id| folded_ext_load_ids.contains(&id),
@@ -1303,9 +1808,20 @@ pub(super) fn promote_function(
                 function,
                 cfg_cleanup_scratch,
             );
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
-            renumber_function(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
         } else {
             multi_def_fresh = true;
         }
@@ -1316,12 +1832,18 @@ pub(super) fn promote_function(
     // Fully unroll tiny constant-bound counted loops (`N = 2..8`) before
     // if-conversion and addressing-mode folding so constant induction indices
     // expose immediate-offset loads/stores and load/store pairing.
-    if loop_unroll::unroll_tiny_constant_loops(function, environment, keys, gpr64_class) {
+    if !cfg_is_acyclic
+        && loop_unroll::unroll_tiny_constant_loops(function, environment, keys, gpr64_class)
+    {
         machine_fresh = false;
         cfg_mutated = true;
         multi_def_fresh = false;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        let post_unroll_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
+        let post_unroll_slots = if function.local_storage_slots.is_empty() {
+            scratch.slots.empty()
+        } else {
+            scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+        };
         dce_scratch.run(
             function,
             cleanup::DceInputs {
@@ -1329,55 +1851,75 @@ pub(super) fn promote_function(
                 non_escaping_slots: &post_unroll_slots.non_escaping_slots,
                 structural_edge_read_slots: &post_unroll_slots.structural_edge_read_slots,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
         );
-        reconcile_memory_accesses_with(function, |_| None, |_| false);
-        prune_dead_metadata(function);
-        renumber_function(function);
+        cleanup::reconcile_memory_accesses_with_scratch(
+            function,
+            |_| None,
+            |_| false,
+            reconcile_scratch,
+        );
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
     }
 
     // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
     // (AArch64 `csel`), collapsing chains up to 6 levels deep, then fold
     // `cset`/`SelectI64` + `cmp #0/#1` + `csel` flag reuse and `ccmp` chains
     // across fused blocks.
-    let mut if_converted_any = false;
-    for _ in 0..6 {
-        if !if_convert::if_convert_diamonds_in(
+    let mut diamond_if_converted = false;
+    let mut flag_or_ccmp_folded = false;
+    if function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
+        for _ in 0..6 {
+            if !if_convert::if_convert_diamonds_in(
+                function,
+                environment,
+                keys,
+                gpr64_class,
+                if_convert::IfConvertOptions {
+                    publication,
+                    scratch: Some(if_convert_scratch),
+                    ..Default::default()
+                },
+            ) {
+                break;
+            }
+            diamond_if_converted = true;
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+        }
+    }
+    if (op_mask & OP_SELECT) != 0
+        && if_convert::fold_select_flag_reuse_with_scratch(
             function,
             environment,
             keys,
-            gpr64_class,
-            if_convert::IfConvertOptions {
-                publication,
-                scratch: Some(if_convert_scratch),
-                ..Default::default()
-            },
-        ) {
-            break;
-        }
-        if_converted_any = true;
-        prune_dead_metadata(function);
-        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
-            function,
-            cfg_cleanup_scratch,
-        );
-        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
-            function,
-            cfg_cleanup_scratch,
-        );
+            flag_reuse_scratch,
+        )
+    {
+        flag_or_ccmp_folded = true;
     }
-    if if_convert::fold_select_flag_reuse_with_scratch(
-        function,
-        environment,
-        keys,
-        flag_reuse_scratch,
-    ) {
-        if_converted_any = true;
-    }
-    if ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
-        if_converted_any = true;
+    if (op_mask & OP_SELECT) != 0 && ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
+        flag_or_ccmp_folded = true;
         if_convert::fold_select_flag_reuse_with_scratch(
             function,
             environment,
@@ -1385,12 +1927,16 @@ pub(super) fn promote_function(
             flag_reuse_scratch,
         );
     }
-    if if_converted_any {
+    if diamond_if_converted {
         machine_fresh = false;
         cfg_mutated = true;
         multi_def_fresh = false;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        let post_if_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
+        let post_if_slots = if function.local_storage_slots.is_empty() {
+            scratch.slots.empty()
+        } else {
+            scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+        };
         dce_scratch.run(
             function,
             cleanup::DceInputs {
@@ -1398,19 +1944,67 @@ pub(super) fn promote_function(
                 non_escaping_slots: &post_if_slots.non_escaping_slots,
                 structural_edge_read_slots: &post_if_slots.structural_edge_read_slots,
                 allow_store_forwarding: true,
+                run_dse: true,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
         );
-        reconcile_memory_accesses_with(function, |_| None, |_| false);
-        prune_dead_metadata(function);
-        renumber_function(function);
+        cleanup::reconcile_memory_accesses_with_scratch(
+            function,
+            |_| None,
+            |_| false,
+            reconcile_scratch,
+        );
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        op_mask = scan_function_op_mask(function);
+    } else if flag_or_ccmp_folded {
+        mutated = true;
+        multi_def_fresh = false;
+        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
+        let empty_non_escaping = FlatSet::new();
+        let empty_edge_reads = FlatMap::new();
+        let flag_dce = dce_scratch.run_detailed(
+            function,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &empty_non_escaping,
+                structural_edge_read_slots: &empty_edge_reads,
+                allow_store_forwarding: false,
+                run_dse: false,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
+        );
+        if flag_dce.deleted_mem_or_addr {
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+        }
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        op_mask = scan_function_op_mask(function);
     }
 
     // Re-run LICM after CFG contraction, loop unrolling, and diamond if-conversion
     // expose unique `Jump` preheaders and lower in-loop register pressure.
     // Acyclic CFGs cannot become cyclic under contraction, unrolling, or if-conversion.
-    if !cfg_is_acyclic && (cfg_mutated || if_converted_any) {
+    if !cfg_is_acyclic && (cfg_mutated || diamond_if_converted) {
         if !multi_def_fresh {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
@@ -1419,7 +2013,11 @@ pub(super) fn promote_function(
             );
             multi_def_fresh = true;
         }
-        machine.refresh(function);
+        if initial_has_probe {
+            machine.refresh(function);
+        } else {
+            machine.refresh_without_probes(function);
+        }
         machine_fresh = true;
         if licm::hoist_invariants_for_machine(
             machine,
@@ -1434,6 +2032,7 @@ pub(super) fn promote_function(
             },
         ) == licm::HoistOutcome::Changed
         {
+            mutated = true;
             machine_fresh = false;
             multi_def_fresh = false;
             slot_analysis::collect_multi_def_vregs_into(
@@ -1441,7 +2040,11 @@ pub(super) fn promote_function(
                 multi_def_scratch,
                 multi_def_vregs,
             );
-            let post_licm_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
+            let post_licm_slots = if function.local_storage_slots.is_empty() {
+                scratch.slots.empty()
+            } else {
+                scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+            };
             dce_scratch.run(
                 function,
                 cleanup::DceInputs {
@@ -1449,16 +2052,30 @@ pub(super) fn promote_function(
                     non_escaping_slots: &post_licm_slots.non_escaping_slots,
                     structural_edge_read_slots: &post_licm_slots.structural_edge_read_slots,
                     allow_store_forwarding: true,
+                    run_dse: true,
                 },
                 &|v| multi_def_vregs.contains(&v),
                 &|id| folded_ext_load_ids.contains(&id),
             );
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
-            renumber_function(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            selected_instructions::compaction::renumber_function_with_scratch(
+                function,
+                compaction_scratch,
+            );
+            op_mask = scan_function_op_mask(function);
         }
     }
 
+    mutated |= cfg_mutated;
     // Fold FrameAddress, AddressOffset, and scaled-index address arithmetic
     // directly into target Load/Store addressing modes, then fuse single-use
     // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
@@ -1466,31 +2083,35 @@ pub(super) fn promote_function(
     if !multi_def_fresh {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let folded_addr = address_fold_scratch.fold_load_store_addressing_modes(
-        function,
-        environment,
-        keys,
-        gpr64_class,
-        &|v| multi_def_vregs.contains(&v),
-        true,
-    ) | address_cse::split_aarch64_large_address_offsets(function, environment);
+    let folded_addr = (op_mask & OP_ADDR_OR_MEM) != 0
+        && (address_fold_scratch.fold_load_store_addressing_modes(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            &|v| multi_def_vregs.contains(&v),
+            true,
+        ) | (is_aarch64
+            && address_cse::split_aarch64_large_address_offsets(function, environment)));
     let post_addr_mem_remap = &mut scratch.remap;
     post_addr_mem_remap.clear();
     if folded_addr {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let folded_mem_alu = address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
-        address_fold_scratch,
-        function,
-        environment,
-        keys,
-        |v| multi_def_vregs.contains(&v),
-        |load_id, consumer_id| {
-            let row = post_addr_mem_remap.row(load_id);
-            row.clear();
-            row.push((true, consumer_id));
-        },
-    );
+    let folded_mem_alu = is_x86_64
+        && (op_mask & OP_ADDR_OR_MEM) != 0
+        && address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
+            address_fold_scratch,
+            function,
+            environment,
+            keys,
+            |v| multi_def_vregs.contains(&v),
+            |load_id, consumer_id| {
+                let row = post_addr_mem_remap.row(load_id);
+                row.clear();
+                row.push((true, consumer_id));
+            },
+        );
     let remapped = original_parameters
         .as_ref()
         .and_then(|(before_machine, before_params)| {
@@ -1500,41 +2121,130 @@ pub(super) fn promote_function(
                 function,
             )
         });
-    // Diamond conversion changes the CFG and invalidates block proofs.
-    if !machine_fresh || cfg_mutated || folded_addr || folded_mem_alu || dirty_for_machine {
-        machine.refresh(function);
+    let (should_run_aegraph, has_pure_aeg) = {
+        #[cfg(all(
+            not(feature = "dag-bytes"),
+            not(feature = "dag-profile"),
+            not(feature = "dag-trial")
+        ))]
+        {
+            if !matches!(
+                target_arch,
+                target::Architecture::Aarch64 | target::Architecture::X86_64
+            ) || function.virtual_registers.is_empty()
+            {
+                (false, false)
+            } else if !(mutated || folded_addr || folded_mem_alu || dirty_for_machine) {
+                let has_pure = (op_mask & OP_AEGRAPH_PURE) != 0;
+                (
+                    has_pure || (is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0),
+                    has_pure,
+                )
+            } else {
+                let mut found_pure = false;
+                let mut found_bitwise = false;
+                'scan: for block in &function.blocks {
+                    for (idx, inst) in block.instructions.iter().enumerate() {
+                        if crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind) {
+                            found_pure = true;
+                            break 'scan;
+                        }
+                        if is_x86_64
+                            && idx > 0
+                            && crate::aegraph::dp_extract::bitwise::might_be_eligible_root(
+                                inst.kind,
+                            )
+                        {
+                            found_bitwise = true;
+                        }
+                    }
+                }
+                if found_pure {
+                    (true, true)
+                } else {
+                    (found_bitwise, false)
+                }
+            }
+        }
+        #[cfg(any(feature = "dag-bytes", feature = "dag-profile", feature = "dag-trial"))]
+        {
+            (true, false)
+        }
+    };
+    let aeg_changed = if should_run_aegraph {
+        // Diamond conversion changes the CFG and invalidates block proofs.
+        if !machine_fresh || cfg_mutated || folded_addr || folded_mem_alu || dirty_for_machine {
+            if initial_has_probe {
+                machine.refresh(function);
+            } else {
+                machine.refresh_without_probes(function);
+            }
+        }
+        let mut model =
+            crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+        if let Some(policy) = search_policy {
+            model.search = policy.resolved();
+        }
+        aegraph_scratch.optimize_function(
+            function,
+            crate::aegraph::AeGraphTarget {
+                environment,
+                keys,
+                gpr64_class,
+                proved_value_ranges: proved_value_ranges
+                    .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
+                model: &model,
+                machine,
+                known_has_candidate: has_pure_aeg,
+                emit_rows,
+            },
+        )
+    } else {
+        false
+    };
+    if aeg_changed {
+        op_mask = scan_function_op_mask(function);
     }
-    let mut model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
-    if let Some(policy) = search_policy {
-        model.search = policy.resolved();
+    if folded_mem_alu || aeg_changed {
+        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let aeg_changed = aegraph_scratch.optimize_function(
-        function,
-        crate::aegraph::AeGraphTarget {
+    let has_width_fold_candidate =
+        (op_mask & OP_WIDTH_EXT_OR_MASK) != 0 || (fold_rotates && (op_mask & OP_BITWISE_OR) != 0);
+    let elided_ext_pre = has_width_fold_candidate
+        && cleanup_passes::fold_known_widths(
+            function,
             environment,
             keys,
-            gpr64_class,
-            proved_value_ranges: proved_value_ranges
-                .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
-            model: &model,
-            machine,
-        },
-    );
-    let strength_reduced = aeg_changed
-        | strength_reduce::strength_reduce_constant_multiplies(
+            |v| multi_def_vregs.contains(&v),
+            proved_value_ranges,
+            fold_rotates,
+        );
+    if elided_ext_pre {
+        op_mask = scan_function_op_mask(function);
+        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
+    }
+    let mul_reduced = (op_mask & OP_MULTIPLY) != 0
+        && strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,
             keys,
             gpr64_class,
-        )
-        | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
-        | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
-    let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
-        function,
-        publication,
-        address_cse_scratch,
-    );
-    let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;
+        );
+    let shift_fused = ((op_mask & OP_SHIFT_IMM) != 0 || mul_reduced)
+        && strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class);
+    let range_folded = (op_mask & OP_COMPARE_OR_BOOL) != 0
+        && strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
+    let strength_reduced = aeg_changed | mul_reduced | shift_fused | range_folded;
+    if mul_reduced || shift_fused || range_folded {
+        op_mask = scan_function_op_mask(function);
+    }
+    let cse_addr = (op_mask & OP_ADDR_CSE) != 0
+        && address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
+            function,
+            publication,
+            address_cse_scratch,
+        );
+    let mut post_fold = folded_addr | folded_mem_alu | elided_ext_pre | strength_reduced | cse_addr;
     let mut multi_def_post_cse = if cse_addr || strength_reduced {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
         post_fold |= address_fold_scratch.fold_load_store_addressing_modes(
@@ -1547,32 +2257,44 @@ pub(super) fn promote_function(
         );
         true
     } else {
-        !folded_mem_alu
+        !folded_mem_alu || elided_ext_pre
     };
     let mut paired_any = false;
-    for (old_id, entry) in
-        cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
-    {
-        post_addr_mem_remap.row(old_id).push(entry);
-        post_fold = true;
-        paired_any = true;
+    if is_aarch64 {
+        for (old_id, entry) in
+            cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
+        {
+            post_addr_mem_remap.row(old_id).push(entry);
+            post_fold = true;
+            paired_any = true;
+        }
     }
-    if paired_any || !multi_def_post_cse {
-        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        multi_def_post_cse = true;
-    }
+    let elided_ext_post = if mul_reduced || shift_fused || range_folded || cse_addr || paired_any {
+        if paired_any || !multi_def_post_cse {
+            slot_analysis::collect_multi_def_vregs_into(
+                function,
+                multi_def_scratch,
+                multi_def_vregs,
+            );
+            multi_def_post_cse = true;
+        }
+        (op_mask & OP_WIDTH_EXT_OR_MASK) != 0
+            && cleanup_passes::fold_known_widths(
+                function,
+                environment,
+                keys,
+                |v| multi_def_vregs.contains(&v),
+                proved_value_ranges,
+                false,
+            )
+    } else {
+        false
+    };
     let _ = multi_def_post_cse;
-    let elided_ext = cleanup_passes::fold_known_widths(
-        function,
-        environment,
-        keys,
-        |v| multi_def_vregs.contains(&v),
-        proved_value_ranges,
-        fold_rotates,
-    );
-    post_fold |= elided_ext;
+    post_fold |= elided_ext_post;
     if post_fold {
-        if elided_ext {
+        mutated = true;
+        if elided_ext_post {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
                 multi_def_scratch,
@@ -1588,14 +2310,23 @@ pub(super) fn promote_function(
                 non_escaping_slots: &empty_non_escaping,
                 structural_edge_read_slots: &empty_edge_reads,
                 allow_store_forwarding: true,
+                run_dse: false,
             },
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
         );
-        reconcile_memory_accesses_with(function, |id| post_addr_mem_remap.get(&id), |_| false);
-        prune_dead_metadata(function);
+        cleanup::reconcile_memory_accesses_with_scratch(
+            function,
+            |id| post_addr_mem_remap.get(&id),
+            |_| false,
+            reconcile_scratch,
+        );
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
         let mut post_addr_if_converted = false;
-        if folded_addr {
+        if folded_addr && function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
             for _ in 0..6 {
                 if !if_convert::if_convert_diamonds_in(
                     function,
@@ -1611,9 +2342,18 @@ pub(super) fn promote_function(
                     break;
                 }
                 post_addr_if_converted = true;
-                prune_dead_metadata(function);
-                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
-                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
+                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
             }
             if post_addr_if_converted {
                 if_convert::fold_select_flag_reuse_with_scratch(
@@ -1635,7 +2375,11 @@ pub(super) fn promote_function(
                     multi_def_scratch,
                     multi_def_vregs,
                 );
-                let post_if_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
+                let post_if_slots = if function.local_storage_slots.is_empty() {
+                    scratch.slots.empty()
+                } else {
+                    scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+                };
                 dce_scratch.run(
                     function,
                     cleanup::DceInputs {
@@ -1643,16 +2387,26 @@ pub(super) fn promote_function(
                         non_escaping_slots: &post_if_slots.non_escaping_slots,
                         structural_edge_read_slots: &post_if_slots.structural_edge_read_slots,
                         allow_store_forwarding: true,
+                        run_dse: true,
                     },
                     &|v| multi_def_vregs.contains(&v),
                     &|id| folded_ext_load_ids.contains(&id),
                 );
-                reconcile_memory_accesses_with(function, |_| None, |_| false);
-                prune_dead_metadata(function);
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    reconcile_scratch,
+                );
+                selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                    function,
+                    compaction_scratch,
+                );
             }
         }
         if !post_addr_if_converted
             && (aeg_changed || strength_reduced)
+            && (op_mask & OP_SELECT) != 0
             && if_convert::fold_select_flag_reuse_with_scratch(
                 function,
                 environment,
@@ -1674,30 +2428,64 @@ pub(super) fn promote_function(
                     non_escaping_slots: &empty_non_escaping,
                     structural_edge_read_slots: &empty_edge_reads,
                     allow_store_forwarding: true,
+                    run_dse: false,
                 },
                 &|v| multi_def_vregs.contains(&v),
                 &|id| folded_ext_load_ids.contains(&id),
             );
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                compaction_scratch,
+            );
         }
-        renumber_function(function);
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        if is_aarch64 || keys.branch_if_zero.is_some() {
+            op_mask = scan_function_op_mask(function);
+        }
     }
 
     // Pair adjacent AArch64 64-bit GPR and 128-bit vector loads/stores into `ldp`/`stp`.
-    if byte_store_fusion::fuse_with_scratch(function, environment, keys, &mut scratch.baseline)
-        | pair_memory::pair_aarch64_loads_and_stores(function, environment, keys)
+    if (is_aarch64
+        && (op_mask & OP_BYTE_STORE) != 0
+        && byte_store_fusion::fuse_with_scratch(function, environment, keys, &mut scratch.baseline))
+        | (is_aarch64 && pair_memory::pair_aarch64_loads_and_stores(function, environment, keys))
     {
-        prune_dead_metadata(function);
-        renumber_function(function);
+        mutated = true;
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
     }
 
     // Fuse trailing `CompareI64Zero` / `CompareI64Immediate(0)` + `b.eq`/`b.ne`
     // pairs exposed by inlining, immediate folding, and boolean branch folding
     // into single-instruction AArch64 `cbz`/`cbnz`.
-    if cleanup::fuse_compare_zero_branches(function, environment, keys) {
-        prune_dead_metadata(function);
-        renumber_function(function);
+    if keys.branch_if_zero.is_some()
+        && (op_mask & OP_COND_BRANCH) != 0
+        && cleanup::fuse_compare_zero_branches(function, environment, keys)
+    {
+        mutated = true;
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            compaction_scratch,
+        );
+        selected_instructions::compaction::renumber_function_with_scratch(
+            function,
+            compaction_scratch,
+        );
     }
-    Ok(true)
+    Ok((mutated, cfg_is_acyclic))
 }

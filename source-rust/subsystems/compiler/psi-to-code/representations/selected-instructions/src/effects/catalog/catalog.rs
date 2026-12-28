@@ -89,7 +89,7 @@ pub fn validate_machine_effect_catalog(
         validate_declaration(catalog.target.architecture, row, declaration)?;
     }
     let identity = machine_effect_catalog_identity(&catalog);
-    Ok(PreparedMachineEffectCatalog { catalog, identity })
+    Ok(PreparedMachineEffectCatalog::new(catalog, identity))
 }
 
 crate::identity::sha256_identity!(MachineEffectCatalogIdentity);
@@ -556,35 +556,256 @@ impl MachineEffectCatalog {
         semantic: MachineSemanticKind,
     ) -> Option<&MachineEffectDeclaration> {
         self.declarations
-            .iter()
-            .find(|declaration| declaration.semantic == semantic)
+            .binary_search_by_key(&semantic, |declaration| declaration.semantic)
+            .ok()
+            .map(|index| &self.declarations[index])
     }
 
     pub fn declaration_by_semantic_mut(
         &mut self,
         semantic: MachineSemanticKind,
     ) -> Option<&mut MachineEffectDeclaration> {
-        self.declarations
-            .iter_mut()
-            .find(|declaration| declaration.semantic == semantic)
+        let index = self
+            .declarations
+            .binary_search_by_key(&semantic, |declaration| declaration.semantic)
+            .ok()?;
+        Some(&mut self.declarations[index])
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum DeclarationSlot {
+    Empty,
+    Unique(u32),
+    Ambiguous,
+}
+
+#[derive(Debug)]
+struct DeclarationLookupIndex {
+    by_constraint: Box<[(u64, DeclarationSlot)]>,
+    constraint_mask: usize,
+    by_pair: Box<[(MachineSemanticKind, RegisterConstraintKey, DeclarationSlot)]>,
+    pair_mask: usize,
+}
+
+impl DeclarationLookupIndex {
+    #[inline]
+    fn pack_constraint(key: RegisterConstraintKey) -> u64 {
+        (u64::from(key.family.tag()) << 32) | u64::from(key.variant)
+    }
+
+    #[inline]
+    fn hash_constraint(packed: u64) -> usize {
+        let mixed = packed.wrapping_mul(0x517c_c1b7_2722_0a95);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    #[inline]
+    fn hash_pair(semantic: MachineSemanticKind, constraint: RegisterConstraintKey) -> usize {
+        struct SemanticKeyHasher(u64);
+        impl std::hash::Hasher for SemanticKeyHasher {
+            #[inline]
+            fn finish(&self) -> u64 {
+                self.0
+            }
+            #[inline]
+            fn write(&mut self, bytes: &[u8]) {
+                for &byte in bytes {
+                    self.0 = (self.0.rotate_left(5) ^ u64::from(byte))
+                        .wrapping_mul(0x517c_c1b7_2722_0a95);
+                }
+            }
+            #[inline]
+            fn write_u8(&mut self, value: u8) {
+                self.0 =
+                    (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            }
+            #[inline]
+            fn write_u16(&mut self, value: u16) {
+                self.0 =
+                    (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            }
+            #[inline]
+            fn write_u32(&mut self, value: u32) {
+                self.0 =
+                    (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            }
+            #[inline]
+            fn write_u64(&mut self, value: u64) {
+                self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+            }
+            #[inline]
+            fn write_usize(&mut self, value: usize) {
+                self.write_u64(value as u64);
+            }
+        }
+        let mut hasher = SemanticKeyHasher(0);
+        std::hash::Hash::hash(&semantic, &mut hasher);
+        let packed = Self::pack_constraint(constraint);
+        let mixed = (hasher.0 ^ packed.wrapping_mul(0x517c_c1b7_2722_0a95).rotate_left(17))
+            .wrapping_mul(0x517c_c1b7_2722_0a95);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn build(rows: &[MachineEffectDeclaration]) -> Self {
+        let slot_count = (rows.len().saturating_mul(2)).max(8).next_power_of_two();
+        let mask = slot_count - 1;
+        let mut by_constraint = vec![(0u64, DeclarationSlot::Empty); slot_count];
+        let mut by_pair: Vec<(MachineSemanticKind, RegisterConstraintKey, DeclarationSlot)> = vec![
+                (
+                    MachineSemanticKind::ALL[0],
+                    RegisterConstraintKey {
+                        family: SystemCall,
+                        variant: 0,
+                    },
+                    DeclarationSlot::Empty,
+                );
+                slot_count
+            ];
+        for (row_index, row) in rows.iter().enumerate() {
+            let row_u32 = u32::try_from(row_index).expect("declaration row fits u32");
+            let packed = Self::pack_constraint(row.constraint);
+            let mut cslot = Self::hash_constraint(packed) & mask;
+            loop {
+                match by_constraint[cslot] {
+                    (_, DeclarationSlot::Empty) => {
+                        by_constraint[cslot] = (packed, DeclarationSlot::Unique(row_u32));
+                        break;
+                    }
+                    (existing, DeclarationSlot::Unique(_)) if existing == packed => {
+                        by_constraint[cslot].1 = DeclarationSlot::Ambiguous;
+                        break;
+                    }
+                    (existing, DeclarationSlot::Ambiguous) if existing == packed => break,
+                    (_, DeclarationSlot::Unique(_) | DeclarationSlot::Ambiguous) => {
+                        cslot = (cslot + 1) & mask;
+                    }
+                }
+            }
+            let mut pslot = Self::hash_pair(row.semantic, row.constraint) & mask;
+            loop {
+                match by_pair[pslot] {
+                    (_, _, DeclarationSlot::Empty) => {
+                        by_pair[pslot] = (
+                            row.semantic,
+                            row.constraint,
+                            DeclarationSlot::Unique(row_u32),
+                        );
+                        break;
+                    }
+                    (existing_sem, existing_con, DeclarationSlot::Unique(_))
+                        if existing_sem == row.semantic && existing_con == row.constraint =>
+                    {
+                        by_pair[pslot].2 = DeclarationSlot::Ambiguous;
+                        break;
+                    }
+                    (existing_sem, existing_con, DeclarationSlot::Ambiguous)
+                        if existing_sem == row.semantic && existing_con == row.constraint =>
+                    {
+                        break;
+                    }
+                    (_, _, DeclarationSlot::Unique(_) | DeclarationSlot::Ambiguous) => {
+                        pslot = (pslot + 1) & mask;
+                    }
+                }
+            }
+        }
+        Self {
+            by_constraint: by_constraint.into_boxed_slice(),
+            constraint_mask: mask,
+            by_pair: by_pair.into_boxed_slice(),
+            pair_mask: mask,
+        }
+    }
+
+    #[inline]
+    fn find<'a>(
+        &self,
+        rows: &'a [MachineEffectDeclaration],
+        semantic: MachineSemanticKind,
+        constraint: RegisterConstraintKey,
+    ) -> Option<Option<&'a MachineEffectDeclaration>> {
+        let packed = Self::pack_constraint(constraint);
+        let mut cslot = Self::hash_constraint(packed) & self.constraint_mask;
+        loop {
+            match self.by_constraint[cslot] {
+                (_, DeclarationSlot::Empty) => return None,
+                (existing, DeclarationSlot::Unique(row_index)) if existing == packed => {
+                    let row = &rows[row_index as usize];
+                    return (row.semantic == semantic).then_some(Some(row));
+                }
+                (existing, DeclarationSlot::Ambiguous) if existing == packed => break,
+                (_, DeclarationSlot::Unique(_) | DeclarationSlot::Ambiguous) => {
+                    cslot = (cslot + 1) & self.constraint_mask;
+                }
+            }
+        }
+        let mut pslot = Self::hash_pair(semantic, constraint) & self.pair_mask;
+        loop {
+            match self.by_pair[pslot] {
+                (_, _, DeclarationSlot::Empty) => return None,
+                (existing_sem, existing_con, DeclarationSlot::Unique(row_index))
+                    if existing_sem == semantic && existing_con == constraint =>
+                {
+                    return Some(Some(&rows[row_index as usize]));
+                }
+                (existing_sem, existing_con, DeclarationSlot::Ambiguous)
+                    if existing_sem == semantic && existing_con == constraint =>
+                {
+                    return Some(None);
+                }
+                (_, _, DeclarationSlot::Unique(_) | DeclarationSlot::Ambiguous) => {
+                    pslot = (pslot + 1) & self.pair_mask;
+                }
+            }
+        }
     }
 }
 
 /// Identity-bound machine effects prepared by their trusted ISA producer or checked on receipt.
 /// Preparation alone does not claim independent validation of the ISA description.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PreparedMachineEffectCatalog {
     catalog: MachineEffectCatalog,
     identity: MachineEffectCatalogIdentity,
+    declaration_index: std::sync::Arc<std::sync::OnceLock<DeclarationLookupIndex>>,
+}
+
+impl Eq for PreparedMachineEffectCatalog {}
+
+impl PartialEq for PreparedMachineEffectCatalog {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity && self.catalog == other.catalog
+    }
 }
 
 impl PreparedMachineEffectCatalog {
+    fn new(catalog: MachineEffectCatalog, identity: MachineEffectCatalogIdentity) -> Self {
+        Self {
+            catalog,
+            identity,
+            declaration_index: std::sync::Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+
     pub const fn catalog(&self) -> &MachineEffectCatalog {
         &self.catalog
     }
 
     pub const fn identity(&self) -> MachineEffectCatalogIdentity {
         self.identity
+    }
+
+    #[inline]
+    pub fn find_declaration(
+        &self,
+        semantic: MachineSemanticKind,
+        constraint: RegisterConstraintKey,
+    ) -> Option<Option<&MachineEffectDeclaration>> {
+        let index = self
+            .declaration_index
+            .get_or_init(|| DeclarationLookupIndex::build(&self.catalog.declarations));
+        index.find(&self.catalog.declarations, semantic, constraint)
     }
 }
 
@@ -613,6 +834,26 @@ impl std::fmt::Display for MachineEffectCatalogValidationError {
 
 impl std::error::Error for MachineEffectCatalogValidationError {}
 
+fn standard_effect_target_slot(target: NativeTarget) -> Option<usize> {
+    if target == NativeTarget::linux_x64() {
+        Some(0)
+    } else if target == NativeTarget::macos_x64() {
+        Some(1)
+    } else if target == NativeTarget::windows_x64() {
+        Some(2)
+    } else if target == NativeTarget::uefi_x64() {
+        Some(3)
+    } else if target == NativeTarget::linux_arm64() {
+        Some(4)
+    } else if target == NativeTarget::macos_arm64() {
+        Some(5)
+    } else if target == NativeTarget::windows_arm64() {
+        Some(6)
+    } else {
+        None
+    }
+}
+
 /// Reuses the compiler-owned ISA catalog and its identity without replaying its producer.
 /// The builder must be the target's trusted ISA owner, not a decoder of supplied data.
 /// Separately supplied catalogs enter through `validate_isa_machine_effect_catalog`.
@@ -624,6 +865,30 @@ pub fn canonical_machine_effect_catalog<E>(
         &PreparedRegisterConstraintCatalog,
     ) -> Result<MachineEffectCatalog, E>,
 ) -> Result<std::sync::Arc<PreparedMachineEffectCatalog>, E> {
+    let constraint_identity = constraints.identity();
+    if let Some(slot) = standard_effect_target_slot(target) {
+        type StandardEntry = (
+            RegisterConstraintCatalogIdentity,
+            std::sync::Arc<PreparedMachineEffectCatalog>,
+        );
+        static STANDARD_CATALOGS: [std::sync::OnceLock<StandardEntry>; 7] =
+            [const { std::sync::OnceLock::new() }; 7];
+        if let Some((seen_identity, retained)) = STANDARD_CATALOGS[slot].get() {
+            if *seen_identity == constraint_identity {
+                return Ok(retained.clone());
+            }
+        } else {
+            let catalog = build(target, constraints)?;
+            let identity = machine_effect_catalog_identity(&catalog);
+            let built = std::sync::Arc::new(PreparedMachineEffectCatalog::new(catalog, identity));
+            let entry =
+                STANDARD_CATALOGS[slot].get_or_init(|| (constraint_identity, built.clone()));
+            if entry.0 == constraint_identity {
+                return Ok(entry.1.clone());
+            }
+            return Ok(built);
+        }
+    }
     type Canonical = (
         NativeTarget,
         RegisterConstraintCatalogIdentity,
@@ -631,10 +896,9 @@ pub fn canonical_machine_effect_catalog<E>(
     );
     static CANONICAL: std::sync::OnceLock<std::sync::Mutex<Vec<Canonical>>> =
         std::sync::OnceLock::new();
-    let cache = CANONICAL.get_or_init(Default::default);
-    let constraint_identity = constraints.identity();
-    if let Some(catalog) = cache.lock().ok().and_then(|cached| {
-        cached
+    let registry = CANONICAL.get_or_init(Default::default);
+    if let Some(catalog) = registry.lock().ok().and_then(|entries| {
+        entries
             .iter()
             .find(|(seen_target, seen_identity, _)| {
                 *seen_target == target && *seen_identity == constraint_identity
@@ -645,16 +909,16 @@ pub fn canonical_machine_effect_catalog<E>(
     }
     let catalog = build(target, constraints)?;
     let identity = machine_effect_catalog_identity(&catalog);
-    let catalog = std::sync::Arc::new(PreparedMachineEffectCatalog { catalog, identity });
-    if let Ok(mut cached) = cache.lock() {
+    let catalog = std::sync::Arc::new(PreparedMachineEffectCatalog::new(catalog, identity));
+    if let Ok(mut entries) = registry.lock() {
         // Concurrent cold preparations may finish together; publish one retained
         // value so every caller borrows the same catalog rather than a second copy.
-        if let Some((_, _, retained)) = cached.iter().find(|(seen_target, seen_identity, _)| {
+        if let Some((_, _, retained)) = entries.iter().find(|(seen_target, seen_identity, _)| {
             *seen_target == target && *seen_identity == constraint_identity
         }) {
             return Ok(retained.clone());
         }
-        cached.push((target, constraint_identity, catalog.clone()));
+        entries.push((target, constraint_identity, catalog.clone()));
     }
     Ok(catalog)
 }

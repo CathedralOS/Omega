@@ -165,14 +165,20 @@ pub(super) fn compute(
                     }
                     write_cursor < write_points.len() && write_points[write_cursor] == point
                 };
-                let candidates = views.read_run_or_write_at(
-                    function_index,
-                    register,
-                    fragment.block,
-                    point,
-                    cur_run,
-                    is_write,
-                )?;
+                let (candidates, interned_id) = if !is_write {
+                    let (views_ref, id) = views.read_run_views_and_id(cur_run, candidate_sets);
+                    (views_ref, Some(id))
+                } else {
+                    let views_ref = views.read_run_or_write_at(
+                        function_index,
+                        register,
+                        fragment.block,
+                        point,
+                        cur_run,
+                        true,
+                    )?;
+                    (views_ref, None)
+                };
                 if candidates.is_empty()
                     && (!available.first().is_some_and(|&view| {
                         use target_x86_64::X86VectorBank::{Ymm, Zmm};
@@ -188,22 +194,29 @@ pub(super) fn compute(
                         point: point.0,
                     });
                 }
-                if !candidates.is_empty()
+                let matches_prev = !candidates.is_empty()
                     && spans_buf.len() > fragment_offset
-                    && (last_candidates_id.is_some_and(|prev_id| {
-                        Arc::ptr_eq(&candidate_sets[prev_id as usize], candidates)
-                            || candidate_sets[prev_id as usize].as_ref() == candidates.as_ref()
-                    }))
-                {
+                    && match (last_candidates_id, interned_id) {
+                        (Some(prev_id), Some(id)) if prev_id == id => true,
+                        (Some(prev_id), _) => {
+                            Arc::ptr_eq(&candidate_sets[prev_id as usize], candidates)
+                                || candidate_sets[prev_id as usize].as_ref() == candidates.as_ref()
+                        }
+                        (None, _) => false,
+                    };
+                if matches_prev {
                     spans_buf
                         .last_mut()
                         .expect("current fragment has a span")
                         .end = end;
                 } else {
-                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                        candidate_sets,
-                        candidates,
-                    );
+                    let candidates_id = match interned_id {
+                        Some(id) => id,
+                        None => FunctionAllocationLegality::intern_candidate_set(
+                            candidate_sets,
+                            candidates,
+                        ),
+                    };
                     spans_buf.push(VirtualLegalitySpan {
                         block: fragment.block,
                         start: point,

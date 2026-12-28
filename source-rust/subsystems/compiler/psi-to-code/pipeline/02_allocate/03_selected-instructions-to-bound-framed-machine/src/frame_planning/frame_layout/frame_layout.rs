@@ -140,68 +140,73 @@ fn derive_frame_layout(
         return Err(TargetFrameLayoutError::FunctionRosterMismatch);
     }
 
-    let layout_one = |(index, ((machine_function, requirement_function), storage_function)): (
-        usize,
-        (
-            (
-                post_allocation_machine::PostAllocationMachineFunction,
-                &FunctionAllocatedCalleeSavedRequirements,
-            ),
-            &FunctionNonAuthoritativeCalleeSaveStorage,
-        ),
-    )| {
-        if machine_function.machine != requirement_function.machine
-            || machine_function.machine != storage_function.machine
-        {
-            return Err(TargetFrameLayoutError::FunctionRosterMismatch);
-        }
-        let demand = &demands.functions[index];
-        let callee_save_slots = storage_function
-            .slots
-            .iter()
-            .map(|slot| CalleeSaveFrameSlot {
-                abstract_slot: slot.id,
-                storage_view: slot.storage_view,
-                frame_offset_bytes: slot.abstract_offset_bytes,
-                size_bytes: slot.size_bytes,
-                alignment_bytes: slot.alignment_bytes,
-            })
-            .collect::<Vec<_>>();
-        let mut layout = function_layout(
-            environment,
-            requirement_plan.abi,
-            policy,
-            machine_function.machine,
-            demand.call_shadow_bytes,
-            demand.writes_link_register,
-            demand.uses_uncommitted_stack,
-            machine_function.outgoing_arguments,
-            machine_function.local_storage_slots,
-            &demand.local_overlays,
-            demand.stable_address_loans.clone(),
-            storage_function.abstract_area_bytes,
-            callee_save_slots,
-        )?;
-        layout.use_vex_xmm_saves = use_vex_xmm_saves.get(index).copied().unwrap_or(false);
-        Ok(layout)
-    };
-    use worker_budget::prelude::*;
     let machines = machine_plan.functions();
-    let functions = (0..machines.len())
-        .into_par_iter()
-        .map(|index| {
-            let function = machines
-                .get(index)
-                .ok_or(TargetFrameLayoutError::FunctionRosterMismatch)?;
-            layout_one((
-                index,
+    let functions = if machines.is_empty() {
+        Vec::new()
+    } else {
+        let constants = resolve_target_frame_constants(environment, requirement_plan.abi)?;
+        let layout_one =
+            |(index, ((machine_function, requirement_function), storage_function)): (
+                usize,
                 (
-                    (function, &requirement_plan.functions[index]),
-                    &storage_plan.functions[index],
+                    (
+                        post_allocation_machine::PostAllocationMachineFunction,
+                        &FunctionAllocatedCalleeSavedRequirements,
+                    ),
+                    &FunctionNonAuthoritativeCalleeSaveStorage,
                 ),
-            ))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            )| {
+                if machine_function.machine != requirement_function.machine
+                    || machine_function.machine != storage_function.machine
+                {
+                    return Err(TargetFrameLayoutError::FunctionRosterMismatch);
+                }
+                let demand = &demands.functions[index];
+                let callee_save_slots = storage_function
+                    .slots
+                    .iter()
+                    .map(|slot| CalleeSaveFrameSlot {
+                        abstract_slot: slot.id,
+                        storage_view: slot.storage_view,
+                        frame_offset_bytes: slot.abstract_offset_bytes,
+                        size_bytes: slot.size_bytes,
+                        alignment_bytes: slot.alignment_bytes,
+                    })
+                    .collect::<Vec<_>>();
+                let mut layout = function_layout(
+                    constants,
+                    policy,
+                    machine_function.machine,
+                    demand.call_shadow_bytes,
+                    demand.writes_link_register,
+                    demand.uses_uncommitted_stack,
+                    machine_function.outgoing_arguments,
+                    machine_function.local_storage_slots,
+                    &demand.local_overlays,
+                    demand.stable_address_loans.clone(),
+                    storage_function.abstract_area_bytes,
+                    callee_save_slots,
+                )?;
+                layout.use_vex_xmm_saves = use_vex_xmm_saves.get(index).copied().unwrap_or(false);
+                Ok(layout)
+            };
+        use worker_budget::prelude::*;
+        (0..machines.len())
+            .into_par_iter()
+            .map(|index| {
+                let function = machines
+                    .get(index)
+                    .ok_or(TargetFrameLayoutError::FunctionRosterMismatch)?;
+                layout_one((
+                    index,
+                    (
+                        (function, &requirement_plan.functions[index]),
+                        &storage_plan.functions[index],
+                    ),
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
 
     Ok(TargetFrameLayoutPlan {
         post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
@@ -218,9 +223,67 @@ fn derive_frame_layout(
     })
 }
 
-fn function_layout(
+#[derive(Clone, Copy)]
+struct TargetFrameConstants {
+    target: target::NativeTarget,
+    call_site: CallSiteStackContract,
+    unwind: FrameUnwindPolicy,
+    stack_pointer: register_model::RegisterViewId,
+    link_register: Option<register_model::RegisterViewId>,
+    red_zone_capacity: u64,
+}
+
+fn resolve_target_frame_constants(
     environment: &ValidatedTargetRegisterEnvironment,
     abi: FrameAbiPreservationConvention,
+) -> Result<TargetFrameConstants, TargetFrameLayoutError> {
+    let target = environment.target();
+    let call_site = call_site_stack_contract(environment, abi)
+        .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
+    let unwind = frame_unwind_policy(target).ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
+    if unwind.abi != abi {
+        return Err(TargetFrameLayoutError::UnsupportedTarget);
+    }
+    let stack_pointer = environment
+        .physical()
+        .model()
+        .view_named(unwind.stack_pointer_view)
+        .ok_or(TargetFrameLayoutError::MissingStackPointerView)?
+        .id;
+    let (link_register, red_zone_capacity) = match unwind.continuation {
+        FrameContinuationCustody::CallerActivationStack { .. } => (
+            None,
+            u64::from(
+                selected_abi_preservation(environment)
+                    .map_err(|_| TargetFrameLayoutError::UnsupportedTarget)?
+                    .convention
+                    .red_zone_bytes,
+            ),
+        ),
+        FrameContinuationCustody::LinkRegister { view, .. } => (
+            Some(
+                environment
+                    .physical()
+                    .model()
+                    .view_named(view)
+                    .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
+                    .id,
+            ),
+            0,
+        ),
+    };
+    Ok(TargetFrameConstants {
+        target,
+        call_site,
+        unwind,
+        stack_pointer,
+        link_register,
+        red_zone_capacity,
+    })
+}
+
+fn function_layout(
+    constants: TargetFrameConstants,
     policy: TargetFrameLayoutPolicy,
     machine: semantic_vocabulary::MachineId,
     call_shadow_bytes: Option<u16>,
@@ -233,8 +296,14 @@ fn function_layout(
     callee_save_area_bytes: u64,
     mut callee_save_slots: Vec<CalleeSaveFrameSlot>,
 ) -> Result<FunctionTargetFrameLayout, TargetFrameLayoutError> {
-    let call_site = call_site_stack_contract(environment, abi)
-        .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
+    let TargetFrameConstants {
+        target,
+        call_site,
+        unwind,
+        stack_pointer,
+        link_register,
+        red_zone_capacity,
+    } = constants;
     let contains_call = call_shadow_bytes.is_some();
     let shadow_bytes = call_shadow_bytes.unwrap_or(0);
     let mut outgoing_extent = u64::from(shadow_bytes);
@@ -313,11 +382,6 @@ fn function_layout(
         byte_size: outgoing_extent,
         shadow_bytes,
     };
-    let unwind = frame_unwind_policy(environment.target())
-        .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
-    if unwind.abi != abi {
-        return Err(TargetFrameLayoutError::UnsupportedTarget);
-    }
     let preservation_alignment = callee_save_slots
         .iter()
         .map(|slot| slot.alignment_bytes)
@@ -368,12 +432,6 @@ fn function_layout(
             .entry_residue_bytes
             .is_multiple_of(required_alignment)
     });
-    let stack_pointer = environment
-        .physical()
-        .model()
-        .view_named(unwind.stack_pointer_view)
-        .ok_or(TargetFrameLayoutError::MissingStackPointerView)?
-        .id;
     let (frame_size_bytes, red_zone_resident_bytes, return_address) = match unwind.continuation {
         FrameContinuationCustody::CallerActivationStack {
             return_address_size_bytes,
@@ -391,12 +449,6 @@ fn function_layout(
             } else {
                 align_up_frame(used_area_bytes, 8)?
             };
-            let red_zone_capacity = u64::from(
-                selected_abi_preservation(environment)
-                    .map_err(|_| TargetFrameLayoutError::UnsupportedTarget)?
-                    .convention
-                    .red_zone_bytes,
-            );
             // System V AMD64 lets a leaf function with no callee-saves, no
             // instructions writing below `rsp` (such as temporary stack bytes
             // or stack-modifying privilege exits), and only ABI-aligned
@@ -428,15 +480,9 @@ fn function_layout(
             )
         }
         FrameContinuationCustody::LinkRegister {
-            view,
-            saved_size_bytes,
+            saved_size_bytes, ..
         } => {
-            let link = environment
-                .physical()
-                .model()
-                .view_named(view)
-                .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
-                .id;
+            let link = link_register.ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?;
             let return_address = match storage.link_offset {
                 Some(offset) => ReturnAddressFrameCustody::SavedLinkRegister {
                     view: link,
@@ -507,7 +553,7 @@ fn function_layout(
         .map_err(|_| TargetFrameLayoutError::NonCanonicalLayout)?;
 
     let committed_bytes = frame_size_bytes - red_zone_resident_bytes;
-    let stack_probe = probe_plan(environment.target(), committed_bytes)?;
+    let stack_probe = probe_plan(target, committed_bytes)?;
     let restores = unwind_restores(return_address, &callee_save_slots);
 
     Ok(FunctionTargetFrameLayout {
