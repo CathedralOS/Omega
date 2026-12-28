@@ -172,6 +172,20 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
     require_true(|instruction_introspection|::is_call_or_barrier(unknown) && |instruction_introspection|::may_trap(unknown) && |instruction_introspection|::may_write_memory(unknown)
         && !|instruction_introspection|::preserves_external_loads(unknown));
 
+    // PrefetchRead is READ_MEM (non-barrier, non-trapping, preserves external loads)
+    // while still staying ineligible for DCE/LICM/if-conversion and remaining an
+    // external-effect reordering fence; general RegisterAccess stays CallOrBarrier.
+    let prefetch: |instruction_introspection|::SelectedInstructionKindDesc = mk_desc(|instruction_introspection|::SIK_PREFETCH_READ);
+    let general_register: |instruction_introspection|::SelectedInstructionKindDesc = mk_desc(|instruction_introspection|::SIK_REGISTER_ACCESS);
+    require_true(|instruction_introspection|::known_instruction_tag(|instruction_introspection|::SIK_PREFETCH_READ));
+    require_true(|instruction_introspection|::memory_effect(prefetch) == |instruction_introspection|::MEM_EFFECT_READ);
+    require_true(!|instruction_introspection|::may_write_memory(prefetch) && !|instruction_introspection|::may_trap(prefetch) && !|instruction_introspection|::clobbers_flags(prefetch));
+    require_true(!|instruction_introspection|::is_call_or_barrier(prefetch) && |instruction_introspection|::preserves_external_loads(prefetch));
+    require_true(!|instruction_introspection|::is_licm_safe(prefetch) && !|instruction_introspection|::is_if_convert_pure(prefetch) && !|instruction_introspection|::is_pure_dce_eligible(prefetch).some);
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_PREFETCH_READ));
+    require_true(|instruction_introspection|::memory_effect(general_register) == |instruction_introspection|::MEM_EFFECT_CALL_OR_BARRIER && |instruction_introspection|::is_call_or_barrier(general_register)
+        && |instruction_introspection|::may_trap(general_register) && !|instruction_introspection|::preserves_external_loads(general_register));
+
     machine check_barriers(
         tags: @[u16; 6],
         index: u64

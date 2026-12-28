@@ -186,11 +186,12 @@ public const SIK_PACKED_LOAD_256_FRAME: u16 = 117u16;
 public const SIK_PACKED_LOAD_512_FRAME: u16 = 118u16;
 public const SIK_PACKED_STORE_256_FRAME: u16 = 119u16;
 public const SIK_PACKED_STORE_512_FRAME: u16 = 120u16;
+public const SIK_PREFETCH_READ: u16 = 121u16;
 
 public machine known_instruction_tag(
     tag: u16
 ) -> bool8 {
-    tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PACKED_STORE_512_FRAME
+    tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PREFETCH_READ
 }
 
 public data FrameStorageSlotId [copy] {
@@ -419,6 +420,10 @@ machine effect_reads_and_pure(
         || target == SIK_PACKED_LOAD_256_FRAME || target == SIK_PACKED_LOAD_512_FRAME;
     let is_byte_literal_image_address: bool8 = target == SIK_IMAGE_ADDRESS && (desc.image_ref_kind == IMAGE_REF_BYTE_LITERAL || desc.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL);
     transition {
+        // Software prefetch hints do not modify memory, never trap, and never
+        // touch flags; MEM_EFFECT_READ avoids poisoning descriptor/local-slot
+        // analyses while keeping them ineligible for DCE, LICM, and if-conversion.
+        target == SIK_PREFETCH_READ -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_NONE),
         incoming_scalar_frame_load -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_INCOMING_FRAME_LOAD),
         target == SIK_PACKED_LOAD_128 || target == SIK_PACKED_LOAD_256 ->
             mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_READ_ONLY_PACKED_LOAD),
@@ -835,7 +840,7 @@ public machine is_external_effect_barrier_tag(
 ) -> bool8 {
     let outcome: bool8 = match !known_instruction_tag(tag) {
         true -> true,
-        false -> (tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PORT_WRITE) || tag == SIK_ACCESSOR_SCALAR_ACCESS
+        false -> (tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PORT_WRITE) || tag == SIK_ACCESSOR_SCALAR_ACCESS || tag == SIK_PREFETCH_READ
     };
     outcome
 }

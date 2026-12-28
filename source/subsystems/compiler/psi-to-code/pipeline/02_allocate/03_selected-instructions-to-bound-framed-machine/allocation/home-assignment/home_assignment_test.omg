@@ -418,6 +418,53 @@ public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
     ) == 2u8 && |preservation_preference|::slice_cost_for_view(model, 2u16, @used[..]) == 3u8);
 }
 
+public machine test_active_abi_preservation_preference_for_convention()
+    satisfies HomeAssignmentTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Views: 0=rdi (unit 1), 1=rsi (unit 2), 2=rbx (unit 4), 3=ebx alias (unit 4), 4=rax (unit 8).
+    let view_units: [u64; 5] = [1u64, 2u64, 4u64, 4u64, 8u64];
+    let win64_public_saved: u64 = 1u64 | 2u64 | 4u64;
+    let win64_private_saved: u64 = 4u64;
+    let private_mask: u64 = |preservation_preference|::active_callee_saved_mask(true, win64_public_saved, win64_private_saved);
+    let public_mask: u64 = |preservation_preference|::active_callee_saved_mask(false, win64_public_saved, win64_private_saved);
+    require_ok(private_mask == win64_private_saved && public_mask == win64_public_saved);
+
+    mutable private_aliases: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let private_model: |preservation_preference|::PreservationModel = |preservation_preference|::build_preservation_preference_for_convention(
+        @view_units[..],
+        private_mask,
+        0u64,
+        @mutable private_aliases[..]
+    );
+    let unused: [bool8; 5] = [false, false, false, false, false];
+    // Under SysV / Win64 private ABI, rdi(0) & rsi(1) are caller-saved (cost 0, no preserved aliases),
+    // while rbx(2) & ebx(3) are callee-saved (cost 4, mutual alias mask 12 = bits 2|3).
+    require_ok(private_model.preserved_somewhere_mask == 12u64 && private_model.preserved_everywhere_mask == 12u64);
+    require_ok(|preservation_preference|::slice_cost_for_view(private_model, 0u16, @unused[..]) == 0u8);
+    require_ok(|preservation_preference|::slice_cost_for_view(private_model, 1u16, @unused[..]) == 0u8);
+    require_ok(|preservation_preference|::slice_cost_for_view(private_model, 2u16, @unused[..]) == 4u8);
+    require_ok(|preservation_preference|::aliases_of_view(@private_aliases[..], 5u64, 0u16) == 0u64);
+    require_ok(|preservation_preference|::aliases_of_view(@private_aliases[..], 5u64, 2u16) == 12u64);
+    // Picking from {rdi(0), rbx(2)} chooses caller-saved rdi(0).
+    require_ok(|preservation_preference|::pick_preferred_view(private_model, 5u64, 0u64) == 0u16);
+
+    // Negative twin: Win64 public ABI keeps rdi(0) and rsi(1) as callee-saved (cost 4) and prefers rax(4).
+    mutable public_aliases: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let public_model: |preservation_preference|::PreservationModel = |preservation_preference|::build_preservation_preference_for_convention(
+        @view_units[..],
+        public_mask,
+        0u64,
+        @mutable public_aliases[..]
+    );
+    require_ok(public_model.preserved_somewhere_mask == 15u64 && public_model.preserved_everywhere_mask == 15u64);
+    require_ok(|preservation_preference|::slice_cost_for_view(public_model, 0u16, @unused[..]) == 4u8);
+    require_ok(|preservation_preference|::slice_cost_for_view(public_model, 1u16, @unused[..]) == 4u8);
+    require_ok(|preservation_preference|::slice_cost_for_view(public_model, 4u16, @unused[..]) == 0u8);
+    require_ok(|preservation_preference|::pick_preferred_view(public_model, 31u64, 0u64) == 4u16);
+}
+
 public machine test_prepared_conflicts_csr_merge_and_physical_masks()
     satisfies HomeAssignmentTests::run
     reaches |virtual_memory|::OsPageMemory

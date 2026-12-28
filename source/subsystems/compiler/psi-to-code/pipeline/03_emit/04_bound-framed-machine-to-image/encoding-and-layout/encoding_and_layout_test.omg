@@ -5798,3 +5798,255 @@ public machine test_aarch64_escape_ranges_and_counter_append_twins()
     require_true(!|actl|::select_counter_test_append(cmp_x0_x1, true, false, false, true, add_x2_x0_4).some); // rd != rn
     require_true(!|actl|::select_counter_test_append(cmp_x0_x1, false, true, false, false, 0u32).some); // header prefix not inert
 }
+
+public machine test_wave8_x86_decodes_self_store_dedup_and_cfg_dead_stores()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Wave 8 x86-64 decoder coverage: bswap, mov r64 imm32 (0xc7 /0), lzcnt,
+    //    MaterializeBoolean (full write, not partial), neg+add, nonzero bsf/bsr+xor,
+    //    andn/bzhi/blsr, while divq remains a liveness barrier.
+    let bswap_r10d: [u8; 3] = [0x41u8, 0x0fu8, 0xcau8];
+    let movq_neg1_r12: [u8; 7] = [0x49u8, 0xc7u8, 0xc4u8, 0xffu8, 0xffu8, 0xffu8, 0xffu8];
+    let lzcnt_r11_rdi: [u8; 5] = [0xf3u8, 0x4cu8, 0x0fu8, 0xbdu8, 0xdfu8];
+    let mat_bool_r8: [u8; 8] = [0x41u8, 0x0fu8, 0x94u8, 0xc0u8, 0x45u8, 0x0fu8, 0xb6u8, 0xc0u8];
+    let setcc_only_r8: [u8; 4] = [0x41u8, 0x0fu8, 0x94u8, 0xc0u8];
+    let neg_add_rax_rcx: [u8; 6] = [0x48u8, 0xf7u8, 0xd8u8, 0x48u8, 0x01u8, 0xc8u8];
+    let bsf_rax_rcx: [u8; 4] = [0x48u8, 0x0fu8, 0xbcu8, 0xc1u8];
+    let andn_rax_rcx_rdx: [u8; 5] = [0xc4u8, 0xe2u8, 0xf0u8, 0xf2u8, 0xc2u8];
+    let divq_rcx: [u8; 3] = [0x48u8, 0xf7u8, 0xf1u8];
+    let movw_cx_rsp32: [u8; 5] = [0x66u8, 0x89u8, 0x4cu8, 0x24u8, 0x20u8];
+
+    let d_bswap: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@bswap_r10d[..]);
+    let d_movi: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@movq_neg1_r12[..]);
+    let d_lzcnt: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@lzcnt_r11_rdi[..]);
+    let d_mbool: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@mat_bool_r8[..]);
+    let d_negadd: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@neg_add_rax_rcx[..]);
+    let d_bsf: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@bsf_rax_rcx[..]);
+    let d_andn: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@andn_rax_rcx_rdx[..]);
+    let d_div: |post_alloc_decode_and_liveness|::DecodedX86Insn = |post_alloc_decode_and_liveness|::decode_x86_64_liveness(@divq_rcx[..]);
+
+    require_true(!d_bswap.is_barrier && d_bswap.reads_gpr == (1u16 << 10u16) && d_bswap.writes_gpr == (1u16 << 10u16) && !d_bswap.writes_flags);
+    require_true(!d_movi.is_barrier && d_movi.reads_gpr == 0u16 && d_movi.writes_gpr == (1u16 << 12u16) && !d_movi.writes_flags);
+    require_true(!d_lzcnt.is_barrier && d_lzcnt.reads_gpr == (1u16 << 7u16) && d_lzcnt.writes_gpr == (1u16 << 11u16) && d_lzcnt.writes_flags);
+    require_true(!d_mbool.is_barrier && d_mbool.reads_gpr == 0u16 && d_mbool.writes_gpr == (1u16 << 8u16) && d_mbool.reads_flags && !d_mbool.writes_flags);
+    require_true(!|post_alloc_decode_and_liveness|::is_x86_64_partial_gpr_write(@mat_bool_r8[..]));
+    require_true(|post_alloc_decode_and_liveness|::is_x86_64_partial_gpr_write(@setcc_only_r8[..]));
+    require_true(!d_negadd.is_barrier && d_negadd.reads_gpr == (1u16 | 2u16) && d_negadd.writes_gpr == 1u16 && d_negadd.writes_flags);
+    require_true(!d_bsf.is_barrier && d_bsf.reads_gpr == 2u16 && d_bsf.writes_gpr == 1u16 && d_bsf.writes_flags);
+    require_true(!d_andn.is_barrier && d_andn.reads_gpr == (2u16 | 4u16) && d_andn.writes_gpr == 1u16 && d_andn.writes_flags);
+    require_true(d_div.is_barrier);
+    require_true(|spill_reload|::is_x86_64_reg_only_div(@divq_rcx[..]));
+    require_true(!|spill_reload|::is_x86_64_reg_only_div(@bswap_r10d[..]));
+    let movw_match: |spill_reload|::X86MemMatch = |spill_reload|::match_x86_64_mov16_stack_store(@movw_cx_rsp32[..]);
+    require_true(movw_match.matched && movw_match.reg == 1u8 && movw_match.disp == 32i64);
+
+    // 2. Redundant 8-byte self-store elision in forward reload dataflow:
+    //    load rax, [rsp+16]; store [rsp+16], rax -> store deleted!
+    let no_esc: |spill_reload|::StackEscapeSummary = |spill_reload|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let no_ranges: [|spill_reload|::EscapeRange; 0] = [];
+    let self_store_rows: [|spill_reload|::SpillRowSpec; 2] = [
+        |spill_reload|::SpillRowSpec {
+            kind: |spill_reload|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            ..
+        },
+        |spill_reload|::SpillRowSpec {
+            kind: |spill_reload|::SR_ROW_STORE_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            ..
+        }
+    ];
+    let one_blk: [|spill_reload|::SpillBlockSpec; 1] = [|spill_reload|::SpillBlockSpec { row_start: 0u64, row_len: 2u64, succ_start: 0u64, succ_len: 0u64 }];
+    let no_succs: [u64; 0] = [];
+    mutable ss_init: [bool8; 1] = [false];
+    mutable ss_states: [|spill_reload|::SlotState; 1] = [|spill_reload|::slot_state_empty()];
+    mutable ss_wq: [u64; 1] = [0u64];
+    mutable ss_inq: [bool8; 1] = [false];
+    mutable ss_rw: [|spill_reload|::SpillRewriteOut; 2];
+    let ss_res: |spill_reload|::SpillDataflowResult = |spill_reload|::run_spill_reload_dataflow(
+        |target_profile|::ARCH_X86_64,
+        @one_blk[..],
+        @self_store_rows[..],
+        @no_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable ss_init[..],
+        @mutable ss_states[..],
+        @mutable ss_wq[..],
+        @mutable ss_inq[..],
+        @mutable ss_rw[..]
+    );
+    require_true(ss_res.ok && ss_res.changed && ss_res.deleted_count == 1u64 && ss_rw[0u64].kind == |spill_reload|::REWRITE_NONE && ss_rw[1u64].kind == |spill_reload|::REWRITE_DELETE);
+
+    // 3. Write-once duplicate 8-byte stack-slot redirection (`0x18 -> 0x10`):
+    //    store [rsp+16], rax; store [rsp+24], rax; call; load rax, [rsp+24] -> redirects load to 16!
+    let private_esc: |spill_reload|::StackEscapeSummary = |spill_reload|::StackEscapeSummary { any_escape: true, unknown_escape: false };
+    let private_ranges: [|spill_reload|::EscapeRange; 1] = [|spill_reload|::EscapeRange { lo: 16i64, hi: 32i64 }];
+    let dedup_rows: [|spill_reload|::SpillRowSpec; 4] = [
+        |spill_reload|::SpillRowSpec {
+            kind: |spill_reload|::SR_ROW_STORE_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            ..
+        },
+        |spill_reload|::SpillRowSpec {
+            kind: |spill_reload|::SR_ROW_STORE_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            slot_offset: 24i32,
+            slot_size: 8u8,
+            ..
+        },
+        |spill_reload|::SpillRowSpec { kind: |spill_reload|::SR_ROW_CALL, .. },
+        |spill_reload|::SpillRowSpec {
+            kind: |spill_reload|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            slot_offset: 24i32,
+            slot_size: 8u8,
+            ..
+        }
+    ];
+    let dedup_blks: [|spill_reload|::SpillBlockSpec; 1] = [|spill_reload|::SpillBlockSpec { row_start: 0u64, row_len: 4u64, succ_start: 0u64, succ_len: 0u64 }];
+    mutable dedup_records: [|spill_reload|::WriteOnceSlotRecord; 4];
+    mutable dedup_links: [u64; 4];
+    mutable dedup_outs: [|spill_reload|::SlotRedirectOut; 4];
+    let dedup_res: |spill_reload|::DedupSlotsResult = |spill_reload|::dedup_write_once_stack_slots_into(
+        @dedup_blks[..],
+        @dedup_rows[..],
+        @ss_init[..],
+        @ss_states[..],
+        private_esc,
+        @private_ranges[..],
+        1u64,
+        @mutable dedup_records[..],
+        @mutable dedup_links[..],
+        @mutable dedup_outs[..]
+    );
+    require_true(dedup_res.ok && dedup_res.changed && dedup_res.redirected_loads == 1u64 && dedup_outs[3u64].redirected && dedup_outs[3u64].target_offset == 16i32);
+
+    // 4. CFG-wide backward dead stack-store elimination:
+    //    B0: store [rsp+16] -> {B1 (ret), B2 (store [rsp+16]; call; load [rsp+16]; ret)}
+    //    Entry store in B0 is dead on both paths; B2's store is live!
+    let dse_rows: [|spill_reload|::DeadStackRowSpec; 6] = [
+        |spill_reload|::DeadStackRowSpec {
+            kind: |spill_reload|::DSE_ROW_STORE_SP,
+            rewritable: true,
+            slot_offset: 16i32,
+            slot_size: 8u8
+        },
+        |spill_reload|::DeadStackRowSpec {
+            kind: |spill_reload|::DSE_ROW_EXIT,
+            rewritable: false,
+            slot_offset: 0i32,
+            slot_size: 0u8
+        },
+        |spill_reload|::DeadStackRowSpec {
+            kind: |spill_reload|::DSE_ROW_STORE_SP,
+            rewritable: true,
+            slot_offset: 16i32,
+            slot_size: 8u8
+        },
+        |spill_reload|::DeadStackRowSpec {
+            kind: |spill_reload|::DSE_ROW_CALL,
+            rewritable: false,
+            slot_offset: 0i32,
+            slot_size: 0u8
+        },
+        |spill_reload|::DeadStackRowSpec {
+            kind: |spill_reload|::DSE_ROW_LOAD_SP,
+            rewritable: true,
+            slot_offset: 16i32,
+            slot_size: 8u8
+        },
+        |spill_reload|::DeadStackRowSpec {
+            kind: |spill_reload|::DSE_ROW_EXIT,
+            rewritable: false,
+            slot_offset: 0i32,
+            slot_size: 0u8
+        }
+    ];
+    let dse_blocks: [|spill_reload|::DeadStackBlockSpec; 3] = [
+        |spill_reload|::DeadStackBlockSpec {
+            row_start: 0u64,
+            row_len: 1u64,
+            succ_start: 0u64,
+            succ_len: 2u64,
+            untracked_exit: false
+        },
+        |spill_reload|::DeadStackBlockSpec {
+            row_start: 1u64,
+            row_len: 1u64,
+            succ_start: 2u64,
+            succ_len: 0u64,
+            untracked_exit: false
+        },
+        |spill_reload|::DeadStackBlockSpec {
+            row_start: 2u64,
+            row_len: 4u64,
+            succ_start: 2u64,
+            succ_len: 0u64,
+            untracked_exit: false
+        }
+    ];
+    let dse_succs: [u64; 2] = [1u64, 2u64];
+    mutable tracked_slots: [|spill_reload|::SlotKey; 4];
+    mutable dse_live_in: [u64; 3];
+    mutable dse_live_out: [u64; 3];
+    mutable dse_current: [u64; 1];
+    mutable dse_pred_offsets: [u64; 4];
+    mutable dse_pred_targets: [u64; 2];
+    mutable dse_wq: [u64; 3];
+    mutable dse_inq: [bool8; 3];
+    mutable dse_deleted: [bool8; 6];
+    let dse_res: |spill_reload|::DeadStackDseResult = |spill_reload|::eliminate_dead_stack_stores_into(
+        |target_profile|::ARCH_X86_64,
+        @dse_blocks[..],
+        @dse_rows[..],
+        @dse_succs[..],
+        private_esc,
+        @private_ranges[..],
+        1u64,
+        @mutable tracked_slots[..],
+        @mutable dse_live_in[..],
+        @mutable dse_live_out[..],
+        @mutable dse_current[..],
+        @mutable dse_pred_offsets[..],
+        @mutable dse_pred_targets[..],
+        @mutable dse_wq[..],
+        @mutable dse_inq[..],
+        @mutable dse_deleted[..]
+    );
+    require_true(dse_res.ok && dse_res.changed && dse_res.deleted_count == 1u64 && dse_deleted[0u64] && !dse_deleted[2u64]);
+
+    // Negative twin: unknown_escape keeps all stores intact.
+    let unknown_esc: |spill_reload|::StackEscapeSummary = |spill_reload|::StackEscapeSummary { any_escape: true, unknown_escape: true };
+    let dse_unknown: |spill_reload|::DeadStackDseResult = |spill_reload|::eliminate_dead_stack_stores_into(
+        |target_profile|::ARCH_X86_64,
+        @dse_blocks[..],
+        @dse_rows[..],
+        @dse_succs[..],
+        unknown_esc,
+        @private_ranges[..],
+        1u64,
+        @mutable tracked_slots[..],
+        @mutable dse_live_in[..],
+        @mutable dse_live_out[..],
+        @mutable dse_current[..],
+        @mutable dse_pred_offsets[..],
+        @mutable dse_pred_targets[..],
+        @mutable dse_wq[..],
+        @mutable dse_inq[..],
+        @mutable dse_deleted[..]
+    );
+    require_true(dse_unknown.ok && !dse_unknown.changed && dse_unknown.deleted_count == 0u64 && !dse_deleted[0u64]);
+}

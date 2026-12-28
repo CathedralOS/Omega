@@ -431,3 +431,103 @@ public machine test_owned_argument_placement_above_64_locations_fast_and_sorted(
     ordered_locations[64u64].stack_byte_offset = 515u64;
     assert_true(!|aggregate_result_input|::owned_argument_placement_with_scratch(shape1024, @ordered_locations[..], @mutable scratch[..]));
 }
+
+public machine test_direct_slice_parameter_home_exemptions()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    let descriptor_shape: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape {
+        value_class: |aggregate_result_input|::CLASS_INTEGER,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
+    let reference_shape: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape {
+        value_class: |aggregate_result_input|::CLASS_BORROWED_REF,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
+    let is_direct: bool8 = |aggregate_result_input|::is_direct_slice_parameter(reference_shape, descriptor_shape);
+    let is_plain: bool8 = |aggregate_result_input|::is_direct_slice_parameter(descriptor_shape, descriptor_shape);
+    assert_true(is_direct);
+    assert_true(!is_plain);
+
+    // Positive twins: root direct-slice operations stay register-only without a local home.
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_ELEMENT_VIEW_LENGTH,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_ELEMENT_VIEW_READ, is_direct, 0u64, false));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_ELEMENT_VIEW_WRITE, is_direct, 0u64, false));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_ELEMENT_VIEW_SUBSLICE,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_ESTABLISH_ELEMENT_VIEW,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_UPGRADE_MUTABILITY, is_direct, 0u64, false));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_LENGTH,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_READ, is_direct, 0u64, false));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_WRITE,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_SUBSLICE,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_EQUAL, is_direct, 0u64, true));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_PREDICATE,
+        is_direct,
+        0u64,
+        true
+    ));
+    assert_true(|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+        is_direct,
+        0u64,
+        true
+    ));
+
+    // Negative twins: projected path, non-direct parameter, non-whole byte operand,
+    // general uses, and unrecognized tags fail closed and require a home.
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_ELEMENT_VIEW_READ, is_direct, 1u64, false));
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_ELEMENT_VIEW_READ, is_plain, 0u64, false));
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_EQUAL,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_BYTE_SEQUENCE_PREDICATE,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(
+        |aggregate_result_input|::PARAM_USE_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+        is_direct,
+        0u64,
+        false
+    ));
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(|aggregate_result_input|::PARAM_USE_OTHER, is_direct, 0u64, true));
+    assert_true(!|aggregate_result_input|::direct_slice_use_avoids_parameter_home(99u8, is_direct, 0u64, true));
+}

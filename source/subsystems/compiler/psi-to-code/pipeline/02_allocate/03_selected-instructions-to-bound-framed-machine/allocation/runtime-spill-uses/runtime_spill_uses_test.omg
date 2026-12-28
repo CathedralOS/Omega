@@ -2599,3 +2599,210 @@ public machine test_block_dominance_with_scratch_beyond_64()
     );
     require_ok(st_bad == |dominance|::DOM_STATUS_SOURCE_MISMATCH && header.block_count == 0u64);
 }
+
+public machine test_dominance_lcd_and_part_c_spill_store_sinking()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // Part A fixed-entry admission gate twins:
+    require_ok(|call_boundary|::allow_part_a_call_boundary_retention(true, false, false, false));
+    require_ok(|call_boundary|::allow_part_a_call_boundary_retention(true, true, true, true));
+    require_ok(!|call_boundary|::allow_part_a_call_boundary_retention(true, true, false, true));
+    require_ok(!|call_boundary|::allow_part_a_call_boundary_retention(false, false, false, false));
+
+    // CFG:
+    //   b0 (def) -> {b1 (fast exit), b2 (cold join/dispatch)}
+    //   b2 -> {b3 (reload), b4 (reload)}
+    //   b5 unreachable
+    let cfg: [|dominance|::DomBlockSuccs; 6] = [
+        |dominance|::DomBlockSuccs { succ_count: 2u8, succ0: 1u32, succ1: 2u32 },
+        |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 2u8, succ0: 3u32, succ1: 4u32 },
+        |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+    ];
+    mutable header: |dominance|::BlockDominanceHeader;
+    mutable enter: [u32; 6];
+    mutable exit: [u32; 6];
+    mutable rank: [u32; 6];
+    mutable postorder: [u32; 6];
+    mutable walk_block: [u32; 6];
+    mutable walk_cursor: [u32; 6];
+    mutable dom_pred_offsets: [u32; 7];
+    mutable dom_pred_edges: [u32; 12];
+    mutable immediate: [u32; 6];
+    mutable first_child: [u32; 6];
+    mutable next_sibling: [u32; 6];
+    mutable depth: [u32; 6];
+
+    require_ok(|dominance|::build_block_dominance_with_scratch(
+        1u64,
+        0u64,
+        6u64,
+        @cfg[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable dom_pred_offsets[..],
+        @mutable dom_pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    ) == |dominance|::DOM_STATUS_OK);
+    require_ok(|dominance|::compute_dom_depths_from(6u64, 0u64, header.postorder_len, @postorder[..], @immediate[..], @mutable depth[..]));
+    require_ok(depth[0u64] == 0u32 && depth[1u64] == 1u32 && depth[2u64] == 1u32 && depth[3u64] == 2u32 && depth[4u64] == 2u32 && depth[5u64] == |dominance|::DOM_NO_BLOCK);
+
+    // LCD queries:
+    let empty_blocks: [u64; 0] = [];
+    let reloads_34: [u64; 2] = [3u64, 4u64];
+    let reloads_13: [u64; 2] = [1u64, 3u64];
+    let reloads_3_unreach: [u64; 2] = [3u64, 5u64];
+    require_ok(|dominance|::lowest_common_dominator_from(6u64, @enter[..], @immediate[..], @depth[..], @empty_blocks[..]) == |dominance|::DOM_NO_BLOCK);
+    require_ok(|dominance|::lowest_common_dominator_from(6u64, @enter[..], @immediate[..], @depth[..], @reloads_34[..]) == 2u32);
+    require_ok(|dominance|::lowest_common_dominator_from(6u64, @enter[..], @immediate[..], @depth[..], @reloads_13[..]) == 0u32);
+    require_ok(|dominance|::lowest_common_dominator_from(6u64, @enter[..], @immediate[..], @depth[..], @reloads_3_unreach[..]) == |dominance|::DOM_NO_BLOCK);
+
+    // Predecessor CSR for b0..b5: preds(0)=[], preds(1)=[0], preds(2)=[0], preds(3)=[2], preds(4)=[2], preds(5)=[].
+    let pred_offsets: [u64; 7] = [0u64, 0u64, 1u64, 2u64, 3u64, 4u64, 4u64];
+    let pred_targets: [u64; 4] = [0u64, 0u64, 2u64, 2u64];
+    let no_clobbers: [bool8; 6] = [false, false, false, false, false, false];
+    let depth_zero: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let no_flags: [bool8; 6] = [false, false, false, false, false, false];
+    mutable visited: [bool8; 6];
+    mutable stack: [u64; 6];
+
+    // Positive: reloads in b3 & b4 sink def spill store from b0 down to LCD b2.
+    require_ok(|call_boundary|::find_single_def_sunk_spill_block(
+        6u64,
+        0u64,
+        true,
+        false,
+        false,
+        false,
+        false,
+        |call_boundary|::CB_NO_BLOCK,
+        @reloads_34[..],
+        @no_clobbers[..],
+        @depth_zero[..],
+        @no_flags[..],
+        @no_flags[..],
+        @enter[..],
+        @exit[..],
+        @immediate[..],
+        @depth[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == 2u64);
+
+    // Negative 1: feeds_local_spill_store blocks sinking to preserve Store64 coalescing.
+    require_ok(|call_boundary|::find_single_def_sunk_spill_block(
+        6u64,
+        0u64,
+        true,
+        false,
+        false,
+        false,
+        true,
+        |call_boundary|::CB_NO_BLOCK,
+        @reloads_34[..],
+        @no_clobbers[..],
+        @depth_zero[..],
+        @no_flags[..],
+        @no_flags[..],
+        @enter[..],
+        @exit[..],
+        @immediate[..],
+        @depth[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |call_boundary|::CB_NO_BLOCK);
+
+    // Negative 2: target inside deeper loop without clobber (depth 1 > def depth 0) refused.
+    let deeper_target: [u32; 6] = [0u32, 0u32, 1u32, 1u32, 1u32, 0u32];
+    require_ok(|call_boundary|::find_single_def_sunk_spill_block(
+        6u64,
+        0u64,
+        true,
+        false,
+        false,
+        false,
+        false,
+        |call_boundary|::CB_NO_BLOCK,
+        @reloads_34[..],
+        @no_clobbers[..],
+        @deeper_target[..],
+        @no_flags[..],
+        @no_flags[..],
+        @enter[..],
+        @exit[..],
+        @immediate[..],
+        @depth[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |call_boundary|::CB_NO_BLOCK);
+
+    // Positive 2: clobbering target at loop depth == def loop depth (1 <= 1) is allowed!
+    let clobber_at_2: [bool8; 6] = [false, false, true, false, false, false];
+    let same_loop_depth: [u32; 6] = [1u32, 1u32, 1u32, 1u32, 1u32, 0u32];
+    require_ok(|call_boundary|::find_single_def_sunk_spill_block(
+        6u64,
+        0u64,
+        true,
+        false,
+        false,
+        false,
+        false,
+        |call_boundary|::CB_NO_BLOCK,
+        @reloads_34[..],
+        @clobber_at_2[..],
+        @same_loop_depth[..],
+        @no_flags[..],
+        @no_flags[..],
+        @enter[..],
+        @exit[..],
+        @immediate[..],
+        @depth[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == 2u64);
+
+    // Negative 3: back-edge from b3 into b2 (cycle through target) refused.
+    let cyclic_pred_offsets: [u64; 7] = [0u64, 0u64, 1u64, 3u64, 4u64, 5u64, 5u64];
+    let cyclic_pred_targets: [u64; 5] = [0u64, 0u64, 3u64, 2u64, 2u64];
+    require_ok(|call_boundary|::find_single_def_sunk_spill_block(
+        6u64,
+        0u64,
+        true,
+        false,
+        false,
+        false,
+        false,
+        |call_boundary|::CB_NO_BLOCK,
+        @reloads_34[..],
+        @no_clobbers[..],
+        @depth_zero[..],
+        @no_flags[..],
+        @no_flags[..],
+        @enter[..],
+        @exit[..],
+        @immediate[..],
+        @depth[..],
+        @cyclic_pred_offsets[..],
+        @cyclic_pred_targets[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |call_boundary|::CB_NO_BLOCK);
+}

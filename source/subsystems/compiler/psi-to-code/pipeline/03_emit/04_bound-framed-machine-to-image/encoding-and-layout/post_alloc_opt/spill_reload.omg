@@ -1449,9 +1449,24 @@ public machine run_spill_reload_dataflow(
                         }
                     },
                     false -> {
-                        output_rewrites[index] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
-                        step_spill_row_analyze(row, slot_state, arch, esc, ranges);
-                        rewrite_rows(arch, register_count, rows, index + 1u64, end, esc, ranges, slot_state, output_rewrites, del_count, fwd_count)
+                        // Redundant 8-byte self-store elision: if `reg_a` already holds the exact
+                        // value of this 8-byte stack slot, storing it straight back is a no-op.
+                        match row.rewritable && row.kind == SR_ROW_STORE_SP && row.slot_size == 8u8 && row.reg_a != sp_register && (row.reg_a as u64) < register_count
+                                && slot_state_has_key(slot_state, row.reg_a, SlotKey { offset: row.slot_offset, size: 8u8 }) {
+                            true -> {
+                                output_rewrites[index] = SpillRewriteOut { kind: REWRITE_DELETE, src_reg: row.reg_a, dst_reg: row.reg_a };
+                                let next_del: u64 = match del_count < 18446744073709551615u64 {
+                                    true -> del_count + 1u64,
+                                    false -> del_count
+                                };
+                                rewrite_rows(arch, register_count, rows, index + 1u64, end, esc, ranges, slot_state, output_rewrites, next_del, fwd_count)
+                            },
+                            false -> {
+                                output_rewrites[index] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
+                                step_spill_row_analyze(row, slot_state, arch, esc, ranges);
+                                rewrite_rows(arch, register_count, rows, index + 1u64, end, esc, ranges, slot_state, output_rewrites, del_count, fwd_count)
+                            }
+                        }
                     }
                 }
             },
@@ -2992,6 +3007,1820 @@ public machine promote_loop_invariant_reloads_with_escape(
                         }
                     }
                 }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Wave 8: `div`/`idiv` & `movw` stack-store matchers, write-once duplicate
+// stack-slot redirection, and CFG-wide backward dead stack-store elimination.
+// Mirrors `spill_reload.rs::{is_x86_64_reg_only_div, match_x86_64_mov16_stack_store,
+// dedup_write_once_stack_slots, eliminate_dead_stack_stores}`.
+// =========================================================================
+
+// Register-only `div`/`idiv r32|r64` (`[REX]? 0xf7 /6|/7`, mod==3).
+// Touches no stack memory and modifies only `rax`/`rdx` + flags.
+public machine is_x86_64_reg_only_div(
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match bytes.length == 2u64 {
+        true -> {
+            let modrm: u8 = bytes[1u64];
+            bytes[0u64] == 0xf7u8 && (modrm >> 6u8) == 3u8 && (((modrm >> 3u8) & 7u8) == 6u8 || ((modrm >> 3u8) & 7u8) == 7u8)
+        },
+        false ->
+            match bytes.length == 3u64 {
+                true -> {
+                    let modrm: u8 = bytes[2u64];
+                    (bytes[0u64] & 0xf0u8) == 0x40u8 && bytes[1u64] == 0xf7u8 && (modrm >> 6u8) == 3u8 && (((modrm >> 3u8) & 7u8) == 6u8 || ((modrm >> 3u8) & 7u8) == 7u8)
+                },
+                false -> false
+            }
+    };
+    outcome
+}
+
+// 16-bit SP-relative store `movw r16, disp(%rsp)` (`0x66 [0x40|0x44]? 0x89 modrm 0x24 disp`).
+public machine match_x86_64_mov16_stack_store(
+    bytes: @[u8]
+) -> X86MemMatch {
+    let none: X86MemMatch = X86MemMatch { matched: false, reg: 0u8, disp: 0i64 };
+    let outcome: X86MemMatch = match bytes.length < 4u64 || bytes[0u64] != 0x66u8 {
+        true -> none,
+        false -> {
+            let has_rex: bool8 = bytes[1u64] == 0x40u8 || bytes[1u64] == 0x44u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[1u64],
+                false -> 0u8
+            };
+            let op_index: u64 = match has_rex {
+                true -> 2u64,
+                false -> 1u64
+            };
+            match bytes.length < op_index + 3u64 {
+                true -> none,
+                false -> {
+                    let opcode: u8 = bytes[op_index];
+                    let modrm: u8 = bytes[op_index + 1u64];
+                    let sib: u8 = bytes[op_index + 2u64];
+                    let disp_index: u64 = op_index + 3u64;
+                    let disp_len: u64 = bytes.length - disp_index;
+                    let mode: u8 = modrm >> 6u8;
+                    let register: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                    match opcode == 0x89u8 && (modrm & 7u8) == 4u8 && sib == 0x24u8 {
+                        false -> none,
+                        true ->
+                            match {
+                                mode == 0u8 && disp_len == 0u64 -> X86MemMatch { matched: true, reg: register, disp: 0i64 },
+                                mode == 1u8 && disp_len == 1u64 -> {
+                                    let disp_byte: u8 = bytes[disp_index];
+                                    let disp8: i64 = match disp_byte < 128u8 {
+                                        true -> disp_byte as i64,
+                                        false -> (disp_byte as i64) - 256i64
+                                    };
+                                    X86MemMatch { matched: true, reg: register, disp: disp8 }
+                                },
+                                mode == 2u8 && disp_len == 4u64 -> {
+                                    let raw: u32 = (bytes[disp_index] as u32) | ((bytes[disp_index + 1u64] as u32) << 8u32) | ((bytes[disp_index + 2u64] as u32) << 16u32) | ((bytes[disp_index + 3u64] as u32) << 24u32);
+                                    let disp32: i64 = match raw < 2147483648u32 {
+                                        true -> raw as i64,
+                                        false -> (raw as i64) - 4294967296i64
+                                    };
+                                    X86MemMatch { matched: true, reg: register, disp: disp32 }
+                                },
+                                _ -> none
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// --- Write-once duplicate 8-byte stack-slot redirection (`dedup_write_once_stack_slots`) ---
+
+public const DEDUP_NO_SLOT: u64 = 18446744073709551615u64;
+
+public data WriteOnceSlotRecord [copy] {
+    slot: SlotKey;
+    def_block: u64;
+    def_row: u64;
+    write_count: u32;
+    read_count: u32;
+    store_rewritable: bool8;
+    overlapped_write: bool8;
+    unrewritable_read: bool8;
+}
+
+public data SlotRedirectOut [copy] {
+    redirected: bool8;
+    target_offset: i32;
+}
+
+public data DedupSlotsResult [copy] {
+    ok: bool8;
+    changed: bool8;
+    redirected_loads: u64;
+}
+
+machine slot_record_is_canonical(
+    record: WriteOnceSlotRecord
+) -> bool8 {
+    record.write_count == 1u32 && !record.overlapped_write
+}
+
+machine slot_record_is_redirectable(
+    record: WriteOnceSlotRecord
+) -> bool8 {
+    slot_record_is_canonical(record) && record.store_rewritable && !record.unrewritable_read && record.read_count > 0u32
+}
+
+data CollectSlotsResult [copy] {
+    ok: bool8;
+    slot_count: u64;
+}
+
+// Redirects rewritable 8-byte reads of write-once private stack slots whose unique
+// definition copies another dominating canonical 8-byte slot held in the stored register.
+// Works over caller-supplied slices with zero fixed slot capacity cap.
+public machine dedup_write_once_stack_slots_into(
+    blocks: @[SpillBlockSpec],
+    rows: @[SpillRowSpec],
+    in_init: @[bool8],
+    in_states: @[SlotState],
+    esc: StackEscapeSummary,
+    ranges: @[EscapeRange],
+    range_count: u64,
+    slot_scratch: @mutable [WriteOnceSlotRecord],
+    redirect_scratch: @mutable [u64],
+    out_redirects: @mutable [SlotRedirectOut]
+) -> DedupSlotsResult
+    requires
+    blocks.length <= in_init.length &&
+    blocks.length <= in_states.length && range_count <= ranges.length && slot_scratch.length <= redirect_scratch.length && rows.length <= out_redirects.length
+{
+    let no_change: DedupSlotsResult = DedupSlotsResult { ok: true, changed: false, redirected_loads: 0u64 };
+    let fail_res: DedupSlotsResult = DedupSlotsResult { ok: false, changed: false, redirected_loads: 0u64 };
+    clear_redirects(out_redirects, rows.length, 0u64);
+    let outcome: DedupSlotsResult = match esc.unknown_escape || blocks.length == 0u64 {
+        true -> no_change,
+        false -> {
+            let collected: CollectSlotsResult = collect_all_blocks(blocks, rows, esc, ranges, range_count, slot_scratch, 0u64, 0u64);
+            match !collected.ok {
+                true -> fail_res,
+                false ->
+                    match collected.slot_count < 2u64 || collected.slot_count > slot_scratch.length {
+                        true -> no_change,
+                        false -> {
+                            let slot_count: u64 = collected.slot_count;
+                            mark_overlaps_and_unrewritable(blocks, rows, esc, ranges, range_count, slot_scratch, slot_count, 0u64);
+                            mark_self_overlaps(slot_scratch, slot_count, 0u64);
+                            init_redirect_table(redirect_scratch, slot_count, 0u64);
+                            let found: bool8 = find_redirects_blocks(
+                                blocks,
+                                rows,
+                                in_init,
+                                in_states,
+                                esc,
+                                ranges,
+                                @slot_scratch[..],
+                                slot_count,
+                                redirect_scratch,
+                                0u64,
+                                false
+                            );
+                            match !found {
+                                true -> no_change,
+                                false -> {
+                                    resolve_chains(redirect_scratch, slot_count, 0u64);
+                                    let rewritten: u64 = rewrite_redirected_loads(
+                                        rows,
+                                        esc,
+                                        ranges,
+                                        range_count,
+                                        @slot_scratch[..],
+                                        @redirect_scratch[..],
+                                        slot_count,
+                                        out_redirects,
+                                        0u64,
+                                        0u64
+                                    );
+                                    DedupSlotsResult {
+                                        ok: true,
+                                        changed: rewritten > 0u64,
+                                        redirected_loads: rewritten
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine clear_redirects(
+        output: @mutable [SlotRedirectOut],
+        count: u64,
+        index: u64
+    )
+        requires count <= output.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                output[index] = SlotRedirectOut { redirected: false, target_offset: 0i32 };
+                clear_redirects(output, count, index + 1u64)
+            }
+        };
+    }
+
+    machine find_slot_record(
+        records: @[WriteOnceSlotRecord],
+        count: u64,
+        offset: i32,
+        index: u64
+    ) -> u64
+        requires count <= records.length && index <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
+            false -> DEDUP_NO_SLOT,
+            true ->
+                match records[index].slot.offset == offset {
+                    true -> index,
+                    false -> find_slot_record(records, count, offset, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine collect_block_rows(
+        rows: @[SpillRowSpec],
+        block_index: u64,
+        row_start: u64,
+        row_end: u64,
+        row_index: u64,
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        records: @mutable [WriteOnceSlotRecord],
+        slot_count: u64
+    ) -> CollectSlotsResult
+        requires row_start <= row_index && row_index <= row_end && row_end <= rows.length && range_count <= ranges.length && slot_count <= records.length
+        ensures result.slot_count <= records.length
+        terminates by row_end - row_index
+    {
+        let outcome: CollectSlotsResult = match row_index < row_end {
+            false -> CollectSlotsResult { ok: true, slot_count: slot_count },
+            true -> {
+                let row: SpillRowSpec = rows[row_index];
+                let bad_sp: bool8 = row.kind == SR_ROW_BARRIER_OR_SP_WRITE || (row.kind == SR_ROW_WRITE_GPRS && (row.written_mask & 16u32) != 0u32)
+                    || (row.kind == SR_ROW_MOV_REG && (row.reg_a == X86_RSP || row.reg_b == X86_RSP));
+                match bad_sp {
+                    true -> CollectSlotsResult { ok: false, slot_count: slot_count },
+                    false ->
+                        match row.kind == SR_ROW_STORE_SP {
+                            true -> {
+                                let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                                match row.slot_size == 8u8 && is_slot_non_escaping_sorted(esc, ranges, range_count, key) {
+                                    false ->
+                                        collect_block_rows(
+                                            rows,
+                                            block_index,
+                                            row_start,
+                                            row_end,
+                                            row_index + 1u64,
+                                            esc,
+                                            ranges,
+                                            range_count,
+                                            records,
+                                            slot_count
+                                        ),
+                                    true -> {
+                                        let found: u64 = find_slot_record(@records[..], slot_count, row.slot_offset, 0u64);
+                                        match found != DEDUP_NO_SLOT && found < records.length {
+                                            true -> {
+                                                let existing: WriteOnceSlotRecord = records[found];
+                                                let next_writes: u32 = match existing.write_count < 4294967295u32 {
+                                                    true -> existing.write_count + 1u32,
+                                                    false -> existing.write_count
+                                                };
+                                                records[found] = WriteOnceSlotRecord {
+                                                    slot: existing.slot,
+                                                    def_block: existing.def_block,
+                                                    def_row: existing.def_row,
+                                                    write_count: next_writes,
+                                                    read_count: existing.read_count,
+                                                    store_rewritable: existing.store_rewritable && row.rewritable,
+                                                    overlapped_write: existing.overlapped_write,
+                                                    unrewritable_read: existing.unrewritable_read
+                                                };
+                                                collect_block_rows(
+                                                    rows,
+                                                    block_index,
+                                                    row_start,
+                                                    row_end,
+                                                    row_index + 1u64,
+                                                    esc,
+                                                    ranges,
+                                                    range_count,
+                                                    records,
+                                                    slot_count
+                                                )
+                                            },
+                                            false ->
+                                                match slot_count < records.length {
+                                                    false -> CollectSlotsResult { ok: false, slot_count: slot_count },
+                                                    true -> {
+                                                        records[slot_count] = WriteOnceSlotRecord {
+                                                            slot: key,
+                                                            def_block: block_index,
+                                                            def_row: row_index - row_start,
+                                                            write_count: 1u32,
+                                                            read_count: 0u32,
+                                                            store_rewritable: row.rewritable,
+                                                            overlapped_write: false,
+                                                            unrewritable_read: false
+                                                        };
+                                                        collect_block_rows(
+                                                            rows,
+                                                            block_index,
+                                                            row_start,
+                                                            row_end,
+                                                            row_index + 1u64,
+                                                            esc,
+                                                            ranges,
+                                                            range_count,
+                                                            records,
+                                                            slot_count + 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            false -> collect_block_rows(rows, block_index, row_start, row_end, row_index + 1u64, esc, ranges, range_count, records, slot_count)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_all_blocks(
+        blocks: @[SpillBlockSpec],
+        rows: @[SpillRowSpec],
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        records: @mutable [WriteOnceSlotRecord],
+        block_index: u64,
+        slot_count: u64
+    ) -> CollectSlotsResult
+        requires range_count <= ranges.length && block_index <=
+        blocks.length && slot_count <= records.length
+        ensures result.slot_count <= records.length
+        terminates by
+        blocks.length - block_index
+    {
+        let outcome: CollectSlotsResult = match block_index < blocks.length {
+            false -> CollectSlotsResult { ok: true, slot_count: slot_count },
+            true -> {
+                let block: SpillBlockSpec = blocks[block_index];
+                match block.row_start <= rows.length && block.row_len <= rows.length - block.row_start {
+                    false -> CollectSlotsResult { ok: false, slot_count: slot_count },
+                    true -> {
+                        let step: CollectSlotsResult = collect_block_rows(
+                            rows,
+                            block_index,
+                            block.row_start,
+                            block.row_start + block.row_len,
+                            block.row_start,
+                            esc,
+                            ranges,
+                            range_count,
+                            records,
+                            slot_count
+                        );
+                        match !step.ok {
+                            true -> step,
+                            false -> collect_all_blocks(blocks, rows, esc, ranges, range_count, records, block_index + 1u64, step.slot_count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine mark_overlapping_records(
+        records: @mutable [WriteOnceSlotRecord],
+        slot_count: u64,
+        offset: i64,
+        size: u8,
+        mark_write: bool8,
+        index: u64
+    )
+        requires slot_count <= records.length && index <= slot_count
+        terminates by slot_count - index
+    {
+        match index < slot_count {
+            false -> {},
+            true -> {
+                let rec: WriteOnceSlotRecord = records[index];
+                match slot_overlaps(rec.slot, offset, size) {
+                    true -> {
+                        records[index] = WriteOnceSlotRecord {
+                            slot: rec.slot,
+                            def_block: rec.def_block,
+                            def_row: rec.def_row,
+                            write_count: rec.write_count,
+                            read_count: rec.read_count,
+                            store_rewritable: rec.store_rewritable,
+                            overlapped_write: rec.overlapped_write || mark_write,
+                            unrewritable_read: rec.unrewritable_read || !mark_write
+                        };
+                    },
+                    false -> {}
+                };
+                mark_overlapping_records(records, slot_count, offset, size, mark_write, index + 1u64)
+            }
+        };
+    }
+
+    machine mark_overlaps_rows(
+        rows: @[SpillRowSpec],
+        row_index: u64,
+        row_end: u64,
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        records: @mutable [WriteOnceSlotRecord],
+        slot_count: u64
+    )
+        requires row_index <= row_end && row_end <= rows.length && range_count <= ranges.length && slot_count <= records.length
+        terminates by row_end - row_index
+    {
+        match row_index < row_end {
+            false -> {},
+            true -> {
+                let row: SpillRowSpec = rows[row_index];
+                match row.kind == SR_ROW_STORE_SP {
+                    true -> {
+                        let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                        match !(row.slot_size == 8u8 && is_slot_non_escaping_sorted(esc, ranges, range_count, key)) {
+                            true -> mark_overlapping_records(records, slot_count, row.slot_offset as i64, row.slot_size, true, 0u64),
+                            false -> {}
+                        };
+                    },
+                    false ->
+                        match row.kind == SR_ROW_LOAD_SP {
+                            true -> {
+                                let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                                match row.rewritable && row.slot_size == 8u8 && is_slot_non_escaping_sorted(esc, ranges, range_count, key) {
+                                    true -> {
+                                        let found: u64 = find_slot_record(@records[..], slot_count, row.slot_offset, 0u64);
+                                        match found != DEDUP_NO_SLOT && found < slot_count {
+                                            true -> {
+                                                let existing: WriteOnceSlotRecord = records[found];
+                                                let next_reads: u32 = match existing.read_count < 4294967295u32 {
+                                                    true -> existing.read_count + 1u32,
+                                                    false -> existing.read_count
+                                                };
+                                                records[found] = WriteOnceSlotRecord {
+                                                    slot: existing.slot,
+                                                    def_block: existing.def_block,
+                                                    def_row: existing.def_row,
+                                                    write_count: existing.write_count,
+                                                    read_count: next_reads,
+                                                    store_rewritable: existing.store_rewritable,
+                                                    overlapped_write: existing.overlapped_write,
+                                                    unrewritable_read: existing.unrewritable_read
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> mark_overlapping_records(records, slot_count, row.slot_offset as i64, row.slot_size, false, 0u64)
+                                };
+                            },
+                            false -> {}
+                        }
+                };
+                mark_overlaps_rows(rows, row_index + 1u64, row_end, esc, ranges, range_count, records, slot_count)
+            }
+        };
+    }
+
+    machine mark_overlaps_and_unrewritable(
+        blocks: @[SpillBlockSpec],
+        rows: @[SpillRowSpec],
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        records: @mutable [WriteOnceSlotRecord],
+        slot_count: u64,
+        block_index: u64
+    )
+        requires range_count <= ranges.length && slot_count <= records.length && block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        match block_index < blocks.length {
+            false -> {},
+            true -> {
+                let block: SpillBlockSpec = blocks[block_index];
+                match block.row_start <= rows.length && block.row_len <= rows.length - block.row_start {
+                    true -> mark_overlaps_rows(rows, block.row_start, block.row_start + block.row_len, esc, ranges, range_count, records, slot_count),
+                    false -> {}
+                };
+                mark_overlaps_and_unrewritable(blocks, rows, esc, ranges, range_count, records, slot_count, block_index + 1u64)
+            }
+        };
+    }
+
+    machine mark_self_overlaps_inner(
+        records: @mutable [WriteOnceSlotRecord],
+        slot_count: u64,
+        left_index: u64,
+        right_index: u64
+    )
+        requires slot_count <= records.length && left_index < slot_count && right_index <= slot_count
+        terminates by slot_count - right_index
+    {
+        match right_index < slot_count {
+            false -> {},
+            true -> {
+                let left_rec: WriteOnceSlotRecord = records[left_index];
+                let right_rec: WriteOnceSlotRecord = records[right_index];
+                match slot_overlaps(left_rec.slot, right_rec.slot.offset as i64, right_rec.slot.size) {
+                    true -> {
+                        records[left_index].overlapped_write = true;
+                        records[right_index].overlapped_write = true;
+                    },
+                    false -> {}
+                };
+                mark_self_overlaps_inner(records, slot_count, left_index, right_index + 1u64)
+            }
+        };
+    }
+
+    machine mark_self_overlaps(
+        records: @mutable [WriteOnceSlotRecord],
+        slot_count: u64,
+        left_index: u64
+    )
+        requires slot_count <= records.length && left_index <= slot_count
+        terminates by slot_count - left_index
+    {
+        match left_index < slot_count {
+            false -> {},
+            true -> {
+                mark_self_overlaps_inner(records, slot_count, left_index, left_index + 1u64);
+                mark_self_overlaps(records, slot_count, left_index + 1u64)
+            }
+        };
+    }
+
+    machine init_redirect_table(
+        redirects: @mutable [u64],
+        slot_count: u64,
+        index: u64
+    )
+        requires slot_count <= redirects.length && index <= slot_count
+        terminates by slot_count - index
+    {
+        match index < slot_count {
+            false -> {},
+            true -> {
+                redirects[index] = DEDUP_NO_SLOT;
+                init_redirect_table(redirects, slot_count, index + 1u64)
+            }
+        };
+    }
+
+    machine find_redirects_in_block(
+        rows: @[SpillRowSpec],
+        block_index: u64,
+        row_start: u64,
+        row_end: u64,
+        row_index: u64,
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        records: @[WriteOnceSlotRecord],
+        slot_count: u64,
+        slot_state: @mutable SlotState,
+        redirects: @mutable [u64],
+        found_any: bool8
+    ) -> bool8
+        requires row_start <= row_index && row_index <= row_end && row_end <= rows.length && slot_count <= records.length && slot_count <= redirects.length
+        terminates by row_end - row_index
+    {
+        let outcome: bool8 = match row_index < row_end {
+            false -> found_any,
+            true -> {
+                let row: SpillRowSpec = rows[row_index];
+                let rel_row: u64 = row_index - row_start;
+                let did_redirect: bool8 = match row.kind == SR_ROW_STORE_SP && row.slot_size == 8u8 && (row.reg_a as u64) < MAX_REGS {
+                    false -> false,
+                    true -> {
+                        let bit: u32 = REG_BITS[row.reg_a as u64];
+                        match (slot_state.occupied & bit) != 0u32 && slot_state.sizes[row.reg_a as u64] == 8u8 {
+                            false -> false,
+                            true -> {
+                                let source_offset: i32 = slot_state.offsets[row.reg_a as u64];
+                                let index_b: u64 = find_slot_record(records, slot_count, row.slot_offset, 0u64);
+                                let index_a: u64 = find_slot_record(records, slot_count, source_offset, 0u64);
+                                match index_b != DEDUP_NO_SLOT && index_a != DEDUP_NO_SLOT && index_b != index_a && index_b < slot_count && index_a < slot_count {
+                                    false -> false,
+                                    true -> {
+                                        let rec_a: WriteOnceSlotRecord = records[index_a];
+                                        let rec_b: WriteOnceSlotRecord = records[index_b];
+                                        let dominates_write: bool8 = (rec_a.def_block == 0u64 && (rec_b.def_block != 0u64 || rec_a.def_row < rec_b.def_row))
+                                            || (rec_a.def_block == rec_b.def_block && rec_a.def_row < rec_b.def_row);
+                                        match slot_record_is_canonical(rec_a) && slot_record_is_redirectable(rec_b) && rec_b.def_block == block_index
+                                                && rec_b.def_row == rel_row && dominates_write {
+                                            true -> {
+                                                redirects[index_b] = index_a;
+                                                true
+                                            },
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                step_spill_row_analyze(row, slot_state, |target_profile|::ARCH_X86_64, esc, ranges);
+                find_redirects_in_block(
+                    rows,
+                    block_index,
+                    row_start,
+                    row_end,
+                    row_index + 1u64,
+                    esc,
+                    ranges,
+                    records,
+                    slot_count,
+                    slot_state,
+                    redirects,
+                    found_any || did_redirect
+                )
+            }
+        };
+        outcome
+    }
+
+    machine find_redirects_blocks(
+        blocks: @[SpillBlockSpec],
+        rows: @[SpillRowSpec],
+        in_init: @[bool8],
+        in_states: @[SlotState],
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        records: @[WriteOnceSlotRecord],
+        slot_count: u64,
+        redirects: @mutable [u64],
+        block_index: u64,
+        found_any: bool8
+    ) -> bool8
+        requires
+        blocks.length <= in_init.length &&
+        blocks.length <= in_states.length && slot_count <= records.length && slot_count <= redirects.length && block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        let outcome: bool8 = match block_index < blocks.length {
+            false -> found_any,
+            true -> {
+                let block: SpillBlockSpec = blocks[block_index];
+                let step_found: bool8 = match block.row_start <= rows.length && block.row_len <= rows.length - block.row_start {
+                    false -> false,
+                    true -> {
+                        mutable slot_state: SlotState = match blocks.length == 1u64 || !in_init[block_index] {
+                            true -> slot_state_empty(),
+                            false -> in_states[block_index]
+                        };
+                        find_redirects_in_block(
+                            rows,
+                            block_index,
+                            block.row_start,
+                            block.row_start + block.row_len,
+                            block.row_start,
+                            esc,
+                            ranges,
+                            records,
+                            slot_count,
+                            @mutable slot_state,
+                            redirects,
+                            false
+                        )
+                    }
+                };
+                find_redirects_blocks(
+                    blocks,
+                    rows,
+                    in_init,
+                    in_states,
+                    esc,
+                    ranges,
+                    records,
+                    slot_count,
+                    redirects,
+                    block_index + 1u64,
+                    found_any || step_found
+                )
+            }
+        };
+        outcome
+    }
+
+    machine follow_redirect_chain(
+        redirects: @[u64],
+        slot_count: u64,
+        origin: u64,
+        current: u64,
+        steps_left: u64
+    ) -> u64
+        requires slot_count <= redirects.length
+        terminates by steps_left
+    {
+        let outcome: u64 = match steps_left == 0u64 || current >= slot_count {
+            true -> current,
+            false -> {
+                let next: u64 = redirects[current];
+                match next == DEDUP_NO_SLOT || next >= slot_count {
+                    true -> current,
+                    false ->
+                        match next == origin {
+                            true -> origin,
+                            false -> follow_redirect_chain(redirects, slot_count, origin, next, steps_left - 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine resolve_chains(
+        redirects: @mutable [u64],
+        slot_count: u64,
+        index: u64
+    )
+        requires slot_count <= redirects.length && index <= slot_count
+        terminates by slot_count - index
+    {
+        match index < slot_count {
+            false -> {},
+            true -> {
+                let start_target: u64 = redirects[index];
+                match start_target != DEDUP_NO_SLOT && start_target < slot_count {
+                    true -> {
+                        let resolved: u64 = follow_redirect_chain(@redirects[..], slot_count, index, start_target, slot_count);
+                        redirects[index] = match resolved != index {
+                            true -> resolved,
+                            false -> DEDUP_NO_SLOT
+                        };
+                    },
+                    false -> {}
+                };
+                resolve_chains(redirects, slot_count, index + 1u64)
+            }
+        };
+    }
+
+    machine rewrite_redirected_loads(
+        rows: @[SpillRowSpec],
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        records: @[WriteOnceSlotRecord],
+        redirects: @[u64],
+        slot_count: u64,
+        output: @mutable [SlotRedirectOut],
+        row_index: u64,
+        rewritten_count: u64
+    ) -> u64
+        requires range_count <= ranges.length
+            && slot_count <= records.length
+            && slot_count <= redirects.length
+            && rows.length <= output.length
+            && row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        let outcome: u64 = match row_index < rows.length {
+            false -> rewritten_count,
+            true -> {
+                let row: SpillRowSpec = rows[row_index];
+                let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                let did_rewrite: bool8 = match row.rewritable && row.kind == SR_ROW_LOAD_SP && row.slot_size == 8u8 && is_slot_non_escaping_sorted(
+                        esc,
+                        ranges,
+                        range_count,
+                        key
+                    ) {
+                    false -> false,
+                    true -> {
+                        let slot_index: u64 = find_slot_record(records, slot_count, row.slot_offset, 0u64);
+                        match slot_index != DEDUP_NO_SLOT && slot_index < slot_count {
+                            false -> false,
+                            true -> {
+                                let target_index: u64 = redirects[slot_index];
+                                match target_index != DEDUP_NO_SLOT && target_index < slot_count {
+                                    false -> false,
+                                    true -> {
+                                        output[row_index] = SlotRedirectOut {
+                                            redirected: true,
+                                            target_offset: records[target_index].slot.offset
+                                        };
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let next_count: u64 = match did_rewrite && rewritten_count < 18446744073709551615u64 {
+                    true -> rewritten_count + 1u64,
+                    false -> rewritten_count
+                };
+                rewrite_redirected_loads(rows, esc, ranges, range_count, records, redirects, slot_count, output, row_index + 1u64, next_count)
+            }
+        };
+        outcome
+    }
+}
+
+// --- CFG-wide backward dead stack-store elimination (`eliminate_dead_stack_stores`) ---
+
+public const DSE_ROW_NOP_OR_BRANCH: u8 = 0u8;
+public const DSE_ROW_CALL: u8 = 1u8;
+public const DSE_ROW_EXIT: u8 = 2u8;
+public const DSE_ROW_LOAD_SP: u8 = 3u8;
+public const DSE_ROW_STORE_SP: u8 = 4u8;
+public const DSE_ROW_RMW_SP: u8 = 5u8;
+public const DSE_ROW_BARRIER_OR_SP_WRITE: u8 = 6u8;
+
+public data DeadStackRowSpec [copy] {
+    kind: u8;
+    rewritable: bool8;
+    slot_offset: i32;
+    slot_size: u8;
+}
+
+public data DeadStackBlockSpec [copy] {
+    row_start: u64;
+    row_len: u64;
+    succ_start: u64;
+    succ_len: u64;
+    untracked_exit: bool8;
+}
+
+public data DeadStackDseResult [copy] {
+    ok: bool8;
+    changed: bool8;
+    deleted_count: u64;
+}
+
+// CFG-wide backward dead-store elimination over provably non-escaping stack slots
+// using caller-provided dynamic `u64` bitset slices (`words = (slot_count + 63) / 64`).
+// Mirrors `spill_reload.rs::eliminate_dead_stack_stores` 1:1 with zero fixed slot cap.
+public machine eliminate_dead_stack_stores_into(
+    arch: u8,
+    blocks: @[DeadStackBlockSpec],
+    rows: @[DeadStackRowSpec],
+    succs: @[u64],
+    esc: StackEscapeSummary,
+    ranges: @[EscapeRange],
+    range_count: u64,
+    tracked_scratch: @mutable [SlotKey],
+    live_in_words: @mutable [u64],
+    live_out_words: @mutable [u64],
+    current_words: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    work_queue: @mutable [u64],
+    in_queue: @mutable [bool8],
+    out_deleted: @mutable [bool8]
+) -> DeadStackDseResult
+    requires range_count <= ranges.length &&
+    blocks.length <= in_queue.length &&
+    blocks.length < pred_offsets.length && succs.length <= pred_targets.length && rows.length <= out_deleted.length && work_queue.length >= 1u64
+{
+    let no_change: DeadStackDseResult = DeadStackDseResult { ok: true, changed: false, deleted_count: 0u64 };
+    let fail_res: DeadStackDseResult = DeadStackDseResult { ok: false, changed: false, deleted_count: 0u64 };
+    zero_deleted(out_deleted, rows.length, 0u64);
+    let arch_ok: bool8 = arch == |target_profile|::ARCH_X86_64 || arch == |target_profile|::ARCH_AARCH64;
+    let outcome: DeadStackDseResult = match !arch_ok {
+        true -> fail_res,
+        false ->
+            match esc.unknown_escape || blocks.length == 0u64 {
+                true -> no_change,
+                false -> {
+                    let slot_count: u64 = collect_tracked_slots(rows, esc, ranges, range_count, tracked_scratch, 0u64, 0u64);
+                    match slot_count == 0u64 {
+                        true -> no_change,
+                        false -> {
+                            let words: u64 = (slot_count - 1u64) / 64u64 + 1u64;
+                            let total_words: u64 = blocks.length *| words;
+                            match words > current_words.length || total_words > live_in_words.length || total_words > live_out_words.length || blocks.length > work_queue.length {
+                                true -> fail_res,
+                                false -> {
+                                    let pred_ok: bool8 = build_pred_csr(blocks, succs, pred_offsets, pred_targets);
+                                    match !pred_ok {
+                                        true -> fail_res,
+                                        false -> {
+                                            zero_u64_slice(live_in_words, total_words, 0u64);
+                                            zero_u64_slice(live_out_words, total_words, 0u64);
+                                            seed_reverse_worklist(blocks.length, work_queue, in_queue, 0u64);
+                                            let budget: u64 = match blocks.length <= 1048576u64 {
+                                                true -> blocks.length * 64u64 + 64u64,
+                                                false -> 67108864u64
+                                            };
+                                            let conv: bool8 = dse_fixpoint(
+                                                blocks,
+                                                rows,
+                                                succs,
+                                                @tracked_scratch[..],
+                                                slot_count,
+                                                words,
+                                                live_in_words,
+                                                live_out_words,
+                                                current_words,
+                                                @pred_offsets[..],
+                                                @pred_targets[..],
+                                                work_queue,
+                                                in_queue,
+                                                0u64,
+                                                blocks.length,
+                                                budget
+                                            );
+                                            match !conv {
+                                                true -> fail_res,
+                                                false -> {
+                                                    let deleted: u64 = delete_dead_stores_all_blocks(
+                                                        blocks,
+                                                        rows,
+                                                        esc,
+                                                        ranges,
+                                                        range_count,
+                                                        @tracked_scratch[..],
+                                                        slot_count,
+                                                        words,
+                                                        @live_out_words[..],
+                                                        current_words,
+                                                        out_deleted,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    DeadStackDseResult { ok: true, changed: deleted > 0u64, deleted_count: deleted }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine zero_deleted(
+        buffer: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                buffer[index] = false;
+                zero_deleted(buffer, count, index + 1u64)
+            }
+        };
+    }
+
+    machine zero_u64_slice(
+        buffer: @mutable [u64],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                buffer[index] = 0u64;
+                zero_u64_slice(buffer, count, index + 1u64)
+            }
+        };
+    }
+
+    machine find_tracked_slot(
+        tracked: @[SlotKey],
+        count: u64,
+        key: SlotKey,
+        index: u64
+    ) -> u64
+        requires count <= tracked.length && index <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
+            false -> DEDUP_NO_SLOT,
+            true ->
+                match tracked[index].offset == key.offset && tracked[index].size == key.size {
+                    true -> index,
+                    false -> find_tracked_slot(tracked, count, key, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine collect_tracked_slots(
+        rows: @[DeadStackRowSpec],
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        tracked: @mutable [SlotKey],
+        row_index: u64,
+        slot_count: u64
+    ) -> u64
+        requires range_count <= ranges.length && row_index <= rows.length && slot_count <= tracked.length
+        ensures result <= tracked.length
+        terminates by rows.length - row_index
+    {
+        let outcome: u64 = match row_index < rows.length {
+            false -> slot_count,
+            true -> {
+                let row: DeadStackRowSpec = rows[row_index];
+                let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                match row.rewritable && row.kind == DSE_ROW_STORE_SP && row.slot_size > 0u8 && is_slot_non_escaping_sorted(esc, ranges, range_count, key) {
+                    false -> collect_tracked_slots(rows, esc, ranges, range_count, tracked, row_index + 1u64, slot_count),
+                    true ->
+                        match find_tracked_slot(@tracked[..], slot_count, key, 0u64) == DEDUP_NO_SLOT && slot_count < tracked.length {
+                            true -> {
+                                tracked[slot_count] = key;
+                                collect_tracked_slots(rows, esc, ranges, range_count, tracked, row_index + 1u64, slot_count + 1u64)
+                            },
+                            false -> collect_tracked_slots(rows, esc, ranges, range_count, tracked, row_index + 1u64, slot_count)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bit_for_index(
+        slot_index: u64
+    ) -> u64 {
+        1u64 << (slot_index % 64u64)
+    }
+
+    machine mark_all_slot_bits_loop(
+        bits: @mutable [u64],
+        words: u64,
+        slot_count: u64,
+        word_index: u64
+    )
+        requires words <= bits.length && word_index <= words
+        terminates by words - word_index
+    {
+        match word_index < words {
+            false -> {},
+            true -> {
+                let is_last: bool8 = word_index + 1u64 == words;
+                let rem: u64 = slot_count % 64u64;
+                bits[word_index] = match is_last && rem != 0u64 {
+                    true -> (1u64 << rem) - 1u64,
+                    false -> 18446744073709551615u64
+                };
+                mark_all_slot_bits_loop(bits, words, slot_count, word_index + 1u64)
+            }
+        };
+    }
+
+    machine set_overlapping_bits_loop(
+        bits: @mutable [u64],
+        tracked: @[SlotKey],
+        slot_count: u64,
+        offset: i64,
+        size: u8,
+        index: u64
+    )
+        requires slot_count <= tracked.length && index <= slot_count
+        terminates by slot_count - index
+    {
+        match index < slot_count {
+            false -> {},
+            true -> {
+                let word_index: u64 = index / 64u64;
+                match word_index < bits.length && slot_overlaps(tracked[index], offset, size) {
+                    true -> {
+                        bits[word_index] = bits[word_index] | bit_for_index(index);
+                    },
+                    false -> {}
+                };
+                set_overlapping_bits_loop(bits, tracked, slot_count, offset, size, index + 1u64)
+            }
+        };
+    }
+
+    machine clear_covered_bits_loop(
+        bits: @mutable [u64],
+        tracked: @[SlotKey],
+        slot_count: u64,
+        offset: i64,
+        size: u8,
+        index: u64
+    )
+        requires slot_count <= tracked.length && index <= slot_count
+        terminates by slot_count - index
+    {
+        match index < slot_count {
+            false -> {},
+            true -> {
+                let write_end: i64 = match offset > 9223372036854775551i64 {
+                    true -> 9223372036854775807i64,
+                    false -> offset + (size as i64)
+                };
+                let slot_key: SlotKey = tracked[index];
+                let slot_start: i64 = slot_key.offset as i64;
+                let slot_end: i64 = slot_start + (slot_key.size as i64);
+                let word_index: u64 = index / 64u64;
+                match word_index < bits.length && slot_start >= offset && slot_end <= write_end {
+                    true -> {
+                        bits[word_index] = bits[word_index] & ~bit_for_index(index);
+                    },
+                    false -> {}
+                };
+                clear_covered_bits_loop(bits, tracked, slot_count, offset, size, index + 1u64)
+            }
+        };
+    }
+
+    machine step_backward_row(
+        row: DeadStackRowSpec,
+        live: @mutable [u64],
+        words: u64,
+        tracked: @[SlotKey],
+        slot_count: u64
+    )
+        requires words <= live.length && slot_count <= tracked.length
+    {
+        match {
+            row.kind == DSE_ROW_NOP_OR_BRANCH || row.kind == DSE_ROW_CALL -> {},
+            row.kind == DSE_ROW_EXIT -> zero_u64_slice(live, words, 0u64),
+            row.kind == DSE_ROW_LOAD_SP || row.kind == DSE_ROW_RMW_SP ->
+                set_overlapping_bits_loop(live, tracked, slot_count, row.slot_offset as i64, row.slot_size, 0u64),
+            row.kind == DSE_ROW_STORE_SP && row.slot_size > 0u8 ->
+                clear_covered_bits_loop(live, tracked, slot_count, row.slot_offset as i64, row.slot_size, 0u64),
+            _ -> mark_all_slot_bits_loop(live, words, slot_count, 0u64)
+        };
+    }
+
+    machine step_block_backward_loop(
+        rows: @[DeadStackRowSpec],
+        row_start: u64,
+        row_end: u64,
+        live: @mutable [u64],
+        words: u64,
+        tracked: @[SlotKey],
+        slot_count: u64
+    )
+        requires row_start <= row_end && row_end <= rows.length && words <= live.length && slot_count <= tracked.length
+        terminates by row_end - row_start
+    {
+        match row_end == row_start {
+            true -> {},
+            false -> {
+                let row_index: u64 = row_end - 1u64;
+                step_backward_row(rows[row_index], live, words, tracked, slot_count);
+                step_block_backward_loop(rows, row_start, row_index, live, words, tracked, slot_count)
+            }
+        };
+    }
+
+    machine build_pred_csr(
+        blocks: @[DeadStackBlockSpec],
+        succs: @[u64],
+        pred_offsets: @mutable [u64],
+        pred_targets: @mutable [u64]
+    ) -> bool8
+        requires
+        blocks.length < pred_offsets.length && succs.length <= pred_targets.length
+    {
+        zero_u64_slice(pred_offsets, blocks.length + 1u64, 0u64);
+        let count_ok: bool8 = count_preds_blocks(blocks, succs, pred_offsets, 0u64);
+        let outcome: bool8 = match !count_ok {
+            true -> false,
+            false -> {
+                prefix_sum_pred_offsets(pred_offsets, blocks.length, 0u64);
+                let scattered_ok: bool8 = scatter_preds_blocks(blocks, succs, pred_offsets, pred_targets, 0u64);
+                shift_pred_offsets_down(pred_offsets, blocks.length);
+                scattered_ok
+            }
+        };
+        outcome
+
+        machine count_succs_range(
+            succs: @[u64],
+            block_count: u64,
+            s_idx: u64,
+            s_end: u64,
+            pred_offsets: @mutable [u64]
+        ) -> bool8
+            requires s_idx <= s_end && s_end <= succs.length && block_count < pred_offsets.length
+            terminates by s_end - s_idx
+        {
+            let outcome: bool8 = match s_idx < s_end {
+                false -> true,
+                true -> {
+                    let target: u64 = succs[s_idx];
+                    match target < block_count {
+                        false -> false,
+                        true -> {
+                            pred_offsets[target + 1u64] = pred_offsets[target + 1u64] +| 1u64;
+                            count_succs_range(succs, block_count, s_idx + 1u64, s_end, pred_offsets)
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine count_preds_blocks(
+            blocks: @[DeadStackBlockSpec],
+            succs: @[u64],
+            pred_offsets: @mutable [u64],
+            block_index: u64
+        ) -> bool8
+            requires
+            blocks.length < pred_offsets.length && block_index <=
+            blocks.length
+            terminates by
+            blocks.length - block_index
+        {
+            let outcome: bool8 = match block_index < blocks.length {
+                false -> true,
+                true -> {
+                    let block: DeadStackBlockSpec = blocks[block_index];
+                    match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
+                        false -> false,
+                        true ->
+                            match count_succs_range(succs, blocks.length, block.succ_start, block.succ_start + block.succ_len, pred_offsets) {
+                                false -> false,
+                                true -> count_preds_blocks(blocks, succs, pred_offsets, block_index + 1u64)
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine prefix_sum_pred_offsets(
+            pred_offsets: @mutable [u64],
+            block_count: u64,
+            index: u64
+        )
+            requires block_count < pred_offsets.length && index <= block_count
+            terminates by block_count - index
+        {
+            match index < block_count {
+                false -> {},
+                true -> {
+                    pred_offsets[index + 1u64] = pred_offsets[index + 1u64] +| pred_offsets[index];
+                    prefix_sum_pred_offsets(pred_offsets, block_count, index + 1u64)
+                }
+            };
+        }
+
+        machine scatter_succs_range(
+            succs: @[u64],
+            block_count: u64,
+            source_block: u64,
+            s_idx: u64,
+            s_end: u64,
+            pred_offsets: @mutable [u64],
+            pred_targets: @mutable [u64]
+        ) -> bool8
+            requires s_idx <= s_end && s_end <= succs.length && block_count < pred_offsets.length
+            terminates by s_end - s_idx
+        {
+            let outcome: bool8 = match s_idx < s_end {
+                false -> true,
+                true -> {
+                    let target: u64 = succs[s_idx];
+                    match target < block_count {
+                        false -> false,
+                        true -> {
+                            let write_pos: u64 = pred_offsets[target];
+                            match write_pos < pred_targets.length {
+                                false -> false,
+                                true -> {
+                                    pred_targets[write_pos] = source_block;
+                                    pred_offsets[target] = write_pos + 1u64;
+                                    scatter_succs_range(succs, block_count, source_block, s_idx + 1u64, s_end, pred_offsets, pred_targets)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scatter_preds_blocks(
+            blocks: @[DeadStackBlockSpec],
+            succs: @[u64],
+            pred_offsets: @mutable [u64],
+            pred_targets: @mutable [u64],
+            block_index: u64
+        ) -> bool8
+            requires
+            blocks.length < pred_offsets.length && block_index <=
+            blocks.length
+            terminates by
+            blocks.length - block_index
+        {
+            let outcome: bool8 = match block_index < blocks.length {
+                false -> true,
+                true -> {
+                    let block: DeadStackBlockSpec = blocks[block_index];
+                    match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
+                        false -> false,
+                        true ->
+                            match scatter_succs_range(
+                                    succs,
+                                    blocks.length,
+                                    block_index,
+                                    block.succ_start,
+                                    block.succ_start + block.succ_len,
+                                    pred_offsets,
+                                    pred_targets
+                                ) {
+                                false -> false,
+                                true -> scatter_preds_blocks(blocks, succs, pred_offsets, pred_targets, block_index + 1u64)
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine shift_pred_offsets_down(
+            pred_offsets: @mutable [u64],
+            remaining: u64
+        )
+            requires remaining < pred_offsets.length
+            terminates by remaining
+        {
+            match remaining == 0u64 {
+                true -> {
+                    pred_offsets[0u64] = 0u64;
+                },
+                false -> {
+                    pred_offsets[remaining] = pred_offsets[remaining - 1u64];
+                    shift_pred_offsets_down(pred_offsets, remaining - 1u64)
+                }
+            };
+        }
+    }
+
+    machine seed_reverse_worklist(
+        block_count: u64,
+        wq: @mutable [u64],
+        inq: @mutable [bool8],
+        index: u64
+    )
+        requires block_count <= wq.length && block_count <= inq.length && index <= block_count
+        terminates by block_count - index
+    {
+        match index < block_count {
+            false -> {},
+            true -> {
+                let block_id: u64 = (block_count - 1u64) - index;
+                wq[index] = block_id;
+                inq[block_id] = true;
+                seed_reverse_worklist(block_count, wq, inq, index + 1u64)
+            }
+        };
+    }
+
+    machine or_word_ranges(
+        dest: @mutable [u64],
+        dest_base: u64,
+        src: @[u64],
+        src_base: u64,
+        words: u64,
+        word_index: u64
+    )
+        requires dest_base <= dest.length && words <= dest.length - dest_base && src_base <= src.length && words <= src.length - src_base && word_index <= words
+        terminates by words - word_index
+    {
+        match word_index < words {
+            false -> {},
+            true -> {
+                dest[dest_base + word_index] = dest[dest_base + word_index] | src[src_base + word_index];
+                or_word_ranges(dest, dest_base, src, src_base, words, word_index + 1u64)
+            }
+        };
+    }
+
+    machine union_succ_live_in(
+        succs: @[u64],
+        block_count: u64,
+        s_idx: u64,
+        s_end: u64,
+        words: u64,
+        live_in: @[u64],
+        live_out: @mutable [u64],
+        out_base: u64
+    ) -> bool8
+        requires s_idx <= s_end && s_end <= succs.length && out_base <= live_out.length && words <= live_out.length - out_base
+        terminates by s_end - s_idx
+    {
+        let outcome: bool8 = match s_idx < s_end {
+            false -> true,
+            true -> {
+                let succ: u64 = succs[s_idx];
+                let succ_base: u64 = succ *| words;
+                match succ < block_count && succ_base <= live_in.length && words <= live_in.length - succ_base {
+                    false -> false,
+                    true -> {
+                        or_word_ranges(live_out, out_base, live_in, succ_base, words, 0u64);
+                        union_succ_live_in(succs, block_count, s_idx + 1u64, s_end, words, live_in, live_out, out_base)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_words(
+        src: @[u64],
+        src_base: u64,
+        dst: @mutable [u64],
+        dst_base: u64,
+        words: u64,
+        word_index: u64
+    )
+        requires src_base <= src.length && words <= src.length - src_base && dst_base <= dst.length && words <= dst.length - dst_base && word_index <= words
+        terminates by words - word_index
+    {
+        match word_index < words {
+            false -> {},
+            true -> {
+                dst[dst_base + word_index] = src[src_base + word_index];
+                copy_words(src, src_base, dst, dst_base, words, word_index + 1u64)
+            }
+        };
+    }
+
+    machine words_differ_and_update(
+        dst: @mutable [u64],
+        dst_base: u64,
+        src: @[u64],
+        words: u64,
+        word_index: u64,
+        changed: bool8
+    ) -> bool8
+        requires dst_base <= dst.length && words <= dst.length - dst_base && words <= src.length && word_index <= words
+        terminates by words - word_index
+    {
+        let outcome: bool8 = match word_index < words {
+            false -> changed,
+            true -> {
+                let new_word: u64 = src[word_index];
+                let diff: bool8 = dst[dst_base + word_index] != new_word;
+                dst[dst_base + word_index] = new_word;
+                words_differ_and_update(dst, dst_base, src, words, word_index + 1u64, changed || diff)
+            }
+        };
+        outcome
+    }
+
+    machine push_preds_to_queue(
+        pred_targets: @[u64],
+        p_idx: u64,
+        p_end: u64,
+        block_count: u64,
+        wq: @mutable [u64],
+        inq: @mutable [bool8],
+        q_head: u64,
+        q_len: u64
+    ) -> WorklistPushResult
+        requires p_idx <= p_end && p_end <= pred_targets.length && block_count <= inq.length && wq.length >= 1u64 && q_head < wq.length && q_len <= wq.length
+        ensures result.q_len <= wq.length
+        terminates by p_end - p_idx
+    {
+        let outcome: WorklistPushResult = match p_idx < p_end {
+            false -> WorklistPushResult { ok: true, q_len: q_len },
+            true -> {
+                let pred: u64 = pred_targets[p_idx];
+                match pred < block_count {
+                    false -> WorklistPushResult { ok: false, q_len: q_len },
+                    true ->
+                        match inq[pred] {
+                            true -> push_preds_to_queue(pred_targets, p_idx + 1u64, p_end, block_count, wq, inq, q_head, q_len),
+                            false ->
+                                match q_len < wq.length {
+                                    false -> WorklistPushResult { ok: false, q_len: q_len },
+                                    true -> {
+                                        let slot: u64 = match q_head < wq.length - q_len {
+                                            true -> q_head + q_len,
+                                            false -> q_len - (wq.length - q_head)
+                                        };
+                                        inq[pred] = true;
+                                        wq[slot] = pred;
+                                        push_preds_to_queue(pred_targets, p_idx + 1u64, p_end, block_count, wq, inq, q_head, q_len + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dse_fixpoint(
+        blocks: @[DeadStackBlockSpec],
+        rows: @[DeadStackRowSpec],
+        succs: @[u64],
+        tracked: @[SlotKey],
+        slot_count: u64,
+        words: u64,
+        live_in: @mutable [u64],
+        live_out: @mutable [u64],
+        current: @mutable [u64],
+        pred_offsets: @[u64],
+        pred_targets: @[u64],
+        wq: @mutable [u64],
+        inq: @mutable [bool8],
+        q_head: u64,
+        q_len: u64,
+        steps: u64
+    ) -> bool8
+        requires slot_count <= tracked.length && words <= current.length &&
+        blocks.length < pred_offsets.length &&
+        blocks.length <= inq.length && wq.length >= 1u64 && q_head < wq.length && q_len <= wq.length
+        terminates by steps
+    {
+        let outcome: bool8 = match {
+            q_len == 0u64 -> true,
+            steps == 0u64 -> false,
+            _ -> {
+                let block_index: u64 = wq[q_head];
+                let next_head: u64 = match q_head + 1u64 < wq.length {
+                    true -> q_head + 1u64,
+                    false -> 0u64
+                };
+                let popped_len: u64 = q_len - 1u64;
+                let base: u64 = block_index *| words;
+                match block_index < blocks.length && base <= live_out.length && words <= live_out.length - base && base <= live_in.length && words <= live_in.length - base {
+                    false -> false,
+                    true -> {
+                        inq[block_index] = false;
+                        let block: DeadStackBlockSpec = blocks[block_index];
+                        match block.row_start <= rows.length && block.row_len <= rows.length - block.row_start && block.succ_start <= succs.length
+                                && block.succ_len <= succs.length - block.succ_start {
+                            false -> false,
+                            true -> {
+                                zero_u64_slice(current, words, 0u64);
+                                copy_words(@current[..], 0u64, live_out, base, words, 0u64);
+                                let out_ok: bool8 = match block.untracked_exit {
+                                    true -> {
+                                        mark_all_slot_bits_loop(current, words, slot_count, 0u64);
+                                        copy_words(@current[..], 0u64, live_out, base, words, 0u64);
+                                        true
+                                    },
+                                    false ->
+                                        union_succ_live_in(
+                                            succs,
+                                            blocks.length,
+                                            block.succ_start,
+                                            block.succ_start + block.succ_len,
+                                            words,
+                                            @live_in[..],
+                                            live_out,
+                                            base
+                                        )
+                                };
+                                match !out_ok {
+                                    true -> false,
+                                    false -> {
+                                        copy_words(@live_out[..], base, current, 0u64, words, 0u64);
+                                        step_block_backward_loop(rows, block.row_start, block.row_start + block.row_len, current, words, tracked, slot_count);
+                                        let did_change: bool8 = words_differ_and_update(live_in, base, @current[..], words, 0u64, false);
+                                        match !did_change {
+                                            true ->
+                                                dse_fixpoint(
+                                                    blocks,
+                                                    rows,
+                                                    succs,
+                                                    tracked,
+                                                    slot_count,
+                                                    words,
+                                                    live_in,
+                                                    live_out,
+                                                    current,
+                                                    pred_offsets,
+                                                    pred_targets,
+                                                    wq,
+                                                    inq,
+                                                    next_head,
+                                                    popped_len,
+                                                    steps - 1u64
+                                                ),
+                                            false -> {
+                                                let pred_start: u64 = pred_offsets[block_index];
+                                                let pred_end: u64 = pred_offsets[block_index + 1u64];
+                                                match pred_start <= pred_end && pred_end <= pred_targets.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let pushed: WorklistPushResult = push_preds_to_queue(
+                                                            pred_targets,
+                                                            pred_start,
+                                                            pred_end,
+                                                            blocks.length,
+                                                            wq,
+                                                            inq,
+                                                            next_head,
+                                                            popped_len
+                                                        );
+                                                        match pushed.ok {
+                                                            false -> false,
+                                                            true ->
+                                                                dse_fixpoint(
+                                                                    blocks,
+                                                                    rows,
+                                                                    succs,
+                                                                    tracked,
+                                                                    slot_count,
+                                                                    words,
+                                                                    live_in,
+                                                                    live_out,
+                                                                    current,
+                                                                    pred_offsets,
+                                                                    pred_targets,
+                                                                    wq,
+                                                                    inq,
+                                                                    next_head,
+                                                                    pushed.q_len,
+                                                                    steps - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine delete_dead_in_block(
+        rows: @[DeadStackRowSpec],
+        row_start: u64,
+        row_end: u64,
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        tracked: @[SlotKey],
+        slot_count: u64,
+        words: u64,
+        live: @mutable [u64],
+        out_deleted: @mutable [bool8],
+        deleted_count: u64
+    ) -> u64
+        requires row_start <= row_end
+            && row_end <= rows.length
+            && range_count <= ranges.length
+            && slot_count <= tracked.length
+            && words <= live.length
+            && rows.length <= out_deleted.length
+        terminates by row_end - row_start
+    {
+        let outcome: u64 = match row_end == row_start {
+            true -> deleted_count,
+            false -> {
+                let row_index: u64 = row_end - 1u64;
+                let row: DeadStackRowSpec = rows[row_index];
+                let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                let is_dead_store: bool8 = match row.rewritable && row.kind == DSE_ROW_STORE_SP && row.slot_size > 0u8 && is_slot_non_escaping_sorted(
+                        esc,
+                        ranges,
+                        range_count,
+                        key
+                    ) {
+                    false -> false,
+                    true -> {
+                        let slot_index: u64 = find_tracked_slot(tracked, slot_count, key, 0u64);
+                        match slot_index != DEDUP_NO_SLOT && (slot_index / 64u64) < words {
+                            true -> (live[slot_index / 64u64] & bit_for_index(slot_index)) == 0u64,
+                            false -> false
+                        }
+                    }
+                };
+                match is_dead_store {
+                    true -> {
+                        out_deleted[row_index] = true;
+                        let next_del: u64 = match deleted_count < 18446744073709551615u64 {
+                            true -> deleted_count + 1u64,
+                            false -> deleted_count
+                        };
+                        delete_dead_in_block(rows, row_start, row_index, esc, ranges, range_count, tracked, slot_count, words, live, out_deleted, next_del)
+                    },
+                    false -> {
+                        step_backward_row(row, live, words, tracked, slot_count);
+                        delete_dead_in_block(rows, row_start, row_index, esc, ranges, range_count, tracked, slot_count, words, live, out_deleted, deleted_count)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine delete_dead_stores_all_blocks(
+        blocks: @[DeadStackBlockSpec],
+        rows: @[DeadStackRowSpec],
+        esc: StackEscapeSummary,
+        ranges: @[EscapeRange],
+        range_count: u64,
+        tracked: @[SlotKey],
+        slot_count: u64,
+        words: u64,
+        live_out: @[u64],
+        current: @mutable [u64],
+        out_deleted: @mutable [bool8],
+        block_index: u64,
+        deleted_total: u64
+    ) -> u64
+        requires range_count <= ranges.length && slot_count <= tracked.length && words <= current.length && rows.length <= out_deleted.length && block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        let outcome: u64 = match block_index < blocks.length {
+            false -> deleted_total,
+            true -> {
+                let block: DeadStackBlockSpec = blocks[block_index];
+                let base: u64 = block_index *| words;
+                let next_total: u64 = match block.row_start <= rows.length && block.row_len <= rows.length - block.row_start && base <= live_out.length
+                        && words <= live_out.length - base {
+                    false -> deleted_total,
+                    true -> {
+                        copy_words(live_out, base, current, 0u64, words, 0u64);
+                        delete_dead_in_block(
+                            rows,
+                            block.row_start,
+                            block.row_start + block.row_len,
+                            esc,
+                            ranges,
+                            range_count,
+                            tracked,
+                            slot_count,
+                            words,
+                            current,
+                            out_deleted,
+                            deleted_total
+                        )
+                    }
+                };
+                delete_dead_stores_all_blocks(
+                    blocks,
+                    rows,
+                    esc,
+                    ranges,
+                    range_count,
+                    tracked,
+                    slot_count,
+                    words,
+                    live_out,
+                    current,
+                    out_deleted,
+                    block_index + 1u64,
+                    next_total
+                )
             }
         };
         outcome

@@ -555,6 +555,9 @@ machine retain_written_if_src(
 
 // 1:1 port of the backward per-block dead-store elimination scan (lines 1675-1852)
 // using caller-owned `clipped_scratch` for range coverage checks.
+// When `term_accepts_edge_prov` is true (an `EdgeTransfer` block whose terminator
+// is a `Jump` accepting merged provenance), stores carrying `provenance.edges`
+// transfer their edge provenance onto the terminator instead of blocking DSE.
 public machine eliminate_dead_stores_in_block_into(
     insts: @[DseInstruction],
     inst_count: u64,
@@ -573,11 +576,51 @@ public machine eliminate_dead_stores_in_block_into(
 ) -> DseBlockResult
     requires inst_count <= insts.length
 {
+    eliminate_dead_stores_in_block_with_edge_prov_into(
+        insts,
+        inst_count,
+        term_accepts_prov,
+        false,
+        has_host_inst,
+        is_entry_pre_escape_block,
+        entry_first_escape,
+        escaped,
+        never_elide,
+        addr_clean,
+        slot_reads,
+        has_protected_origin,
+        written_scratch,
+        clipped_scratch,
+        deleted_out
+    )
+}
+
+public machine eliminate_dead_stores_in_block_with_edge_prov_into(
+    insts: @[DseInstruction],
+    inst_count: u64,
+    term_accepts_prov: bool8,
+    term_accepts_edge_prov: bool8,
+    has_host_inst: bool8,
+    is_entry_pre_escape_block: bool8,
+    entry_first_escape: @[u64],
+    escaped: @[bool8],
+    never_elide: @[bool8],
+    addr_clean: @[bool8],
+    slot_reads: @[ReadByteRange],
+    has_protected_origin: @[bool8],
+    written_scratch: @mutable [|local_slot_forwarding|::WrittenByteRange],
+    clipped_scratch: @mutable [|local_slot_forwarding|::ClippedInterval],
+    deleted_out: @mutable [bool8]
+) -> DseBlockResult
+    requires inst_count <= insts.length
+{
     let can_merge_prov: bool8 = term_accepts_prov || has_host_inst;
+    let can_transfer_edges_to_term: bool8 = term_accepts_prov && term_accepts_edge_prov;
     step(
         insts,
         inst_count,
         term_accepts_prov,
+        can_transfer_edges_to_term,
         has_host_inst,
         can_merge_prov,
         is_entry_pre_escape_block,
@@ -650,6 +693,7 @@ public machine eliminate_dead_stores_in_block_into(
         instructions: @[DseInstruction],
         instruction_count: u64,
         term_accepts_prov: bool8,
+        can_transfer_edges_to_term: bool8,
         has_host_instruction: bool8,
         can_merge_prov: bool8,
         is_entry_pre_escape_block: bool8,
@@ -688,6 +732,7 @@ public machine eliminate_dead_stores_in_block_into(
                             instructions,
                             instruction_count,
                             term_accepts_prov,
+                            can_transfer_edges_to_term,
                             has_host_instruction,
                             can_merge_prov,
                             is_entry_pre_escape_block,
@@ -729,6 +774,7 @@ public machine eliminate_dead_stores_in_block_into(
                                     instructions,
                                     instruction_count,
                                     term_accepts_prov,
+                                    can_transfer_edges_to_term,
                                     has_host_instruction,
                                     can_merge_prov,
                                     is_entry_pre_escape_block,
@@ -764,6 +810,7 @@ public machine eliminate_dead_stores_in_block_into(
                                             instructions,
                                             instruction_count,
                                             term_accepts_prov,
+                                            can_transfer_edges_to_term,
                                             has_host_instruction,
                                             can_merge_prov,
                                             is_entry_pre_escape_block,
@@ -792,6 +839,7 @@ public machine eliminate_dead_stores_in_block_into(
                                                     instructions,
                                                     instruction_count,
                                                     term_accepts_prov,
+                                                    can_transfer_edges_to_term,
                                                     has_host_instruction,
                                                     can_merge_prov,
                                                     is_entry_pre_escape_block,
@@ -821,6 +869,7 @@ public machine eliminate_dead_stores_in_block_into(
                                                             instructions,
                                                             instruction_count,
                                                             term_accepts_prov,
+                                                            can_transfer_edges_to_term,
                                                             has_host_instruction,
                                                             can_merge_prov,
                                                             is_entry_pre_escape_block,
@@ -857,10 +906,11 @@ public machine eliminate_dead_stores_in_block_into(
                                                         let is_zero_bytes: bool8 = instruction.kind == DSE_INST_ZERO_BYTES;
                                                         let clobbers_ok: bool8 = !instruction.has_clobbers || is_zero_bytes;
                                                         let id_slot: u64 = instruction.inst_id as u64;
+                                                        let edge_prov_ok: bool8 = !instruction.has_provenance_edges || can_transfer_edges_to_term;
+                                                        let prov_merge_ok: bool8 = can_merge_prov || (!instruction.has_nonempty_provenance && !instruction.has_provenance_edges);
                                                         let can_delete: bool8 = id_slot < deleted_output.length && (dead_unread || dead_overwritten)
                                                             && clobbers_ok && !instruction.has_implicits && !flag_at_conservative(has_protected_origin, id_slot)
-                                                            && !instruction.is_foreign_call_op && !instruction.has_provenance_edges && (can_merge_prov
-                                                            || !instruction.has_nonempty_provenance);
+                                                            && !instruction.is_foreign_call_op && edge_prov_ok && prov_merge_ok;
                                                         match can_delete {
                                                             true -> {
                                                                 deleted_output[id_slot] = true;
@@ -880,6 +930,7 @@ public machine eliminate_dead_stores_in_block_into(
                                                                     instructions,
                                                                     instruction_count,
                                                                     term_accepts_prov,
+                                                                    can_transfer_edges_to_term,
                                                                     has_host_instruction,
                                                                     can_merge_prov,
                                                                     is_entry_pre_escape_block,
@@ -911,6 +962,7 @@ public machine eliminate_dead_stores_in_block_into(
                                                                     instructions,
                                                                     instruction_count,
                                                                     term_accepts_prov,
+                                                                    can_transfer_edges_to_term,
                                                                     has_host_instruction,
                                                                     can_merge_prov,
                                                                     is_entry_pre_escape_block,
@@ -1015,7 +1067,49 @@ public machine cleanup_dead_pure_producers_in_block(
 ) -> u64
     requires inst_count <= insts.length
 {
-    step(insts, inst_count, can_merge_prov, is_ssa_vreg, is_entry_fixed_vreg, edge_transported, origin_attachments, live_uses, deleted, inst_count, 0u64)
+    cleanup_dead_pure_producers_in_block_with_edge_prov(
+        insts,
+        inst_count,
+        can_merge_prov,
+        false,
+        is_ssa_vreg,
+        is_entry_fixed_vreg,
+        edge_transported,
+        origin_attachments,
+        live_uses,
+        deleted
+    )
+}
+
+public machine cleanup_dead_pure_producers_in_block_with_edge_prov(
+    insts: @[DseInstruction],
+    inst_count: u64,
+    can_merge_prov: bool8,
+    term_accepts_edge_prov: bool8,
+    is_ssa_vreg: @[bool8],
+    is_entry_fixed_vreg: @[bool8],
+    edge_transported: @[bool8],
+    origin_attachments: @[OriginAttachment],
+    live_uses: @mutable [u32],
+    deleted: @mutable [bool8]
+) -> u64
+    requires inst_count <= insts.length
+{
+    let can_transfer_edges_to_term: bool8 = can_merge_prov && term_accepts_edge_prov;
+    step(
+        insts,
+        inst_count,
+        can_merge_prov,
+        can_transfer_edges_to_term,
+        is_ssa_vreg,
+        is_entry_fixed_vreg,
+        edge_transported,
+        origin_attachments,
+        live_uses,
+        deleted,
+        inst_count,
+        0u64
+    )
 
     machine decrement_use(
         live_uses: @mutable [u32],
@@ -1034,6 +1128,7 @@ public machine cleanup_dead_pure_producers_in_block(
         instructions: @[DseInstruction],
         instruction_count: u64,
         can_merge_prov: bool8,
+        can_transfer_edges_to_term: bool8,
         is_ssa_virtual_register: @[bool8],
         is_entry_fixed_virtual_register: @[bool8],
         edge_transported: @[bool8],
@@ -1056,10 +1151,12 @@ public machine cleanup_dead_pure_producers_in_block(
                 let is_pure_producer: bool8 = instruction.kind == DSE_INST_PURE_PRODUCER_1OP || instruction.kind == DSE_INST_PURE_PRODUCER_2OP;
                 let definition_slot: u64 = instruction.def_vreg as u64;
                 let zero_uses: bool8 = definition_slot < live_uses.length && live_uses[definition_slot] == 0u32;
+                let edge_prov_ok: bool8 = !instruction.has_provenance_edges || can_transfer_edges_to_term;
+                let prov_merge_ok: bool8 = can_merge_prov || (!instruction.has_nonempty_provenance && !instruction.has_provenance_edges);
                 let eligible: bool8 = id_slot < deleted.length && !already_deleted && !instruction.is_foreign_call_op && is_pure_producer && zero_uses
                     && flag_at(is_ssa_virtual_register, definition_slot) && !flag_at_conservative(is_entry_fixed_virtual_register, definition_slot)
                     && !flag_at_conservative(edge_transported, definition_slot) && !instruction.has_clobbers && !instruction.has_implicits && !instruction.has_mem_accesses
-                    && !instruction.has_provenance_edges && (can_merge_prov || !instruction.has_nonempty_provenance) && !has_other_live_origin_fast(
+                    && edge_prov_ok && prov_merge_ok && !has_other_live_origin_fast(
                     origin_attachments,
                     instruction.inst_id,
                     instruction.def_vreg,
@@ -1071,6 +1168,7 @@ public machine cleanup_dead_pure_producers_in_block(
                             instructions,
                             instruction_count,
                             can_merge_prov,
+                            can_transfer_edges_to_term,
                             is_ssa_virtual_register,
                             is_entry_fixed_virtual_register,
                             edge_transported,
@@ -1094,6 +1192,7 @@ public machine cleanup_dead_pure_producers_in_block(
                             instructions,
                             instruction_count,
                             can_merge_prov,
+                            can_transfer_edges_to_term,
                             is_ssa_virtual_register,
                             is_entry_fixed_virtual_register,
                             edge_transported,

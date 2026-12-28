@@ -9,6 +9,10 @@
 // 4. Natural-loop nesting depth computation, call-free loop member collection,
 //    unique-predecessor / call-free-`idom` preheader selection, and outermost-first
 //    disjoint loop claiming.
+// 5. Part A fixed-entry retention gate and Part C single-definition spill-store
+//    LCD sinking (`find_single_def_sunk_spill_block`).
+
+use analysis/dominance.omg;
 
 public const CB_NO_CLOBBER: u32 = 4294967295u32;
 public const CB_NO_BLOCK: u64 = 18446744073709551615u64;
@@ -400,22 +404,22 @@ machine has_post_clobber_use_step(
         false -> false,
         true -> {
             let state: BlockUseSummary = summaries[right];
-            let hit: bool8 = match
-            state.has_any_use {
-                false -> false, true -> match right == definition_block {
-                    true ->
-                        (has_definition_block_first_clobber && ((state.has_max_inst_use && state.max_inst_use_pos > definition_block_first_clobber)
-                            || state.end_of_block)) || (definition_block_has_clobber_after_definition && state.end_of_block),
-                    false ->
-                        match via_clobber_entry[right] {
-                            true -> true,
-                            false ->
-                                call_free_entry[right] && first_clobber[right] != CB_NO_CLOBBER && ((state.has_max_inst_use && state.max_inst_use_pos > first_clobber[right])
-                                    || state.end_of_block)
-                        }
-                }
-            }
-            ;
+            let hit: bool8 = match state.has_any_use {
+                false -> false,
+                true ->
+                    match right == definition_block {
+                        true ->
+                            (has_definition_block_first_clobber && ((state.has_max_inst_use && state.max_inst_use_pos > definition_block_first_clobber)
+                                || state.end_of_block)) || (definition_block_has_clobber_after_definition && state.end_of_block),
+                        false ->
+                            match via_clobber_entry[right] {
+                                true -> true,
+                                false ->
+                                    call_free_entry[right] && first_clobber[right] != CB_NO_CLOBBER && ((state.has_max_inst_use && state.max_inst_use_pos > first_clobber[right])
+                                        || state.end_of_block)
+                            }
+                    }
+            };
             match hit {
                 true -> true,
                 false ->
@@ -1742,6 +1746,294 @@ public machine claim_disjoint_hoisted_loops(
             zero_bools(claimed_scratch, 0u64, block_count);
             zero_bools(out_accepted, 0u64, candidates.length);
             claim_loops_step(candidates, 0u64, member_pool, claimed_scratch, has_unpinned, end_of_block, can_retain_end, out_accepted, 0u64)
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Part A fixed-entry gate & Part C single-definition LCD spill-store sinking
+// ---------------------------------------------------------------------------
+
+// Mirrors `call_boundary.rs` Part A fixed-entry admission:
+// `any_clobber && (def_fixed_view.is_none() || is_entry_block_start_fixed)`.
+public machine allow_part_a_call_boundary_retention(
+    any_clobber: bool8,
+    has_def_fixed_view: bool8,
+    is_block_start_def: bool8,
+    has_entry_fixed_view: bool8
+) -> bool8 {
+    let is_entry_block_start_fixed: bool8 = is_block_start_def && has_entry_fixed_view;
+    any_clobber && (!has_def_fixed_view || is_entry_block_start_fixed)
+}
+
+machine push_sink_preds_range(
+    block_count: u64,
+    pred_targets: @[u64],
+    edge_index: u64,
+    edge_end: u64,
+    visited: @mutable [bool8],
+    stack: @mutable [u64],
+    stack_pointer: u64
+) -> PushRangeResult
+    requires block_count <= visited.length
+    requires block_count <= stack.length
+    requires edge_end <= pred_targets.length
+    requires edge_index <= edge_end
+    requires stack_pointer <= block_count
+    ensures result.tail <= block_count
+    terminates by edge_end - edge_index
+{
+    let outcome: PushRangeResult = match edge_index < edge_end {
+        false -> PushRangeResult { ok: true, tail: stack_pointer },
+        true -> {
+            let pred: u64 = pred_targets[edge_index];
+            match pred < block_count {
+                false -> PushRangeResult { ok: false, tail: stack_pointer },
+                true ->
+                    match visited[pred] {
+                        true -> push_sink_preds_range(block_count, pred_targets, edge_index + 1u64, edge_end, visited, stack, stack_pointer),
+                        false ->
+                            match stack_pointer < block_count {
+                                false -> PushRangeResult { ok: false, tail: stack_pointer },
+                                true -> {
+                                    visited[pred] = true;
+                                    stack[stack_pointer] = pred;
+                                    push_sink_preds_range(block_count, pred_targets, edge_index + 1u64, edge_end, visited, stack, stack_pointer + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_sink_paths_dfs(
+    block_count: u64,
+    def_block: u64,
+    target_block: u64,
+    pressure_block: u64,
+    block_has_clobber: @[bool8],
+    block_has_edge_work: @[bool8],
+    block_has_fixed_conflict: @[bool8],
+    dom_enter: @[u32],
+    dom_exit: @[u32],
+    pred_offsets: @[u64],
+    pred_targets: @[u64],
+    visited: @mutable [bool8],
+    stack: @mutable [u64],
+    stack_pointer: u64,
+    steps_left: u64
+) -> bool8
+    requires block_count <= block_has_clobber.length
+    requires block_count <= block_has_edge_work.length
+    requires block_count <= block_has_fixed_conflict.length
+    requires block_count <= dom_enter.length
+    requires block_count <= dom_exit.length
+    requires block_count < pred_offsets.length
+    requires block_count <= visited.length
+    requires block_count <= stack.length
+    requires stack_pointer <= block_count
+    terminates by steps_left
+{
+    let outcome: bool8 = match stack_pointer == 0u64 {
+        true -> true,
+        false ->
+            match steps_left == 0u64 {
+                true -> false,
+                false -> {
+                    let next_sp: u64 = stack_pointer - 1u64;
+                    let block_index: u64 = stack[next_sp];
+                    match block_index < block_count {
+                        false -> false,
+                        true ->
+                            match block_index == def_block {
+                                true ->
+                                    verify_sink_paths_dfs(
+                                        block_count,
+                                        def_block,
+                                        target_block,
+                                        pressure_block,
+                                        block_has_clobber,
+                                        block_has_edge_work,
+                                        block_has_fixed_conflict,
+                                        dom_enter,
+                                        dom_exit,
+                                        pred_offsets,
+                                        pred_targets,
+                                        visited,
+                                        stack,
+                                        next_sp,
+                                        steps_left - 1u64
+                                    ),
+                                false -> {
+                                    let dominated_by_def: bool8 = |dominance|::dominance_dominates_from(
+                                        block_count,
+                                        dom_enter,
+                                        dom_exit,
+                                        def_block,
+                                        block_index
+                                    );
+                                    let dominated_by_target: bool8 = |dominance|::dominance_dominates_from(
+                                        block_count,
+                                        dom_enter,
+                                        dom_exit,
+                                        target_block,
+                                        block_index
+                                    );
+                                    let block_blocked: bool8 = !dominated_by_def || dominated_by_target || block_has_clobber[block_index] || pressure_block == block_index
+                                        || block_has_edge_work[block_index] || block_has_fixed_conflict[block_index];
+                                    match block_blocked {
+                                        true -> false,
+                                        false -> {
+                                            let pred_start: u64 = pred_offsets[block_index];
+                                            let pred_end: u64 = pred_offsets[block_index + 1u64];
+                                            match pred_start < pred_end && pred_end <= pred_targets.length {
+                                                false -> false,
+                                                true -> {
+                                                    let pushed: PushRangeResult = push_sink_preds_range(
+                                                        block_count,
+                                                        pred_targets,
+                                                        pred_start,
+                                                        pred_end,
+                                                        visited,
+                                                        stack,
+                                                        next_sp
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> false,
+                                                        true ->
+                                                            verify_sink_paths_dfs(
+                                                                block_count,
+                                                                def_block,
+                                                                target_block,
+                                                                pressure_block,
+                                                                block_has_clobber,
+                                                                block_has_edge_work,
+                                                                block_has_fixed_conflict,
+                                                                dom_enter,
+                                                                dom_exit,
+                                                                pred_offsets,
+                                                                pred_targets,
+                                                                visited,
+                                                                stack,
+                                                                pushed.tail,
+                                                                steps_left - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors `call_boundary.rs` Part C single-definition spill-store LCD sinking.
+// Returns the chosen sunk block index or `CB_NO_BLOCK` if sinking is refused.
+public machine find_single_def_sunk_spill_block(
+    block_count: u64,
+    def_block: u64,
+    def_matches_victim: bool8,
+    def_block_has_clobber_after_def: bool8,
+    def_block_has_edge_work: bool8,
+    def_block_has_fixed_conflict: bool8,
+    feeds_local_spill_store: bool8,
+    pressure_block: u64,
+    reload_blocks: @[u64],
+    block_has_clobber: @[bool8],
+    block_loop_depth: @[u32],
+    block_has_edge_work: @[bool8],
+    block_has_fixed_conflict: @[bool8],
+    dom_enter: @[u32],
+    dom_exit: @[u32],
+    dom_immediate: @[u32],
+    dom_depth: @[u32],
+    pred_offsets: @[u64],
+    pred_targets: @[u64],
+    visited_scratch: @mutable [bool8],
+    stack_scratch: @mutable [u64]
+) -> u64 {
+    let invalid_inputs: bool8 = !def_matches_victim || def_block_has_clobber_after_def || def_block_has_edge_work || def_block_has_fixed_conflict
+        || feeds_local_spill_store || block_count == 0u64 || def_block >= block_count || block_count == 18446744073709551615u64 || block_count > block_has_clobber.length
+        || block_count > block_loop_depth.length || block_count > block_has_edge_work.length || block_count > block_has_fixed_conflict.length
+        || block_count > dom_enter.length || block_count > dom_exit.length || block_count > dom_immediate.length || block_count > dom_depth.length
+        || block_count + 1u64 > pred_offsets.length || block_count > visited_scratch.length || block_count > stack_scratch.length;
+    let outcome: u64 = match invalid_inputs {
+        true -> CB_NO_BLOCK,
+        false -> {
+            let target_u32: u32 = |dominance|::lowest_common_dominator_from(block_count, dom_enter, dom_immediate, dom_depth, reload_blocks);
+            match target_u32 == |dominance|::DOM_NO_BLOCK {
+                true -> CB_NO_BLOCK,
+                false -> {
+                    let target: u64 = target_u32 as u64;
+                    match target >= block_count || target == def_block {
+                        true -> CB_NO_BLOCK,
+                        false -> {
+                            let def_depth: u32 = block_loop_depth[def_block];
+                            let target_depth: u32 = block_loop_depth[target];
+                            let sink_scope_allowed: bool8 = (def_depth == 0u32 && target_depth == 0u32) || (block_has_clobber[target] && target_depth <= def_depth);
+                            let dominates_target: bool8 = |dominance|::dominance_dominates_from(block_count, dom_enter, dom_exit, def_block, target);
+                            let pressure_blocked: bool8 = pressure_block == def_block || (pressure_block == target && !block_has_clobber[target]);
+                            match !dominates_target || !sink_scope_allowed || pressure_blocked {
+                                true -> CB_NO_BLOCK,
+                                false -> {
+                                    let target_pred_start: u64 = pred_offsets[target];
+                                    let target_pred_end: u64 = pred_offsets[target + 1u64];
+                                    match target_pred_start < target_pred_end && target_pred_end <= pred_targets.length {
+                                        false -> CB_NO_BLOCK,
+                                        true -> {
+                                            zero_bools(visited_scratch, 0u64, block_count);
+                                            let seeded: PushRangeResult = push_sink_preds_range(
+                                                block_count,
+                                                pred_targets,
+                                                target_pred_start,
+                                                target_pred_end,
+                                                visited_scratch,
+                                                stack_scratch,
+                                                0u64
+                                            );
+                                            match seeded.ok {
+                                                false -> CB_NO_BLOCK,
+                                                true -> {
+                                                    let fuel: u64 = block_count *| 2u64 +| 1u64;
+                                                    let paths_ok: bool8 = verify_sink_paths_dfs(
+                                                        block_count,
+                                                        def_block,
+                                                        target,
+                                                        pressure_block,
+                                                        block_has_clobber,
+                                                        block_has_edge_work,
+                                                        block_has_fixed_conflict,
+                                                        dom_enter,
+                                                        dom_exit,
+                                                        pred_offsets,
+                                                        pred_targets,
+                                                        visited_scratch,
+                                                        stack_scratch,
+                                                        seeded.tail,
+                                                        fuel
+                                                    );
+                                                    match paths_ok {
+                                                        true -> target,
+                                                        false -> CB_NO_BLOCK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     };
     outcome

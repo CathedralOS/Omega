@@ -2550,15 +2550,396 @@ machine run_region_pass1b3(
     outcome
 }
 
-// Post-fold dead-LEA cleanup (`peephole.rs:508-518`): Pass 1d (`mov + alu -> lea`)
-// or address/operand folding can leave a pure `lea` whose destination is dead.
-machine run_region_dead_lea_pass(
+// Post-fold dead pure GPR instruction cleanup (`peephole.rs:806-848`):
+// address/operand folding, spill-store elimination, or dead shifts/copies (for
+// example `mov` + `shr` overwritten before any read) can leave pure non-memory
+// GPR definitions whose written registers and (when modified) `RFLAGS` are dead.
+data PureGprLiveness [copy] {
+    is_barrier: bool8;
+    has_memory: bool8;
+    reads_gpr: u16;
+    writes_gpr: u16;
+    reads_flags: bool8;
+    writes_flags: bool8;
+    is_partial_write: bool8;
+}
+
+machine barrier_gpr_liveness(
+) -> PureGprLiveness {
+    PureGprLiveness {
+        is_barrier: true,
+        has_memory: true,
+        reads_gpr: 0xffffu16,
+        writes_gpr: 0u16,
+        reads_flags: true,
+        writes_flags: false,
+        is_partial_write: false
+    }
+}
+
+machine pure_gpr_liveness(
+    reads_gpr: u16,
+    writes_gpr: u16,
+    reads_flags: bool8,
+    writes_flags: bool8,
+    is_partial_write: bool8
+) -> PureGprLiveness {
+    PureGprLiveness {
+        is_barrier: false,
+        has_memory: false,
+        reads_gpr: reads_gpr,
+        writes_gpr: writes_gpr,
+        reads_flags: reads_flags,
+        writes_flags: writes_flags,
+        is_partial_write: is_partial_write
+    }
+}
+
+machine peephole_gpr_bit(
+    register: u8
+) -> u16 {
+    1u16 <<% ((register & 15u8) as u16)
+}
+
+machine peephole_mem_reads(
+    addr: |codec|::MemAddr
+) -> u16 {
+    let base_reg: u8 = (addr.rm_low & 7u8) | ((addr.rex_b & 1u8) <<% 3u8);
+    let outcome: u16 = match addr.has_sib {
+        false -> peephole_gpr_bit(base_reg),
+        true -> {
+            let sib_base_low: u8 = addr.sib & 7u8;
+            let sib_base: u8 = sib_base_low | ((addr.rex_b & 1u8) <<% 3u8);
+            let sib_index: u8 = ((addr.sib >> 3u8) & 7u8) | ((addr.rex_x & 1u8) <<% 3u8);
+            let base_mask: u16 = match addr.mod_bits == 0u8 && sib_base_low == 5u8 {
+                true -> 0u16,
+                false -> peephole_gpr_bit(sib_base)
+            };
+            let index_mask: u16 = match sib_index == 4u8 {
+                true -> 0u16,
+                false -> peephole_gpr_bit(sib_index)
+            };
+            base_mask | index_mask
+        }
+    };
+    outcome
+}
+
+machine match_peephole_materialize_bool(
+    bytes: @[u8]
+) -> RegMatch {
+    let no_match: RegMatch = RegMatch { matched: false, reg: 0u8 };
+    let outcome: RegMatch = match bytes.length < 6u64 || bytes.length > 8u64 {
+        true -> no_match,
+        false -> {
+            let has_set_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let set_rex: u8 = match has_set_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let set_op_index: u64 = match has_set_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match bytes.length >= set_op_index + 3u64 && bytes[set_op_index] == 0x0fu8 && bytes[set_op_index + 1u64] >= 0x90u8 && bytes[set_op_index + 1u64] <= 0x9fu8 {
+                false -> no_match,
+                true -> {
+                    let set_modrm: u8 = bytes[set_op_index + 2u64];
+                    let set_dst: u8 = (set_modrm & 7u8) | ((set_rex & 1u8) <<% 3u8);
+                    match (set_modrm >> 6u8) != 3u8 || ((set_modrm >> 3u8) & 7u8) != 0u8 || (!has_set_rex && set_dst >= 4u8) {
+                        true -> no_match,
+                        false -> {
+                            let tail_start: u64 = set_op_index + 3u64;
+                            match tail_start < bytes.length && match_movzbl_same_reg(@bytes[tail_start..], set_dst) {
+                                true -> RegMatch { matched: true, reg: set_dst },
+                                false -> no_match
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_peephole_gpr_liveness(
+    bytes: @[u8]
+) -> PureGprLiveness {
+    let imm_match: MovImmMatch = match_mov_imm_to_gpr(bytes);
+    let mat_bool: RegMatch = match_peephole_materialize_bool(bytes);
+    let outcome: PureGprLiveness = match {
+        bytes.length == 0u64 -> barrier_gpr_liveness(),
+        imm_match.matched -> pure_gpr_liveness(0u16, peephole_gpr_bit(imm_match.dst), false, false, false),
+        mat_bool.matched -> pure_gpr_liveness(0u16, peephole_gpr_bit(mat_bool.reg), true, false, false),
+        bytes[0u64] == 0xf3u8 && (bytes.length == 4u64 || bytes.length == 5u64) -> {
+            let has_rex: bool8 = (bytes[1u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[1u64],
+                false -> 0u8
+            };
+            let op_index: u64 = match has_rex {
+                true -> 2u64,
+                false -> 1u64
+            };
+            match op_index + 3u64 == bytes.length && bytes[op_index] == 0x0fu8 && (bytes[op_index + 1u64] == 0xbcu8 || bytes[op_index + 1u64] == 0xbdu8)
+                    && (bytes[op_index + 2u64] >> 6u8) == 3u8 {
+                true -> {
+                    let modrm: u8 = bytes[op_index + 2u64];
+                    let src: u8 = (modrm & 7u8) | ((rex & 1u8) <<% 3u8);
+                    let dst: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) <<% 3u8);
+                    pure_gpr_liveness(peephole_gpr_bit(src), peephole_gpr_bit(dst), false, true, false)
+                },
+                false -> barrier_gpr_liveness()
+            }
+        },
+        bytes.length == 5u64 && bytes[0u64] == 0xc4u8 && (bytes[1u64] & 31u8) == 2u8 && (bytes[4u64] >> 6u8) == 3u8 -> {
+            let inv_map: u8 = bytes[1u64] ^ 0xffu8;
+            let inv_ctrl: u8 = bytes[2u64] ^ 0xffu8;
+            let opcode: u8 = bytes[3u64];
+            let modrm: u8 = bytes[4u64];
+            let src_rm: u8 = (modrm & 7u8) | ((inv_map >> 2u8) & 8u8);
+            let dst_reg: u8 = ((modrm >> 3u8) & 7u8) | ((inv_map >> 4u8) & 8u8);
+            let vvvv: u8 = (inv_ctrl >> 3u8) & 15u8;
+            match {
+                opcode == 0xf7u8 && (bytes[2u64] & 4u8) == 0u8 && (bytes[2u64] & 3u8) != 0u8 ->
+                    pure_gpr_liveness(peephole_gpr_bit(src_rm) | peephole_gpr_bit(vvvv), peephole_gpr_bit(dst_reg), false, false, false),
+                (opcode == 0xf2u8 || opcode == 0xf5u8) && (bytes[2u64] & 7u8) == 0u8 ->
+                    pure_gpr_liveness(peephole_gpr_bit(src_rm) | peephole_gpr_bit(vvvv), peephole_gpr_bit(dst_reg), false, true, false),
+                opcode == 0xf3u8 && (bytes[2u64] & 0x87u8) == 0x80u8 && ((modrm >> 3u8) & 7u8) == 1u8 ->
+                    pure_gpr_liveness(peephole_gpr_bit(src_rm), peephole_gpr_bit(vvvv), false, true, false),
+                _ -> barrier_gpr_liveness()
+            }
+        },
+        bytes[0u64] == 0x66u8 -> barrier_gpr_liveness(),
+        _ -> decode_peephole_scalar(bytes)
+    };
+    outcome
+
+    machine decode_peephole_scalar(
+        raw: @[u8]
+    ) -> PureGprLiveness
+        requires raw.length >= 1u64
+    {
+        let has_rex: bool8 = (raw[0u64] & 0xf0u8) == 0x40u8;
+        let rex: u8 = match has_rex {
+            true -> raw[0u64],
+            false -> 0u8
+        };
+        let op_idx: u64 = match has_rex {
+            true -> 1u64,
+            false -> 0u64
+        };
+        let rex_w: bool8 = (rex & 8u8) != 0u8;
+        let rex_r: u8 = ((rex >> 2u8) & 1u8) <<% 3u8;
+        let rex_x: u8 = (rex >> 1u8) & 1u8;
+        let rex_b: u8 = (rex & 1u8) <<% 3u8;
+        let outcome: PureGprLiveness = match op_idx >= raw.length {
+            true -> barrier_gpr_liveness(),
+            false -> {
+                let op: u8 = raw[op_idx];
+                let payload_idx: u64 = op_idx + 1u64;
+                let is_alu_rr: bool8 = op == 0x01u8 || op == 0x03u8 || op == 0x09u8 || op == 0x0bu8 || op == 0x21u8 || op == 0x23u8 || op == 0x29u8
+                    || op == 0x2bu8 || op == 0x31u8 || op == 0x33u8 || op == 0x39u8 || op == 0x3bu8 || op == 0x85u8;
+                match {
+                    op == 0x8du8 && rex_w -> {
+                        let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(raw, payload_idx, rex_x, rex & 1u8);
+                        match parsed.valid && parsed.end_idx == raw.length {
+                            true -> pure_gpr_liveness(peephole_mem_reads(parsed.addr), peephole_gpr_bit(parsed.reg_low | rex_r), false, false, false),
+                            false -> barrier_gpr_liveness()
+                        }
+                    },
+                    (op == 0x89u8 || op == 0x8bu8) && payload_idx + 1u64 == raw.length && (raw[payload_idx] >> 6u8) == 3u8 -> {
+                        let modrm: u8 = raw[payload_idx];
+                        let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                        let rm: u8 = (modrm & 7u8) | rex_b;
+                        match op == 0x8bu8 {
+                            true -> pure_gpr_liveness(peephole_gpr_bit(rm), peephole_gpr_bit(reg), false, false, false),
+                            false -> pure_gpr_liveness(peephole_gpr_bit(reg), peephole_gpr_bit(rm), false, false, false)
+                        }
+                    },
+                    op == 0x8bu8 -> {
+                        let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(raw, payload_idx, rex_x, rex & 1u8);
+                        match parsed.valid && parsed.end_idx == raw.length {
+                            true ->
+                                PureGprLiveness {
+                                    is_barrier: false,
+                                    has_memory: true,
+                                    reads_gpr: peephole_mem_reads(parsed.addr),
+                                    writes_gpr: peephole_gpr_bit(parsed.reg_low | rex_r),
+                                    reads_flags: false,
+                                    writes_flags: false,
+                                    is_partial_write: false
+                                },
+                            false -> barrier_gpr_liveness()
+                        }
+                    },
+                    op == 0x89u8 -> {
+                        let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(raw, payload_idx, rex_x, rex & 1u8);
+                        match parsed.valid && parsed.end_idx == raw.length {
+                            true ->
+                                PureGprLiveness {
+                                    is_barrier: false,
+                                    has_memory: true,
+                                    reads_gpr: peephole_mem_reads(parsed.addr) | peephole_gpr_bit(parsed.reg_low | rex_r),
+                                    writes_gpr: 0u16,
+                                    reads_flags: false,
+                                    writes_flags: false,
+                                    is_partial_write: false
+                                },
+                            false -> barrier_gpr_liveness()
+                        }
+                    },
+                    op == 0x63u8 && rex_w && payload_idx + 1u64 == raw.length && (raw[payload_idx] >> 6u8) == 3u8 -> {
+                        let modrm: u8 = raw[payload_idx];
+                        let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                        let rm: u8 = (modrm & 7u8) | rex_b;
+                        pure_gpr_liveness(peephole_gpr_bit(rm), peephole_gpr_bit(reg), false, false, false)
+                    },
+                    op == 0x0fu8 && payload_idx < raw.length -> decode_peephole_0f(raw, payload_idx, has_rex, rex_r, rex_b),
+                    is_alu_rr && payload_idx + 1u64 == raw.length && (raw[payload_idx] >> 6u8) == 3u8 -> {
+                        let modrm: u8 = raw[payload_idx];
+                        let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                        let rm: u8 = (modrm & 7u8) | rex_b;
+                        let is_zero: bool8 = (op == 0x31u8 || op == 0x33u8) && reg == rm;
+                        let is_cmp: bool8 = op == 0x39u8 || op == 0x3bu8 || op == 0x85u8;
+                        let reads: u16 = match is_zero {
+                            true -> 0u16,
+                            false -> peephole_gpr_bit(reg) | peephole_gpr_bit(rm)
+                        };
+                        let writes: u16 = match {
+                            is_cmp -> 0u16,
+                            (op & 2u8) != 0u8 -> peephole_gpr_bit(reg),
+                            _ -> peephole_gpr_bit(rm)
+                        };
+                        pure_gpr_liveness(reads, writes, false, true, false)
+                    },
+                    (op == 0x81u8 || op == 0x83u8 || op == 0xc1u8) && payload_idx < raw.length && (raw[payload_idx] >> 6u8) == 3u8 -> {
+                        let imm_len: u64 = match op == 0x81u8 {
+                            true -> 4u64,
+                            false -> 1u64
+                        };
+                        let modrm: u8 = raw[payload_idx];
+                        let subop: u8 = (modrm >> 3u8) & 7u8;
+                        let rm: u8 = (modrm & 7u8) | rex_b;
+                        let shift_ok: bool8 = op != 0xc1u8 || subop == 4u8 || subop == 5u8 || subop == 7u8;
+                        match shift_ok && payload_idx + 1u64 + imm_len == raw.length {
+                            false -> barrier_gpr_liveness(),
+                            true -> {
+                                let is_cmp: bool8 = op != 0xc1u8 && subop == 7u8;
+                                let reads_carry: bool8 = op != 0xc1u8 && (subop == 2u8 || subop == 3u8);
+                                let writes: u16 = match is_cmp {
+                                    true -> 0u16,
+                                    false -> peephole_gpr_bit(rm)
+                                };
+                                let writes_flags: bool8 = match op == 0xc1u8 {
+                                    true -> {
+                                        let count_mask: u8 = match rex_w {
+                                            true -> 63u8,
+                                            false -> 31u8
+                                        };
+                                        (raw[payload_idx + 1u64] & count_mask) != 0u8
+                                    },
+                                    false -> true
+                                };
+                                pure_gpr_liveness(peephole_gpr_bit(rm), writes, reads_carry, writes_flags, false)
+                            }
+                        }
+                    },
+                    (op == 0xd1u8 || op == 0xd3u8) && payload_idx + 1u64 == raw.length && ((raw[payload_idx] & 0xf8u8) == 0xe0u8 || (raw[payload_idx] & 0xf8u8) == 0xe8u8 || (raw[payload_idx] & 0xf8u8) == 0xf8u8) -> {
+                        let rm: u8 = (raw[payload_idx] & 7u8) | rex_b;
+                        let count_reads: u16 = match op == 0xd3u8 {
+                            true -> peephole_gpr_bit(1u8),
+                            false -> 0u16
+                        };
+                        pure_gpr_liveness(peephole_gpr_bit(rm) | count_reads, peephole_gpr_bit(rm), op == 0xd3u8, true, false)
+                    },
+                    op == 0xf7u8 && rex_w && payload_idx + 1u64 == raw.length && ((raw[payload_idx] & 0xf8u8) == 0xd0u8 || (raw[payload_idx] & 0xf8u8) == 0xd8u8) -> {
+                        let rm: u8 = (raw[payload_idx] & 7u8) | rex_b;
+                        pure_gpr_liveness(peephole_gpr_bit(rm), peephole_gpr_bit(rm), false, (raw[payload_idx] & 0xf8u8) == 0xd8u8, false)
+                    },
+                    (op == 0x69u8 || op == 0x6bu8) && payload_idx < raw.length && (raw[payload_idx] >> 6u8) == 3u8 -> {
+                        let imm_len: u64 = match op == 0x69u8 {
+                            true -> 4u64,
+                            false -> 1u64
+                        };
+                        match payload_idx + 1u64 + imm_len == raw.length {
+                            false -> barrier_gpr_liveness(),
+                            true -> {
+                                let modrm: u8 = raw[payload_idx];
+                                let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                                let rm: u8 = (modrm & 7u8) | rex_b;
+                                pure_gpr_liveness(peephole_gpr_bit(rm), peephole_gpr_bit(reg), false, true, false)
+                            }
+                        }
+                    },
+                    _ -> barrier_gpr_liveness()
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_peephole_0f(
+        raw: @[u8],
+        op2_idx: u64,
+        has_rex: bool8,
+        rex_r: u8,
+        rex_b: u8
+    ) -> PureGprLiveness
+        requires op2_idx < raw.length
+    {
+        let op2: u8 = raw[op2_idx];
+        let modrm_idx: u64 = op2_idx + 1u64;
+        let has_one_modrm: bool8 = modrm_idx < raw.length && raw.length - modrm_idx == 1u64;
+        let outcome: PureGprLiveness = match {
+            op2 >= 0xc8u8 && op2 <= 0xcfu8 && modrm_idx == raw.length -> {
+                let dst: u8 = (op2 - 0xc8u8) | rex_b;
+                pure_gpr_liveness(peephole_gpr_bit(dst), peephole_gpr_bit(dst), false, false, false)
+            },
+            op2 >= 0x40u8 && op2 <= 0x4fu8 && has_one_modrm && (raw[modrm_idx] >> 6u8) == 3u8 -> {
+                let modrm: u8 = raw[modrm_idx];
+                let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                let rm: u8 = (modrm & 7u8) | rex_b;
+                pure_gpr_liveness(peephole_gpr_bit(reg) | peephole_gpr_bit(rm), peephole_gpr_bit(reg), true, false, false)
+            },
+            op2 >= 0x90u8 && op2 <= 0x9fu8 && has_one_modrm && (raw[modrm_idx] >> 6u8) == 3u8 && ((raw[modrm_idx] >> 3u8) & 7u8) == 0u8 -> {
+                let rm: u8 = (raw[modrm_idx] & 7u8) | rex_b;
+                match has_rex || rm < 4u8 {
+                    true -> pure_gpr_liveness(peephole_gpr_bit(rm), peephole_gpr_bit(rm), true, false, true),
+                    false -> barrier_gpr_liveness()
+                }
+            },
+            op2 == 0xafu8 && has_one_modrm && (raw[modrm_idx] >> 6u8) == 3u8 -> {
+                let modrm: u8 = raw[modrm_idx];
+                let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                let rm: u8 = (modrm & 7u8) | rex_b;
+                pure_gpr_liveness(peephole_gpr_bit(reg) | peephole_gpr_bit(rm), peephole_gpr_bit(reg), false, true, false)
+            },
+            (op2 == 0xb6u8 || op2 == 0xb7u8 || op2 == 0xbeu8 || op2 == 0xbfu8) && has_one_modrm && (raw[modrm_idx] >> 6u8) == 3u8 -> {
+                let modrm: u8 = raw[modrm_idx];
+                let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                let rm: u8 = (modrm & 7u8) | rex_b;
+                let byte_op: bool8 = op2 == 0xb6u8 || op2 == 0xbeu8;
+                match byte_op && !has_rex && rm >= 4u8 {
+                    true -> barrier_gpr_liveness(),
+                    false -> pure_gpr_liveness(peephole_gpr_bit(rm), peephole_gpr_bit(reg), false, false, false)
+                }
+            },
+            _ -> barrier_gpr_liveness()
+        };
+        outcome
+    }
+}
+
+machine run_region_dead_pure_gpr_pass(
     region: @mutable [|codec|::PeepholeSpanRow],
-    live_gpr_after: @[u16],
+    live_gpr_in: u16,
+    live_flags_in: bool8,
     remaining: u64,
     changed: bool8
 ) -> bool8
-    requires region.length <= live_gpr_after.length && remaining <= region.length
+    requires remaining <= region.length
     terminates by remaining
 {
     let outcome: bool8 = match remaining == 0u64 {
@@ -2566,21 +2947,40 @@ machine run_region_dead_lea_pass(
         false -> {
             let idx: u64 = remaining - 1u64;
             let row: |codec|::PeepholeSpanRow = region[idx];
-            let step_changed: bool8 = match row.len < 3u8 || row.len > 16u8 {
-                true -> false,
+            let live_gpr: u16 = live_gpr_in | (1u16 <<% 4u16);
+            match row.len == 0u8 || row.len > 16u8 {
+                true -> run_region_dead_pure_gpr_pass(region, live_gpr, live_flags_in, idx, changed),
                 false -> {
-                    let raw: @[u8] = @row.bytes[..row.len as u64];
-                    let lea_m: RegMatch = match_lea64_dst(raw);
-                    match lea_m.matched && lea_m.reg != 4u8 && lea_m.reg < 16u8 && (live_gpr_after[idx] & pass1b3_bit(lea_m.reg)) == 0u16 {
+                    let decoded: PureGprLiveness = decode_peephole_gpr_liveness(@row.bytes[..row.len as u64]);
+                    match !decoded.is_barrier {
                         true -> {
-                            clear_row(region, idx);
-                            true
+                            let written_gprs: u16 = decoded.writes_gpr & 0xffefu16;
+                            let is_dead: bool8 = !decoded.has_memory && written_gprs != 0u16 && (live_gpr & written_gprs) == 0u16 && (!decoded.writes_flags
+                                || !live_flags_in);
+                            match is_dead {
+                                true -> {
+                                    clear_row(region, idx);
+                                    run_region_dead_pure_gpr_pass(region, live_gpr, live_flags_in, idx, true)
+                                },
+                                false -> {
+                                    let cleared_gpr: u16 = match decoded.is_partial_write {
+                                        true -> live_gpr,
+                                        false -> live_gpr & (0xffffu16 ^ written_gprs)
+                                    };
+                                    let next_live_gpr: u16 = cleared_gpr | decoded.reads_gpr | (1u16 <<% 4u16);
+                                    let flags_after_write: bool8 = match decoded.writes_flags {
+                                        true -> false,
+                                        false -> live_flags_in
+                                    };
+                                    let next_live_flags: bool8 = flags_after_write || decoded.reads_flags;
+                                    run_region_dead_pure_gpr_pass(region, next_live_gpr, next_live_flags, idx, changed)
+                                }
+                            }
                         },
-                        false -> false
+                        false -> run_region_dead_pure_gpr_pass(region, 0xffffu16, true, idx, changed)
                     }
                 }
-            };
-            run_region_dead_lea_pass(region, live_gpr_after, idx, changed || step_changed)
+            }
         }
     };
     outcome
@@ -2593,7 +2993,7 @@ machine run_region_dead_lea_pass(
 // Pass 1b3 redundant `mov $imm` / dead pure GPR write elimination,
 // Pass 1d `mov+alu -> lea` when flags are dead, stack load-modify-store folding
 // (`memory_folds.omg`), Rule C load folding (`memory_folding.omg`), and post-fold
-// dead-LEA cleanup.
+// generalized backward dead pure GPR cleanup.
 public machine optimize_x86_64_region_core(
     region: @mutable [|codec|::PeepholeSpanRow],
     flag_events: @[u8],
@@ -2610,7 +3010,11 @@ public machine optimize_x86_64_region_core(
             let c1b3: bool8 = run_region_pass1b3(region, live_gpr_after, 0u16, @mutable known_val[..], 0u64, false);
             let c1d: bool8 = run_region_pass1d(region, flag_events, 0u64, flags_dead_at_end, false);
             let c2: bool8 = run_region_fold_pass(region, live_gpr_after, 0u64, false);
-            let c3: bool8 = run_region_dead_lea_pass(region, live_gpr_after, region.length, false);
+            let end_live_gpr: u16 = match region.length > 0u64 {
+                true -> live_gpr_after[region.length - 1u64],
+                false -> 0xffffu16
+            };
+            let c3: bool8 = run_region_dead_pure_gpr_pass(region, end_live_gpr, !flags_dead_at_end, region.length, false);
             c1 || c1b || c1b2 || c1b3 || c1d || c2 || c3
         }
     };
