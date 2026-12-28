@@ -61,6 +61,10 @@ use publication/sections/tables/publication_lists.omg;
 use publication/sections/entries/publication_provenance.omg;
 use publication/providers/target_records.omg;
 use publication/sections/tables/semantic_sections.omg;
+use publication/machines/encoding/machine_signatures.omg;
+use publication/machines/checks/machine_checks.omg;
+use publication/identities/structural_identities.omg;
+use streaming_columns.omg;
 
 // A published machine needs one slot in the wire module's calling and
 // identity tables. Keep publication and inspection on the same budget.
@@ -1537,6 +1541,7 @@ public data PublishedBlocks {
 }
 
 public data CanonicalPublishInput {
+    retired_machines: u64;
     candidate_count: u64;
     recursion: |recursive_calls|::Scope;
     interfaces: |interfaces|::ProgramInterfaces;
@@ -1682,7 +1687,19 @@ public data IdentityLink [copy] {
 
 // Proof summaries retain every call to a declared owner. Behavior and
 // formation rows cover all runtime calls, even undeclared external ones.
+data SummarySite [copy] {
+    target: u64;
+    boundary: bool8;
+    scalar: bool8;
+    uses_contract: bool8;
+}
+
 public data PublishedCalls {
+    // Callee edges are final below this machine ordinal.
+    known: u64;
+    site_count: u64;
+    sites: [SummarySite; CANONICAL_MAX_OPS];
+    starts: [u64; CANONICAL_MAX_MACHINES + 1];
     progress: |recursive_calls|::Summary;
     boundary_declarations: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
     summary_count: u64;
@@ -1717,7 +1734,26 @@ machine record_call(
     outcome
 }
 
+// Encoded machine headers precede their contracts in the parent column.
+// The contract names are assigned only when the last declaration arrives.
+// Child columns are packed immediately, independent of these names.
+data BodyColumns {
+    state: |streaming_columns|::Stream;
+    pages: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
+    // The two spans share the semantic byte budget. Each behavior is
+    // immediately followed by its machine header.
+    records: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
+    header_starts: [u64; CANONICAL_MAX_MACHINES];
+    ends: [u64; CANONICAL_MAX_MACHINES];
+    used: u64;
+    retired: u64;
+}
+
 public data CanonicalPublishScratch {
+    columns: BodyColumns;
+    origins: |machine_signatures|::Origins;
+    empty_frame: [bool8; CANONICAL_MAX_MACHINES];
+    local_terminates: [bool8; CANONICAL_MAX_MACHINES];
     calls: PublishedCalls;
     schema_keys: |interfaces|::SchemaKeys;
     calling_keys: |policies|::IdentityKeys;
@@ -1821,6 +1857,7 @@ public machine guarded_crash_sites(
 public machine reset_publish_input(
     input: @mutable CanonicalPublishInput
 ) {
+    input.retired_machines = 0;
     input.exhausted = false;
     input.entry = |prefix|::CallableEntry::None;
     |recursive_calls|::reset(@mutable input.recursion);
@@ -3468,6 +3505,33 @@ public machine push_parameter_place(
     outcome
 }
 
+// A forward signature owns its parameter record before its body wave starts.
+// Allocate the corresponding place in this wave's body coordinates.
+public machine bind_parameter_place(
+    input: @mutable CanonicalPublishInput,
+    parameter: u64
+) -> u64 {
+    let place: u64 = input.structural_place_count;
+    let outcome: u64 = match {
+        parameter >= input.structural_param_count || parameter >= input.structural_params.length -> 0,
+        !has_room(input, place, input.structural_places.length) || place >= input.structural_places.length -> 0,
+        _ -> {
+            input.structural_places[place] = PublishedStructuralPlace {
+                place_id: place + 1,
+                kind: |places|::StructuralPlaceWire {
+                    tag: |places|::PLACE_PARAMETER,
+                    ordinal_or_pos: input.structural_params[parameter].position,
+                    ..
+                }
+            };
+            input.structural_params[parameter].place_id = place + 1;
+            input.structural_place_count = place + 1;
+            place + 1
+        }
+    };
+    outcome
+}
+
 // The lowered match join carries one structural value at position zero.
 // The block id is local to the machine, while the place id is module-wide.
 public machine push_block_place(
@@ -4945,6 +5009,146 @@ public machine canonical_push_runtime_index_seal(
 // table. A canonical path preserves that id. An operand path instead
 // encodes the field name's interned identity (encoding.md, structural path).
 // Resolve both representations from the same field after interning.
+// Both the source driver and already assembled wire inputs submit ordered
+// ranges here. Only the source owns and recycles the operation tables.
+machine capture_wave(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    first: u64,
+    end: u64
+) -> bool8 {
+    let count: u64 = input.machine_count;
+    let outcome: bool8 = match {
+        first > end || end > count || count > CANONICAL_MAX_MACHINES || input.op_count > CANONICAL_MAX_OPS -> false,
+        first != input.retired_machines || (first != 0 && (scratch.columns.retired != first || scratch.columns.state.expected != count)) -> false,
+        _ -> {
+            let initialized: bool8 = match first == 0 {
+                true -> {
+                    scratch.calls.count = 0;
+                    scratch.calls.site_count = 0;
+                    scratch.calls.starts[0] = 0;
+                    scratch.columns.retired = 0;
+                    scratch.columns.used = 0;
+                    |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..count], 0);
+                    |streaming_columns|::begin(@mutable scratch.columns.state, count)
+                },
+                false -> !scratch.columns.state.failed
+            };
+            scratch.calls.known = end;
+            mutable arena: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
+            initialized && input.blocks.count <= input.blocks.rows.length && |semantic_sections|::collect_sites(input, scratch, first, end) && |machine_checks|::validate_machine_effects_and_ranks(
+                input,
+                scratch,
+                first,
+                end
+            ) && |machine_signatures|::capture_origins(input, scratch, first, end) && |semantic_sections|::capture_bodies(
+                input,
+                scratch,
+                first,
+                end,
+                @mutable arena[..]
+            )
+        }
+    };
+    outcome
+}
+
+// Field identities precede declaration and provider identities. The type
+// catalogue grows by appending rows in declaration order.
+public machine flush_wave(
+    input: @mutable CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    first: u64,
+    end: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        input.exhausted || first >= end || input.retired_machines != first || end > input.machine_count -> false,
+        input.structural_type_count > CANONICAL_MAX_STRUCTURAL_TYPES || input.structural_field_count > CANONICAL_MAX_STRUCTURAL_FIELDS || input.structural_case_count > CANONICAL_MAX_STRUCTURAL_CASES || input.structural_referent_count > CANONICAL_MAX_STRUCTURAL_REFERENTS || input.name_len > CANONICAL_MAX_NAMES ->
+            false,
+        _ -> {
+            scratch.identity_count = 0;
+            scratch.identity_text_len = 0;
+            scratch.structural_record_count = 0;
+            let ready: bool8 = input.path_seg_count == 0 || (|structural_identities|::walk_structural_types(input, scratch, 0, 0, 0) && bind_fields(
+                @mutable input.path_segs[..],
+                input.path_seg_count,
+                @input.structural_fields[..],
+                input.structural_field_count,
+                @scratch.structural_field_id_idx[..],
+                scratch.identity_count,
+                0
+            ));
+            match ready && capture_wave(input, scratch, first, end) {
+                false -> false,
+                true -> {
+                    input.retired_machines = end;
+                    input.blocks.count = 0;
+                    input.blocks.param_count = 0;
+                    input.blocks.cases.count = 0;
+                    input.blocks.cases.used = 0;
+                    input.op_count = 0;
+                    input.arg_count = 0;
+                    input.ranked_component_count = 0;
+                    input.ranked_block_count = 0;
+                    input.ranked_edge_count = 0;
+                    input.rank_value_count = 0;
+                    input.external_exit_count = 0;
+                    input.structural_place_count = 0;
+                    input.struct_id_count = 0;
+                    input.path_seg_count = 0;
+                    input.path_qual_count = 0;
+                    input.struct_arg_count = 0;
+                    input.record_field_init_count = 0;
+                    input.cleanup_action_count = 0;
+                    input.struct_op_result_count = 0;
+                    input.struct_op_count = 0;
+                    input.block_ext_count = 0;
+                    input.case_succ_count = 0;
+                    true
+                }
+            }
+        }
+    };
+    input.exhausted = !outcome;
+    outcome
+}
+
+// Installed policies are declared after their Product. Child columns still
+// have open tails. Extend once before the first ordered policy wave.
+public machine extend_columns(
+    input: @mutable CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    base: u64
+) -> bool8 {
+    let count: u64 = input.machine_count;
+    let ok: bool8 = match {
+        base == 0 || base != input.retired_machines || base != scratch.columns.retired || count > CANONICAL_MAX_MACHINES || count <= base -> false,
+        !|streaming_columns|::extend(@mutable scratch.columns.state, count) -> false,
+        _ -> {
+            |publication_provenance|::clear_seen(@mutable scratch.calls.seen[base..count], 0);
+            true
+        }
+    };
+    input.exhausted = !ok;
+    ok
+}
+
+machine complete_columns(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch
+) -> bool8 {
+    let count: u64 = input.machine_count;
+    let ready: bool8 = match {
+        input.exhausted -> false,
+        input.retired_machines == 0 -> capture_wave(input, scratch, 0, count),
+        _ ->
+            input.retired_machines == count && scratch.columns.retired == count && input.op_count == 0 && input.blocks.count == 0 && scratch.columns.state.expected == count
+                && !scratch.columns.state.failed
+    };
+    let budget: u64 = count +| scratch.calls.site_count;
+    ready && |contract_checks|::discharge_contracts(input, scratch, 0, 0, budget)
+}
+
 public machine publish_source_psiart_v4(
     input: @mutable CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch,
@@ -4972,41 +5176,41 @@ public machine publish_source_with_candidates(
         0
     );
     encode_publication(input, scratch, rows, edges, output_bytes, prepared)
+}
 
-    machine bind_fields(
-        segments: @mutable [PublishedPathSeg],
-        count: u64,
-        fields: @[PublishedStructuralField],
-        field_count: u64,
-        names: @[u32],
-        name_count: u64,
-        index: u64
-    ) -> bool8
-        requires index <= count
-        terminates by count - index
-    {
-        let outcome: bool8 = match {
-            count > segments.length || field_count > fields.length || field_count > names.length -> false,
-            index == count -> true,
-            _ -> {
-                let field: u64 = segments[index].u64_a;
-                let ok: bool8 = match {
-                    segments[index].tag != |places|::SEG_FIELD -> true,
-                    field == 0 || field > field_count || fields[field - 1].id != field -> false,
-                    names[field - 1] == 0 || (names[field - 1] as u64) > name_count -> false,
-                    _ -> {
-                        segments[index].field_index = names[field - 1];
-                        true
-                    }
-                };
-                match ok {
-                    false -> false,
-                    true -> bind_fields(segments, count, fields, field_count, names, name_count, index + 1)
+machine bind_fields(
+    segments: @mutable [PublishedPathSeg],
+    count: u64,
+    fields: @[PublishedStructuralField],
+    field_count: u64,
+    names: @[u32],
+    name_count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match {
+        count > segments.length || field_count > fields.length || field_count > names.length -> false,
+        index == count -> true,
+        _ -> {
+            let field: u64 = segments[index].u64_a;
+            let ok: bool8 = match {
+                segments[index].tag != |places|::SEG_FIELD -> true,
+                field == 0 || field > field_count || fields[field - 1].id != field -> false,
+                names[field - 1] == 0 || (names[field - 1] as u64) > name_count -> false,
+                _ -> {
+                    segments[index].field_index = names[field - 1];
+                    true
                 }
+            };
+            match ok {
+                false -> false,
+                true -> bind_fields(segments, count, fields, field_count, names, name_count, index + 1)
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
 }
 
 // Preassembled wire input already gives the field identities directly.
@@ -5050,12 +5254,6 @@ machine encode_publication(
     let outcome: CanonicalPublishResult = match !prepared || rows.length != input.candidate_count || edges.length < rows.length || output_bytes.length < header_length {
         true -> fail,
         false -> {
-            scratch.calls.count = 0;
-            let seen_limit: u64 = match input.machine_count <= scratch.calls.seen.length {
-                true -> input.machine_count,
-                false -> scratch.calls.seen.length
-            };
-            |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..seen_limit], 0);
             let semantic_result: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(
                 input,
                 scratch,

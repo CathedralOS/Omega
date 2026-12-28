@@ -118,7 +118,8 @@ public machine preserves_entry_and_local_call_graph(
     crashes? Trap
 {
     mutable storage: Storage;
-    prepare(work, @mutable storage, "machine echo(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { echo(n) }");
+    let program: @[u8] = "machine echo(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { echo(n) }";
+    prepare(work, @mutable storage, program);
     let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
     let other: u32 = |lowered_ir|::machines_at(@work.lowered, 0).sym_id;
     |test_helpers|::require_true(append(work, @mutable storage, 3, symbol) in |stage|::RetainedCallable::Refused);
@@ -133,6 +134,7 @@ public machine preserves_entry_and_local_call_graph(
     |verify|::verify_scalar(@mutable storage.application.publication, @mutable storage.bytes[..]);
 
     // A late failure in the second body must not leave the first one publishable.
+    prepare(work, @mutable storage, program);
     mutable updated_entry_0: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(@work.lowered, 1);
     updated_entry_0.entry_block = 0;
     _ = |lowered_ir|::set_machines_at(@mutable work.lowered, 1, updated_entry_0);
@@ -148,18 +150,18 @@ public machine recursive_site_follows_the_ordinary_call(
     crashes? Trap
 {
     mutable storage: Storage;
-    prepare(
-        work,
-        @mutable storage,
-        "machine step() {} machine fill(remaining: u64) terminates by remaining { step(); transition remaining > 0 { true -> fill(remaining - 1), false -> {} } }"
-    );
+    let program: @[u8] = "machine step() {} machine fill(remaining: u64) terminates by remaining { step(); transition remaining > 0 { true -> fill(remaining - 1), false -> {} } }";
+    prepare(work, @mutable storage, program);
     let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
     |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     // One component, zero conditions, member 3 and call 3[1] -> 3.
     let expected: [u8; 8] = [1, 0, 1, 3, 1, 3, 1, 3];
     |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
 
-    // Reusing local component IDs must still yield distinct components.
+    // Sealing consumes the column tails. Append twice to an open application
+    // to ensure reusing local component IDs yields distinct components.
+    prepare(work, @mutable storage, program);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |test_helpers|::require_true(storage.application.publication.input.recursion.component_count == 2 && storage.application.publication.input.recursion.call_count == 2);
     // A stale callee cannot certify another body.
@@ -233,10 +235,24 @@ public machine appends_guarantee_to_its_own_machine(
     crashes? Trap
 {
     mutable storage: Storage;
-    prepare(work, @mutable storage, "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }");
+    let program: @[u8] = "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }";
+    prepare(work, @mutable storage, program);
     let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
     |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
+
+    // The encoder checks the guarantee while the producer's wave is live.
+    // A changed producer must fail before the first bad row can be retired.
+    prepare(work, @mutable storage, program);
+    mutable literal: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(@work.lowered, 0);
+    |test_helpers|::require_true(literal.op == |lowered_ir|::OP_CONST_UINT && literal.imm_u64 == 4);
+    literal.imm_u64 = 5;
+    |test_helpers|::require_true(|lowered_ir|::set_insts_at(@mutable work.lowered, 0, literal));
+    match append(work, @mutable storage, 2, symbol) {
+        |stage|::RetainedCallable::Refused { status } -> |test_helpers|::require_true(status == |stage|::CANONICAL_PUB_ENCODE_FAILED),
+        |stage|::RetainedCallable::Appended { machine_id } -> |test_helpers|::require_true(false)
+    };
+    |test_helpers|::require_true(storage.application.publication.input.machine_count == 0);
 }
 
 // Direct publication has no selected imports. Exercise the saturating

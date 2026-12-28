@@ -24,8 +24,8 @@ public machine writable_record_root(
     let entry_id: u64 = root.arg_a as u64;
     // Projection tracing can reach a load outside the current machine.
     // Its old place ID must never authorize a write here.
-    let outcome: bool8 = match root.op == |lowered_ir|::OP_LOAD_LOCAL && entry_id > workspace.local_start && entry_id <= workspace.local_end && entry_id <= program.local_count
-            && entry_id <= program.locals.length && entry_id <= arenas.local_places.length {
+    let outcome: bool8 = match root.op == |lowered_ir|::OP_LOAD_LOCAL && !workspace.input.exhausted && entry_id > 0 && entry_id <= program.local_count
+            && entry_id <= program.locals.length && |arenas_mod|::contains_local(arenas, entry_id - 1) {
         false -> false,
         true -> {
             let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, entry_id - 1);
@@ -119,14 +119,15 @@ machine mark_value_uses(
     let blocks: @[|lowered_ir|::LoweredBlock] = |lowered_ir|::blocks_slice(program);
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
     let argument_limit: u64 = min_two(program.arg_count as u64, arguments.length);
-    let block_limit: u64 = min_two(program.block_count as u64, blocks.length);
+    let active: |lowered_ir|::ActiveBlocks = |lowered_ir|::active_blocks(program);
+    let block_limit: u64 = min_two(active.end, blocks.length);
     let instruction_limit: u64 = min_three(program.inst_count as u64, insts.length, 4294967294u64);
     match index < argument_limit {
         true -> mark_args(arguments, needed, index, argument_limit),
         false -> {}
     };
-    match index < block_limit {
-        true -> mark_blocks(blocks, needed, index, block_limit),
+    match active.first < block_limit {
+        true -> mark_blocks(blocks, needed, active.first, block_limit),
         false -> {}
     };
     transition index < instruction_limit {

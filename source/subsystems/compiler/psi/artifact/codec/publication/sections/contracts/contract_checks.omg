@@ -267,88 +267,39 @@ machine call_graph_reaches_machine(
             clear_bfs_visited_prefix(@mutable scratch.bfs_visited[..], 0u64, machine_limit);
             scratch.bfs_visited[start_index] = true;
             scratch.bfs_queue[0] = start_index;
-            bfs(input, forbidden_idx, input.machines[forbidden_idx].id, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
+            bfs(input, @scratch.calls, input.machines[forbidden_idx].id, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
         }
     };
     outcome
 
-    machine enqueue_block_callees(
-        input: @|canon|::CanonicalPublishInput,
-        first_op: u64,
-        op_count: u64,
-        op_offset: u64,
-        forbidden_idx: u64,
-        forbidden_id: u64,
+    machine enqueue_callees(
+        graph: @|canon|::PublishedCalls,
+        index: u64,
+        end: u64,
+        forbidden: u64,
         visited: @mutable [bool8; |canon|::CANONICAL_MAX_MACHINES],
         queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
-        queue_tail: u64
+        tail: u64
     ) -> u64
-        requires op_offset <= op_count, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by op_count - op_offset
+        requires index <= end
+        terminates by end - index
     {
-        let op_slot: u64 = first_op +| op_offset;
         let outcome: u64 = match {
-            op_offset == op_count || op_slot >= input.op_count || op_slot >= input.ops.length -> queue_tail,
-            input.ops[op_slot].kind != |scalar|::SCALAR_CALL ->
-                enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
+            end > graph.sites.length || end > graph.site_count -> |canon|::CANONICAL_MAX_MACHINES + 1,
+            index == end -> tail,
             _ -> {
-                let callee_id: u64 = input.ops[op_slot].callee;
-                match callee_id == forbidden_id {
-                    true -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
-                    false -> {
-                        let callee_index: u64 = lookup_machine_index_fast(input, callee_id);
-                        match {
-                            callee_index >= input.machine_count || callee_index >= |canon|::CANONICAL_MAX_MACHINES ->
-                                enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
-                            callee_index == forbidden_idx -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
-                            visited[callee_index] || queue_tail >= |canon|::CANONICAL_MAX_MACHINES ->
-                                enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
-                            _ -> {
-                                visited[callee_index] = true;
-                                queue[queue_tail] = callee_index;
-                                enqueue_block_callees(
-                                    input,
-                                    first_op,
-                                    op_count,
-                                    op_offset + 1u64,
-                                    forbidden_idx,
-                                    forbidden_id,
-                                    visited,
-                                    queue,
-                                    queue_tail + 1u64
-                                )
-                            }
-                        }
+                let site: |canon|::SummarySite = graph.sites[index];
+                let target: u64 = site.target;
+                match {
+                    !site.scalar -> enqueue_callees(graph, index + 1, end, forbidden, visited, queue, tail),
+                    target == 0 || target > visited.length || target == forbidden -> |canon|::CANONICAL_MAX_MACHINES + 1,
+                    visited[target -1] -> enqueue_callees(graph, index + 1, end, forbidden, visited, queue, tail),
+                    tail >= queue.length -> |canon|::CANONICAL_MAX_MACHINES + 1,
+                    _ -> {
+                        visited[target -1] = true;
+                        queue[tail] = target -1;
+                        enqueue_callees(graph, index + 1, end, forbidden, visited, queue, tail + 1)
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine enqueue_caller_blocks(
-        input: @|canon|::CanonicalPublishInput,
-        first_block: u64,
-        block_count: u64,
-        block_offset: u64,
-        forbidden_idx: u64,
-        forbidden_id: u64,
-        visited: @mutable [bool8; |canon|::CANONICAL_MAX_MACHINES],
-        queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
-        queue_tail: u64
-    ) -> u64
-        requires block_offset <= block_count, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by block_count - block_offset
-    {
-        let block_slot: u64 = first_block +| block_offset;
-        let outcome: u64 = match {
-            block_offset == block_count || block_slot >= input.blocks.count || block_slot >= input.blocks.rows.length -> queue_tail,
-            _ -> {
-                let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
-                let next_tail: u64 = enqueue_block_callees(input, row.first_op, row.op_count, 0u64, forbidden_idx, forbidden_id, visited, queue, queue_tail);
-                match next_tail > |canon|::CANONICAL_MAX_MACHINES {
-                    true -> next_tail,
-                    false -> enqueue_caller_blocks(input, first_block, block_count, block_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, next_tail)
                 }
             }
         };
@@ -357,7 +308,7 @@ machine call_graph_reaches_machine(
 
     machine bfs(
         input: @|canon|::CanonicalPublishInput,
-        forbidden_idx: u64,
+        graph: @|canon|::PublishedCalls,
         forbidden_id: u64,
         visited: @mutable [bool8; |canon|::CANONICAL_MAX_MACHINES],
         queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
@@ -374,23 +325,16 @@ machine call_graph_reaches_machine(
                 match current_index >= input.machine_count || current_index >= |canon|::CANONICAL_MAX_MACHINES {
                     true -> true,
                     false -> {
-                        let caller_first_block: u64 = input.machines[current_index].first_block;
-                        let caller_block_count: u64 = input.machines[current_index].block_count;
-                        let next_tail: u64 = enqueue_caller_blocks(
-                            input,
-                            caller_first_block,
-                            caller_block_count,
-                            0u64,
-                            forbidden_idx,
-                            forbidden_id,
-                            visited,
-                            queue,
-                            queue_tail
-                        );
+                        let first: u64 = graph.starts[current_index];
+                        let end: u64 = graph.starts[current_index + 1];
+                        let next_tail: u64 = match first <= end {
+                            true -> enqueue_callees(graph, first, end, forbidden_id, visited, queue, queue_tail),
+                            false -> |canon|::CANONICAL_MAX_MACHINES + 1
+                        };
                         match {
                             next_tail > |canon|::CANONICAL_MAX_MACHINES -> true,
                             next_tail < queue_tail -> true,
-                            _ -> bfs(input, forbidden_idx, forbidden_id, visited, queue, queue_head + 1u64, next_tail)
+                            _ -> bfs(input, graph, forbidden_id, visited, queue, queue_head + 1u64, next_tail)
                         }
                     }
                 }
@@ -398,6 +342,71 @@ machine call_graph_reaches_machine(
         };
         outcome
     }
+}
+
+// An edge may target a later wave. Record the dependence now and
+// discharge it on the complete graph before publication.
+machine require_acyclic_contract(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    callee: u64,
+    caller: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        caller >= |canon|::CANONICAL_MAX_MACHINES || callee >= input.machine_count || callee == caller -> false,
+        scratch.calls.known == input.machine_count -> !call_graph_reaches_machine(input, scratch, callee, caller),
+        _ -> {
+            let start: u64 = scratch.calls.starts[caller];
+            let end: u64 = scratch.calls.starts[caller + 1];
+            start <= end && mark_dependency(@mutable scratch.calls, start, end, callee +| 1)
+        }
+    };
+    outcome
+
+    machine mark_dependency(
+        graph: @mutable |canon|::PublishedCalls,
+        index: u64,
+        end: u64,
+        target: u64
+    ) -> bool8
+        requires index <= end
+        terminates by end - index
+    {
+        let result: bool8 = match {
+            index == end || end > graph.sites.length -> false,
+            graph.sites[index].scalar && graph.sites[index].target == target -> {
+                graph.sites[index].uses_contract = true;
+                true
+            },
+            _ -> mark_dependency(graph, index + 1, end, target)
+        };
+        result
+    }
+}
+
+machine discharge_contracts(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    caller: u64,
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        caller == input.machine_count -> index == scratch.calls.site_count,
+        caller >= |canon|::CANONICAL_MAX_MACHINES || remaining == 0 -> false,
+        index == scratch.calls.starts[caller + 1] -> discharge_contracts(input, scratch, caller + 1, index, remaining - 1),
+        index >= scratch.calls.site_count || index >= scratch.calls.sites.length -> false,
+        _ -> {
+            let site: |canon|::SummarySite = scratch.calls.sites[index];
+            match site.uses_contract && (site.target == 0 || call_graph_reaches_machine(input, scratch, site.target -1, caller)) {
+                true -> false,
+                false -> discharge_contracts(input, scratch, caller, index + 1, remaining - 1)
+            }
+        }
+    };
+    outcome
 }
 
 machine caller_requires_directly_proves(
@@ -602,6 +611,7 @@ machine eval_block_ops_intervals(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
+    use_contracts: bool8,
     spec: |canon|::PublishedMachineSpec,
     first_op: u64,
     op_count: u64,
@@ -655,10 +665,8 @@ machine eval_block_ops_intervals(
                                 false -> full,
                                 true -> {
                                     let callee: |canon|::PublishedMachineSpec = input.machines[callee_index];
-                                    match callee.contract_ensure_count > 0u32 && callee.param_count == operation.argument_count && |scalar|::same_type(
-                                            callee.result.scalar_type,
-                                            result_type
-                                        ) && call_args_satisfy_callee_requires(
+                                    match use_contracts && callee.contract_ensure_count > 0u32 && callee.param_count == operation.argument_count
+                                            && |scalar|::same_type(callee.result.scalar_type, result_type) && call_args_satisfy_callee_requires(
                                             input,
                                             spec,
                                             callee,
@@ -667,7 +675,7 @@ machine eval_block_ops_intervals(
                                             environment,
                                             callee.contract_require_count as u64,
                                             0u64
-                                        ) && !call_graph_reaches_machine(input, scratch, callee_index, m_idx) {
+                                        ) && require_acyclic_contract(input, scratch, callee_index, m_idx) {
                                         true -> apply_callee_ensures_to_result(input, callee, full, callee.contract_ensure_count as u64, 0u64),
                                         false -> full
                                     }
@@ -683,7 +691,7 @@ machine eval_block_ops_intervals(
                 },
                 false -> {}
             };
-            eval_block_ops_intervals(input, scratch, m_idx, spec, first_op, op_count, environment, offset + 1u64)
+            eval_block_ops_intervals(input, scratch, m_idx, use_contracts, spec, first_op, op_count, environment, offset + 1u64)
         }
     };
 }
@@ -805,6 +813,7 @@ machine check_all_return_blocks(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
+    use_contracts: bool8,
     spec: |canon|::PublishedMachineSpec,
     entry_env: @[|ranges|::ScalarInterval; 256],
     entry_ops: @[|scalar|::ScalarOperation],
@@ -830,16 +839,19 @@ machine check_all_return_blocks(
                             seed_branch(input, spec.first_block, spec.block_count, spec.entry_block, entry_ops, bslot, entry_env, @mutable branch_env, 0);
                             match row.id == spec.entry_block {
                                 true -> {},
-                                false -> eval_block_ops_intervals(input, scratch, m_idx, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)
+                                false ->
+                                    eval_block_ops_intervals(input, scratch, m_idx, use_contracts, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)
                             };
                             match row.exit {
                                 |scalar|::ScalarExit::Return { value,.. } ->
                                     match return_value_proves_prop(input, spec, @branch_env, value, prop) {
-                                        true -> check_all_return_blocks(input, scratch, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, true),
+                                        true ->
+                                            check_all_return_blocks(input, scratch, m_idx, use_contracts, spec, entry_env, entry_ops, prop, offset + 1u64, true),
                                         false -> false
                                     },
                                 |scalar|::ScalarExit::ReturnUnit { .. } -> false,
-                                _ -> check_all_return_blocks(input, scratch, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, found_return)
+                                _ ->
+                                    check_all_return_blocks(input, scratch, m_idx, use_contracts, spec, entry_env, entry_ops, prop, offset + 1u64, found_return)
                             }
                         }
                     }
@@ -906,6 +918,7 @@ machine valid_conditional_guarantee(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
+    use_contracts: bool8,
     spec: |canon|::PublishedMachineSpec,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
@@ -928,7 +941,17 @@ machine valid_conditional_guarantee(
                         false -> false,
                         true -> {
                             let entry_row: |scalar|::ScalarBlock = input.blocks.rows[entry_slot];
-                            eval_block_ops_intervals(input, scratch, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable environment, 0u64);
+                            eval_block_ops_intervals(
+                                input,
+                                scratch,
+                                m_idx,
+                                use_contracts,
+                                spec,
+                                entry_row.first_op,
+                                entry_row.op_count,
+                                @mutable environment,
+                                0u64
+                            );
                             let op_span: MachineOpSpan = machine_op_span(input, spec.first_block, spec.block_count, 0u64, MachineOpSpan { .. });
                             let start: u64 = op_span.start;
                             let end: u64 = op_span.end;
@@ -936,6 +959,7 @@ machine valid_conditional_guarantee(
                                 input,
                                 scratch,
                                 m_idx,
+                                use_contracts,
                                 spec,
                                 @environment,
                                 @input.ops[start..end],
@@ -1006,12 +1030,13 @@ machine validate_ensures_slice(
                 false -> false,
                 true -> {
                     let prop: |evidence|::ScalarContractProp = input.contract_ensures[slot];
-                    match prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, scratch, m_idx, spec, prop) || |structural_checks|::prove_unsigned_return_paths(
-                            input,
-                            spec,
-                            prop,
-                            @mutable scratch.bfs_queue[..]
-                        )) {
+                    // When edges are outstanding, first use the caller's own
+                    // facts. Only proofs requiring a callee contract may add
+                    // a deferred non-circularity obligation.
+                    let pending: bool8 = scratch.calls.known < input.machine_count;
+                    match prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, scratch, m_idx, !pending, spec, prop)
+                            || |structural_checks|::prove_unsigned_return_paths(input, spec, prop, @mutable scratch.bfs_queue[..]) || (pending
+                            && valid_conditional_guarantee(input, scratch, m_idx, true, spec, prop))) {
                         true -> validate_ensures_slice(input, scratch, m_idx, spec, count, offset + 1u64),
                         false -> false
                     }

@@ -4,6 +4,7 @@
 
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {checked_program_to_psi}/production/build_requests.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
@@ -14,6 +15,7 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use driver/source_batch/program_waves.omg;
 use driver/source_batch/support/import_path.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
@@ -724,20 +726,18 @@ machine compile_loaded(
         |lowered_program|::LoweredProgramCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
         |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
             mutable lowered: |lowered_program|::LoweredProgram = move lowered_init;
-            let multi_file_compile_result: MultiFileCompileResult = match lower_loaded(
-                    bytes,
-                    source,
-                    entry,
-                    count,
-                    blocks,
-                    imports,
-                    width,
-                    scratch,
-                    @mutable lowered
-                ) {
-                false -> failed_result(MULTI_FILE_ERR_CHECK),
-                true -> check_and_publish_loaded(@lowered, count, imports, output)
-            };
+            let multi_file_compile_result: MultiFileCompileResult = lower_loaded(
+                bytes,
+                source,
+                entry,
+                count,
+                blocks,
+                imports,
+                width,
+                scratch,
+                @mutable lowered,
+                output
+            );
             |lowered_program|::lowered_program_release(move lowered);
             multi_file_compile_result
         }
@@ -754,16 +754,17 @@ machine lower_loaded(
     imports: u64,
     width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
-    lowered: @mutable |lowered_program|::LoweredProgram
-) -> bool8
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
-        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> false,
+    let outcome: MultiFileCompileResult = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
         |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
             mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move created_typed;
-            let lower_loaded_with_typed_succeeded: bool8 = lower_loaded_with_typed(
+            let result: MultiFileCompileResult = lower_loaded_with_typed(
                 bytes,
                 source,
                 entry,
@@ -773,10 +774,11 @@ machine lower_loaded(
                 width,
                 scratch,
                 @mutable typed,
-                lowered
+                lowered,
+                output
             );
             |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
-            lower_loaded_with_typed_succeeded
+            result
         }
     };
     outcome
@@ -792,13 +794,14 @@ machine lower_loaded_with_typed(
     width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-    lowered: @mutable |lowered_program|::LoweredProgram
-) -> bool8
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |lower|::stage_page_scratch_create() {
-        |lower|::StagePageScratchOutcome::Failed -> false,
+    let outcome: MultiFileCompileResult = match |lower|::stage_page_scratch_create() {
+        |lower|::StagePageScratchOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
         |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
             mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
             let lower_loaded_with_pages_succeeded: bool8 = lower_loaded_with_pages(
@@ -815,8 +818,12 @@ machine lower_loaded_with_typed(
                 @mutable pages_scratch.prior,
                 @mutable pages_scratch.prior_facts
             );
+            let result: MultiFileCompileResult = match lower_loaded_with_pages_succeeded && count <= width.bindings.length {
+                false -> failed_result(MULTI_FILE_ERR_CHECK),
+                true -> publish_waves(bytes, source, count, blocks, imports, width, scratch, typed, lowered, @mutable pages_scratch, output)
+            };
             |lower|::stage_page_scratch_release(move pages_scratch);
-            lower_loaded_with_pages_succeeded
+            result
         }
     };
     outcome
@@ -892,7 +899,7 @@ machine lower_loaded_with_pages(
                     match prepared_ok {
                         false -> false,
                         true ->
-                            |lower|::lower_with_scratch(
+                            |lower|::summarize_with_scratch(
                                 source,
                                 @width.entry_parsed,
                                 @width.entry_binding,
@@ -917,68 +924,133 @@ machine lower_loaded_with_pages(
     outcome
 }
 
-machine check_and_publish_loaded(
-    lowered: @|lowered_program|::LoweredProgram,
+// Headers, contract summaries and call edges stay live. The only body
+// handles in the driver belong to [wave_start, wave_end).
+machine publish_waves(
+    bytes: @[u8],
+    source: @[u8],
     count: u64,
+    blocks: u64,
     imports: u64,
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    pages: @mutable |lower|::StagePageScratch,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
+    requires count <= width.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MultiFileCompileResult = match |verdict|::verdict_create() {
-        |verdict|::VerdictCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
-        |verdict|::VerdictCreateOutcome::Ok { verdict as checked_init } -> {
-            mutable checked: |verdict|::CheckedProgramVerdict = move checked_init;
-            |checking|::check_lowered_program_dynamic_waves(lowered, @mutable checked);
-            // The default Build binds the root machine. A library or an
-            // imported declaration cannot substitute for that binding.
-            let selected: u64 = |stage07|::select_entry(lowered, "main");
-            let multi_file_compile_result: MultiFileCompileResult = match {
-                !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length || selected > 4294967295u64 ->
-                    failed_result(MULTI_FILE_ERR_CHECK),
-                _ -> publish_loaded(lowered, @checked, selected, count, imports, output)
-            };
-            |verdict|::verdict_release(move checked);
-            multi_file_compile_result
-        }
+    let selected: u64 = |stage07|::select_entry(lowered, "main");
+    let outcome: MultiFileCompileResult = match selected == 0 || selected > lowered.machine_count as u64 || selected > lowered.machines.length {
+        true -> failed_result(MULTI_FILE_ERR_CHECK),
+        false ->
+            match |checking|::machine_check_scratch_create() {
+                |checking|::MachineCheckScratchCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial } -> {
+                    mutable checker: |checking|::MachineCheckScratch = move initial;
+                    let result: MultiFileCompileResult = match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+                            mutable checked: |verdict|::CheckedProgramVerdict = move created;
+                            let written: MultiFileCompileResult = prepare_publication(
+                                bytes,
+                                source,
+                                count,
+                                blocks,
+                                imports,
+                                width,
+                                scratch,
+                                typed,
+                                lowered,
+                                pages,
+                                @mutable checker,
+                                @mutable checked,
+                                selected,
+                                output
+                            );
+                            |verdict|::verdict_release(move checked);
+                            written
+                        }
+                    };
+                    |checking|::machine_check_scratch_release(move checker);
+                    result
+                }
+            }
     };
     outcome
 }
 
-machine publish_loaded(
-    lowered: @|lowered_program|::LoweredProgram,
-    checked: @|verdict|::CheckedProgramVerdict,
-    selected: u64,
+machine prepare_publication(
+    bytes: @[u8],
+    source: @[u8],
     count: u64,
+    blocks: u64,
     imports: u64,
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    pages: @mutable |lower|::StagePageScratch,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    selected: u64,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    requires selected > 0 && selected <= lowered.machines.length && selected <= 4294967295u64
+    requires count <= width.bindings.length
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
-    mutable custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-    custody.package_key = lowered.types.publication.product_package.digest;
-    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_checked_callable(
-        lowered,
-        checked,
-        @custody,
-        |stage07|::CallablePurpose::Application,
-        selected as u32,
-        |lowered_program|::machines_at(lowered, selected - 1).sym_id,
-        @mutable publication,
-        output
-    );
-    transition published.result.ok && published.result.written > 0 {
-        true ->
-            MultiFileCompileResult {
-                status: MULTI_FILE_OK,
-                written: published.result.written,
-                entry_machine_id: published.result.entry_machine_id,
-                loaded_file_count: count +| 1,
-                import_count: imports
-            },
-        false -> failed_result(MULTI_FILE_ERR_PUBLISH)
-    }
+    mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    ownership.package_key = lowered.types.publication.product_package.digest;
+    let outcome: MultiFileCompileResult = match |build_requests|::companion_name_pools_create() {
+        |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+            mutable names: |build_requests|::CompanionNamePools = move pools;
+            let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
+            let result: |program_waves|::Outcome = |program_waves|::publish(
+                source,
+                @width.entry_parsed,
+                @width.entry_binding,
+                bytes,
+                additional,
+                @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                @width.typed_pages,
+                @width.prepared_pages,
+                @mutable width.resolved,
+                typed,
+                @mutable width.prepared,
+                lowered,
+                @mutable pages.prior,
+                @mutable pages.prior_facts,
+                scratch,
+                checker,
+                checked,
+                @ownership,
+                @mutable publication,
+                @mutable names,
+                selected,
+                0u32,
+                output
+            );
+            |build_requests|::companion_name_pools_release(move names);
+            match result {
+                |program_waves|::Outcome::Lowering { result as _ } -> failed_result(MULTI_FILE_ERR_CHECK),
+                |program_waves|::Outcome::VerificationFailed -> failed_result(MULTI_FILE_ERR_CHECK),
+                |program_waves|::Outcome::Refused { status as _ } -> failed_result(MULTI_FILE_ERR_PUBLISH),
+                |program_waves|::Outcome::Published { artifact } ->
+                    MultiFileCompileResult {
+                        status: MULTI_FILE_OK,
+                        written: artifact.result.written,
+                        entry_machine_id: artifact.result.entry_machine_id,
+                        loaded_file_count: count +| 1,
+                        import_count: imports
+                    }
+            }
+        }
+    };
+    outcome
 }
 
 machine start_load(

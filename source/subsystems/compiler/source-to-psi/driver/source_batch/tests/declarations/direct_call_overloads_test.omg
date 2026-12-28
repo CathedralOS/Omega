@@ -554,7 +554,7 @@ public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi
     let source: @[u8] = "boundary trait Device { machine read(index: u64, value: @u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+    let result: |envelope|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
         source,
         @mutable workspace,
         publication,
@@ -1106,7 +1106,7 @@ public machine test_nested_call_formation_positions(
     let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine identity(x: u64) -> u64 { x } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(identity(index)) }";
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+    let result: |envelope|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
         source,
         @mutable workspace,
         publication,

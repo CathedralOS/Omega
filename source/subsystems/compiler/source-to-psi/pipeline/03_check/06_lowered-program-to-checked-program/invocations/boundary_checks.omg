@@ -545,7 +545,8 @@ machine check_boundary_preconditions(
                                     operation == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
                                     operation == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
                                     operation == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
-                                    _ -> operation
+                                    operation == |lowered_program|::OP_EQ || operation == |lowered_program|::OP_NE -> operation,
+                                    _ -> |lowered_program|::OP_NONE
                                 }
                         };
                         let eff: u8 = match positive {
@@ -558,7 +559,7 @@ machine check_boundary_preconditions(
                                     oriented == |lowered_program|::OP_LE -> |lowered_program|::OP_GT,
                                     oriented == |lowered_program|::OP_GT -> |lowered_program|::OP_LE,
                                     oriented == |lowered_program|::OP_GE -> |lowered_program|::OP_LT,
-                                    _ -> 0u8
+                                    _ -> |lowered_program|::OP_NONE
                                 }
                         };
                         let has_lo: bool8 = eff == |lowered_program|::OP_EQ || eff == |lowered_program|::OP_GT || eff == |lowered_program|::OP_GE
@@ -574,8 +575,8 @@ machine check_boundary_preconditions(
                             true -> c - 1i128,
                             false -> c
                         };
-                        (!row.lower || (has_lo && (lo > row.endpoint || (!row.strict && lo == row.endpoint)))) && (!row.upper || (has_hi && (hi < row.endpoint
-                            || (!row.strict && hi == row.endpoint))))
+                        (has_lo || has_hi) && (!row.lower || (has_lo && (lo > row.endpoint || (!row.strict && lo == row.endpoint)))) && (!row.upper
+                            || (has_hi && (hi < row.endpoint || (!row.strict && hi == row.endpoint))))
                     }
                 }
             }

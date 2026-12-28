@@ -295,12 +295,13 @@ public machine enter_flow(
     flow: @mutable |cleanup|::ParameterFlow,
     index: u64,
     first_param: u64,
+    end_param: u64,
     first_arg: u64
 ) -> |cleanup|::BlockRoots
     crashes? Trap
 {
     transition index < flow.blocks.length {
-        true -> |cleanup|::enter(flow, index, first_param, first_arg),
+        true -> |cleanup|::enter(flow, index, first_param, end_param, first_arg),
         false -> {
             crash Trap;
         }

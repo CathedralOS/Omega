@@ -1,0 +1,111 @@
+use driver/source_batch/tests/envelope_test_helpers.omg as fixtures;
+use driver/source_batch/tests/test_helpers.omg as checks;
+use source_to_psi_envelope.omg as frontend;
+
+public trait WavePublicationTests {
+    machine run(
+        publication: @mutable |frontend|::CanonicalPsiartWorkspace
+    )
+        crashes? Trap;
+}
+
+// Every caller in the first wave depends on the last declaration. Reuse
+// the same two workspaces for a refusal in the second wave.
+public machine test_forward_calls_and_late_refusal(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 16384];
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let prefix: u64 = callers(@mutable source[..], 0, 0);
+    let positive: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { divisor }", 0);
+    match positive > 0 && positive <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..positive],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(result.ok && result.written > 0 && result.machine_count == 257);
+            |checks|::require_true(|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.lowered.wave_start == 256 && workspace.lowered.wave_end == 257);
+            |checks|::require_true(workspace.lowered.total_instructions > workspace.lowered.inst_count as u64);
+            |checks|::require_true(workspace.verdict.wave_instruction_base >= 256);
+            |checks|::require_true(publication.input.retired_machines == 257 && publication.input.op_count == 0 && publication.input.blocks.count == 0);
+        }
+    };
+    // A closed division would be refused in preparation before any wave.
+    let negative: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { 1u64 / divisor }", 0);
+    match negative > 0 && negative <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let refused: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..negative],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(!refused.ok && refused.written == 0 && !|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.verdict.refusal.kind == |frontend|::STAGE06_REFUSAL_DIV_BY_ZERO && workspace.verdict.refusal.machine_index == 257);
+            |checks|::require_true(publication.input.retired_machines == 256);
+        }
+    };
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+machine callers(
+    source: @mutable [u8],
+    offset: u64,
+    index: u64
+) -> u64
+    requires index <= 256
+    terminates by 256 - index
+{
+    let outcome: u64 = match {
+        index == 256 -> offset,
+        _ -> {
+            let digits: [u8; 3] = [
+                (48u64 +| (index / 100)) as u8,
+                (48u64 +| ((index / 10) % 10)) as u8,
+                (48u64 +| (index % 10)) as u8
+            ];
+            let name: u64 = append(source, offset, "machine m", 0);
+            let suffix: u64 = append(source, name, @digits[..], 0);
+            let end: u64 = append(source, suffix, "() -> u64 { m256(1u64) } ", 0);
+            match name == 0 || suffix == 0 || end == 0 {
+                true -> 0,
+                false -> callers(source, end, index + 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine append(
+    source: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    index: u64
+) -> u64
+    requires index <= text.length
+    terminates by text.length - index
+{
+    let outcome: u64 = match {
+        index == text.length -> offset,
+        offset >= source.length -> 0,
+        _ -> {
+            source[offset] = text[index];
+            append(source, offset + 1, text, index + 1)
+        }
+    };
+    outcome
+}

@@ -177,7 +177,7 @@ machine compute_contract_digest(
             let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(
                 @mutable enc,
                 base,
-                publish_empty_frame(input, spec),
+                scratch.empty_frame[index],
                 @entries[..],
                 0,
                 @steps[..],

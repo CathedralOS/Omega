@@ -1,3 +1,4 @@
+use {lowered_program_names}/call_facts.omg;
 use engine/compound_proof.omg;
 use invocations/call_preconditions.omg;
 use proofs/bounds/structural/projection_bounds.omg;
@@ -7381,90 +7382,18 @@ machine proves_ensures_field_bounds(
             true -> 0u32,
             false -> {
                 let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, (resolved as u64) - 1u64);
-                let bslot: u64 = callee.block_start as u64;
-                match callee.block_count != 1u32 || callee.param_count < 2u32 || bslot >= program.blocks.length {
-                    true -> 0u32,
-                    false -> {
-                        let cblk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, bslot);
-                        let start: u64 = cblk.inst_start as u64;
-                        let end: u64 = start +| (cblk.inst_count as u64);
-                        match end > program.insts.length || end < start {
-                            true -> 0u32,
-                            false -> scan_swap(program, callee, call_inst, caller_param_local, start, end, 0u32, 0u32)
-                        }
-                    }
+                let calls: |lowered_program|::CallFacts = |call_facts|::at(program, (resolved as u64) - 1u64);
+                let source: u64 = calls.replacement_source as u64;
+                let offset: u64 = (source -| (callee.param_start as u64)) -| 1u64;
+                let position: u64 = (call_inst.arg_b as u64) +| offset;
+                match calls.replacement_target != 0 && source > callee.param_start as u64 && offset < callee.param_count as u64 && position < program.arg_count as u64
+                        && position < program.args.length && arg_is_param_ref(program, callee, call_inst, calls.replacement_target, caller_param_local, true) {
+                    true -> |lowered_program|::args_at(program, position),
+                    false -> 0
                 }
             }
         };
         outcome
-
-        machine scan_swap(
-            program: @|lowered_program|::LoweredProgram,
-            callee: |lowered_program|::LoweredMachine,
-            call_inst: |lowered_program|::LoweredInst,
-            caller_param_local: u32,
-            cursor: u64,
-            end: u64,
-            found_slot: u32,
-            found_rep: u32
-        ) -> u32
-            requires cursor <= end && end <= program.insts.length
-            terminates by end - cursor
-        {
-            let outcome: u32 = match cursor == end {
-                true ->
-                    match found_slot != 0u32 && found_rep != 0u32 && arg_is_param_ref(program, callee, call_inst, found_slot, caller_param_local, true) {
-                        true -> {
-                            let rpoff: u64 = ((found_rep as u64) -| (callee.param_start as u64)) -| 1u64;
-                            let rapos: u64 = (call_inst.arg_b as u64) +| rpoff;
-                            match found_rep > callee.param_start && rpoff < (callee.param_count as u64) && rapos < (program.arg_count as u64)
-                                    && rapos < program.args.length {
-                                true -> |lowered_program|::args_at(program, rapos),
-                                false -> 0u32
-                            }
-                        },
-                        false -> 0u32
-                    },
-                false -> {
-                    let cinst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-                    match {
-                        cinst.op == |lowered_program|::OP_FIELD_WRITE || cinst.op == |lowered_program|::OP_CALL || cinst.op == |lowered_program|::OP_BOUNDARY_CALL || cinst.op == |lowered_program|::OP_INDIRECT_CALL || cinst.op == |lowered_program|::OP_ATOMIC_OP ->
-                            0u32,
-                        cinst.op == |lowered_program|::OP_STORE_LOCAL -> {
-                            let tgt: u32 = cinst.arg_a;
-                            let tslot: u64 = (tgt as u64) -| 1u64;
-                            let is_parameter_target: bool8 = tgt > callee.param_start && tslot < program.locals.length && tslot < (program.local_count as u64)
-                                && ((tgt as u64) -| (callee.param_start as u64)) <= (callee.param_count as u64) && |lowered_program|::locals_at(program, tslot).is_param;
-                            match is_parameter_target {
-                                false -> scan_swap(program, callee, call_inst, caller_param_local, cursor + 1u64, end, found_slot, found_rep),
-                                true -> {
-                                    let rslot: u64 = (cinst.arg_b as u64) -| 1u64;
-                                    let rep_local: u32 = match cinst.arg_b > 0u32 && rslot < program.insts.length && (|lowered_program|::insts_at(
-                                            program,
-                                            rslot
-                                        ).op == |lowered_program|::OP_PARAM || |lowered_program|::insts_at(program, rslot).op == |lowered_program|::OP_LOAD_LOCAL) {
-                                        true -> |lowered_program|::insts_at(program, rslot).arg_a,
-                                        false -> 0u32
-                                    };
-                                    let repslot: u64 = (rep_local as u64) -| 1u64;
-                                    let valid_rep: bool8 = rep_local > callee.param_start && rep_local != tgt && repslot < program.locals.length
-                                        && ((rep_local as u64) -| (callee.param_start as u64)) <= (callee.param_count as u64) && |lowered_program|::locals_at(
-                                        program,
-                                        repslot
-                                    ).is_param && !|lowered_program|::locals_at(program, repslot).is_mutable;
-                                    match found_slot == 0u32 && valid_rep {
-                                        true -> scan_swap(program, callee, call_inst, caller_param_local, cursor + 1u64, end, tgt, rep_local),
-                                        false -> 0u32
-                                    }
-                                }
-                            }
-                        },
-                        _ -> scan_swap(program, callee, call_inst, caller_param_local, cursor + 1u64, end, found_slot, found_rep)
-                    }
-                }
-            };
-            outcome
-        }
     }
 
     machine is_param_getter_call(

@@ -5,7 +5,6 @@ use {psi_artifact_codec}/publication/machines/graph/recursive_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 
 machine check(
     ok: bool8
@@ -27,6 +26,8 @@ machine seal(
 ) -> u64
     crashes? Trap
 {
+    check(workspace.input.retired_machines == workspace.input.machine_count && workspace.input.op_count == 0 && workspace.input.struct_op_count == 0
+        && workspace.input.blocks.count == 0);
     let written: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
     check(written.ok && written.written != 0);
     written.written
@@ -80,30 +81,30 @@ public machine verify_progress(
     }
 }
 
-public machine verify_scalar(
+machine read_appended(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
-    bytes: @mutable [u8]
+    bytes: @mutable [u8],
+    decoded: @mutable [|scalar|::ScalarOperation]
 )
     crashes? Trap
 {
     let length: u64 = seal(workspace, bytes);
     mutable parameters: [|scalar|::ScalarValue; 16];
-    mutable decoded: [|scalar|::ScalarOperation; 16];
     mutable arguments: [u64; 16];
     match length <= bytes.length {
         false -> {
             crash Trap;
         },
         true -> {
+            verify_published_envelope(@bytes[..length]);
             let verified: |stage|::CanonicalPsiClosedVerification = |stage|::verify_canonical_psiart_closed_module(
                 @bytes[..length],
                 |closed|::default_load_limits(),
                 @mutable parameters[..],
-                @mutable decoded[..],
+                decoded,
                 @mutable arguments[..]
             );
             check(verified.ok && verified.machine_count == 3 && verified.entry_machine_id == 1);
-            check(decoded[0].kind == |scalar|::SCALAR_CALL && decoded[0].callee == 2);
         }
     };
 }
@@ -118,24 +119,28 @@ public machine verify_published_envelope(
     check(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
 }
 
+public machine verify_scalar(
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    mutable decoded: [|scalar|::ScalarOperation; 16];
+    read_appended(workspace, bytes, @mutable decoded[..]);
+    check(decoded[0].kind == |scalar|::SCALAR_CALL && decoded[0].callee == 2);
+}
+
 public machine verify_structural(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
     crashes? Trap
 {
-    let length: u64 = seal(workspace, bytes);
-    match length <= bytes.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            verify_published_envelope(@bytes[..length]);
-            let input: @|codec|::CanonicalPublishInput = @workspace.input;
-            check(input.struct_op_count == 2 && input.struct_ops[1].op_tag == |operations|::OP_CALL_STRUCTURAL_SCALAR);
-            check(input.struct_ops[1].id_a == 2);
-        }
-    };
+    mutable decoded: [|scalar|::ScalarOperation; 16];
+    read_appended(workspace, bytes, @mutable decoded[..]);
+    // The wire reader normalizes a scalar call with a borrowed record to
+    // SCALAR_CALL and records the structural arguments separately.
+    check(decoded[1].kind == |scalar|::SCALAR_CALL && decoded[1].callee == 2 && decoded[1].record_arguments.count == 1);
 }
 
 public machine verify_parameter_result_bound(
@@ -159,11 +164,8 @@ public machine verify_appended_guarantee(
 {
     // Only the appended literal producer can own this guarantee. Attaching
     // it to the existing unit entry or the forwarding call prevents sealing.
-    let length: u64 = seal(workspace, bytes);
-    check(length <= bytes.length && workspace.input.machine_count == 3);
-    check(workspace.input.op_count > 0 && workspace.input.ops[0].kind == |scalar|::INTEGER_CONSTANT && workspace.input.ops[0].constant == 4);
-    // Dropping the guarantee entirely would let the altered body seal.
-    workspace.input.ops[0].constant = 5;
-    let altered: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
-    check(!altered.ok);
+    check(workspace.input.machines[1].contract_ensure_count == 1 && workspace.input.machines[0].contract_ensure_count == 0 && workspace.input.machines[2].contract_ensure_count == 0);
+    mutable decoded: [|scalar|::ScalarOperation; 16];
+    read_appended(workspace, bytes, @mutable decoded[..]);
+    check(decoded[0].kind == |scalar|::INTEGER_CONSTANT && decoded[0].constant == 4);
 }

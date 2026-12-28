@@ -1,3 +1,4 @@
+use {lowered_program_names}/value_sources.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use proofs/bounds/ordering/value_origins.omg;
 use results/result_fields.omg;
@@ -549,42 +550,14 @@ public machine unique_immutable_init(
     program: @|lowered_program|::LoweredProgram,
     id: u32
 ) -> u32 {
-    let local: u32 = loaded_local(program, id);
-    let slot: u64 = local as u64;
-    let outcome: u32 = match slot == 0u64 || slot > program.locals.length || |lowered_program|::locals_at(program, slot - 1u64).is_mutable || |lowered_program|::locals_at(
-            program,
-            slot - 1u64
-        ).is_param {
-        true -> id,
-        false -> {
-            let right_operand: u32 = |value_origins|::unique_store(program, local);
-            match right_operand != 0u32 {
-                true -> right_operand,
-                false -> id
-            }
-        }
-    };
-    outcome
+    |value_sources|::unique_immutable_init(program, id)
 }
 
 public machine loaded_local(
     program: @|lowered_program|::LoweredProgram,
     id: u32
 ) -> u32 {
-    let index: u64 = id as u64;
-    let outcome: u32 = match index > 0 && index <= (program.inst_count as u64) && index <= program.insts.length {
-        false -> 0,
-        true -> {
-            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index - 1);
-            let local: u64 = instruction.arg_a as u64;
-            match (instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_PARAM) && local > 0 && local <= (program.local_count as u64)
-                    && local <= program.locals.length && |lowered_program|::locals_at(program, local - 1).type_id == instruction.type_id {
-                true -> instruction.arg_a,
-                false -> 0
-            }
-        }
-    };
-    outcome
+    |value_sources|::loaded_local(program, id)
 }
 
 public machine read(

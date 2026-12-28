@@ -1,5 +1,5 @@
 // An application carries the installed calling policy with it.
-// Keep the checked source projection alive until its program is appended.
+// Consume each policy wave before its helper pages are reused.
 // Only the final, combined publication may supply bytes to the saved path.
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_facade_installed_entry}/entry_candidates.omg as installed;
@@ -42,26 +42,14 @@ machine stage_policy(
             |publication|::record_diagnostic_step(workspace, 31u8);
             false
         },
-        !|installed|::append_installed_target(slot, sources, 1, projection, |publication|::target_input_mut(workspace)) -> {
-            |publication|::record_diagnostic_step(workspace, 32u8);
-            false
-        },
         _ -> {
-            let policy: u32 = projection.helpers.policy.entry_id;
-            match |publication|::append_policy(
-                    slot.owner,
-                    @projection.candidates,
-                    @projection.surface,
-                    @projection.helpers,
-                    projection.names.realization.machine,
-                    workspace
-                ) {
-                |publication|::AppendResult::Refused -> {
-                    |publication|::record_diagnostic_step(workspace, 33u8);
+            let machine_id: u64 = |installed|::stage_installed_target(slot, sources, 1, projection, workspace);
+            match machine_id == 0 {
+                true -> {
+                    |publication|::record_diagnostic_step(workspace, 32u8);
                     false
                 },
-                |publication|::AppendResult::Appended { machine_id } ->
-                    |publication|::seal_staged(address_bits.value as u16, base, policy, machine_id, workspace)
+                false -> |publication|::seal_staged(address_bits.value as u16, base, projection.helpers.policy.entry_id, machine_id, workspace)
             }
         }
     };

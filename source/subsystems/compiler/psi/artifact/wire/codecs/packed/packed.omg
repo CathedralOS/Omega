@@ -48,6 +48,7 @@ public machine dictionary_slots(
     8u64 *% |dict|::bucket_count(minimum(length, |page|::PAGE))
 }
 
+public const INLINE_BYTES: u64 = 128u64;
 public const MODEL_SLOTS: u64 = |coder|::MODEL_CELLS;
 
 machine clear(
@@ -99,6 +100,22 @@ machine write_page_epoch(
     outcome
 }
 
+// A column may end with a short page even when its total is above the
+// inline threshold. The caller frames the total once, across all fragments.
+public machine write_page(
+    input: @[u8],
+    output: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> u64 {
+    let invalid: bool8 = input.length == 0 || input.length > |page|::PAGE || !clear(dictionary, dictionary_slots(input.length));
+    transition invalid {
+        true -> 0u64,
+        false -> write_page_epoch(input, output, dictionary, model, stream, 0u32)
+    }
+}
+
 public machine write(
     input: @[u8],
     output: @mutable [u8],
@@ -109,7 +126,7 @@ public machine write(
     let start: u64 = |varint|::put(output, 0, input.length);
     let outcome: u64 = match {
         start == 0 || start > output.length -> 0u64,
-        input.length > 128 ->
+        input.length > INLINE_BYTES ->
             match !clear(dictionary, dictionary_slots(input.length)) {
                 true -> 0u64,
                 false -> write_pages(input, output, start, input.length, dictionary, model, stream, 0u32, dictionary_slots(input.length))
@@ -195,7 +212,7 @@ public machine read(
     let length: u64 = size.value;
     let outcome: Read = match {
         !size.ok || length > output.length || start > input.length -> Read { .. },
-        length > 128 -> {
+        length > INLINE_BYTES -> {
             let slots: u64 = dictionary_slots(length);
             let end: u64 = match !clear(dictionary, slots) {
                 true -> 0u64,

@@ -1,0 +1,278 @@
+// A retained Product owns its checked declarations and open Format 330 pages.
+// Copy just those live ranges for target binding. No instruction or block
+// row is available at this point, and no identities have been sealed.
+use publication/canonical_publish.omg as canon;
+use publication/machines/graph/recursive_calls.omg as recursion;
+use publication/machines/encoding/machine_signatures.omg as signatures;
+use publication/providers/target_records.omg as layouts;
+use streaming_columns.omg;
+use integer_evidence.omg as evidence;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as selected;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_publication_records}/machine_provenance.omg as provenance;
+use {wire}/codec_bytes.omg as bytes;
+
+machine copy_rows<Row [copy]>(
+    source: @[Row],
+    target: @mutable [Row],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let outcome: bool8 = match {
+        count == 0 -> true,
+        count > source.length || count > target.length -> false,
+        _ -> {
+            target [count - 1] = source[count - 1];
+            copy_rows::<Row>(source, target, count - 1)
+        }
+    };
+    outcome
+}
+
+machine copy_bytes(
+    source: @[u8],
+    target: @mutable [u8],
+    count: u64
+) -> bool8 {
+    let outcome: bool8 = match count <= source.length {
+        true -> |bytes|::write_bytes(target, 0, @source[..count]).ok,
+        false -> false
+    };
+    outcome
+}
+
+public machine bind(
+    source: @|canon|::CanonicalPublishInput,
+    pages: @|canon|::CanonicalPublishScratch,
+    entry: u64,
+    target: @mutable |canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch
+) -> bool8 {
+    |canon|::reset_publish_input(target);
+    let count: u64 = source.machine_count;
+    let outcome: bool8 = match {
+        source.exhausted || source.retired_machines != count || pages.columns.retired != count || pages.origins.machines != count -> false,
+        entry == 0 || entry > count || count > source.machines.length || pages.columns.state.expected != count -> false,
+        source.interfaces.entry_count != 0 || source.interfaces.provider_count != 0 || source.interfaces.schema_count != 0 || source.candidate_count != 0 ->
+            false,
+        source.root_service_reach_concrete_count != 0 || source.root_reach_dep_count != 0 || source.root_reach_dep_bound_count != 0 -> false,
+        source.requirement_list_count > source.requirement_lists.length -> false,
+        _ -> {
+            let root: |canon|::PublishedMachineSpec = source.machines[entry - 1];
+            let first: u64 = root.first_service_reach;
+            let end: u64 = first +| root.service_reach_count;
+            let required: u64 = match source.requirement_list_count == 0 {
+                true -> 0,
+                false -> source.requirement_lists[source.requirement_list_count - 1].end
+            };
+            match first <= end && end <= source.machine_service_id_count && end <= source.machine_service_ids.length && copy_rows::<u64>(
+                    @source.machine_service_ids[first..end],
+                    @mutable target.root_service_reach_concrete[..],
+                    root.service_reach_count
+                ) && copy_declarations(source, target, required) && copy_layouts(@source.layouts, @mutable target.layouts) && copy_proofs(
+                    @source.recursion,
+                    @mutable target.recursion
+                ) && copy_columns(pages, scratch, count) {
+                false -> false,
+                true -> {
+                    target.root_service_reach_concrete_count = root.service_reach_count;
+                    target.retired_machines = count;
+                    true
+                }
+            }
+        }
+    };
+    target.exhausted = !outcome;
+    outcome
+}
+
+machine copy_declarations(
+    source: @|canon|::CanonicalPublishInput,
+    target: @mutable |canon|::CanonicalPublishInput,
+    required: u64
+) -> bool8 {
+    target.machine_count = source.machine_count;
+    target.param_count = source.param_count;
+    target.name_len = source.name_len;
+    target.structural_type_count = source.structural_type_count;
+    target.requirement_list_count = source.requirement_list_count;
+    target.structural_field_count = source.structural_field_count;
+    target.structural_case_count = source.structural_case_count;
+    target.structural_referent_count = source.structural_referent_count;
+    target.structural_domain_count = source.structural_domain_count;
+    target.domain_prereq_count = source.domain_prereq_count;
+    target.domain_route_count = source.domain_route_count;
+    target.service_count = source.service_count;
+    target.service_parent_count = source.service_parent_count;
+    target.boundary_machine_count = source.boundary_machine_count;
+    target.boundary_param_order_count = source.boundary_param_order_count;
+    target.boundary_scalar_param_count = source.boundary_scalar_param_count;
+    target.boundary_struct_param_count = source.boundary_struct_param_count;
+    target.boundary_require_count = source.boundary_require_count;
+    target.boundary_service_id_count = source.boundary_service_id_count;
+    target.machine_service_id_count = source.machine_service_id_count;
+    target.machine_param_order_count = source.machine_param_order_count;
+    target.structural_param_count = source.structural_param_count;
+    target.evidence_seal_count = source.evidence_seal_count;
+    target.evidence_payload_len = source.evidence_payload_len;
+    target.contract_require_count = source.contract_require_count;
+    target.contract_ensure_count = source.contract_ensure_count;
+    copy_rows::<|canon|::PublishedMachineSpec>(@source.machines[..], @mutable target.machines[..], source.machine_count) && copy_rows::<|canon|::PublishedParameter>(
+        @source.params[..],
+        @mutable target.params[..],
+        source.param_count
+    ) && copy_bytes(@source.name_pool[..], @mutable target.name_pool[..], source.name_len) && copy_rows::<|canon|::PublishedStructuralTypeSpec>(
+        @source.structural_types[..],
+        @mutable target.structural_types[..],
+        source.structural_type_count
+    ) && copy_rows::<|canon|::StructuralRequirementList>(@source.requirement_lists[..], @mutable target.requirement_lists[..], source.requirement_list_count)
+        && copy_bytes(@source.requirement_bytes[..], @mutable target.requirement_bytes[..], required) && copy_rows::<|canon|::PublishedStructuralField>(
+        @source.structural_fields[..],
+        @mutable target.structural_fields[..],
+        source.structural_field_count
+    ) && copy_rows::<u64>(
+        @source.structural_field_erased_type_starts[..],
+        @mutable target.structural_field_erased_type_starts[..],
+        source.structural_field_count
+    ) && copy_rows::<u64>(@source.structural_field_erased_type_lens[..], @mutable target.structural_field_erased_type_lens[..], source.structural_field_count)
+        && copy_rows::<|canon|::PublishedStructuralCase>(@source.structural_cases[..], @mutable target.structural_cases[..], source.structural_case_count)
+        && copy_rows::<|canon|::PublishedStructuralReferentSpec>(
+        @source.structural_referents[..],
+        @mutable target.structural_referents[..],
+        source.structural_referent_count
+    ) && copy_rows::<|canon|::PublishedStructuralDomainSpec>(
+        @source.structural_domains[..],
+        @mutable target.structural_domains[..],
+        source.structural_domain_count
+    ) && copy_rows::<u64>(@source.domain_prereqs[..], @mutable target.domain_prereqs[..], source.domain_prereq_count) && copy_rows::<|canon|::PublishedStructuralDomainRoute>(
+        @source.domain_routes[..],
+        @mutable target.domain_routes[..],
+        source.domain_route_count
+    ) && copy_rows::<|canon|::PublishedServiceSpec>(@source.services[..], @mutable target.services[..], source.service_count) && copy_rows::<u64>(
+        @source.service_parents[..],
+        @mutable target.service_parents[..],
+        source.service_parent_count
+    ) && copy_rows::<|canon|::PublishedBoundaryMachineSpec>(@source.boundary_machines[..], @mutable target.boundary_machines[..], source.boundary_machine_count)
+        && copy_rows::<|entry_wire|::ByteSpan>(
+        @source.boundary_parameter_types[..],
+        @mutable target.boundary_parameter_types[..],
+        source.boundary_param_order_count
+    ) && copy_bytes(@source.boundary_param_order[..], @mutable target.boundary_param_order[..], source.boundary_param_order_count) && copy_rows::<|places|::ScalarTypeWire>(
+        @source.boundary_scalar_params[..],
+        @mutable target.boundary_scalar_params[..],
+        source.boundary_scalar_param_count
+    ) && copy_rows::<|canon|::PublishedBoundaryStructuralParam>(
+        @source.boundary_struct_params[..],
+        @mutable target.boundary_struct_params[..],
+        source.boundary_struct_param_count
+    ) && copy_rows::<|canon|::PublishedBoundaryDomainReq>(@source.boundary_requires[..], @mutable target.boundary_requires[..], source.boundary_require_count)
+        && copy_rows::<u64>(@source.boundary_service_ids[..], @mutable target.boundary_service_ids[..], source.boundary_service_id_count) && copy_rows::<u64>(
+        @source.machine_service_ids[..],
+        @mutable target.machine_service_ids[..],
+        source.machine_service_id_count
+    ) && copy_bytes(@source.machine_param_order[..], @mutable target.machine_param_order[..], source.machine_param_order_count) && copy_rows::<|canon|::PublishedStructuralParam>(
+        @source.structural_params[..],
+        @mutable target.structural_params[..],
+        source.structural_param_count
+    ) && copy_rows::<|canon|::PublishedObligationSeal>(@source.evidence_seals[..], @mutable target.evidence_seals[..], source.evidence_seal_count)
+        && copy_bytes(@source.evidence_payload_bytes[..], @mutable target.evidence_payload_bytes[..], source.evidence_payload_len) && copy_rows::<|evidence|::ScalarContractProp>(
+        @source.contract_requires[..],
+        @mutable target.contract_requires[..],
+        source.contract_require_count
+    ) && copy_rows::<|evidence|::ScalarContractProp>(@source.contract_ensures[..], @mutable target.contract_ensures[..], source.contract_ensure_count)
+}
+
+machine copy_layouts(
+    source: @|layouts|::Layouts,
+    target: @mutable |layouts|::Layouts
+) -> bool8 {
+    target.count = source.count;
+    target.target_count = source.target_count;
+    target.field_count = source.field_count;
+    target.retired_count = source.retired_count;
+    target.fragment_count = source.fragment_count;
+    copy_rows::<|layouts|::Record>(@source.records[..], @mutable target.records[..], source.count) && copy_rows::<|selected|::RecordRealization>(
+        @source.targets[..],
+        @mutable target.targets[..],
+        source.target_count
+    ) && copy_rows::<|selected|::SchemaField>(@source.schema_fields[..], @mutable target.schema_fields[..], source.field_count) && copy_rows::<|selected|::RequiredStorage>(
+        @source.storage[..],
+        @mutable target.storage[..],
+        source.field_count
+    ) && copy_rows::<u64>(@source.retired[..], @mutable target.retired[..], source.retired_count) && copy_rows::<|types|::BitFragmentRec>(
+        @source.fragments[..],
+        @mutable target.fragments[..],
+        source.fragment_count
+    )
+}
+
+machine copy_proofs(
+    source: @|recursion|::Scope,
+    target: @mutable |recursion|::Scope
+) -> bool8 {
+    target.component_count = source.component_count;
+    target.call_count = source.call_count;
+    target.dirty_component_limit = source.dirty_component_limit;
+    target.dirty_member_limit = source.dirty_member_limit;
+    copy_rows::<|recursion|::Component>(@source.components[..], @mutable target.components[..], source.dirty_component_limit) && copy_rows::<|recursion|::Member>(
+        @source.members[..],
+        @mutable target.members[..],
+        source.dirty_member_limit
+    ) && copy_rows::<|recursion|::Site>(@source.calls[..], @mutable target.calls[..], source.call_count)
+}
+
+machine copy_columns(
+    source: @|canon|::CanonicalPublishScratch,
+    target: @mutable |canon|::CanonicalPublishScratch,
+    count: u64
+) -> bool8 {
+    target.calls.known = source.calls.known;
+    target.calls.count = source.calls.count;
+    target.calls.site_count = source.calls.site_count;
+    target.calls.caller = source.calls.caller;
+    target.columns.used = source.columns.used;
+    target.columns.retired = count;
+    target.origins.machines = count;
+    target.origins.edge_count = source.origins.edge_count;
+    target.origins.argument_count = source.origins.argument_count;
+    |streaming_columns|::copy_children(@source.columns.state, @mutable target.columns.state) && copy_bytes(
+        @source.columns.pages[..],
+        @mutable target.columns.pages[..],
+        source.columns.state.compressor.encoded
+    ) && copy_bytes(@source.columns.records[..], @mutable target.columns.records[..], source.columns.used) && copy_rows::<u64>(
+        @source.columns.header_starts[..],
+        @mutable target.columns.header_starts[..],
+        count
+    ) && copy_rows::<u64>(@source.columns.ends[..], @mutable target.columns.ends[..], count) && copy_rows::<bool8>(
+        @source.local_terminates[..],
+        @mutable target.local_terminates[..],
+        count
+    ) && copy_rows::<bool8>(@source.empty_frame[..], @mutable target.empty_frame[..], count) && copy_rows::<u64>(
+        @source.direct_call_count[..],
+        @mutable target.direct_call_count[..],
+        count
+    ) && copy_rows::<u64>(@source.crash_count[..], @mutable target.crash_count[..], count) && copy_rows::<u64>(
+        @source.obligation_owners[..],
+        @mutable target.obligation_owners[..],
+        count
+    ) && copy_rows::<u64>(@source.ext_exit_count[..], @mutable target.ext_exit_count[..], count) && copy_rows::<u64>(
+        @source.origins.start[..],
+        @mutable target.origins.start[..],
+        count
+    ) && copy_rows::<u64>(@source.origins.length[..], @mutable target.origins.length[..], count) && copy_rows::<|signatures|::OriginEdge>(
+        @source.origins.edges[..],
+        @mutable target.origins.edges[..],
+        source.origins.edge_count
+    ) && copy_rows::<u64>(@source.origins.arguments[..], @mutable target.origins.arguments[..], source.origins.argument_count) && copy_rows::<u64>(
+        @source.calls.starts[..],
+        @mutable target.calls.starts[..],
+        count +| 1
+    ) && copy_rows::<u64>(@source.calls.seen[..], @mutable target.calls.seen[..], count) && copy_rows::<|canon|::SummarySite>(
+        @source.calls.sites[..],
+        @mutable target.calls.sites[..],
+        source.calls.site_count
+    ) && copy_rows::<|provenance|::BehaviorEdge>(@source.calls.edges[..], @mutable target.calls.edges[..], source.calls.count)
+}

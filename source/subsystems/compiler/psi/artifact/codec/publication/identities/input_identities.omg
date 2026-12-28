@@ -4,11 +4,9 @@ use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
 use publication/identities/domain_identities.omg;
 use publication/identities/identity_table.omg;
-use publication/machines/checks/machine_checks.omg;
 use publication/machines/graph/machine_graph.omg;
 use publication/identities/provider_identities.omg;
 use publication/providers/service_reach.omg;
@@ -101,10 +99,7 @@ machine build_boundary_and_reach_identities(
             |service_reach|::walk_boundary_machines(input, scratch, 0u64, 0u64, @mutable text_a[..], @mutable text_b[..]) && |service_reach|::validate_root_service_reach(
                 input,
                 scratch
-            ) && walk_machines(input, scratch, 0u64, @mutable text_a[..], @mutable text_b[..], @mutable text_c[..]) && |machine_checks|::validate_machine_effects_and_ranks(
-                input,
-                scratch
-            )
+            ) && walk_machines(input, scratch, 0u64, @mutable text_a[..], @mutable text_b[..], @mutable text_c[..])
         },
         _ -> false
     };
@@ -137,15 +132,10 @@ machine walk_machines(
             };
             let po_first: u64 = spec.first_param_order as u64;
             let po_cnt: u64 = spec.param_order_count as u64;
-            let pl_first: u64 = spec.first_structural_place as u64;
-            let pl_cnt: u64 = spec.structural_place_count as u64;
             let sp_first: u64 = spec.first_structural_param as u64;
             let sp_cnt: u64 = spec.structural_param_count as u64;
-            let be_first: u64 = spec.first_block_ext as u64;
-            let be_cnt: u64 = spec.block_ext_count as u64;
-            let d1_slices_ok: bool8 = po_first <= input.machine_param_order_count && po_cnt <= input.machine_param_order_count - po_first && pl_first <= input.structural_place_count
-                && pl_cnt <= input.structural_place_count - pl_first && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
-                && be_first <= input.block_ext_count && be_cnt <= input.block_ext_count - be_first && ((sp_cnt == 0u64 && po_cnt == 0u64) || (spec.param_count <= |canon|::CANONICAL_MAX_PARAMS
+            let d1_slices_ok: bool8 = po_first <= input.machine_param_order_count && po_cnt <= input.machine_param_order_count - po_first && sp_first <= input.structural_param_count
+                && sp_cnt <= input.structural_param_count - sp_first && ((sp_cnt == 0u64 && po_cnt == 0u64) || (spec.param_count <= |canon|::CANONICAL_MAX_PARAMS
                 && sp_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && po_cnt == spec.param_count + sp_cnt && po_cnt <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS));
             let result_type_slot: u64 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL {
                 true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0u64),
@@ -165,8 +155,6 @@ machine walk_machines(
                 spec.id != machine_index + 1u64 || spec.name_len == 0u64 || spec.name_start > input.name_len || spec.name_len > input.name_len - spec.name_start ->
                     false,
                 spec.first_param > |canon|::CANONICAL_MAX_PARAMS || spec.param_count > |canon|::CANONICAL_MAX_PARAMS - spec.first_param -> false,
-                spec.entry_block == 0 || spec.block_count == 0 || input.blocks.count > |scalar|::MAX_BLOCKS || spec.first_block > input.blocks.count || spec.block_count > input.blocks.count - spec.first_block ->
-                    false,
                 _ -> {
                     let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                     let identified: bool8 = match |identity_table|::declaration(input, spec) {
@@ -191,13 +179,6 @@ machine walk_machines(
                         false -> |identity_table|::intern_scalar_type(scratch, spec.result.scalar_type)
                     };
                     scratch.result_type_idx[machine_index] = result_index;
-                    scratch.crash_count[machine_index] = |machine_graph|::count_crashes_in_machine(input, spec, 0, 0);
-                    // A machine can also own obligations for results, operations or argument transfers.
-                    scratch.obligation_owners[machine_index] = match spec.contract_ensure_count != 0 || scratch.crash_count[machine_index] != 0
-                            || |machine_graph|::has_block_obligations(input, spec, spec.block_count) {
-                        true -> 1,
-                        false -> 0
-                    };
                     match identified && result_index != 0u32 && (spec.promises.crash_mask & 252u8) == 0u8 {
                         true -> walk_machines(input, scratch, machine_index + 1u64, text_a, text_b, text_c),
                         _ -> false

@@ -434,18 +434,88 @@ public machine load_entry_from_slabs(
     outcome
 }
 
-// A host without page access keeps the Stage 06 state on its stack.
-machine check_product_verdict(
+// Providers bind against the frozen declarations. Only after binding can
+// the checker examine the body waves and stage their Psi rows.
+public machine check_product_verdict(
     loaded: SourceCheck,
     source: @[u8],
-    workspace: @mutable |frontend|::Stage06Workspace
-) -> SourceCheck {
+    pages: @|build_sources|::Workspace,
+    additional: @|packed|::Block,
+    bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @|preparation|::PreparedBatch,
+    scratch: @mutable |slab_views|::Scratch,
+    product_pool: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace,
+    terms: u64
+) -> SourceCheck
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |build_sources|::additional_count(pages);
+    let length: u64 = pages.source_length;
+    let used: u64 = pages.prepared.byte_count;
+    let view: |packed|::View = |packed|::prefix(|packed|::view(additional), count);
     let outcome: SourceCheck = match {
         !(loaded in SourceCheck::Pending) -> loaded,
         !|ir|::is_ok(@workspace.lowered) -> lowering_verdict(source, workspace),
-        _ -> stage06_verdict(source, workspace, |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict))
+        pages.prepared.file_count == 0 || length > used || used > product_pool.length -> SourceCheck::InvalidImports,
+        count > bindings.length || |packed|::length(view) != count -> SourceCheck::PageCapacity,
+        _ ->
+            match |frontend|::stage06_scratch_create() {
+                |frontend|::Stage06ScratchCreateOutcome::Failed -> SourceCheck::PageAllocationFailed { pages: 0u64 },
+                |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
+                    mutable checker: |frontend|::Stage06Scratch = move created;
+                    let admitted: bool8 = |frontend|::stage_product_waves(
+                        @product_pool[..length],
+                        @pages.entry_binding,
+                        @product_pool[..used],
+                        view,
+                        @bindings[..count],
+                        typed_pages,
+                        prepared_pages,
+                        @mutable scratch.saved_types,
+                        @mutable scratch.saved_facts,
+                        @mutable scratch.parsed,
+                        workspace,
+                        @mutable checker,
+                        terms
+                    );
+                    |frontend|::stage06_scratch_release(move checker);
+                    // The wave lowerer restores the active entry. Reloading the
+                    // same binding here would revoke the completed verdict.
+                    match |ir|::is_ok(@workspace.lowered) {
+                        true -> stage06_verdict(source, workspace, admitted),
+                        false -> lowering_verdict(source, workspace)
+                    }
+                }
+            }
     };
     outcome
+}
+
+public machine product_proof_terms(
+    product: @|bound|::Workspace
+) -> u64 {
+    let requested: u64 = |local|::proof_index_expansion_terms(@product.planning);
+    transition requested == 0u64 {
+        true -> |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+        false -> requested
+    }
+}
+
+public machine checked_bound_member(
+    checked: SourceCheck,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    proof: @|verdict|::CheckedProgramVerdict
+) -> |bound|::Preparation {
+    let preparation: |bound|::Preparation = bound_member_preparation(checked);
+    let allowed: u8 = (product.enabled_unsafe_atoms | pages.packages.enabled_unsafe_atoms) & 15u8;
+    let used: u8 = |verdict|::program_unsafe_atoms_union(proof);
+    transition preparation in |bound|::Preparation::Ready && (used & (allowed ^ 15u8)) != 0u8 {
+        true -> |bound|::Preparation::UnauthorizedUnsafe,
+        false -> preparation
+    }
 }
 
 public machine lowering_verdict(
@@ -1071,7 +1141,7 @@ public data BuildCompilation [copy] {
     case Published(machine_id: u32, written: u64, fingerprint: [u8; 32]);
 }
 
-machine prepare_selected(
+public machine prepare_selected(
     host: u8,
     entry: |execution|::BuildMachineSelectResult,
     inputs: @mutable |build_sources|::Workspace,
@@ -1090,16 +1160,91 @@ machine prepare_selected(
     terminates?
     crashes? Trap
 {
-    let outcome: BuildCompilation = match entry.status != |execution|::ADMIT_OK {
-        true -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
-        false -> {
-            match lower_batch(inputs, additional, additional_bindings, typed_pages, prepared_pages, scratch, product_pool, frontend_workspace) {
-                BatchStep::Ready -> check_selected(host, entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, companion_names, artifact),
-                BatchStep::Failed { reason } -> BuildCompilation::Refused { reason: reason }
+    let count: u64 = |build_sources|::additional_count(inputs);
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let view: |packed|::View = |packed|::prefix(|packed|::view(additional), count);
+    let outcome: BuildCompilation = match {
+        entry.status != |execution|::ADMIT_OK -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
+        inputs.prepared.file_count == 0 || length > used || used > product_pool.length ->
+            BuildCompilation::Refused { reason: BuildInputResult::InvalidSelection },
+        |packed|::length(view) != count || count > additional_bindings.length -> BuildCompilation::Refused { reason: BuildInputResult::Capacity },
+        _ -> {
+            mutable none: [|adapter_requests|::Request; 1];
+            let prepared: |preparation|::ModuleResult = prepare_pages(
+                inputs,
+                view,
+                @additional_bindings[..count],
+                typed_pages,
+                prepared_pages,
+                frontend_workspace,
+                @none[..0],
+                scratch
+            );
+            match prepared in |preparation|::ModuleResult::Complete {
+                false -> BuildCompilation::Refused { reason: BuildInputResult::Preparation { result: prepared } },
+                true -> {
+                    match |frontend|::stage06_scratch_create() {
+                        |frontend|::Stage06ScratchCreateOutcome::Failed -> BuildCompilation::Refused { reason: BuildInputResult::PageAllocationFailed },
+                        |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
+                            mutable checker: |frontend|::Stage06Scratch = move created;
+                            let result: |frontend|::BuildPublication = |frontend|::publish_selected_build_in(
+                                entry.symbol_id,
+                                @inputs.entry_binding,
+                                host,
+                                @product_pool[..length],
+                                @product_pool[..used],
+                                view,
+                                @additional_bindings[..count],
+                                typed_pages,
+                                @$prepared_pages,
+                                @mutable scratch.saved_types,
+                                @mutable scratch.saved_facts,
+                                @mutable scratch.parsed,
+                                frontend_workspace,
+                                @mutable checker,
+                                publication,
+                                companion_names,
+                                artifact
+                            );
+                            |frontend|::stage06_scratch_release(move checker);
+                            selected_compilation_result(frontend_workspace, result)
+                        }
+                    }
+                }
             }
         }
     };
     outcome
+}
+
+machine prepare_pages(
+    inputs: @|build_sources|::Workspace,
+    additional_view: |packed|::View,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    adapters: @[|adapter_requests|::Request],
+    scratch: @mutable |slab_views|::Scratch
+) -> |preparation|::ModuleResult
+    terminates?
+    crashes? Trap
+{
+    |preparation|::prepare_with_scratch(
+        @frontend_workspace.parsed.roots,
+        @inputs.entry_binding,
+        additional_view,
+        additional_bindings,
+        typed_pages,
+        @mutable frontend_workspace.resolved,
+        @mutable frontend_workspace.typed,
+        @mutable frontend_workspace.prepared,
+        prepared_pages,
+        adapters,
+        @mutable scratch.saved_types,
+        @mutable scratch.parsed
+    )
 }
 
 public data BatchStep [copy] {
@@ -1190,23 +1335,19 @@ machine lower_pages(
         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         false -> {
             let additional_view: |packed|::View = |packed|::prefix(|packed|::view(additional), count);
-            let result: |preparation|::ModuleResult = |preparation|::prepare_with_scratch(
-                @frontend_workspace.parsed.roots,
-                @inputs.entry_binding,
+            let result: |preparation|::ModuleResult = prepare_pages(
+                inputs,
                 additional_view,
                 additional_bindings,
                 typed_pages,
-                @mutable frontend_workspace.resolved,
-                @mutable frontend_workspace.typed,
-                @mutable frontend_workspace.prepared,
                 prepared_pages,
+                frontend_workspace,
                 adapters,
-                @mutable scratch.saved_types,
-                @mutable scratch.parsed
+                scratch
             );
             match result in |preparation|::ModuleResult::Complete {
                 true -> {
-                    let lowered: |lowering|::ModuleResult = |lowering|::lower_with_scratch(
+                    let lowered: |lowering|::ModuleResult = |lowering|::summarize_with_scratch(
                         @inputs_pool[..length],
                         @frontend_workspace.parsed,
                         @inputs.entry_binding,
@@ -1245,28 +1386,12 @@ public machine selected_publication_host(
     outcome
 }
 
-machine check_selected(
-    host: u8,
-    symbol: u64,
-    entry: @|resolver|::ResolvedPage,
-    workspace: @mutable |frontend|::Stage06Workspace,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    companion_names: @mutable |frontend|::CompanionNamePools,
-    artifact: @mutable [u8]
-) -> BuildCompilation
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-    crashes? Trap
-{
-    let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, companion_names, artifact);
-    selected_compilation_result(workspace, result)
-}
-
 public machine selected_compilation_result(
     workspace: @|frontend|::Stage06Workspace,
     result: |frontend|::BuildPublication
 ) -> BuildCompilation {
     let outcome: BuildCompilation = match result {
+        |frontend|::BuildPublication::Lowering { result as failure } -> BuildCompilation::Refused { reason: BuildInputResult::Lowering { result: failure } },
         |frontend|::BuildPublication::MissingBody -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
         |frontend|::BuildPublication::VerificationFailed ->
             BuildCompilation::Refused {
@@ -1906,7 +2031,10 @@ machine prepare_snapshot(
                                         roots,
                                         children,
                                         pages,
-                                        @scratch.sources,
+                                        additional,
+                                        @$typed_pages,
+                                        @$prepared_pages,
+                                        scratch,
                                         package_buffers,
                                         |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                                         |dynamic_buffer|::as_slice::<u8>(product_pool),
@@ -2108,7 +2236,10 @@ machine check_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    rows: @|slab_views|::SourceRows,
+    additional: @|packed|::Block,
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @|preparation|::PreparedBatch,
+    scratch: @mutable |slab_views|::Scratch,
     package_buffers: @mutable |packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
@@ -2142,7 +2273,7 @@ machine check_bound_member(
                         inputs_pool,
                         roots,
                         retained_children,
-                        |build_sources|::product_view(pages, rows),
+                        |build_sources|::product_view(pages, @scratch.sources),
                         package_buffers,
                         additional_bindings,
                         product_pool,
@@ -2151,7 +2282,21 @@ machine check_bound_member(
                         policy_buffers,
                         checked
                     );
-                    bound_member_preparation(check_product_verdict(loaded, source, checked))
+                    let terms: u64 = product_proof_terms(product);
+                    let result: SourceCheck = check_product_verdict(
+                        loaded,
+                        source,
+                        pages,
+                        additional,
+                        additional_bindings,
+                        typed_pages,
+                        prepared_pages,
+                        scratch,
+                        product_pool,
+                        checked,
+                        terms
+                    );
+                    checked_bound_member(result, pages, product, @checked.verdict)
                 }
             }
         }

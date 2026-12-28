@@ -8009,8 +8009,6 @@ machine check_instruction(
                 true -> |deadlock_graph|::record_callback_invoke(@mutable workspace.deadlock.state.graph),
                 false -> {}
             };
-            // A reused workspace may have a direct call in this slot from a prior check.
-            |call_progress|::set_callee_at(@mutable workspace.calls, inst_slot, 0u32);
             |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < program.insts.length && instruction.imm_u64 <= |lowered_program|::MAX_LOWERED_ARGS {
                 false -> {

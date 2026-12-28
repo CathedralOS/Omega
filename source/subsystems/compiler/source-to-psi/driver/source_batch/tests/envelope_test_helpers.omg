@@ -3,6 +3,8 @@
 // and canonical/application publication assertion helpers.
 
 use driver/source_batch/tests/test_helpers.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {omega_source_text}/source_text.omg;
 use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
@@ -549,6 +551,38 @@ public machine expect_stage06_last_range(
     |test_helpers|::require_true(range.known && range.minimum == expected_low && range.maximum == expected_high);
 }
 
+// These small fixtures check individual paths, borrow arguments and
+// suspension flags which the scalar inspector cannot represent. First
+// require a normally sealed and reopened stream. Then inspect the same
+// complete checked wave, requiring byte identity before exposing its rows.
+public machine compile_and_inspect_wave(
+    source: @[u8],
+    workspace: @mutable |envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace,
+    output: @mutable [u8]
+) -> |envelope|::CanonicalPsiartResult
+    crashes? Trap
+{
+    let streamed: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(source, workspace, publication, output);
+    |test_helpers|::require_true(streamed.ok && streamed.written > 0 && streamed.written <= output.length);
+    |test_helpers|::require_true(publication.input.retired_machines == streamed.machine_count && publication.input.blocks.count == 0);
+    |test_helpers|::require_true(publication.input.op_count == 0 && publication.input.arg_count == 0 && publication.input.struct_op_count == 0
+        && publication.input.struct_arg_count == 0);
+    |test_helpers|::require_true(workspace.lowered.wave_start == 0 && workspace.lowered.wave_end == workspace.lowered.machine_count);
+    mutable inspected: [u8; 32768];
+    let expected: |stage07|::CanonicalPsiPublishResult = |stage07|::publish_canonical_psiart(
+        @workspace.lowered,
+        @workspace.verdict,
+        publication,
+        @mutable inspected[..]
+    );
+    |test_helpers|::require_true(expected.ok && expected.entry_machine_id == streamed.entry_machine_id && expected.machine_count == streamed.machine_count);
+    |test_helpers|::require_true(expected.written == streamed.written && expected.written <= inspected.length);
+    let span: |source_text|::SourceByteRange = |source_text|::SourceByteRange { start: 0, end: streamed.written };
+    |test_helpers|::require_true(|source_text|::source_bytes_eq(@output[..], span, @inspected[..], span));
+    streamed
+}
+
 public machine expect_canonical_psiart_ok(
     source_text: @[u8],
     workspace: @mutable |envelope|::Stage06Workspace,
@@ -559,12 +593,7 @@ public machine expect_canonical_psiart_ok(
     ensures result <= output_bytes.length
     crashes? Trap
 {
-    let publication_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source_text,
-        workspace,
-        publication,
-        output_bytes
-    );
+    let publication_result: |envelope|::CanonicalPsiartResult = compile_and_inspect_wave(source_text, workspace, publication, output_bytes);
     |test_helpers|::require_true(publication_result.ok);
     |test_helpers|::require_true(publication_result.written > 0);
     |test_helpers|::require_true(publication_result.written <= output_bytes.length);
@@ -593,7 +622,7 @@ public machine verify_canonical_psiart_entry(
 {
     mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
     mutable output_bytes: [u8; 16384];
-    let publication_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+    let publication_result: |envelope|::CanonicalPsiartResult = compile_and_inspect_wave(
         source_text,
         @mutable workspace,
         publication,

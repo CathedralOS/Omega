@@ -253,6 +253,8 @@ public data CheckedProgramVerdict [linear] {
     checked_inst_count: u32;
     discharged_obligations: u32;
     unproved_obligations: u64;
+    // Only call progress outlives a wave. Its key is the absolute program instruction slot.
+    wave_instruction_base: u64;
     exposed_values: ValueExtent;
     value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>;
     wide_ranges: SparseWideRangeTable;
@@ -611,6 +613,7 @@ public machine verdict_create(
                         checked_inst_count: 0u32,
                         discharged_obligations: 0u32,
                         unproved_obligations: 0u64,
+                        wave_instruction_base: 0u64,
                         exposed_values: ValueExtent::Unknown,
                         value_rows: move value_rows,
                         wide_ranges: move wide_ranges,
@@ -649,6 +652,7 @@ public machine verdict_release(
         checked_inst_count as _,
         discharged_obligations as _,
         unproved_obligations as _,
+        wave_instruction_base as _,
         exposed_values as _,
         value_rows,
         wide_ranges,
@@ -1028,6 +1032,7 @@ machine init_checked_verdict_with_extent(
     verdict.unproved_obligations = 0u64;
     verdict.calls.count = 0u64;
     verdict.machine_unsafe_atoms_count = 0u32;
+    verdict.wave_instruction_base = 0u64;
     verdict.exposed_values = next_extent;
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
@@ -1052,6 +1057,33 @@ machine init_checked_verdict_with_extent(
                         false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
                     }
             }
+    };
+}
+
+// Reset the previous wave's local value domain while retaining whole-program
+// call edges, progress evidence, unsafe atoms and refusal counters.
+public machine advance_value_wave(
+    verdict: @mutable CheckedProgramVerdict,
+    base: u64,
+    count: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match has_sparse_overflow(verdict) || count > MAX_CHECKED_VALUES || base > MAX_SPARSE_SLOT || count > MAX_SPARSE_SLOT - base {
+        true -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        false -> {
+            verdict.wave_instruction_base = base;
+            verdict.exposed_values = ValueExtent::Rows { count: count };
+            clear_sparse_fact_table(@mutable verdict.sparse_facts);
+            clear_sparse_u32_table(@mutable verdict.moved_into_argument);
+            clear_sparse_u32_table(@mutable verdict.payload_case);
+            clear_sparse_wide_table(@mutable verdict.wide_ranges);
+            |dynamic_buffer|::clear::<PackedValueRow>(@mutable verdict.value_rows);
+            match |dynamic_buffer|::resize_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, count) {
+                true -> {},
+                false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
+            };
+        }
     };
 }
 
@@ -2433,6 +2465,15 @@ public machine set_literal_domain(
 }
 
 public machine progress_call_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> ProgressCall
+    reaches none
+{
+    progress_at_global_slot(verdict, verdict.wave_instruction_base +| slot)
+}
+
+public machine progress_at_global_slot(
     verdict: @CheckedProgramVerdict,
     slot: u64
 ) -> ProgressCall

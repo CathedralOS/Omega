@@ -1,0 +1,489 @@
+// Shape facts used by callers after a callee's instruction arena retires.
+// Methods below inspect only the lowered representation. No value ID is
+// exported to another body or left in the catalog.
+use lowered_program_ir.omg as lowered_program;
+use lowered_types.omg as types;
+use value_sources.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine summarize(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    kinds: @[u8],
+    access: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = program.result_field_identity_count;
+    let outcome: bool8 = match {
+        slot >= program.machines.length || slot >= program.machine_meta.length || count > program.result_field_identities.length -> false,
+        _ -> {
+            let calls: |lowered_program|::CallFacts = examine(program, slot);
+            let metadata: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+            metadata[slot].calls = calls;
+            summarize_identities(program, slot, kinds, access, count)
+        }
+    };
+    outcome
+}
+
+// Contracts append identities in owner order. Only a collection length
+// projected from a direct field can carry this particular proof.
+machine summarize_identities(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    kinds: @[u8],
+    access: @[u32],
+    remaining: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > program.result_field_identities.length -> false,
+        _ -> {
+            mutable entry: |lowered_program|::ResultFieldIdentity = |lowered_program|::result_field_identities_at(program, remaining - 1);
+            match {
+                entry.owner < slot -> true,
+                entry.owner > slot -> false,
+                !entry.result_is_length || !entry.source_has_field || entry.position != 0 -> summarize_identities(program, slot, kinds, access, remaining - 1),
+                _ -> {
+                    entry.preserves_source = preserves_direct_field(program, kinds, access, entry.owner, entry.parameter, entry.source_position as u64);
+                    match |lowered_program|::set_result_field_identities_at(program, remaining - 1, entry) {
+                        false -> false,
+                        true -> summarize_identities(program, slot, kinds, access, remaining - 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// A hand-assembled IR has no catalog and owns its body. A streamed module
+// must use the frozen row even if its callee happens to be in this wave.
+public machine at(
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64
+) -> |lowered_program|::CallFacts {
+    let result_row: |lowered_program|::CallFacts = match {
+        slot >= program.machines.length -> |lowered_program|::CallFacts { .. },
+        !program.summarized -> examine(program, slot),
+        slot >= program.machine_meta.length -> |lowered_program|::CallFacts { .. },
+        _ -> |lowered_program|::machine_meta_at(program, slot).calls
+    };
+    result_row
+}
+
+public machine preserves_source(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    entry: |lowered_program|::ResultFieldIdentity
+) -> bool8 {
+    let preserved: bool8 = match !program.summarized {
+        false -> entry.preserves_source,
+        true ->
+            preserves_direct_field(
+                program,
+                |types|::pool_kind_slice(@facts.pool),
+                |types|::pool_data_b_slice(@facts.pool),
+                entry.owner,
+                entry.parameter,
+                entry.source_position as u64
+            )
+    };
+    preserved
+}
+
+data Shape [copy] {
+    read: bool8;
+    projection: bool8;
+    inputs: bool8;
+    replacement: bool8;
+    target: u32;
+    source: u32;
+}
+
+machine literal_returns(
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64,
+    remaining: u32,
+    found: bool8
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> found,
+        slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
+        _ -> {
+            let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
+            let value: u64 = block.term_val_a as u64;
+            match {
+                block.terminator_kind == |lowered_program|::TERM_BRANCH || block.terminator_kind == |lowered_program|::TERM_JUMP ->
+                    literal_returns(program, slot + 1, remaining - 1, found),
+                block.terminator_kind != |lowered_program|::TERM_RETURN || value == 0 || value > program.inst_count as u64 || value > program.insts.length ->
+                    false,
+                |lowered_program|::insts_at(program, value - 1).op != |lowered_program|::OP_CONST_BYTES -> false,
+                _ -> literal_returns(program, slot + 1, remaining - 1, true)
+            }
+        }
+    };
+    outcome
+}
+
+machine examine(
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64
+) -> |lowered_program|::CallFacts {
+    let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+    let index: u64 = owner.block_start as u64;
+    let empty: |lowered_program|::CallFacts = |lowered_program|::CallFacts {
+        constant_bytes: literal_returns(program, index, owner.block_count, false),
+        ..
+    };
+    let outcome: |lowered_program|::CallFacts = match {
+        owner.block_count != 1 || index >= program.blocks.length -> empty,
+        _ -> {
+            let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, index);
+            let first: u64 = block.inst_start as u64;
+            let end: u64 = first + (block.inst_count as u64);
+            match first < end && end <= program.insts.length && end <= program.inst_count as u64 {
+                false -> empty,
+                true -> {
+                    let returns: bool8 = owner.entry_block as u64 == index + 1 && block.terminator_kind == |lowered_program|::TERM_RETURN;
+                    let shape: Shape = classify(
+                        program,
+                        owner,
+                        first,
+                        end,
+                        Shape {
+                            read: returns && index < program.block_count as u64,
+                            projection: returns && owner.param_count == 1 && block.term_val_a != 0,
+                            inputs: returns && end == block.term_val_a as u64,
+                            replacement: owner.param_count >= 2,
+                            ..
+                        }
+                    );
+                    let last: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, end - 1);
+                    |lowered_program|::CallFacts {
+                        projected_field: match shape.projection {
+                            true -> projected_field(program, block.term_val_a, owner.param_start +| 1u32),
+                            false -> 0
+                        },
+                        callback_spec: match shape.inputs && last.op == |lowered_program|::OP_CALL {
+                            true -> last.arg_a,
+                            false -> 0
+                        },
+                        reads_only: shape.read,
+                        constant_bytes: empty.constant_bytes,
+                        replacement_target: match shape.replacement {
+                            true -> shape.target,
+                            false -> 0
+                        },
+                        replacement_source: match shape.replacement {
+                            true -> shape.source,
+                            false -> 0
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine classify(
+    program: @|lowered_program|::LoweredProgram,
+    owner: |lowered_program|::LoweredMachine,
+    slot: u64,
+    end: u64,
+    initial: Shape
+) -> Shape
+    requires slot <= end && end <= program.insts.length
+    terminates by end - slot
+{
+    let outcome: Shape = match slot == end || (!initial.read && !initial.projection && !initial.inputs && !initial.replacement) {
+        true -> initial,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let input: bool8 = row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM;
+            let read: bool8 = input || row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_DEREF;
+            mutable next: Shape = initial;
+            next.read = initial.read && (read || row.op == |lowered_program|::OP_INDEX_READ);
+            next.projection = initial.projection && (read || row.op == |lowered_program|::OP_BORROW);
+            next.inputs = initial.inputs && (slot + 1 == end || input);
+            let barrier: bool8 = row.op < |lowered_program|::OP_CONST_UINT || row.op > |lowered_program|::OP_UPGRADE_MUTABILITY || row.op == |lowered_program|::OP_FIELD_WRITE
+                || row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL || row.op == |lowered_program|::OP_INDIRECT_CALL
+                || row.op == |lowered_program|::OP_ATOMIC_OP;
+            next.replacement = initial.replacement && !barrier;
+            match next.replacement && row.op == |lowered_program|::OP_STORE_LOCAL && is_parameter(program, owner, row.arg_a) {
+                true -> {
+                    let source: |lowered_program|::LoweredInst = instruction(program, row.arg_b);
+                    let local: u64 = source.arg_a as u64;
+                    next.replacement = initial.target == 0 && (source.op == |lowered_program|::OP_PARAM || source.op == |lowered_program|::OP_LOAD_LOCAL)
+                        && source.arg_a != row.arg_a && is_parameter(program, owner, source.arg_a) && local > 0 && local <= program.locals.length
+                        && !|lowered_program|::locals_at(program, local - 1).is_mutable;
+                    next.target = row.arg_a;
+                    next.source = source.arg_a;
+                },
+                false -> {}
+            };
+            classify(program, owner, slot + 1, end, next)
+        }
+    };
+    outcome
+}
+
+machine is_parameter(
+    program: @|lowered_program|::LoweredProgram,
+    owner: |lowered_program|::LoweredMachine,
+    local: u32
+) -> bool8 {
+    let index: u64 = local as u64;
+    local > owner.param_start && local - owner.param_start <= owner.param_count && local <= program.local_count && index <= program.locals.length
+        && index > 0 && |lowered_program|::locals_at(program, index - 1).is_param
+}
+
+machine instruction(
+    program: @|lowered_program|::LoweredProgram,
+    value: u32
+) -> |lowered_program|::LoweredInst {
+    let index: u64 = value as u64;
+    transition index > 0 && index <= program.insts.length && value <= program.inst_count {
+        true -> |lowered_program|::insts_at(program, index - 1),
+        false -> |lowered_program|::LoweredInst { .. }
+    }
+}
+
+// A pure projection cannot contain a defining store, so only borrow and
+// dereference wrappers can intervene between the field and its parameter.
+machine projected_field(
+    program: @|lowered_program|::LoweredProgram,
+    value: u32,
+    formal: u32
+) -> u64 {
+    let field: |lowered_program|::LoweredInst = instruction(program, unwrap(program, value, 6));
+    let root: |lowered_program|::LoweredInst = instruction(program, unwrap(program, field.arg_a, 5));
+    transition field.op == |lowered_program|::OP_FIELD_READ && field.imm_u64 == 0 && (root.op == |lowered_program|::OP_PARAM || root.op == |lowered_program|::OP_LOAD_LOCAL)
+            && root.arg_a == formal {
+        true -> (field.arg_b as u64) + 1,
+        false -> 0
+    }
+
+    machine unwrap(
+        program: @|lowered_program|::LoweredProgram,
+        value: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let row: |lowered_program|::LoweredInst = instruction(program, value);
+        transition remaining > 0 && (row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF) {
+            true -> unwrap(program, row.arg_a, remaining - 1),
+            false -> value
+        }
+    }
+}
+
+public machine peel_ref(
+    program: @|lowered_program|::LoweredProgram,
+    value: u32,
+    depth: u64
+) -> u32
+    terminates by depth
+{
+    let unit_value: u32 = |value_sources|::unique_immutable_init(program, value);
+    let slot: u64 = (unit_value as u64) -| 1u64;
+    let outcome: u32 = match depth == 0u64 || unit_value == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+        true -> unit_value,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            match row.op == |lowered_program|::OP_BORROW {
+                true -> peel_ref(program, row.arg_a, depth - 1u64),
+                false -> unit_value
+            }
+        }
+    };
+    outcome
+}
+
+public machine place_local(
+    program: @|lowered_program|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let unwrapped: u32 = |value_sources|::unique_immutable_init(program, value);
+    let slot: u64 = (unwrapped as u64) -| 1u64;
+    let outcome: u32 = match unwrapped == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+        true -> 0u32,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            match row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM {
+                true -> row.arg_a,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+machine preserves_direct_field(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    access: @[u32],
+    callee_slot: u64,
+    formal_local: u32,
+    leaf_off: u64
+) -> bool8 {
+    let outcome: bool8 = match callee_slot >= program.machines.length || formal_local == 0u32 {
+        true -> false,
+        false -> {
+            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+            let block_start: u64 = callee.block_start as u64;
+            let block_end: u64 = block_start +| (callee.block_count as u64);
+            match block_end > program.blocks.length || block_end < block_start {
+                true -> false,
+                false -> scan_cblocks(program, kinds, access, formal_local, leaf_off, block_start, block_end)
+            }
+        }
+    };
+    outcome
+
+    machine arg_may_mutate_field(
+        program: @|lowered_program|::LoweredProgram,
+        kinds: @[u8],
+        access: @[u32],
+        formal_local: u32,
+        leaf_off: u64,
+        arg_val: u32
+    ) -> bool8 {
+        let argument_slot: u64 = (arg_val as u64) -| 1u64;
+        let outcome: bool8 = match arg_val == 0u32 || argument_slot >= (program.inst_count as u64) || argument_slot >= program.insts.length {
+            true -> true,
+            false -> {
+                let arow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, argument_slot);
+                let type_id: u32 = arow.type_id as u32;
+                let type_index: u64 = (type_id as u64) -| 1u64;
+                match {
+                    type_id == 0 || type_index >= kinds.length || type_index >= access.length -> true,
+                    kinds[type_index] != |types|::TY_KIND_REFERENCE || access[type_index] == |types|::REF_ACCESS_SHARED -> false,
+                    _ -> {
+                        let peeled: u32 = peel_ref(program, arg_val, 4u64);
+                        let pslot: u64 = (peeled as u64) -| 1u64;
+                        match peeled == 0u32 || pslot >= (program.inst_count as u64) || pslot >= program.insts.length {
+                            true -> true,
+                            false -> {
+                                let prow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, pslot);
+                                let safe_sibling: bool8 = prow.op == |lowered_program|::OP_FIELD_READ && prow.imm_u64 == 0u64 && (prow.arg_b as u64) != leaf_off
+                                    && place_local(program, prow.arg_a) == formal_local;
+                                !safe_sibling
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine call_may_mutate_field(
+        program: @|lowered_program|::LoweredProgram,
+        kinds: @[u8],
+        access: @[u32],
+        formal_local: u32,
+        leaf_off: u64,
+        arg_base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset >= count {
+            true -> false,
+            false -> {
+                let position: u64 = arg_base +| offset;
+                match position >= (program.arg_count as u64) || position >= program.args.length {
+                    true -> true,
+                    false -> {
+                        match arg_may_mutate_field(program, kinds, access, formal_local, leaf_off, |lowered_program|::args_at(program, position)) {
+                            true -> true,
+                            false -> call_may_mutate_field(program, kinds, access, formal_local, leaf_off, arg_base, offset + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_cblocks(
+        program: @|lowered_program|::LoweredProgram,
+        kinds: @[u8],
+        access: @[u32],
+        formal_local: u32,
+        leaf_off: u64,
+        b_idx: u64,
+        b_end: u64
+    ) -> bool8
+        requires b_idx <= b_end && b_end <= program.
+        blocks.length
+        terminates by b_end - b_idx
+    {
+        let outcome: bool8 = match b_idx >= b_end {
+            true -> true,
+            false -> {
+                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_idx);
+                let instruction_start: u64 = block_row.inst_start as u64;
+                let instruction_end: u64 = instruction_start +| (block_row.inst_count as u64);
+                match instruction_end > program.insts.length || instruction_end < instruction_start {
+                    true -> false,
+                    false ->
+                        match scan_cinsts(program, kinds, access, formal_local, leaf_off, instruction_start, instruction_end) {
+                            false -> false,
+                            true -> scan_cblocks(program, kinds, access, formal_local, leaf_off, b_idx + 1u64, b_end)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_cinsts(
+        program: @|lowered_program|::LoweredProgram,
+        kinds: @[u8],
+        access: @[u32],
+        formal_local: u32,
+        leaf_off: u64,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end && end <= program.insts.length
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor >= end {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let call_bad: bool8 = (row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL) && call_may_mutate_field(
+                    program,
+                    kinds,
+                    access,
+                    formal_local,
+                    leaf_off,
+                    row.arg_b as u64,
+                    0u64,
+                    row.imm_u64
+                );
+                let bad: bool8 = row.op < |lowered_program|::OP_CONST_UINT || row.op > |lowered_program|::OP_UPGRADE_MUTABILITY || (row.op == |lowered_program|::OP_STORE_LOCAL
+                    && row.arg_a == formal_local) || (row.op == |lowered_program|::OP_FIELD_WRITE && row.imm_u64 == leaf_off) || row.op == |lowered_program|::OP_INDIRECT_CALL
+                    || row.op == |lowered_program|::OP_ATOMIC_OP || call_bad;
+                match bad {
+                    true -> false,
+                    false -> scan_cinsts(program, kinds, access, formal_local, leaf_off, cursor + 1u64, end)
+                }
+            }
+        };
+        outcome
+    }
+}

@@ -1,4 +1,4 @@
-use compact_module.omg as compact;
+use compact_module_test.omg as compact;
 use {psi_packed_tables}/packed.omg as packed_table;
 use {psi_packed_tables}/columns.omg;
 use {psi_artifact_wire}/verification/proof_system.omg;

@@ -14,6 +14,7 @@ public data MachineBlockState [copy] {
     next_obligation_id: u64;
     first_op: u64;
     first_storage: u64;
+    end_storage: u64;
     first_block: u64;
     segment_op: u64;
     segment_param: u64;
@@ -109,4 +110,18 @@ machine resolve_machine_local_block_id(
         }
     };
     outcome
+}
+
+// A checked prefix can contribute evidence only for the current wave.
+// The caller still needs admission of the whole program before sealing.
+machine checked_wave(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict
+) -> bool8 {
+    let end: u32 = match program.wave_end == 0 {
+        true -> program.machine_count,
+        false -> program.wave_end
+    };
+    |checked_verdict|::is_ok(verdict) && verdict.unproved_obligations == 0 && program.wave_start < end && end <= program.machine_count && verdict.checked_machine_count == end
+        && (program.wave_end != 0 || |checked_verdict|::is_admitted(verdict))
 }

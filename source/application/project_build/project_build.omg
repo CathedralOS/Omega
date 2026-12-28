@@ -6,6 +6,7 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use project_build/planning/installed_libraries.omg;
 use project_build/planning/hosted_product.omg;
 use project_build/inputs/hosted_sources.omg;
+use project_build/inputs/source_owner.omg;
 use {compiler_facade}/source/source_imports.omg as import_paths;
 use {compiler_facade}/publication/installed_publication.omg as publication_api;
 use {compiler_facade}/publication/build_publication.omg;
@@ -1413,6 +1414,76 @@ public machine check_product<'stage, 'library>(
     check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace)
 }
 
+// Direct inspection derives its package identity from the selected files
+// and the installed snapshot. The first wave already needs that key to
+// construct service and machine declarations.
+public machine check_direct_product(
+    source: @[u8],
+    logical_path: @[u8],
+    display_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    executable: bool8,
+    verbose: bool8,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    library: @mutable |bundled|::Workspace,
+    owner: @mutable |source_owner|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> |source_owner|::Capture
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let loaded: |plan_core|::SourceCheck = blocks? lower_product_unbound(
+        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
+        source,
+        logical_path,
+        prefix,
+        inventory,
+        inputs,
+        slabs,
+        workspace
+    );
+    let outcome: |source_owner|::Capture = match loaded in |plan_core|::SourceCheck::Pending {
+        false -> {
+            report_check_refusal(loaded, display_path, workspace, verbose);
+            |source_owner|::Capture::Refused
+        },
+        true ->
+            match blocks? |source_owner|::direct(
+                    executable,
+                    |build_sources|::product_view(inputs, @slabs.scratch.sources),
+                    |page_slabs|::slice_bytes(@slabs.product_pool),
+                    library,
+                    owner,
+                    verbose
+                ) {
+                |source_owner|::Capture::Refused -> |source_owner|::Capture::Refused,
+                |source_owner|::Capture::Captured { key } ->
+                    match |frontend|::bind_product_owner(workspace, key) {
+                        false -> {
+                            |diagnostics|::report_error("cannot bind the selected source owner", verbose);
+                            |source_owner|::Capture::Refused
+                        },
+                        true -> {
+                            let checked: |plan_core|::SourceCheck = check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace);
+                            match accepted(checked) {
+                                false -> {
+                                    report_check_refusal(checked, display_path, workspace, verbose);
+                                    |source_owner|::Capture::Refused
+                                },
+                                true -> |source_owner|::Capture::Captured { key: key }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
 machine check_product_with_prior<'stage, 'library>(
     origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
@@ -2068,33 +2139,8 @@ machine check_lowered_product_with_prior(
     crashes? Trap
     crashes? Abort
 {
-    let checked: |plan_core|::SourceCheck = match prior_enabled {
-        true ->
-            blocks? check_product_verdict_in_scratch_with_prior(
-                loaded,
-                source,
-                prefix,
-                logical_path,
-                prior_timings,
-                prior_build_directory,
-                prior_target_label,
-                workspace
-            ),
-        false -> check_product_verdict_in_scratch(loaded, source, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, workspace)
-    };
-    match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
-        true -> {
-            unused_imports(source, logical_path, @workspace.parsed.roots);
-            warn_pages(inputs, slabs, 1);
-        },
-        false -> {}
-    };
-    checked
-}
-
-data ScratchCheck [copy] {
-    case Verified(admitted: bool8);
-    case AllocationFailed;
+    // The invocation owns all proof state, regardless of prior-output flags.
+    check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace)
 }
 
 // Resolves and caches the running compiler binary BLAKE3 identity once per
@@ -2192,27 +2238,6 @@ public machine open_project_stdlib_product(
     move outcome
 }
 
-machine check_product_verdict_in_scratch_with_prior(
-    loaded: |plan_core|::SourceCheck,
-    source: @[u8],
-    prefix: @[u8],
-    logical_path: @[u8],
-    prior_timings: bool8,
-    prior_build_dir: @[u8],
-    prior_target_label: @[u8],
-    workspace: @mutable |frontend|::Stage06Workspace
-) -> |plan_core|::SourceCheck
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    // Implicit disk-backed OMGPPR01 caches are forbidden by compiler_storage.md;
-    // keep Stage 06 checking strictly invocation-scoped and in-memory.
-    check_product_verdict_in_scratch(loaded, source, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, workspace)
-}
-
 machine check_lowered_product(
     loaded: |plan_core|::SourceCheck,
     source: @[u8],
@@ -2225,7 +2250,14 @@ machine check_lowered_product(
     crashes? Trap
     crashes? Abort
 {
-    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, workspace);
+    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(
+        loaded,
+        source,
+        inputs,
+        slabs,
+        |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+        workspace
+    );
     match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
         true -> {
             unused_imports(source, logical_path, @workspace.parsed.roots);
@@ -2239,63 +2271,26 @@ machine check_lowered_product(
 machine check_product_verdict_in_scratch(
     loaded: |plan_core|::SourceCheck,
     source: @[u8],
+    pages: @|build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
     index_expansion_terms: u64,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> |plan_core|::SourceCheck
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
 {
-    let outcome: |plan_core|::SourceCheck = match {
-        !(loaded in |plan_core|::SourceCheck::Pending) -> loaded,
-        !|ir|::is_ok(@workspace.lowered) -> |plan_core|::lowering_verdict(source, workspace),
-        _ ->
-            match check_in_fresh_scratch_with_policy(workspace, index_expansion_terms) {
-                ScratchCheck::AllocationFailed -> |plan_core|::SourceCheck::PageAllocationFailed { pages: 0u64 },
-                ScratchCheck::Verified { admitted } -> |plan_core|::stage06_verdict(source, workspace, admitted)
-            }
-    };
-    outcome
-}
-
-// Each check gets its own fresh zero-filled page-backed Stage 06 scratch.
-// Fail closed if OS pages cannot be mapped; never fall back to the stack.
-machine check_in_fresh_scratch(
-    workspace: @mutable |frontend|::Stage06Workspace
-) -> ScratchCheck
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    check_in_fresh_scratch_with_policy(workspace, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS)
-}
-
-machine check_in_fresh_scratch_with_policy(
-    workspace: @mutable |frontend|::Stage06Workspace,
-    index_expansion_terms: u64
-) -> ScratchCheck
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let selected_outcome: ScratchCheck = match |page_slabs|::allocate_check_scratch() {
-        |page_slabs|::CheckScratchAllocation::Failed -> ScratchCheck::AllocationFailed,
-        |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch: |frontend|::Stage06Scratch = move owned_scratch;
-            let outcome: ScratchCheck = ScratchCheck::Verified {
-                admitted: |frontend|::check_lowered_in_with_policy(
-                    @workspace.lowered,
-                    @workspace.typed,
-                    @mutable scratch,
-                    index_expansion_terms,
-                    @mutable workspace.verdict
-                )
-            };
-            |page_slabs|::release_check_scratch(move scratch);
-            outcome
-        }
-    };
-    selected_outcome
+    |plan_core|::check_product_verdict(
+        loaded,
+        source,
+        pages,
+        @slabs.additional,
+        |page_slabs|::slice_resolved(@slabs.additional_bindings),
+        @slabs.typed_pages,
+        @slabs.prepared_pages,
+        @mutable slabs.scratch,
+        |page_slabs|::slice_bytes(@slabs.product_pool),
+        workspace,
+        index_expansion_terms
+    )
 }
 
 // The parser groups every qualified use under its own import. A local
@@ -2544,6 +2539,7 @@ machine source_check_error(
             },
         |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
             match refusal.kind {
+                |verdict|::CHECK_REFUSAL_NONE -> "omega: checked Product could not be staged for Psi publication",
                 |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "omega: CHECK_REFUSAL_MISSING_TERMINATOR",
                 |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "omega: CHECK_REFUSAL_INVALID_SSA_USE",
                 |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "omega: CHECK_REFUSAL_UNINITIALIZED_LOCAL",
@@ -3509,7 +3505,8 @@ machine finish_stage_in_scratch(
         |plan_core|::Analysis::Resolution { result } -> |plan_core|::BuildInputResult::Resolution { result: result },
         |plan_core|::Analysis::Typing { result } -> |plan_core|::BuildInputResult::Typing { result: result },
         |plan_core|::Analysis::Selection { entry } -> {
-            match prepare_selected_in_scratch(
+            match |plan_core|::prepare_selected(
+                    |plan_core|::selected_publication_host(|hosted|::HostTarget::profile()),
                     entry,
                     inputs,
                     additional,
@@ -3545,75 +3542,6 @@ machine finish_stage_in_scratch(
                     }
                 }
             }
-        }
-    };
-    outcome
-}
-
-machine prepare_selected_in_scratch(
-    entry: |execution|::BuildMachineSelectResult,
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @|packed|::Block,
-    additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @|typing|::TypedBatch,
-    prepared_pages: @mutable |preparation|::PreparedBatch,
-    scratch: @mutable |slab_views|::Scratch,
-    product_pool: @[u8],
-    frontend_workspace: @mutable |frontend|::Stage06Workspace,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    companion_names: @mutable |frontend|::CompanionNamePools,
-    artifact: @mutable [u8]
-) -> |plan_core|::BuildCompilation
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let outcome: |plan_core|::BuildCompilation = match entry.status != |execution|::ADMIT_OK {
-        true -> |plan_core|::BuildCompilation::Refused {
-                reason: |plan_core|::BuildInputResult::Selection { entry: entry }
-            },
-        false -> {
-            match |plan_core|::lower_batch(inputs, additional, additional_bindings, typed_pages, prepared_pages, scratch, product_pool, frontend_workspace) {
-                |plan_core|::BatchStep::Ready ->
-                    check_selected_in_scratch(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, companion_names, artifact),
-                |plan_core|::BatchStep::Failed { reason } -> |plan_core|::BuildCompilation::Refused { reason: reason }
-            }
-        }
-    };
-    outcome
-}
-
-machine check_selected_in_scratch(
-    symbol: u64,
-    entry: @|resolver|::ResolvedPage,
-    workspace: @mutable |frontend|::Stage06Workspace,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    companion_names: @mutable |frontend|::CompanionNamePools,
-    artifact: @mutable [u8]
-) -> |plan_core|::BuildCompilation
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let host: u8 = |plan_core|::selected_publication_host(|hosted|::HostTarget::profile());
-    let outcome: |plan_core|::BuildCompilation = match |page_slabs|::allocate_check_scratch() {
-        |page_slabs|::CheckScratchAllocation::Failed -> |plan_core|::BuildCompilation::Refused { reason: |plan_core|::BuildInputResult::PageAllocationFailed },
-        |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch: |frontend|::Stage06Scratch = move owned_scratch;
-            let result: |frontend|::BuildPublication = |frontend|::publish_selected_build_in(
-                symbol,
-                entry,
-                host,
-                workspace,
-                @mutable scratch,
-                publication,
-                companion_names,
-                artifact
-            );
-            |page_slabs|::release_check_scratch(move scratch);
-            |plan_core|::selected_compilation_result(workspace, result)
         }
     };
     outcome
@@ -7245,18 +7173,9 @@ machine check_bound_member_in_scratch(
                         policy_buffers,
                         product_checked
                     );
-                    let raw_terms: u64 = |local|::proof_index_expansion_terms(@product.planning);
-                    let terms: u64 = match raw_terms == 0u64 {
-                        true -> |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
-                        false -> raw_terms
-                    };
-                    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, terms, product_checked);
-                    let allowed_unsafe: u8 = (product.enabled_unsafe_atoms | pages.packages.enabled_unsafe_atoms) & 15u8;
-                    let used_unsafe: u8 = |verdict|::program_unsafe_atoms_union(@product_checked.verdict);
-                    match accepted(checked) && (used_unsafe & (allowed_unsafe ^ 15u8)) != 0u8 {
-                        true -> |bound|::Preparation::UnauthorizedUnsafe,
-                        false -> |plan_core|::bound_member_preparation(checked)
-                    }
+                    let terms: u64 = |plan_core|::product_proof_terms(product);
+                    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, pages, page_slabs, terms, product_checked);
+                    |plan_core|::checked_bound_member(checked, pages, product, @product_checked.verdict)
                 }
             }
         }
@@ -8343,30 +8262,39 @@ machine prepare_adapters_with_requests<'children>(
         !|ir|::is_ok(@product_checked.lowered) -> false,
         children in |plan_core|::RetainedChildren::Present && !bind_test_children(children, pages, package_buffers, slabs, product_checked) -> false,
         _ -> {
-            match check_in_fresh_scratch(product_checked) {
-                ScratchCheck::AllocationFailed -> false,
-                ScratchCheck::Verified { admitted } ->
-                    match admitted {
-                        false -> false,
-                        true ->
-                            |registered_sources|::verify_adapters(
-                                |registered_plan|::captured_pages(
-                                    pages,
-                                    |page_slabs|::slice_bytes(@slabs.product_pool),
-                                    product,
-                                    |packed|::view(@slabs.additional),
-                                    |page_slabs|::slice_resolved(@slabs.additional_bindings),
-                                    @slabs.typed_pages,
-                                    @slabs.prepared_pages
-                                ),
-                                @plan.tests[..plan.count],
-                                |page_slabs|::slice_bytes_prefix(@slabs.product_pool, length),
-                                @pages.entry_binding,
-                                product_checked,
-                                parsed_scratch,
-                                0
-                            )
-                    }
+            let checked: |plan_core|::SourceCheck = |plan_core|::check_product_verdict(
+                |plan_core|::SourceCheck::Pending,
+                |page_slabs|::slice_bytes_prefix(@slabs.product_pool, length),
+                pages,
+                @slabs.additional,
+                |page_slabs|::slice_resolved(@slabs.additional_bindings),
+                @slabs.typed_pages,
+                @slabs.prepared_pages,
+                @mutable slabs.scratch,
+                |page_slabs|::slice_bytes(@slabs.product_pool),
+                product_checked,
+                |plan_core|::product_proof_terms(product)
+            );
+            match accepted(checked) {
+                false -> false,
+                true ->
+                    |registered_sources|::verify_adapters(
+                        |registered_plan|::captured_pages(
+                            pages,
+                            |page_slabs|::slice_bytes(@slabs.product_pool),
+                            product,
+                            |packed|::view(@slabs.additional),
+                            |page_slabs|::slice_resolved(@slabs.additional_bindings),
+                            @slabs.typed_pages,
+                            @slabs.prepared_pages
+                        ),
+                        @plan.tests[..plan.count],
+                        |page_slabs|::slice_bytes_prefix(@slabs.product_pool, length),
+                        @pages.entry_binding,
+                        product_checked,
+                        parsed_scratch,
+                        0
+                    )
             }
         }
     };

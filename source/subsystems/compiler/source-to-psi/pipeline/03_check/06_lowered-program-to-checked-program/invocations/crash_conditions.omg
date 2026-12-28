@@ -1,3 +1,4 @@
+use {lowered_program_names}/call_facts.omg;
 use proofs/bounds/ordering/value_origins.omg;
 // A guarded declaration covers only a matching dominating equality.
 // At a call, substitute each formal position with its actual SSA value.
@@ -16,56 +17,19 @@ public machine forwarded_callback(
     let outcome: u32 = match slot < program.machines.length && slot < program.machine_meta.length && |lowered_program|::callback_symbol_at(program, slot) != 0 {
         false -> 0,
         true -> {
-            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
-            let first: u64 = row.block_start as u64;
-            match row.block_count == 1 && first < program.blocks.length && first + 1 == (row.entry_block as u64) {
-                false -> 0,
-                true -> {
-                    let body: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, first);
-                    let start: u64 = body.inst_start as u64;
-                    let end: u64 = start + (body.inst_count as u64);
-                    match body.terminator_kind == |lowered_program|::TERM_RETURN && end > start && end == (body.term_val_a as u64) && end <= program.insts.length
-                            && end <= (program.inst_count as u64) && only_inputs(program, start, end - 1) {
-                        false -> 0,
-                        true -> {
-                            let call: |lowered_program|::LoweredInst = instruction(program, body.term_val_a);
-                            let target: u32 = |lowered_program|::find_machine_by_spec(program, call.arg_a);
-                            let target_slot: u64 = (target as u64) -| 1;
-                            match call.op == |lowered_program|::OP_CALL && target > 0 && target_slot < program.machines.length && |lowered_program|::machines_at(
-                                    program,
-                                    target_slot
-                                ).sym_id == |lowered_program|::callback_symbol_at(program, slot) {
-                                true -> target,
-                                false -> 0
-                            }
-                        }
-                    }
-                }
+            let spec: u32 = |call_facts|::at(program, slot).callback_spec;
+            let target: u32 = |lowered_program|::find_machine_by_spec(program, spec);
+            let target_slot: u64 = (target as u64) -| 1;
+            match spec != 0 && target > 0 && target_slot < program.machines.length && |lowered_program|::machines_at(program, target_slot).sym_id == |lowered_program|::callback_symbol_at(
+                    program,
+                    slot
+                ) {
+                true -> target,
+                false -> 0
             }
         }
     };
     outcome
-
-    machine only_inputs(
-        program: @|lowered_program|::LoweredProgram,
-        start: u64,
-        end: u64
-    ) -> bool8
-        terminates by end
-    {
-        let outcome: bool8 = match {
-            end == start -> true,
-            end == 0 || end > program.insts.length -> false,
-            _ -> {
-                let operation_code: u8 = |lowered_program|::insts_at(program, end - 1).op;
-                match operation_code == |lowered_program|::OP_LOAD_LOCAL || operation_code == |lowered_program|::OP_PARAM {
-                    true -> only_inputs(program, start, end - 1),
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine instruction(

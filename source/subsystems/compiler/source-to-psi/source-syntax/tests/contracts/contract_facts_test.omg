@@ -565,9 +565,14 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
             // A file of machines with one precondition each must fit. Start the
             // next machine at the last slot, without reparsing hundreds of headers.
             let capacity: u64 = file.roots.clauses.items.length;
-            check(capacity >= file.roots.items.length && file.roots.clauses.facts.length >= file.roots.items.length);
+            let fact_capacity: u64 = file.roots.clauses.facts.length;
+            check(capacity >= file.roots.items.length && fact_capacity >= file.roots.items.length);
+            check(capacity > 0);
+            check(capacity <= 4294967295u64);
+            check(fact_capacity > 0);
+            check(fact_capacity <= 4294967295u64);
             let last: u64 = capacity - 1;
-            let fact: u64 = file.roots.clauses.facts.length - 1;
+            let fact: u64 = fact_capacity - 1;
             file.roots.clauses.used = last as u32;
             file.roots.clauses.fact_count = fact as u32;
             match |references|::stack_create() {

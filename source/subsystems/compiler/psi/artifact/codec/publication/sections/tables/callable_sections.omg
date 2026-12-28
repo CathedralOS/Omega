@@ -2,7 +2,6 @@ use {wire}/codec_bytes.omg;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
 use publication/sections/contracts/contract_digest.omg;
@@ -30,14 +29,13 @@ machine proof_callable(
     let outcome: ProofCallable = match {
         ordinal < input.machine_count && ordinal < |canon|::CANONICAL_MAX_MACHINES -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[ordinal];
-            let flow: |scalar|::ControlFlow = |machine_graph|::classify_machine_cfg(input, spec);
             ProofCallable {
                 identity: scratch.callable_id_idx[ordinal],
                 package_key: spec.package_key,
                 supplies_body: true,
                 may_suspend: spec.may_suspend,
                 may_block: spec.may_block,
-                local_terminates: flow.valid && (!flow.cyclic || spec.ranked_component_count > 0),
+                local_terminates: scratch.local_terminates[ordinal],
                 entry_requires: spec.contract_require_count != 0
             }
         },

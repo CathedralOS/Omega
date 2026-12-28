@@ -509,3 +509,63 @@ public machine resolve_call(
     };
     outcome
 }
+
+// Pre-bind forward callback formals from lowering's sparse named-value
+// edges. collect still checks each actual, its storage and its signature
+// against the live operands before the wave can be published.
+public machine bind_summaries(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    bindings: @mutable Bindings
+) -> bool8 {
+    bind(typed, program, |dynamic_buffer|::as_slice::<|lowered_program|::CallbackEdge>(@program.callback_edges), bindings, 0)
+
+    machine bind(
+        typed: @|types|::LoweredTypes,
+        program: @|lowered_program|::LoweredProgram,
+        edges: @[|lowered_program|::CallbackEdge],
+        bindings: @mutable Bindings,
+        index: u64
+    ) -> bool8
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match {
+            index == edges.length -> true,
+            _ -> {
+                let edge: |lowered_program|::CallbackEdge = edges[index];
+                let owner: u64 = |lowered_program|::find_machine_by_spec(program, edge.target) as u64;
+                let selected: u64 = |lowered_program|::find_machine_by_spec(program, edge.selected) as u64;
+                let visible: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bindings.selected);
+                let targets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.target);
+                let valid: bool8 = match {
+                    selected == 0 || selected > visible.length -> false,
+                    edge.target == 0 -> {
+                        visible[selected - 1] = true;
+                        true
+                    },
+                    owner == 0 || owner > program.machines.length -> false,
+                    _ -> {
+                        let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner - 1);
+                        let slot: u64 = (machine_row.param_start as u64) +| ((edge.formal as u64) -| 1);
+                        match {
+                            edge.formal == 0 || edge.formal > machine_row.param_count || slot >= program.locals.length || slot >= targets.length -> false,
+                            signature(typed, |lowered_program|::locals_at(program, slot).type_id) == 0 -> false,
+                            targets[slot] != 0 && targets[slot] != edge.selected -> false,
+                            !accepts_target(typed, program, |lowered_program|::locals_at(program, slot), edge.selected) -> false,
+                            _ -> {
+                                targets[slot] = edge.selected;
+                                true
+                            }
+                        }
+                    }
+                };
+                match valid {
+                    true -> bind(typed, program, edges, bindings, index + 1),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}

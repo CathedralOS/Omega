@@ -2,22 +2,31 @@
 
 ## Stage 05 entry and result
 
-[Freezing type facts](lower/freeze_types.omg) copies the active symbol and type rows into the lowered program at the end of lowering. The checker receives the same dense IDs as the instruction stream. Array expressions lose their page handles and remain deferred, so they cannot prove concrete bounds.
+Start at `summarize_with_scratch` in the [batch driver](../../../driver/source_batch/stages/lower_source_batch.omg).
+A caller can precede its callee, so the driver first collects record layouts,
+then visits each prepared specialization in declaration order. Each body
+contributes its signature, contracts, local and block ranges, call edges,
+returned borrow origin and callback targets. Stage 05 clears instructions,
+operands and operation origins before visiting the next specialization.
 
-Start at `lower_with_entry` in the [batch driver](../../../driver/source_batch/stages/lower_source_batch.omg).
-It pairs each parsed file with its resolved, typed and prepared pages.
-The driver loads each page for the record pass and again for the machine
-pass, then restores the caller's active pages.
+[Freezing type facts](lower/freeze_types.omg) copies the active symbol and type rows once, before the first body summary. Closed generic boundary applications append after the frozen typed prefix and receive their final IDs on first use. The checker receives the same dense IDs as the instruction stream. Array expressions lose their page handles and remain deferred, so they cannot prove concrete bounds.
 
-The [lowerer](lower/lower_syntax.omg) starts a shared
-[`LoweredProgram`](../../../representations/lowered-program/lowered_program_ir.omg).
-After the last machine, `finish_lowered_program` checks the
-[call graph and service ceilings](service_ceilings.omg). Then
-[`index_local_stores`](../../../representations/lowered-program/lowered_program_ir.omg)
-walks each machine's blocks once to record the unique store instruction
-on each local. Any second store makes the local ambiguous. Mutating the
-rows or reopening their mutable slices invalidates the index.
-Only `ModuleResult::Complete` hands the program to Stage 06.
+Each specialization reuses the [expression map](lower/lower_syntax.omg). A directory over groups of 256 syntax handles allocates leaves for the groups that the current instance touches. Starting a new instance advances the epoch and recycles the directory and leaves. A late body can use a high syntax handle without allocating all earlier handles.
+
+The [lowerer](lower/lower_syntax.omg) finishes the
+[call graph and service ceilings](service_ceilings.omg) from the retained
+edges and native borrow masks. With forward calls resolved, the driver calls
+`lower_wave_with_scratch` for each contiguous range. A page and declaration
+index select each body directly. The same lowerer emits its SSA instructions
+again because the summary pass discarded them before callee facts were
+available. Emission verifies local identities, block counts, literal ranges
+and operand counts against the summary.
+
+Machine, local and block handles stay global. Instruction, argument and origin
+handles restart in each wave. [Local store indexing](../../../representations/lowered-program/lowered_program_ir.omg)
+visits only the active range. A second store in any branch makes that local
+ambiguous. Only `ModuleResult::Complete` hands the wave to Stage 06.
+Inspection callers can request one range spanning all bodies.
 
 Whole modules include boundary traits declared at the root. An installed
 policy projects a callable from a larger module, so `finish_callable_projection`

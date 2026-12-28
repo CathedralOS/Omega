@@ -73,6 +73,7 @@ public machine test_high_block_definition_must_reach_both_predecessors()
     mutable facts: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable facts);
     check(|checker|::is_admitted(@facts) && facts.checked_block_count == count);
+    check(facts.calls.count == 0u64 && facts.calls.edges.length == 0u64);
     |lowered_program|::set_block_terminator(@mutable program, join, |lowered_program|::TERM_RETURN, left_value, 0u32, 0u32, 0u32);
     |checker|::check_lowered_program(@program, @mutable facts);
     check(!|checker|::is_admitted(@facts) && facts.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);

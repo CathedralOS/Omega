@@ -5,13 +5,18 @@ for a hosted build. It imports the [batch operations](driver/source_batch)
 directly. A standalone parse enters [parse_text](source-syntax/source_syntax.omg)
 and can stop after parsing.
 
-The hosted Build receiver passes its [workspace](source_to_psi_envelope.omg)
-to the same Stage 06 checker as a source batch. The checker clears the
-previous verdict before inspecting the lowered program. If lowering failed,
-the program retains its diagnostic and the verdict stays unadmitted.
+The [batch driver](driver/source_batch/program_waves.omg) and the
+[single-file compiler](source_to_psi_envelope.omg) share the same
+[wave boundaries](driver/source_batch/wave_publication.omg). Stage 05
+first records declarations and cross-machine facts one body at a time.
+It then lowers up to 256 machines from the prepared pages into reusable
+instruction storage. Stage 06 checks the live range and carries forward
+only the evidence needed for later calls and final admission. Stage 07
+encodes that range into Format 330 columns before the next range reuses
+its slots. A refusal at any point prevents publication.
 
-For a standalone application, `publish_checked_application` takes the checked
-workspace and writes the Psi artifact into the caller's buffer. The
+For a standalone application, `publish_checked_application` selects an entry
+from the retained columns and writes the Psi artifact into the caller's buffer. The
 [application value checks](driver/source_batch/entry/application_values.omg)
 describe the supported operands, locals and results. They read the type
 table without changing it. Stage 07 emits the corresponding carriers.

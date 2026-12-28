@@ -20,6 +20,8 @@ use production/build_requests.omg;
 use production/providers/provider_candidates.omg;
 use production/providers/selected_providers.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/retained_product.omg;
+use production/machines/callbacks.omg;
 use production/machines/build_entry.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
@@ -121,8 +123,19 @@ public data CanonicalPsiClosedVerification [copy] {
     closed_module: |closed_module|::ClosedTerminalModuleMeta;
 }
 
+// Encoding requires the exact deployment selected after the final verdict.
+// A frozen Product carries no entry permission of its own.
+data Admission [copy] {
+    case Unbound;
+    case Bound(entry: u64, custody: CanonicalPublicationCustody, purpose: CallablePurpose);
+}
+
 public data CanonicalPsiPublishWorkspace {
+    admission: Admission;
     application_target: u32;
+    // Only a complete, admitted and unsealed Product can be rebound.
+    product_ready: bool8;
+    product_instructions: u64;
     published_native_bindings: [|build_bindings|::Published; |lowered_ir|::MAX_NATIVE_BINDINGS];
     published_native_binding_count: u64;
     published_native_bytes: [u8; |lowered_ir|::MAX_NATIVE_BINDING_BYTES];
@@ -133,9 +146,6 @@ public data CanonicalPsiPublishWorkspace {
     providers: |selected_providers|::Workspace;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
-    // Local IDs are program-wide. Only this machine's slice holds live bindings.
-    local_start: u64;
-    local_end: u64;
     value_places_dirty: bool8;
     diagnostic_step: u8;
     diagnostic_code: u8;
@@ -243,7 +253,14 @@ machine direct_execution(
         terminates by remaining
     {
         let outcome: bool8 = match {
-            remaining == 0 -> !suspends_anywhere || ((program.inst_count as u64) <= program.insts.length && internal(typed, program, program.inst_count as u64)),
+            remaining == 0 ->
+                !suspends_anywhere || internal_edges(
+                    typed,
+                    program,
+                    |dynamic_buffer|::as_slice::<|lowered_ir|::ServiceEdge>(@program.service_edges),
+                    program.service_edges.length,
+                    program.service_boundary_count
+                ),
             _ -> {
                 let symbol: u64 = |lowered_ir|::machines_at(program, remaining - 1).sym_id as u64;
                 let index: u64 = symbol -| 1;
@@ -262,23 +279,21 @@ machine direct_execution(
         outcome
     }
 
-    machine internal(
+    machine internal_edges(
         typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
-        remaining: u64
+        edges: @[|lowered_ir|::ServiceEdge],
+        remaining: u64,
+        boundaries: u64
     ) -> bool8
-        requires remaining <= program.insts.length
         terminates by remaining
     {
         let outcome: bool8 = match {
+            boundaries > remaining || remaining > edges.length -> false,
             remaining == 0 -> true,
-            |lowered_ir|::insts_at(program, remaining - 1).op == |lowered_ir|::OP_BOUNDARY_CALL -> {
-                match bound_internal_provider(typed, program, |lowered_ir|::insts_at(program, remaining - 1).arg_a) {
-                    true -> internal(typed, program, remaining - 1),
-                    false -> false
-                }
-            },
-            _ -> internal(typed, program, remaining - 1)
+            edges[remaining - 1].application == 0 -> internal_edges(typed, program, edges, remaining - 1, boundaries),
+            boundaries == 0 || !bound_internal_provider(typed, program, edges[remaining - 1].application) -> false,
+            _ -> internal_edges(typed, program, edges, remaining - 1, boundaries - 1)
         };
         outcome
     }
@@ -395,7 +410,8 @@ public machine publish_canonical_psiart_with_custody(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
-    publish_for_entry(program, verdict, custody, "", workspace, output)
+    mutable materialized: [CanonicalPsiPublishWorkspace; 0];
+    publish_for_entry(program, verdict, custody, "", @materialized[..], workspace, output)
 }
 
 // Stage an application entry into `workspace.input` without encoding or
@@ -406,12 +422,14 @@ public machine stage_for_entry(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
     entry_name: @[u8],
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> CanonicalPsiPublishResult {
     let resolved: @|resolved_table|::Publication = @program.types.publication;
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
     let entry: u64 = match entry_name.length == 0 {
         true -> select_entry(program, entry_name),
         false -> select_application_entry(program, entry_name)
@@ -428,6 +446,7 @@ public machine stage_for_entry(
             true -> CallablePurpose::Module,
             false -> CallablePurpose::Application
         },
+        frozen,
         workspace
     )
 }
@@ -439,6 +458,7 @@ public machine publish_for_entry(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
     entry_name: @[u8],
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -446,6 +466,7 @@ public machine publish_for_entry(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
     let entry: u64 = match entry_name.length == 0 {
         true -> select_entry(program, entry_name),
         false -> select_application_entry(program, entry_name)
@@ -462,6 +483,7 @@ public machine publish_for_entry(
             true -> CallablePurpose::Module,
             false -> CallablePurpose::Application
         },
+        frozen,
         workspace,
         output
     )
@@ -472,6 +494,8 @@ public machine publish_for_entry(
 public data CallablePurpose [copy] {
     // A module with no explicit selection retains declaration order.
     case Module;
+    // No entry, target-specific provider or native import has been selected.
+    case Product;
     case Inspection;
     case Application;
 }
@@ -486,6 +510,7 @@ public machine publish_checked_callable(
     purpose: CallablePurpose,
     machine_id: u32,
     machine_symbol: u32,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -493,9 +518,10 @@ public machine publish_checked_callable(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     transition status == CANONICAL_PUB_OK {
-        true -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, |typed_table|::TYPE_NONE, purpose, workspace, output),
+        true -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, |typed_table|::TYPE_NONE, purpose, frozen, workspace, output),
         false -> failed_custody_result(status, 0, 0)
     }
 }
@@ -509,6 +535,7 @@ public machine publish_checked_test(
     machine_id: u32,
     machine_symbol: u32,
     requirement: u32,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -516,6 +543,7 @@ public machine publish_checked_test(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     let slot: u64 = (machine_id as u64) -| 1;
     let outcome: CanonicalPsiCustodyPublishResult = match {
@@ -533,6 +561,7 @@ public machine publish_checked_test(
                 machine_id as u64,
                 |typed_table|::TYPE_NONE,
                 CallablePurpose::Application,
+                frozen,
                 workspace,
                 output
             )
@@ -673,6 +702,7 @@ public machine publish_checked_adapter(
     requirement: u32,
     adapter_id: u32,
     adapter_symbol: u32,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -680,6 +710,7 @@ public machine publish_checked_adapter(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
     let outcome: CanonicalPsiCustodyPublishResult = match valid_test_adapter(
             program,
             verdict,
@@ -700,6 +731,7 @@ public machine publish_checked_adapter(
                 adapter_id as u64,
                 |typed_table|::TYPE_NONE,
                 CallablePurpose::Application,
+                frozen,
                 workspace,
                 output
             )
@@ -714,26 +746,44 @@ machine check_callable(
     machine_id: u32,
     machine_symbol: u32
 ) -> u8 {
+    let outcome: u8 = match !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 {
+        true -> CANONICAL_PUB_NOT_ADMITTED,
+        false -> check_callable_handle(resolved, program, machine_id, machine_symbol)
+    };
+    outcome
+}
+
+machine check_callable_handle(
+    resolved: @|resolved_table|::Publication,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_id: u32,
+    machine_symbol: u32
+) -> u8 {
     let wide_machine_id: u64 = machine_id as u64;
     let symbol: u64 = machine_symbol as u64;
-    let outcome: u8 = match !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count {
-        true -> CANONICAL_PUB_NOT_ADMITTED,
+    let outcome: u8 = match !|lowered_ir|::is_ok(program) {
+        true -> CANONICAL_PUB_LOWERING_REFUSED,
         false ->
-            match !|lowered_ir|::is_ok(program) {
-                true -> CANONICAL_PUB_LOWERING_REFUSED,
-                false ->
-                    match wide_machine_id == 0 || machine_id > program.machine_count || wide_machine_id > program.machines.length || symbol == 0
-                            || machine_symbol > resolved.symbol_count || symbol > resolved.symbol_kind.length || |resolved_table|::symbol_kind_at(
-                            resolved,
-                            symbol - 1
-                        ) != |resolved_table|::KIND_MACHINE || |lowered_ir|::machines_at(program, wide_machine_id - 1).sym_id != machine_symbol
-                            || |lowered_ir|::machines_at(program, wide_machine_id - 1).block_count == 0 {
-                        true -> CANONICAL_PUB_INVALID_ENTRY,
-                        false -> CANONICAL_PUB_OK
-                    }
+            match wide_machine_id == 0 || machine_id > program.machine_count || wide_machine_id > program.machines.length || symbol == 0 || machine_symbol > resolved.symbol_count
+                    || symbol > resolved.symbol_kind.length || |resolved_table|::symbol_kind_at(resolved, symbol - 1) != |resolved_table|::KIND_MACHINE
+                    || |lowered_ir|::machines_at(program, wide_machine_id - 1).sym_id != machine_symbol || |lowered_ir|::machines_at(
+                    program,
+                    wide_machine_id - 1
+                ).block_count == 0 {
+                true -> CANONICAL_PUB_INVALID_ENTRY,
+                false -> CANONICAL_PUB_OK
             }
     };
     outcome
+}
+
+public machine build_receiver_type(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_id: u32,
+    machine_symbol: u32,
+    build_plan_symbol: u32
+) -> u32 {
+    |build_entry|::receiver_type(@program.types.publication, @program.types, program, machine_id, machine_symbol, build_plan_symbol)
 }
 
 // Publish checked code only. The activation still owns admission and the
@@ -753,11 +803,13 @@ public machine publish_build_entry(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
     |build_requests|::companion_name_pools_clear(companion_names);
-    let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
+    let record: u32 = build_receiver_type(program, machine_id, machine_symbol, build_plan_symbol);
     let outcome: CanonicalPsiCustodyPublishResult = match record == |typed_table|::TYPE_NONE {
         true -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         false -> {
+            mutable materialized: [CanonicalPsiPublishWorkspace; 0];
             let published: CanonicalPsiCustodyPublishResult = publish_selected_with_names(
                 resolved,
                 typed,
@@ -767,6 +819,7 @@ public machine publish_build_entry(
                 machine_id as u64,
                 record,
                 CallablePurpose::Application,
+                @materialized[..],
                 workspace,
                 companion_names,
                 output
@@ -835,88 +888,147 @@ public machine append_checked_callable(
     machine_symbol: u32,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> RetainedCallable {
-    let resolved: @|resolved_table|::Publication = @program.types.publication;
-    let typed: @|typed_table|::LoweredTypes = @program.types;
-    let base: u64 = workspace.input.machine_count;
-    let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     let outcome: RetainedCallable = match {
-        status != CANONICAL_PUB_OK -> {
+        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 -> {
             workspace.diagnostic_step = 11u8;
-            workspace.diagnostic_code = status;
-            RetainedCallable::Refused { status: status }
+            workspace.diagnostic_code = CANONICAL_PUB_NOT_ADMITTED;
+            RetainedCallable::Refused { status: CANONICAL_PUB_NOT_ADMITTED }
         },
-        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || custody.selections in SelectionOwner::Bound -> {
-            workspace.diagnostic_step = 12u8;
-            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
-            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
-        },
-        base == 0 || !all_boundaries_discharged(workspace) || program.service_closure_count != 0 -> {
-            workspace.diagnostic_step = 13u8;
-            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
-            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
-        },
-        _ -> {
-            let max_blocks: u64 = max_machine_blocks_in_program(program);
-            match |translation_arenas|::create(
-                    program.inst_count as u64,
-                    program.local_count as u64,
-                    typed.pool.count as u64,
-                    program.machine_count as u64,
-                    max_blocks,
-                    workspace.input.structural_places.length
-                ) {
-                |translation_arenas|::TranslationArenasCreateOutcome::Failed -> {
-                    workspace.diagnostic_step = 14u8;
-                    workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
-                    |canonical_publish|::reset_publish_input(@mutable workspace.input);
-                    workspace.application_target = 0;
-                    RetainedCallable::Refused { status: CANONICAL_PUB_CAPACITY }
-                },
-                |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } -> {
-                    match |build_requests|::companion_name_pools_create() {
-                        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
-                            |translation_arenas|::release(move arenas);
-                            workspace.diagnostic_step = 14u8;
-                            workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
-                            |canonical_publish|::reset_publish_input(@mutable workspace.input);
-                            workspace.application_target = 0;
-                            RetainedCallable::Refused { status: CANONICAL_PUB_CAPACITY }
-                        },
-                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as scratch_names } -> {
-                            mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
-                            mutable active_names: |build_requests|::CompanionNamePools = move scratch_names;
-                            let translated: u8 = |machines|::translate_program(
-                                resolved,
-                                typed,
-                                verdict,
-                                program,
-                                custody,
-                                machine_id as u64,
-                                |machine_order|::Numbering { base: base, .. },
-                                workspace,
-                                @mutable active_arenas,
-                                @mutable active_names
-                            );
-                            |build_requests|::companion_name_pools_release(move active_names);
-                            |translation_arenas|::release(move active_arenas);
-                            match translated == CANONICAL_PUB_OK {
-                                true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
-                                false -> {
-                                    // The caller still owns the original sealed bytes. Never
-                                    // expose a partially translated program for publication.
-                                    workspace.diagnostic_step = 14u8;
-                                    workspace.diagnostic_code = refusal_status(translated, workspace.input.exhausted);
-                                    |canonical_publish|::reset_publish_input(@mutable workspace.input);
-                                    workspace.application_target = 0;
-                                    RetainedCallable::Refused { status: translated }
-                                }
-                            }
+        program.wave_start != 0 || (program.wave_end != 0 && program.wave_end != program.machine_count) || (program.summarized && program.total_instructions != (program.inst_count as u64)) ->
+            RetainedCallable::Refused { status: CANONICAL_PUB_INVALID_CFG },
+        _ ->
+            match begin_callable_waves(program, custody, machine_id, machine_symbol, workspace) {
+                WaveStart::Refused { status } -> RetainedCallable::Refused { status: status },
+                WaveStart::Ready { stream } -> {
+                    mutable active: WaveStream = move stream;
+                    let status: u8 = match |build_requests|::companion_name_pools_create() {
+                        |build_requests|::CompanionNamePoolsOutcome::Failed -> CANONICAL_PUB_CAPACITY,
+                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                            mutable names: |build_requests|::CompanionNamePools = move pools;
+                            let translated: u8 = append_wave(program, verdict, custody, workspace, @mutable active, @mutable names);
+                            |build_requests|::companion_name_pools_release(move names);
+                            translated
+                        }
+                    };
+                    match status == CANONICAL_PUB_OK {
+                        true -> finish_callable_waves(program, verdict, custody, workspace, move active),
+                        false -> {
+                            abort_callable_waves(workspace, move active);
+                            RetainedCallable::Refused { status: status }
                         }
                     }
                 }
             }
+    };
+    outcome
+}
+
+// The application keeps its entry and target. While the policy is being
+// checked, only the stream holds the application's sealing authority.
+public machine begin_callable_waves(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    machine_id: u32,
+    machine_symbol: u32,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> WaveStart {
+    let base: u64 = workspace.input.machine_count;
+    let status: u8 = check_callable_handle(@program.types.publication, program, machine_id, machine_symbol);
+    let outcome: WaveStart = match {
+        status != CANONICAL_PUB_OK -> {
+            workspace.diagnostic_step = 11u8;
+            workspace.diagnostic_code = status;
+            WaveStart::Refused { status: status }
+        },
+        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || custody.selections in SelectionOwner::Bound -> {
+            workspace.diagnostic_step = 12u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+            WaveStart::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
+        },
+        base == 0 || !all_boundaries_discharged(workspace) || program.service_closure_count != 0 -> {
+            workspace.diagnostic_step = 13u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+            WaveStart::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
+        },
+        _ -> {
+            let application: Admission = workspace.admission;
+            workspace.admission = Admission::Unbound;
+            workspace.application_target = 0;
+            let numbering: |machine_order|::Numbering = |machine_order|::Numbering { base: base, .. };
+            match workspace.input.retired_machines == 0 && !|canonical_publish|::flush_wave(@mutable workspace.input, @mutable workspace.scratch, 0, base) {
+                true -> {
+                    clear_callable(workspace, CANONICAL_PUB_ENCODE_FAILED);
+                    WaveStart::Refused { status: CANONICAL_PUB_ENCODE_FAILED }
+                },
+                false ->
+                    match open_stream(
+                            program,
+                            custody,
+                            machine_id as u64,
+                            |typed_table|::TYPE_NONE,
+                            CallablePurpose::Application,
+                            workspace,
+                            numbering,
+                            application
+                        ) {
+                        WaveStart::Ready { stream } -> WaveStart::Ready { stream: move stream },
+                        WaveStart::Refused { status as error } -> {
+                            clear_callable(workspace, error);
+                            WaveStart::Refused { status: error }
+                        }
+                    }
+            }
         }
     };
+    outcome
+}
+
+machine clear_callable(
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    status: u8
+) {
+    workspace.diagnostic_step = 14u8;
+    workspace.diagnostic_code = status;
+    |canonical_publish|::reset_publish_input(@mutable workspace.input);
+    workspace.application_target = 0;
+    workspace.admission = Admission::Unbound;
+}
+
+public machine abort_callable_waves(
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    stream: WaveStream
+) {
+    let status: u8 = match workspace.diagnostic_code == CANONICAL_PUB_OK {
+        true -> CANONICAL_PUB_NOT_ADMITTED,
+        false -> workspace.diagnostic_code
+    };
+    release_waves(move stream);
+    clear_callable(workspace, status);
+}
+
+public machine finish_callable_waves(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    stream: WaveStream
+) -> RetainedCallable {
+    let status: u8 = match stream.numbering.base == 0 {
+        true -> CANONICAL_PUB_INVALID_CFG,
+        false -> complete_stream(program, verdict, custody, workspace, @stream)
+    };
+    let outcome: RetainedCallable = match status == CANONICAL_PUB_OK {
+        true -> {
+            workspace.application_target = custody.requested_target_id;
+            workspace.admission = stream.application;
+            RetainedCallable::Appended { machine_id: stream.entry_id }
+        },
+        false -> {
+            clear_callable(workspace, status);
+            RetainedCallable::Refused { status: status }
+        }
+    };
+    release_waves(move stream);
     outcome
 }
 
@@ -929,47 +1041,433 @@ public machine all_boundaries_discharged(
     |publication_checks|::all_boundaries_discharged(workspace, workspace.application_target)
 }
 
-data StageTranslationOutcome [copy] {
-    error_code: u8;
-    receiver_matches: bool8;
+// Only a complete Stage 06 verdict can seal the accumulated columns.
+// The stream owns transient value bindings, the checked call ordinals and
+// the declaration catalog's type map. No reference into a wave escapes.
+public data WaveStream [linear] {
+    arenas: |translation_arenas|::Stage07TranslationArenas;
+    numbering: |machine_order|::Numbering;
+    next_machine: u64;
+    next_instruction: u64;
+    entry_id: u64;
+    machine_count: u64;
+    structural_parameters: u64;
+    receiver_type: u32;
+    purpose: CallablePurpose;
+    custody: CanonicalPublicationCustody;
+    application: Admission;
 }
 
-machine translate_with_arenas(
-    resolved: @|resolved_table|::Publication,
-    typed: @|typed_table|::LoweredTypes,
-    verdict: @|checked_verdict|::CheckedProgramVerdict,
+public data WaveStart {
+    case Ready(stream: WaveStream);
+    case Refused(status: u8);
+}
+
+public machine release_waves(
+    stream: WaveStream
+) {
+    let { arenas, .. } = move stream;
+    |translation_arenas|::release(move arenas);
+}
+
+public machine begin_waves(
     program: @|lowered_ir|::LoweredProgram,
     custody: @CanonicalPublicationCustody,
     checked_entry: u64,
-    entry_id: u64,
     receiver_type: u32,
-    numbering: |machine_order|::Numbering,
-    workspace: @mutable CanonicalPsiPublishWorkspace,
-    arenas: |translation_arenas|::Stage07TranslationArenas,
-    companion_names: @mutable |build_requests|::CompanionNamePools
-) -> StageTranslationOutcome {
-    mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
-    let translate_error: u8 = |machines|::translate_program(
-        resolved,
-        typed,
-        verdict,
-        program,
-        custody,
-        checked_entry,
-        numbering,
-        workspace,
-        @mutable active_arenas,
-        companion_names
-    );
-    let receiver_matches: bool8 = match receiver_type != |typed_table|::TYPE_NONE && translate_error == CANONICAL_PUB_OK {
-        true -> |build_entry|::matches_parameter(@workspace.input, @active_arenas.storage_types, entry_id, receiver_type),
-        false -> true
+    purpose: CallablePurpose,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> WaveStart {
+    let first: u64 = match purpose {
+        CallablePurpose::Inspection -> checked_entry,
+        CallablePurpose::Module -> 0,
+        CallablePurpose::Product -> 0,
+        CallablePurpose::Application -> 0
     };
-    |translation_arenas|::release(move active_arenas);
-    StageTranslationOutcome {
-        error_code: translate_error,
-        receiver_matches: receiver_matches
+    let numbering: |machine_order|::Numbering = |machine_order|::Numbering { first: first, .. };
+    let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
+    let machine_count: u64 = program.machine_count as u64;
+    let size: u8 = program_size_status(machine_count);
+    |canonical_publish|::reset_publish_input(@mutable workspace.input);
+    workspace.product_ready = false;
+    workspace.admission = Admission::Unbound;
+    workspace.published_native_binding_count = 0u64;
+    workspace.published_native_bytes_used = 0u64;
+    workspace.diagnostic_step = 0u8;
+    workspace.diagnostic_code = 0u8;
+    workspace.diagnostic_machine = 0u64;
+    workspace.diagnostic_inst = 0u64;
+    workspace.diagnostic_op = 0u8;
+    workspace.application_target = 0;
+    workspace.boundaries.requests.entry_id = 0;
+    |boundary_calls|::reset(@mutable workspace.boundaries, custody.package_key, receiver_type != |typed_table|::TYPE_NONE);
+    let status: u8 = match {
+        !|lowered_ir|::is_ok(program) -> CANONICAL_PUB_LOWERING_REFUSED,
+        !validate_publication_custody(custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
+        size != CANONICAL_PUB_OK -> size,
+        purpose in CallablePurpose::Product && (checked_entry != 0 || receiver_type != |typed_table|::TYPE_NONE || custody.selections in SelectionOwner::Bound) ->
+            CANONICAL_PUB_INVALID_ENTRY,
+        purpose in CallablePurpose::Product || (checked_entry > 0 && checked_entry <= machine_count) -> CANONICAL_PUB_OK,
+        _ -> CANONICAL_PUB_INVALID_ENTRY
+    };
+    let outcome: WaveStart = match status != CANONICAL_PUB_OK {
+        true -> {
+            workspace.diagnostic_step = 1;
+            workspace.diagnostic_code = status;
+            WaveStart::Refused { status: status }
+        },
+        false -> {
+            match entry_id != 0 {
+                true -> {
+                    workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
+                },
+                false -> {}
+            };
+            open_stream(program, custody, checked_entry, receiver_type, purpose, workspace, numbering, Admission::Unbound)
+        }
+    };
+    outcome
+}
+
+machine open_stream(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    receiver_type: u32,
+    purpose: CallablePurpose,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    numbering: |machine_order|::Numbering,
+    application: Admission
+) -> WaveStart {
+    let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
+    let machine_count: u64 = program.machine_count as u64;
+    let outcome: WaveStart = match |translation_arenas|::create(
+            0,
+            program.local_count as u64,
+            program.types.pool.count as u64,
+            machine_count,
+            max_machine_blocks_in_program(program),
+            workspace.input.structural_places.length
+        ) {
+        |translation_arenas|::TranslationArenasCreateOutcome::Failed -> WaveStart::Refused { status: CANONICAL_PUB_CAPACITY },
+        |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } -> {
+            mutable active: |translation_arenas|::Stage07TranslationArenas = move arenas;
+            let declared: u8 = |machines|::declare_program(program, custody, checked_entry, numbering, workspace, @mutable active);
+            let error: u8 = match {
+                declared != CANONICAL_PUB_OK -> declared,
+                numbering.base != 0 && !|canonical_publish|::extend_columns(@mutable workspace.input, @mutable workspace.scratch, numbering.base) ->
+                    CANONICAL_PUB_ENCODE_FAILED,
+                numbering.base != 0 || (program.service_closure_count == 0 && program.reach.row_count == 0 && program.entries.row_count == 0) || |boundary_calls|::publish_reach(program, @program.types.publication, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
+                    CANONICAL_PUB_OK,
+                _ -> CANONICAL_PUB_INVALID_OPERAND
+            };
+            match error == CANONICAL_PUB_OK {
+                false -> {
+                    |translation_arenas|::release(move active);
+                    workspace.diagnostic_step = 1;
+                    workspace.diagnostic_code = refusal_status(error, workspace.input.exhausted);
+                    WaveStart::Refused { status: workspace.diagnostic_code }
+                },
+                true ->
+                    WaveStart::Ready {
+                        stream: WaveStream {
+                            arenas: move active,
+                            numbering: numbering,
+                            next_machine: 0,
+                            next_instruction: 0,
+                            entry_id: entry_id,
+                            machine_count: machine_count,
+                            structural_parameters: workspace.input.structural_param_count,
+                            receiver_type: receiver_type,
+                            purpose: purpose,
+                            custody: $custody,
+                            application: application
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine append_wave(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    stream: @mutable WaveStream,
+    companion_names: @mutable |build_requests|::CompanionNamePools
+) -> u8 {
+    let base: u64 = stream.numbering.base;
+    let retire: bool8 = base != 0 || !verdict.admitted || stream.purpose in CallablePurpose::Product;
+    let first: u64 = program.wave_start as u64;
+    let end: u64 = match program.wave_end == 0 {
+        true -> program.machine_count as u64,
+        false -> program.wave_end as u64
+    };
+    let status: u8 = match {
+        !|lowered_ir|::is_ok(program) -> CANONICAL_PUB_LOWERING_REFUSED,
+        !|checked_verdict|::is_ok(verdict) || verdict.unproved_obligations != 0 || (verdict.checked_machine_count as u64) != end -> CANONICAL_PUB_NOT_ADMITTED,
+        program.machine_count as u64 != stream.machine_count || first != stream.next_machine || first >= end || end > stream.machine_count ->
+            CANONICAL_PUB_INVALID_CFG,
+        verdict.wave_instruction_base != stream.next_instruction || (stream.numbering.first > end && first == 0) -> CANONICAL_PUB_INVALID_CFG,
+        !same_custody(custody, @stream.custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
+        _ ->
+            |machines|::translate_wave(
+                @program.types.publication,
+                @program.types,
+                verdict,
+                program,
+                first,
+                end,
+                stream.numbering,
+                workspace,
+                @mutable stream.arenas,
+                companion_names
+            )
+    };
+    let result_code: u8 = match {
+        status != CANONICAL_PUB_OK -> refusal_status(status, workspace.input.exhausted),
+        workspace.boundaries.has_pending -> CANONICAL_PUB_CUSTODY_REFUSED,
+        retire && !|canonical_publish|::flush_wave(@mutable workspace.input, @mutable workspace.scratch, base +| first, base +| end) ->
+            CANONICAL_PUB_ENCODE_FAILED,
+        _ -> {
+            match retire {
+                true -> {
+                    workspace.input.structural_param_count = stream.structural_parameters;
+                },
+                false -> {}
+            };
+            stream.next_machine = end;
+            stream.next_instruction = stream.next_instruction +| (program.inst_count as u64);
+            CANONICAL_PUB_OK
+        }
+    };
+    match result_code != CANONICAL_PUB_OK {
+        true -> {
+            workspace.diagnostic_step = 1;
+            workspace.diagnostic_code = result_code;
+        },
+        false -> {}
+    };
+    result_code
+}
+
+machine complete_stream(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    stream: @WaveStream
+) -> u8 {
+    let admitted: bool8 = |checked_verdict|::is_admitted(verdict) && verdict.unproved_obligations == 0 && verdict.checked_machine_count == program.machine_count
+        && program.machine_count as u64 == stream.machine_count && stream.next_machine == stream.machine_count && |lowered_ir|::is_ok(program);
+    let retired: bool8 = stream.numbering.base != 0 || stream.purpose in CallablePurpose::Product;
+    let status: u8 = match {
+        !admitted -> CANONICAL_PUB_NOT_ADMITTED,
+        !same_custody(custody, @stream.custody) || !validate_publication_custody(custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
+        stream.numbering.base +| stream.machine_count != workspace.input.machine_count || (retired && workspace.input.retired_machines != workspace.input.machine_count) || (program.summarized && stream.next_instruction != program.total_instructions) ->
+            CANONICAL_PUB_INVALID_CFG,
+        |machines|::finish_progress(program, verdict, stream.numbering, workspace, @stream.arenas) -> CANONICAL_PUB_OK,
+        _ -> CANONICAL_PUB_INVALID_OPERAND
+    };
+    status
+}
+
+public machine finish_waves(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    stream: WaveStream
+) -> CanonicalPsiPublishResult {
+    let purpose: CallablePurpose = stream.purpose;
+    let receiver_type: u32 = stream.receiver_type;
+    let machine_count: u64 = stream.machine_count;
+    let entry_id: u64 = stream.entry_id;
+    let numbering: |machine_order|::Numbering = stream.numbering;
+    let status: u8 = match numbering.base == 0 {
+        true -> complete_stream(program, verdict, custody, workspace, @stream),
+        false -> CANONICAL_PUB_INVALID_CFG
+    };
+    let receiver_matches: bool8 = receiver_type == |typed_table|::TYPE_NONE || |build_entry|::matches_parameter(
+        @workspace.input,
+        @stream.arenas.storage_types,
+        entry_id,
+        receiver_type
+    );
+    let instruction_count: u64 = stream.next_instruction;
+    release_waves(move stream);
+    let outcome: CanonicalPsiPublishResult = match {
+        status != CANONICAL_PUB_OK -> failed_publish_result(status, 0, 0),
+        purpose in CallablePurpose::Product -> {
+            workspace.product_instructions = instruction_count;
+            workspace.product_ready = true;
+            CanonicalPsiPublishResult { ok: true, machine_count: machine_count, .. }
+        },
+        _ -> bind_target(program, custody, purpose, entry_id, numbering, receiver_matches, workspace)
+    };
+    outcome
+}
+
+machine same_custody(
+    left: @CanonicalPublicationCustody,
+    right: @CanonicalPublicationCustody
+) -> bool8 {
+    let same_owner: bool8 = match left.selections {
+        SelectionOwner::Absent -> right.selections in SelectionOwner::Absent,
+        SelectionOwner::Bound { identity as owner } ->
+            match right.selections {
+                SelectionOwner::Absent -> false,
+                SelectionOwner::Bound { identity } -> |closed_module|::execution_identity_eq(@owner, @identity)
+            }
+    };
+    same_owner && left.requested_target_id == right.requested_target_id && left.selection_target_id == right.selection_target_id && left.requires_anonymous_source == right.requires_anonymous_source
+        && left.has_invocation_consent == right.has_invocation_consent && |closed_module|::digest32_eq(@left.package_key, @right.package_key)
+}
+
+// The captured bodies use original machine IDs. Only the entry, root
+// reach, selected providers and target-specific imports remain to bind.
+machine bind_product(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    entry: u64,
+    purpose: CallablePurpose,
+    product: @CanonicalPsiPublishWorkspace,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> CanonicalPsiPublishResult {
+    workspace.product_ready = false;
+    workspace.admission = Admission::Unbound;
+    workspace.application_target = 0;
+    workspace.published_native_binding_count = 0;
+    workspace.published_native_bytes_used = 0;
+    workspace.diagnostic_step = 0;
+    workspace.diagnostic_code = 0;
+    workspace.diagnostic_machine = 0;
+    workspace.diagnostic_inst = 0;
+    workspace.diagnostic_op = 0;
+    |boundary_calls|::reset(@mutable workspace.boundaries, custody.package_key, false);
+    let machines: u64 = program.machine_count as u64;
+    let outcome: CanonicalPsiPublishResult = match {
+        !product.product_ready || product.input.machine_count != machines || product.boundaries.collect_requests || product.boundaries.has_pending || product.product_instructions != program.total_instructions ->
+            failed_publish_result(CANONICAL_PUB_NOT_ADMITTED, 0, 0),
+        purpose in CallablePurpose::Product || !validate_publication_custody(custody) || !|closed_module|::digest32_eq(@product.boundaries.package_key, @custody.package_key) ->
+            failed_publish_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
+        entry == 0 || entry > machines || entry > program.machines.length || !callable_parameters(program, |lowered_ir|::machines_at(program, entry - 1), |lowered_ir|::machines_at(program, entry - 1).param_count) ->
+            failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        !|retained_product|::bind(@product.input, @product.scratch, entry, @mutable workspace.input, @mutable workspace.scratch) || !copy_applications(@product.boundaries.applications[..], @mutable workspace.boundaries.applications[..], product.input.boundary_machine_count) ->
+            failed_publish_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0),
+        _ -> {
+            workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry };
+            bind_target(program, custody, purpose, entry, |machine_order|::Numbering { .. }, true, workspace)
+        }
+    };
+    outcome
+
+    // A callback captured for a private helper has no callable entry ABI.
+    machine callable_parameters(
+        program: @|lowered_ir|::LoweredProgram,
+        row: |lowered_ir|::LoweredMachine,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let slot: u64 = (row.param_start as u64) +| ((remaining as u64) -| 1);
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            slot >= program.locals.length || slot >= (program.local_count as u64) -> false,
+            |callbacks|::signature(@program.types, |lowered_ir|::locals_at(program, slot).type_id as u32) != 0 -> false,
+            _ -> callable_parameters(program, row, remaining - 1)
+        };
+        outcome
     }
+
+    machine copy_applications(
+        source: @[u32],
+        target: @mutable [u32],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining > source.length || remaining > target.length -> false,
+            remaining == 0 -> true,
+            _ -> {
+                target [remaining - 1] = source[remaining - 1];
+                copy_applications(source, target, remaining - 1)
+            }
+        };
+        outcome
+    }
+}
+
+machine bind_target(
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    purpose: CallablePurpose,
+    entry_id: u64,
+    numbering: |machine_order|::Numbering,
+    receiver_matches: bool8,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> CanonicalPsiPublishResult {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
+    let boundary_count: u64 = workspace.input.boundary_machine_count;
+    let machine_count: u64 = workspace.input.machine_count;
+    let outcome: CanonicalPsiPublishResult = match {
+        boundary_count > workspace.boundaries.applications.length -> {
+            workspace.diagnostic_step = 2u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
+            failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
+        },
+        !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) -> {
+            workspace.diagnostic_step = 4u8;
+            // Provider publication has no current instruction.
+            workspace.diagnostic_machine = 0u64;
+            workspace.diagnostic_inst = 0u64;
+            workspace.diagnostic_op = 0u8;
+            workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
+            failed_publish_result(workspace.diagnostic_code, 0, 0)
+        },
+        boundary_count != 0 && !|native_bindings|::collect_published_native_bindings(program, typed, resolved, @mutable workspace.input, @mutable workspace.providers.encoded[..], @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
+            workspace.diagnostic_step = 5u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
+            failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
+        },
+        purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) -> {
+            workspace.diagnostic_step = 6u8;
+            workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
+            failed_publish_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0)
+        },
+        boundary_count != 0 && !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id) -> {
+            workspace.diagnostic_step = 7u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+            failed_publish_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0)
+        },
+        !receiver_matches -> {
+            workspace.diagnostic_step = 8u8;
+            workspace.diagnostic_code = CANONICAL_PUB_INVALID_ENTRY;
+            failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0)
+        },
+        _ -> {
+            workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
+            workspace.admission = Admission::Bound { entry: entry_id, custody: $custody, purpose: purpose };
+            match purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && custody.selections in SelectionOwner::Absent {
+                true -> {
+                    workspace.application_target = custody.requested_target_id;
+                },
+                false -> {}
+            };
+            CanonicalPsiPublishResult {
+                ok: true,
+                error_code: CANONICAL_PUB_OK,
+                written: 0u64,
+                entry_machine_id: entry_id,
+                machine_count: machine_count
+            }
+        }
+    };
+    outcome
 }
 
 machine stage_selected(
@@ -981,6 +1479,7 @@ machine stage_selected(
     checked_entry: u64,
     receiver_type: u32,
     purpose: CallablePurpose,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> CanonicalPsiPublishResult {
     let outcome: CanonicalPsiPublishResult = match |build_requests|::companion_name_pools_create() {
@@ -1000,6 +1499,7 @@ machine stage_selected(
                 checked_entry,
                 receiver_type,
                 purpose,
+                frozen,
                 workspace,
                 @mutable active_names
             );
@@ -1019,155 +1519,34 @@ machine stage_selected_with_names(
     checked_entry: u64,
     receiver_type: u32,
     purpose: CallablePurpose,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> CanonicalPsiPublishResult {
-    let first: u64 = match purpose {
-        CallablePurpose::Inspection -> checked_entry,
-        _ -> 0
-    };
-    let numbering: |machine_order|::Numbering = |machine_order|::Numbering { first: first, .. };
-    let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
-    let machine_count: u64 = program.machine_count as u64;
-    let size: u8 = program_size_status(machine_count);
-    let selected_outcome: CanonicalPsiPublishResult = match {
-        !|checked_verdict|::is_admitted(verdict) -> {
-            workspace.diagnostic_step = 18u8;
-            workspace.diagnostic_code = CANONICAL_PUB_NOT_ADMITTED;
-            failed_publish_result(CANONICAL_PUB_NOT_ADMITTED, 0u64, 0u64)
-        },
-        !|lowered_ir|::is_ok(program) -> {
-            workspace.diagnostic_step = 19u8;
-            workspace.diagnostic_code = CANONICAL_PUB_LOWERING_REFUSED;
-            failed_publish_result(CANONICAL_PUB_LOWERING_REFUSED, 0u64, 0u64)
-        },
-        !validate_publication_custody(custody) -> {
-            workspace.diagnostic_step = 20u8;
-            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
-            failed_publish_result(CANONICAL_PUB_CUSTODY_REFUSED, 0u64, 0u64)
-        },
-        size != CANONICAL_PUB_OK -> {
-            workspace.diagnostic_step = 21u8;
-            workspace.diagnostic_code = size;
-            failed_publish_result(size, 0u64, 0u64)
-        },
-        checked_entry == 0 || checked_entry > machine_count -> {
-            |canonical_publish|::reset_publish_input(@mutable workspace.input);
-            workspace.published_native_binding_count = 0u64;
-            workspace.published_native_bytes_used = 0u64;
-            workspace.diagnostic_step = 1u8;
-            workspace.diagnostic_code = CANONICAL_PUB_INVALID_ENTRY;
-            workspace.diagnostic_machine = 0u64;
-            workspace.diagnostic_inst = 0u64;
-            workspace.diagnostic_op = 0u8;
-            |boundary_calls|::reset(@mutable workspace.boundaries, custody.package_key, receiver_type != |typed_table|::TYPE_NONE);
-            failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0)
-        },
-        _ -> {
-            |canonical_publish|::reset_publish_input(@mutable workspace.input);
-            workspace.published_native_binding_count = 0u64;
-            workspace.published_native_bytes_used = 0u64;
-            workspace.diagnostic_step = 0u8;
-            workspace.diagnostic_code = 0u8;
-            workspace.diagnostic_machine = 0u64;
-            workspace.diagnostic_inst = 0u64;
-            workspace.diagnostic_op = 0u8;
-            |boundary_calls|::reset(@mutable workspace.boundaries, custody.package_key, receiver_type != |typed_table|::TYPE_NONE);
-            let max_blocks: u64 = max_machine_blocks_in_program(program);
-            let outcome: StageTranslationOutcome = match |translation_arenas|::create(
-                    program.inst_count as u64,
-                    program.local_count as u64,
-                    typed.pool.count as u64,
-                    program.machine_count as u64,
-                    max_blocks,
-                    workspace.input.structural_places.length
-                ) {
-                |translation_arenas|::TranslationArenasCreateOutcome::Failed ->
-                    StageTranslationOutcome { error_code: CANONICAL_PUB_CAPACITY, receiver_matches: false },
-                |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } ->
-                    translate_with_arenas(
-                        resolved,
-                        typed,
-                        verdict,
-                        program,
-                        custody,
-                        checked_entry,
-                        entry_id,
-                        receiver_type,
-                        numbering,
-                        workspace,
-                        move arenas,
-                        companion_names
-                    )
-            };
-            let translate_error: u8 = outcome.error_code;
-            let receiver_matches: bool8 = outcome.receiver_matches;
-            let boundary_count: u64 = workspace.input.boundary_machine_count;
-            match {
-                translate_error != CANONICAL_PUB_OK -> {
-                    workspace.diagnostic_step = 1u8;
-                    workspace.diagnostic_code = refusal_status(translate_error, workspace.input.exhausted);
-                    failed_publish_result(workspace.diagnostic_code, 0, 0)
-                },
-                boundary_count > workspace.boundaries.applications.length -> {
-                    workspace.diagnostic_step = 2u8;
-                    workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
-                    failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
-                },
-                (program.service_closure_count != 0 || program.reach.row_count != 0 || program.entries.row_count != 0) && !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) -> {
-                    workspace.diagnostic_step = 3u8;
-                    workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
-                    failed_publish_result(workspace.diagnostic_code, 0, 0)
-                },
-                !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) -> {
-                    workspace.diagnostic_step = 4u8;
-                    // Provider publication has no current instruction.
-                    workspace.diagnostic_machine = 0u64;
-                    workspace.diagnostic_inst = 0u64;
-                    workspace.diagnostic_op = 0u8;
-                    workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
-                    failed_publish_result(workspace.diagnostic_code, 0, 0)
-                },
-                boundary_count != 0 && !|native_bindings|::collect_published_native_bindings(program, typed, resolved, @mutable workspace.input, @mutable workspace.providers.encoded[..], @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
-                    workspace.diagnostic_step = 5u8;
-                    workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
-                    failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
-                },
-                purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) -> {
-                    workspace.diagnostic_step = 6u8;
-                    workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
-                    failed_publish_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0)
-                },
-                boundary_count != 0 && !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id) -> {
-                    workspace.diagnostic_step = 7u8;
-                    workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
-                    failed_publish_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0)
-                },
-                receiver_type != |typed_table|::TYPE_NONE && !receiver_matches -> {
-                    workspace.diagnostic_step = 8u8;
-                    workspace.diagnostic_code = CANONICAL_PUB_INVALID_ENTRY;
-                    failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0)
-                },
-                _ -> {
-                    workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
-                    match purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && custody.selections in SelectionOwner::Absent {
-                        true -> {
-                            workspace.application_target = custody.requested_target_id;
-                        },
-                        false -> {}
-                    };
-                    CanonicalPsiPublishResult {
-                        ok: true,
-                        error_code: CANONICAL_PUB_OK,
-                        written: 0u64,
-                        entry_machine_id: entry_id,
-                        machine_count: machine_count
+    let outcome: CanonicalPsiPublishResult = match {
+        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 ->
+            failed_publish_result(CANONICAL_PUB_NOT_ADMITTED, 0, 0),
+        !|lowered_ir|::is_ok(program) -> failed_publish_result(CANONICAL_PUB_LOWERING_REFUSED, 0, 0),
+        frozen.length == 1 -> bind_product(program, custody, checked_entry, purpose, @frozen[0], workspace),
+        frozen.length != 0 || program.wave_start != 0 || (program.wave_end != 0 && program.wave_end != program.machine_count) || (program.summarized && program.total_instructions != (program.inst_count as u64)) ->
+            failed_publish_result(CANONICAL_PUB_INVALID_CFG, 0, 0),
+        _ ->
+            match begin_waves(program, custody, checked_entry, receiver_type, purpose, workspace) {
+                WaveStart::Refused { status } -> failed_publish_result(status, 0, 0),
+                WaveStart::Ready { stream } -> {
+                    mutable active: WaveStream = move stream;
+                    let status: u8 = append_wave(program, verdict, custody, workspace, @mutable active, companion_names);
+                    match status == CANONICAL_PUB_OK {
+                        true -> finish_waves(program, verdict, custody, workspace, move active),
+                        false -> {
+                            release_waves(move active);
+                            failed_publish_result(status, 0, 0)
+                        }
                     }
                 }
             }
-        }
     };
-    selected_outcome
+    outcome
 }
 
 machine publish_selected(
@@ -1179,6 +1558,7 @@ machine publish_selected(
     checked_entry: u64,
     receiver_type: u32,
     purpose: CallablePurpose,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -1199,6 +1579,7 @@ machine publish_selected(
                 checked_entry,
                 receiver_type,
                 purpose,
+                frozen,
                 workspace,
                 @mutable active_names,
                 output
@@ -1219,6 +1600,7 @@ machine publish_selected_with_names(
     checked_entry: u64,
     receiver_type: u32,
     purpose: CallablePurpose,
+    frozen: @[CanonicalPsiPublishWorkspace],
     workspace: @mutable CanonicalPsiPublishWorkspace,
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
@@ -1261,6 +1643,7 @@ machine publish_selected_with_names(
                 checked_entry,
                 receiver_type,
                 purpose,
+                frozen,
                 workspace,
                 companion_names
             );
@@ -1276,7 +1659,41 @@ machine publish_selected_with_names(
     outcome
 }
 
-machine seal_publication(
+public machine seal_publication(
+    custody: @CanonicalPublicationCustody,
+    purpose: CallablePurpose,
+    entry_id: u64,
+    machine_count: u64,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    let admitted: bool8 = match workspace.admission {
+        Admission::Unbound -> false,
+        Admission::Bound { entry, custody as owner, purpose as bound } ->
+            entry_id == entry && machine_count == workspace.input.machine_count && same_custody(custody, @owner) && same_purpose(purpose, bound)
+    };
+    workspace.admission = Admission::Unbound;
+    workspace.application_target = 0;
+    let outcome: CanonicalPsiCustodyPublishResult = match admitted {
+        false -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
+        true -> encode_admitted(custody, purpose, entry_id, machine_count, workspace, output)
+    };
+    outcome
+
+    machine same_purpose(
+        requested: CallablePurpose,
+        bound: CallablePurpose
+    ) -> bool8 {
+        transition requested {
+            CallablePurpose::Application -> bound in CallablePurpose::Application,
+            CallablePurpose::Inspection -> bound in CallablePurpose::Inspection,
+            CallablePurpose::Module -> bound in CallablePurpose::Module,
+            CallablePurpose::Product -> false
+        }
+    }
+}
+
+machine encode_admitted(
     custody: @CanonicalPublicationCustody,
     purpose: CallablePurpose,
     entry_id: u64,
@@ -1326,9 +1743,10 @@ machine seal_publication(
                             failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, entry_id, machine_count)
                         },
                         true -> {
-                            // Appending a policy changes the module identity. Only
-                            // an unbound application may be extended and resealed.
-                            match purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && custody.selections in SelectionOwner::Absent {
+                            // A sealed column has no open tail. Installed policies
+                            // append to a fresh selection from the unsealed Product.
+                            match workspace.input.retired_machines == 0 && purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests
+                                    && custody.selections in SelectionOwner::Absent {
                                 true -> {
                                     workspace.application_target = custody.requested_target_id;
                                 },

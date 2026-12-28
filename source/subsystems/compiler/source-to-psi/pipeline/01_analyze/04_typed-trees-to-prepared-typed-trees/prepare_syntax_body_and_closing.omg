@@ -1433,8 +1433,9 @@ public machine close_type(
     let symbol_id: u64 = symbol as u64;
     let generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, caller);
     let outcome: ClosedArgument = match {
+        !|prepared_syntax_side_table|::valid_operand_extents(resolved.symbol_count as u64, specs.count as u64) -> missing,
         |prepared_syntax_side_table|::callback_spec(specs, symbol) != 0 -> ClosedArgument { symbol: symbol, .. },
-        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS -> missing,
+        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || symbol_id == 0 || symbol_id > resolved.symbol_count as u64 -> missing,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
             ClosedArgument {
                 symbol: |static_args|::concrete_type_symbol(resolved, symbol),

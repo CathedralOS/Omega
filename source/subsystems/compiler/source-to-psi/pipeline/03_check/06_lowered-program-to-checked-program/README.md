@@ -22,6 +22,29 @@ The root package keeps its public entry points (`check_lowered.omg`, `proof_read
 
 ## From entry to verdict
 
+`check_wave` accepts the next half-open machine range from Stage 05. It
+checks declaration contracts once, then resets the dense value rows and
+sparse proof facts whenever an instruction slot can be reused. Stage 07
+can consume those facts until the next wave. Only `finish_waves` admits
+the complete sequence, after checking recursion, waiting guarantees and
+the transitive unsafe atom closure. Gaps, repeats and partial sequences
+are refused.
+
+For a rejected program, `diagnose_bodies` can still check the other bodies
+in the active wave. Earlier waves have passed. If any later machines have
+yet to be lowered, the diagnostic reports incomplete counts. A separate
+verdict keeps these diagnostics from changing the primary refusal.
+
+A recursive helper may inherit a scalar ranking measure. The checker
+records successful parameter comparisons and exact forwarding relations
+while the caller still has live values. Each unproved call retains its own
+range of comparisons, including an empty range when no comparison is
+proved. After computing the strongly connected components, the checker
+propagates measures within each component and takes the weakest proof
+across every call to the same callee. Stage 07 uses absolute instruction
+slots to connect the resulting progress evidence to the correct call
+ordinal, even when subsequent waves reuse local slots.
+
 [Machine checks](engine/machine_checks.omg) reuse one [workspace](engine/check_workspace.omg)
 across machines. They collect [crash contracts](invocations/crash_contracts.omg), build
 the [control-flow graph](dataflow/machine_graph.omg), compute [dominance](dataflow/ssa.omg)
@@ -31,6 +54,14 @@ table directly when it is the only incoming edge. Branches and joins still use
 exit snapshots. The workspace grows to the active machine's instruction span,
 local count and block-by-local row count. A smaller machine can reuse that
 storage. Only its own IDs and rows are in scope.
+
+The [call graph](invocations/call_progress.omg) grows as bodies record call
+sites. Its sparse indices preserve the site IDs and block chains when they
+grow. The [proof-read recorder](proof_read_deps.omg) keeps the completed
+edges and reserves at most one new edge per callee or instruction in the
+active body, whichever count is smaller. Reused callers contribute their
+prior edges during the final join. Recursive progress and waiting checks
+see the complete graph.
 
 [SSA construction](dataflow/ssa.omg) records the incoming effect of each
 checked predecessor in the same edge range as the CFG. A join with an

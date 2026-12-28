@@ -1,3 +1,9 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
+use driver/source_batch/wave_publication.omg;
+use driver/source_batch/program_waves.omg;
+use driver/source_batch/complexity.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_build_model}/native_bindings.omg as build_bindings;
 use {omega}/language/core/memory/layout.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -23,6 +29,7 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/call_facts.omg;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {syntax_trees_to_symbol_resolved_trees}/lookup/implementation_arguments.omg as implementations;
@@ -838,6 +845,9 @@ public data Stage06Workspace [linear] {
     prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
     lowered: |lowered_program|::LoweredProgram;
     verdict: |cverdict|::CheckedProgramVerdict;
+    product: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>;
+    analysis: |dynamic_buffer|::DynamicBuffer<|complexity|::ExtractionWorkspace>;
+    product_ready: bool8;
 }
 
 public data Stage06WorkspaceCreateOutcome {
@@ -911,15 +921,43 @@ machine finish_stage06_workspace_create(
                     Stage06WorkspaceCreateOutcome::Failed
                 },
                 |cverdict|::VerdictCreateOutcome::Ok { verdict } ->
-                    Stage06WorkspaceCreateOutcome::Ok {
-                        workspace: Stage06Workspace {
-                            parsed: move parsed,
-                            resolved: move resolved,
-                            typed: move typed,
-                            prepared: move prepared,
-                            lowered: move lowered,
-                            verdict: move verdict
-                        }
+                    match |vm_pages|::allocate_zeroed::<CanonicalPsiartWorkspace>(1) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |cverdict|::verdict_release(move verdict);
+                            |lowered_program|::lowered_program_release(move lowered);
+                            |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            |syntax|::parsed_text_release(move parsed);
+                            Stage06WorkspaceCreateOutcome::Failed
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|complexity|::ExtractionWorkspace>(0) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move storage);
+                                    |cverdict|::verdict_release(move verdict);
+                                    |lowered_program|::lowered_program_release(move lowered);
+                                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    |syntax|::parsed_text_release(move parsed);
+                                    Stage06WorkspaceCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                                    Stage06WorkspaceCreateOutcome::Ok {
+                                        workspace: Stage06Workspace {
+                                            parsed: move parsed,
+                                            resolved: move resolved,
+                                            typed: move typed,
+                                            prepared: move prepared,
+                                            lowered: move lowered,
+                                            verdict: move verdict,
+                                            product: move storage,
+                                            analysis: move buffer,
+                                            product_ready: false
+                                        }
+                                    }
+                            }
                     }
             }
         }
@@ -932,7 +970,19 @@ public machine stage06_workspace_release(
 )
     reaches |vmem|::OsPageMemory
 {
-    let { parsed, resolved, typed, prepared, lowered, verdict } = move workspace;
+    let {
+        parsed,
+        resolved,
+        typed,
+        prepared,
+        lowered,
+        verdict,
+        product,
+        analysis,
+        ..
+    } = move workspace;
+    |dynamic_buffer|::release::<|complexity|::ExtractionWorkspace>(move analysis);
+    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move product);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move lowered);
     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
@@ -1415,9 +1465,175 @@ public machine admitted(
     |stage06_check|::is_admitted(@workspace.verdict)
 }
 
+// Installed Products can select many entry points after checking. Keep the
+// unsealed columns with the admitted catalog. No body arena is lent to a
+// later selection.
+public machine product_columns(
+    workspace: @Stage06Workspace
+) -> @[CanonicalPsiartWorkspace] {
+    let columns: @[CanonicalPsiartWorkspace] = |vm_pages|::as_slice::<CanonicalPsiartWorkspace>(@workspace.product);
+    let available: bool8 = workspace.product_ready && |stage06_check|::is_admitted(@workspace.verdict);
+    transition available {
+        true -> columns,
+        false -> @columns[..0]
+    }
+}
+
+// An ordinary compilation owns no graph pages. The complexity command
+// requests one path workspace before checking the selected Product.
+public machine request_complexity(
+    workspace: @mutable Stage06Workspace
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    |dynamic_buffer|::resize_zeroed_in_place::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis, 1)
+}
+
+public machine complexity_paths(
+    workspace: @Stage06Workspace
+) -> @[|complexity|::ExtractionWorkspace] {
+    let paths: @[|complexity|::ExtractionWorkspace] = |dynamic_buffer|::as_slice::<|complexity|::ExtractionWorkspace>(@workspace.analysis);
+    let ready: bool8 = workspace.product_ready && |stage06_check|::is_admitted(@workspace.verdict);
+    let complete: bool8 = match ready && paths.length == 1 {
+        false -> false,
+        true ->
+            match paths[0].state {
+                |complexity|::Extraction::Ready { count } -> count == workspace.lowered.machine_count as u64,
+                |complexity|::Extraction::Invalid -> false,
+                |complexity|::Extraction::Capacity -> true,
+                |complexity|::Extraction::Names -> true
+            }
+    };
+    transition complete {
+        true -> paths,
+        false -> @paths[..0]
+    }
+}
+
+// An unbound command learns its package identity from the resolved source
+// set. Bind it before the first boundary or machine declaration is written.
+public machine bind_product_owner(
+    workspace: @mutable Stage06Workspace,
+    key: [u8; 32]
+) -> bool8 {
+    let requested: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key };
+    let owner: |provenance|::PackageKeyIdentity = workspace.lowered.types.publication.product_package;
+    let outcome: bool8 = match {
+        !workspace.lowered.summarized || workspace.lowered.wave_end != 0 || workspace.product_ready || workspace.verdict.admitted -> false,
+        !|provenance|::package_key_is_valid(requested) -> false,
+        |provenance|::package_key_is_valid(owner) -> |provenance|::package_key_eq(owner, requested),
+        _ -> {
+            workspace.lowered.types.publication.product_package = requested;
+            true
+        }
+    };
+    outcome
+}
+
+public machine stage_product_waves(
+    source: @[u8],
+    entry: @|resolve_batch|::ResolvedPage,
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve_batch|::ResolvedPage],
+    typed_pages: @|type_batch|::TypedBatch,
+    prepared_pages: @|prepare_batch|::PreparedBatch,
+    prior: @mutable |type_batch|::TypedBatch,
+    prior_facts: @mutable |prepare_batch|::PreparedBatch,
+    parsed_scratch: @mutable |syntax|::ParsedText,
+    workspace: @mutable Stage06Workspace,
+    scratch: @mutable Stage06Scratch,
+    terms: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    workspace.product_ready = false;
+    |cverdict|::init_checked_verdict(@mutable workspace.verdict);
+    let total: u32 = workspace.lowered.machine_count;
+    let ownership: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, 1);
+    let columns: @mutable [CanonicalPsiartWorkspace] = |vm_pages|::as_mut_slice::<CanonicalPsiartWorkspace>(@mutable workspace.product);
+    let ready: bool8 = match {
+        columns.length != 1 -> false,
+        total == 0 -> {
+            // A declaration-only package has no callable entry.
+            |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.machine, terms, 0, 0, @mutable workspace.verdict);
+            |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.machine, @mutable workspace.verdict);
+            |stage06_check|::is_admitted(@workspace.verdict)
+        },
+        _ ->
+            match |stage07_canonical|::begin_waves(
+                    @workspace.lowered,
+                    @ownership,
+                    0,
+                    |typed_syntax_side_table|::TYPE_NONE,
+                    |stage07_canonical|::CallablePurpose::Product,
+                    @mutable columns[0]
+                ) {
+                |stage07_canonical|::WaveStart::Refused { .. } -> false,
+                |stage07_canonical|::WaveStart::Ready { stream } -> {
+                    mutable active: |stage07_canonical|::WaveStream = move stream;
+                    let complete: bool8 = match |build_requests|::companion_name_pools_create() {
+                        |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
+                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                            mutable names: CompanionNamePools = move pools;
+                            let submitted: |program_waves|::Submission = |program_waves|::submit_waves(
+                                source,
+                                @workspace.parsed,
+                                entry,
+                                bytes,
+                                additional,
+                                bindings,
+                                typed_pages,
+                                prepared_pages,
+                                @mutable workspace.resolved,
+                                @mutable workspace.typed,
+                                @mutable workspace.prepared,
+                                @mutable workspace.lowered,
+                                prior,
+                                prior_facts,
+                                parsed_scratch,
+                                @mutable scratch.machine,
+                                @mutable workspace.verdict,
+                                @ownership,
+                                @mutable columns[0],
+                                @mutable names,
+                                @mutable active,
+                                |dynamic_buffer|::as_mut_slice::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis),
+                                terms,
+                                0,
+                                total
+                            );
+                            |build_requests|::companion_name_pools_release(move names);
+                            submitted in |program_waves|::Submission::Complete
+                        }
+                    };
+                    match complete {
+                        false -> {
+                            |stage07_canonical|::release_waves(move active);
+                            false
+                        },
+                        true -> |stage07_canonical|::finish_waves(@workspace.lowered, @workspace.verdict, @ownership, @mutable columns[0], move active).ok
+                    }
+                }
+            }
+    };
+    match ready {
+        false -> {
+            workspace.verdict.admitted = false;
+        },
+        true -> {
+            workspace.product_ready = total != 0;
+            |lowered_program|::clear_wave(@mutable workspace.lowered);
+            |cverdict|::advance_value_wave(@mutable workspace.verdict, scratch.machine.next_instruction, 0);
+        }
+    };
+    ready && |stage06_check|::is_admitted(@workspace.verdict)
+}
+
 public machine check_workspace_lowered(
     workspace: @mutable Stage06Workspace
 ) -> bool8 {
+    workspace.product_ready = false;
     check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict)
 }
 
@@ -1446,8 +1662,43 @@ public machine check_parsed_text(
 ) -> ParseThroughCheckResult
     crashes? Trap
 {
+    let summary: ParseThroughCheckResult = summarize_parsed_text(source, workspace);
+    let outcome: ParseThroughCheckResult = match summary in ParseThroughCheckResult::Complete {
+        false -> summary,
+        true -> {
+            // Inspection clients read the checked instructions directly.
+            let count: u32 = workspace.lowered.machine_count;
+            match count != 0 {
+                true ->
+                    |lower_batch|::lower_file_wave(
+                        @workspace.parsed,
+                        @workspace.resolved,
+                        @workspace.typed,
+                        @workspace.prepared,
+                        @mutable workspace.lowered,
+                        count
+                    ),
+                false -> {}
+            };
+            match {
+                !|lowered_program|::is_ok(@workspace.lowered) -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
+                check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> ParseThroughCheckResult::Complete,
+                _ -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
+            }
+        }
+    };
+    outcome
+}
+
+machine summarize_parsed_text(
+    source: @[u8],
+    workspace: @mutable Stage06Workspace
+) -> ParseThroughCheckResult
+    crashes? Trap
+{
     // A reused workspace can still hold a checked program. A refusal before
     // Stage 06 must leave no permission to publish that earlier program.
+    workspace.product_ready = false;
     workspace.verdict.admitted = false;
     resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
     let outcome: ParseThroughCheckResult = match |resolved_syntax_side_table|::is_ok(@workspace.resolved) {
@@ -1461,7 +1712,7 @@ public machine check_parsed_text(
                     match |prepared_syntax_side_table|::is_ok(@workspace.prepared) {
                         false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
                         true -> {
-                            |lower_batch|::lower_prepared_file(
+                            |lower_batch|::summarize_prepared_file(
                                 source,
                                 @workspace.parsed,
                                 @workspace.resolved,
@@ -1471,12 +1722,7 @@ public machine check_parsed_text(
                             );
                             match |lowered_program|::is_ok(@workspace.lowered) {
                                 false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
-                                true -> {
-                                    match check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
-                                        true -> ParseThroughCheckResult::Complete,
-                                        false -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
-                                    }
-                                }
+                                true -> ParseThroughCheckResult::Complete
                             }
                         }
                     }
@@ -1518,31 +1764,163 @@ public machine compile_source_to_canonical_psiart_v4(
 ) -> CanonicalPsiartResult
     crashes? Trap
 {
-    let check_result: ParseThroughCheckResult = parse_through_check_text(source, workspace);
-    let outcome: CanonicalPsiartResult = match check_result {
-        ParseThroughCheckResult::Complete -> {
-            let published: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::publish_canonical_psiart(
-                @workspace.lowered,
-                @workspace.verdict,
-                publish_workspace,
-                output
-            );
-            CanonicalPsiartResult {
-                ok: published.ok,
-                error_code: published.error_code,
-                written: published.written,
-                entry_machine_id: published.entry_machine_id,
-                machine_count: published.machine_count
+    workspace.verdict.admitted = false;
+    let outcome: CanonicalPsiartResult = match |syntax|::parse_scalar_text(source, @mutable workspace.parsed) {
+        |syntax|::ParseResult::Complete ->
+            match summarize_parsed_text(source, workspace) {
+                ParseThroughCheckResult::Complete -> compile_catalog(workspace, publish_workspace, output),
+                _ -> CanonicalPsiartResult {
+                        error_code: |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED,
+                        ..
+                    }
+            },
+        _ -> CanonicalPsiartResult {
+                error_code: |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED,
+                ..
+            }
+    };
+    outcome
+}
+
+machine compile_catalog(
+    workspace: @mutable Stage06Workspace,
+    publication: @mutable CanonicalPsiartWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiartResult
+    reaches |vmem|::OsPageMemory
+{
+    let capacity: CanonicalPsiartResult = CanonicalPsiartResult { error_code: |stage07_canonical|::CANONICAL_PUB_CAPACITY, .. };
+    let outcome: CanonicalPsiartResult = match |stage06_check|::machine_check_scratch_create() {
+        |stage06_check|::MachineCheckScratchCreateOutcome::Failed -> capacity,
+        |stage06_check|::MachineCheckScratchCreateOutcome::Ok { scratch as initial } -> {
+            mutable checker: |stage06_check|::MachineCheckScratch = move initial;
+            let result: CanonicalPsiartResult = match |build_requests|::companion_name_pools_create() {
+                |build_requests|::CompanionNamePoolsOutcome::Failed -> capacity,
+                |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                    mutable names: CompanionNamePools = move pools;
+                    let compiled: CanonicalPsiartResult = publish_file_waves(workspace, @mutable checker, @mutable names, publication, output);
+                    |build_requests|::companion_name_pools_release(move names);
+                    compiled
+                }
+            };
+            |stage06_check|::machine_check_scratch_release(move checker);
+            result
+        }
+    };
+    outcome
+}
+
+machine publish_file_waves(
+    workspace: @mutable Stage06Workspace,
+    checker: @mutable |stage06_check|::MachineCheckScratch,
+    names: @mutable CompanionNamePools,
+    publication: @mutable CanonicalPsiartWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiartResult
+    reaches |vmem|::OsPageMemory
+{
+    let ownership: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+    let selected: u64 = |stage07_canonical|::select_entry(@workspace.lowered, "");
+    let purpose: |stage07_canonical|::CallablePurpose = |stage07_canonical|::CallablePurpose::Module;
+    let outcome: CanonicalPsiartResult = match |stage07_canonical|::begin_waves(
+            @workspace.lowered,
+            @ownership,
+            selected,
+            |typed_syntax_side_table|::TYPE_NONE,
+            purpose,
+            publication
+        ) {
+        |stage07_canonical|::WaveStart::Refused { status } -> CanonicalPsiartResult { error_code: status, .. },
+        |stage07_canonical|::WaveStart::Ready { stream } -> {
+            mutable active: |stage07_canonical|::WaveStream = move stream;
+            let count: u32 = workspace.lowered.machine_count;
+            let status: u8 = submit_file_waves(workspace, checker, names, @ownership, publication, @mutable active, 0, count);
+            match status == |stage07_canonical|::CANONICAL_PUB_OK {
+                false -> {
+                    |stage07_canonical|::release_waves(move active);
+                    CanonicalPsiartResult { error_code: status, .. }
+                },
+                true -> {
+                    let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::finish_waves(
+                        @workspace.lowered,
+                        @workspace.verdict,
+                        @ownership,
+                        publication,
+                        move active
+                    );
+                    match staged.ok {
+                        false -> CanonicalPsiartResult { error_code: staged.error_code, .. },
+                        true -> {
+                            let sealed: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::seal_publication(
+                                @ownership,
+                                purpose,
+                                staged.entry_machine_id,
+                                staged.machine_count,
+                                publication,
+                                output
+                            );
+                            CanonicalPsiartResult {
+                                ok: sealed.result.ok,
+                                error_code: sealed.result.error_code,
+                                written: sealed.result.written,
+                                entry_machine_id: sealed.result.entry_machine_id,
+                                machine_count: sealed.result.machine_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine submit_file_waves(
+    workspace: @mutable Stage06Workspace,
+    checker: @mutable |stage06_check|::MachineCheckScratch,
+    names: @mutable CompanionNamePools,
+    ownership: @|stage07_canonical|::CanonicalPublicationCustody,
+    publication: @mutable CanonicalPsiartWorkspace,
+    stream: @mutable |stage07_canonical|::WaveStream,
+    first: u32,
+    count: u32
+) -> u8
+    requires first <= count
+    reaches |vmem|::OsPageMemory
+    terminates by count - first
+{
+    let end: u32 = |wave_publication|::next_limit(first, count);
+    let outcome: u8 = match {
+        first == count -> {
+            |stage06_check|::finish_waves(@workspace.lowered, checker, @mutable workspace.verdict);
+            match |stage06_check|::is_admitted(@workspace.verdict) {
+                true -> |stage07_canonical|::CANONICAL_PUB_OK,
+                false -> |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED
             }
         },
-        _ ->
-            CanonicalPsiartResult {
-                ok: false,
-                error_code: |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED,
-                written: 0u64,
-                entry_machine_id: 0u64,
-                machine_count: 0u64
+        end <= first || end > count -> |stage07_canonical|::CANONICAL_PUB_INVALID_CFG,
+        _ -> {
+            |lower_batch|::lower_file_wave(@workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered, end);
+            match |lowered_program|::is_ok(@workspace.lowered) {
+                false -> |stage07_canonical|::CANONICAL_PUB_LOWERING_REFUSED,
+                true -> {
+                    let status: u8 = |wave_publication|::check_and_append(
+                        @workspace.lowered,
+                        checker,
+                        @mutable workspace.verdict,
+                        ownership,
+                        publication,
+                        stream,
+                        names,
+                        DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                    );
+                    match status == |stage07_canonical|::CANONICAL_PUB_OK {
+                        false -> status,
+                        true -> submit_file_waves(workspace, checker, names, ownership, publication, stream, end, count)
+                    }
+                }
             }
+        }
     };
     outcome
 }
@@ -1558,6 +1936,7 @@ public machine load_application_entry(
 ) -> bool8 {
     // Loading another batch replaces the checked tables. Even a rejected
     // page must revoke the previous entry before selection can run again.
+    workspace.product_ready = false;
     workspace.verdict.admitted = false;
     let generation: u32 = entry.generation;
     let outcome: bool8 = match {
@@ -2134,45 +2513,16 @@ machine borrowed_result(
                         access != |typed_syntax_side_table|::REF_ACCESS_SHARED || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) != |typed_syntax_side_table|::TY_KIND_SLICE ->
                             false,
                         _ ->
-                            |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element) == |typed_syntax_side_table|::TYPE_U8 && literal_returns(
+                            |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element) == |typed_syntax_side_table|::TYPE_U8 && |call_facts|::at(
                                 @workspace.lowered,
-                                body.block_start as u64,
-                                body.block_count,
-                                false
-                            )
+                                machine_id - 1
+                            ).constant_bytes
                     }
                 }
             }
         }
     };
     outcome
-
-    machine literal_returns(
-        program: @|lowered_program|::LoweredProgram,
-        slot: u64,
-        remaining: u32,
-        found: bool8
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> found,
-            slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
-            _ -> {
-                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
-                let value: u64 = block.term_val_a as u64;
-                match {
-                    block.terminator_kind == |lowered_program|::TERM_BRANCH || block.terminator_kind == |lowered_program|::TERM_JUMP ->
-                        literal_returns(program, slot + 1, remaining - 1, found),
-                    block.terminator_kind != |lowered_program|::TERM_RETURN || value == 0 || value > program.inst_count as u64 || value > program.insts.length ->
-                        false,
-                    |lowered_program|::insts_at(program, value - 1).op != |lowered_program|::OP_CONST_BYTES -> false,
-                    _ -> literal_returns(program, slot + 1, remaining - 1, true)
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine supported_shape(
@@ -3383,6 +3733,7 @@ machine publish_callable(
         |stage07_canonical|::CallablePurpose::Application,
         expected,
         symbol,
+        product_columns(workspace),
         @mutable publish_workspace.publication,
         output
     );
@@ -3629,6 +3980,7 @@ machine publish_adapter_entry(
                 requirement,
                 entry.adapter,
                 adapter,
+                product_columns(workspace),
                 @mutable publication.publication,
                 output
             );
@@ -3727,6 +4079,7 @@ public machine publish_checked_imported_test(
                                 machine_id,
                                 symbol,
                                 requirement,
+                                product_columns(workspace),
                                 @mutable publication.publication,
                                 output
                             );
@@ -3795,6 +4148,7 @@ machine stage_direct(
                 @workspace.verdict,
                 @custody,
                 entry_name,
+                product_columns(workspace),
                 @mutable publish_workspace.publication
             );
             ApplicationPublication {
@@ -3828,6 +4182,7 @@ machine publish_direct(
                 @workspace.verdict,
                 @custody,
                 entry_name,
+                product_columns(workspace),
                 @mutable publish_workspace.publication,
                 output
             );
@@ -3846,12 +4201,40 @@ machine publish_direct(
 // A checked Build is compiled for the evaluator's host. Its bytes stay in
 // scratch, separate from any Product, and grant no right to lend a BuildPlan.
 public data BuildPublication [copy] {
+    case Lowering(result: |lower_batch|::ModuleResult);
     case MissingBody;
     case VerificationFailed;
     case ReceiverRefused(status: u64);
     case InvalidSelection;
     case Refused(status: u8);
     case Published(machine_id: u32, machine_symbol: u32, build_plan_symbol: u32, written: u64, fingerprint: [u8; 32]);
+}
+
+machine selected_symbol_id(
+    symbol: u64,
+    count: u32
+) -> u32 {
+    transition symbol <= (count as u64) {
+        true -> symbol as u32,
+        false -> 0u32
+    }
+}
+
+machine selected_build_machine(
+    workspace: @Stage06Workspace,
+    symbol: u32
+) -> u32 {
+    let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
+    let chosen: u32 = match machine_id > 0u32 && (machine_id as u64) <= workspace.lowered.machines.length {
+        false -> |lowered_program|::MACHINE_NONE,
+        true ->
+            match |lowered_program|::machines_at(@workspace.lowered, (machine_id - 1u32) as u64).sym_id == symbol {
+                true -> machine_id,
+                false -> |lowered_program|::MACHINE_NONE
+            }
+    };
+    chosen
 }
 
 // A caller selects a source declaration. Derive the executable and the
@@ -3870,47 +4253,142 @@ public machine publish_selected_build(
     // A failure before publication must invalidate the previous invocation.
     publication.publication.boundaries.requests.entry_id = 0;
     publication.publication.application_target = 0;
+    let selected: u32 = selected_symbol_id(symbol, workspace.resolved.symbol_count);
     let outcome: BuildPublication = match {
-        symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) -> BuildPublication::MissingBody,
+        selected == 0u32 -> BuildPublication::MissingBody,
         _ -> {
-            let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
-            let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
+            let machine_id: u32 = selected_build_machine(workspace, selected);
             match {
-                machine_id == |lowered_program|::MACHINE_NONE || (machine_id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
-                (|lowered_program|::machines_at(@workspace.lowered, (machine_id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
+                machine_id == |lowered_program|::MACHINE_NONE -> BuildPublication::MissingBody,
                 !check_workspace_lowered(workspace) -> BuildPublication::VerificationFailed,
-                _ -> publish_admitted_build(machine_id, symbol as u32, entry, host, workspace, publication, companion_names, output)
+                _ -> publish_admitted_build(machine_id, selected, entry, host, workspace, publication, companion_names, output)
             }
         }
     };
     outcome
 }
 
+// The selected Build retains only declaration and source pages between
+// waves. Resolve its executable and receiver once before opening the stream.
 public machine publish_selected_build_in(
     symbol: u64,
     entry: @|resolve_batch|::ResolvedPage,
     host: u8,
+    source: @[u8],
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve_batch|::ResolvedPage],
+    typed_pages: @|type_batch|::TypedBatch,
+    prepared_pages: @|prepare_batch|::PreparedBatch,
+    prior: @mutable |type_batch|::TypedBatch,
+    prior_facts: @mutable |prepare_batch|::PreparedBatch,
+    parsed_scratch: @mutable |syntax|::ParsedText,
     workspace: @mutable Stage06Workspace,
     scratch: @mutable Stage06Scratch,
     publication: @mutable ApplicationPublicationWorkspace,
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    // A failure before publication must invalidate the previous invocation.
     publication.publication.boundaries.requests.entry_id = 0;
     publication.publication.application_target = 0;
+    let summary: |lower_batch|::ModuleResult = |lower_batch|::summarize_with_scratch(
+        source,
+        @workspace.parsed,
+        entry,
+        bytes,
+        additional,
+        bindings,
+        typed_pages,
+        prepared_pages,
+        @mutable workspace.resolved,
+        @mutable workspace.typed,
+        @mutable workspace.prepared,
+        @mutable workspace.lowered,
+        prior,
+        prior_facts,
+        parsed_scratch
+    );
+    let selected: u32 = selected_symbol_id(symbol, workspace.resolved.symbol_count);
     let outcome: BuildPublication = match {
-        symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) -> BuildPublication::MissingBody,
+        !(summary in |lower_batch|::ModuleResult::Complete) -> BuildPublication::Lowering { result: summary },
+        selected == 0u32 -> BuildPublication::MissingBody,
         _ -> {
-            let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
-            let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
+            let machine_id: u32 = selected_build_machine(workspace, selected);
             match {
-                machine_id == |lowered_program|::MACHINE_NONE || (machine_id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
-                (|lowered_program|::machines_at(@workspace.lowered, (machine_id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
-                !check_lowered_in(@workspace.lowered, @workspace.typed, scratch, @mutable workspace.verdict) -> BuildPublication::VerificationFailed,
-                _ -> publish_admitted_build(machine_id, symbol as u32, entry, host, workspace, publication, companion_names, output)
+                machine_id == |lowered_program|::MACHINE_NONE -> BuildPublication::MissingBody,
+                _ -> {
+                    let admission: |build_receiver|::Admission = |build_receiver|::admit(
+                        @workspace.parsed.roots,
+                        entry,
+                        @workspace.resolved,
+                        @workspace.typed,
+                        selected
+                    );
+                    match admission {
+                        |build_receiver|::Admission::Refused { status } -> BuildPublication::ReceiverRefused { status: status },
+                        |build_receiver|::Admission::Admitted { build_symbol } -> {
+                            let plan: u32 = selected_symbol_id(build_symbol, workspace.resolved.symbol_count);
+                            let receiver: u32 = match plan != 0u32 {
+                                true -> |stage07_canonical|::build_receiver_type(@workspace.lowered, machine_id, selected, plan),
+                                false -> |typed_syntax_side_table|::TYPE_NONE
+                            };
+                            match {
+                                plan == 0u32 || host == 0 -> BuildPublication::InvalidSelection,
+                                receiver == |typed_syntax_side_table|::TYPE_NONE ->
+                                    BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY },
+                                _ -> {
+                                    mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+                                    custody.requested_target_id = host as u32;
+                                    custody.selection_target_id = host as u32;
+                                    let result: |program_waves|::Outcome = |program_waves|::publish(
+                                        source,
+                                        @workspace.parsed,
+                                        entry,
+                                        bytes,
+                                        additional,
+                                        bindings,
+                                        typed_pages,
+                                        prepared_pages,
+                                        @mutable workspace.resolved,
+                                        @mutable workspace.typed,
+                                        @mutable workspace.prepared,
+                                        @mutable workspace.lowered,
+                                        prior,
+                                        prior_facts,
+                                        parsed_scratch,
+                                        @mutable scratch.machine,
+                                        @mutable workspace.verdict,
+                                        @custody,
+                                        @mutable publication.publication,
+                                        companion_names,
+                                        machine_id as u64,
+                                        receiver,
+                                        output
+                                    );
+                                    match result {
+                                        |program_waves|::Outcome::Lowering { result as failure } -> BuildPublication::Lowering { result: failure },
+                                        |program_waves|::Outcome::VerificationFailed -> BuildPublication::VerificationFailed,
+                                        |program_waves|::Outcome::Refused { status } -> BuildPublication::Refused { status: status },
+                                        |program_waves|::Outcome::Published { artifact } -> {
+                                            publication.publication.boundaries.requests.entry_id = machine_id as u64;
+                                            publication.publication.boundaries.requests.fingerprint = artifact.fingerprint;
+                                            BuildPublication::Published {
+                                                machine_id: machine_id,
+                                                machine_symbol: selected,
+                                                build_plan_symbol: plan,
+                                                written: artifact.result.written,
+                                                fingerprint: artifact.fingerprint
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     };

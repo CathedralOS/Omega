@@ -5,7 +5,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use engine/check_workspace.omg;
-use borrows/value_storage.omg;
+use {lowered_program_names}/reference_storage.omg as value_storage;
 use proofs/bounds/ordering/value_origins.omg;
 
 const SMALL_WORKLIST_CAP: u64 = 64u64;

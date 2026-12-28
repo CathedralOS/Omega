@@ -1,3 +1,4 @@
+use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/values/value_bindings.omg;
 use production/machines/machine_order.omg;
 // Translate Stage 05/06 scalar parameter entry ranges, parameter comparisons,
@@ -132,8 +133,7 @@ machine emit_param_ranges(
     param_start: u64,
     offset: u64,
     param_count: u64,
-    local_val: @[u64],
-    local_types: @[u16],
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8
@@ -144,18 +144,18 @@ machine emit_param_ranges(
         true -> true,
         false -> {
             let slot: u64 = param_start +| offset;
-            match slot >= program.locals.length || slot >= local_val.length || slot >= local_types.length {
+            match slot >= program.locals.length || !|arenas_mod|::contains_local(arenas, slot) {
                 true -> false,
                 false -> {
-                    let value_id: u64 = local_val[slot];
-                    let carrier: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(local_types[slot]);
+                    let value_id: u64 = |arenas_mod|::local_val_at(arenas, slot);
+                    let carrier: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, slot));
                     let check_passed: bool8 = match value_id != 0u64 && (is_integer_carrier(carrier) || |scalar|::is_boolean(carrier)) {
                         false -> true,
                         true -> emit_param_range(|lowered_program|::local_entry_range_at(program, slot), value_id, carrier, first_require, input)
                     };
                     match check_passed {
                         false -> false,
-                        true -> emit_param_ranges(program, param_start, offset + 1u64, param_count, local_val, local_types, first_require, input)
+                        true -> emit_param_ranges(program, param_start, offset + 1u64, param_count, arenas, first_require, input)
                     }
                 }
             }
@@ -169,8 +169,7 @@ machine emit_param_comparison(
     machine_slot: u64,
     param_start: u64,
     param_count: u64,
-    local_val: @[u64],
-    local_types: @[u16],
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
@@ -180,14 +179,14 @@ machine emit_param_comparison(
             let left_slot: u64 = (cmp.left as u64) -| 1u64;
             let right_slot: u64 = (cmp.right as u64) -| 1u64;
             let in_range: bool8 = left_slot >= param_start && (left_slot -| param_start) < param_count && right_slot >= param_start && (right_slot -| param_start) < param_count
-                && left_slot < local_val.length && right_slot < local_val.length && left_slot < local_types.length && right_slot < local_types.length;
+                && |arenas_mod|::contains_local(arenas, left_slot) && |arenas_mod|::contains_local(arenas, right_slot);
             match !in_range {
                 true -> true,
                 false -> {
-                    let lv: u64 = local_val[left_slot];
-                    let return_value: u64 = local_val[right_slot];
-                    let first_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(local_types[left_slot]);
-                    let second_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(local_types[right_slot]);
+                    let lv: u64 = |arenas_mod|::local_val_at(arenas, left_slot);
+                    let return_value: u64 = |arenas_mod|::local_val_at(arenas, right_slot);
+                    let first_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, left_slot));
+                    let second_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, right_slot));
                     match lv == 0u64 || return_value == 0u64 || lv == return_value || !is_integer_carrier(first_scalar_type) || !|scalar|::same_type(
                             first_scalar_type,
                             second_scalar_type
@@ -224,8 +223,7 @@ machine emit_param_embedded_sums(
     machine_slot: u64,
     param_start: u64,
     param_count: u64,
-    local_val: @[u64],
-    local_types: @[u16],
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
@@ -240,15 +238,13 @@ machine emit_param_embedded_sums(
                         target_id,
                         param_start,
                         param_count,
-                        local_val,
-                        local_types,
+                        arenas,
                         first_require,
                         |lowered_program|::first_guard_for_machine(program, target_id),
                         program.guard_count,
                         input
                     ),
-                false ->
-                    scan_guards_linear(program, target_id, param_start, param_count, local_val, local_types, first_require, 0u64, program.guard_count, input)
+                false -> scan_guards_linear(program, target_id, param_start, param_count, arenas, first_require, 0u64, program.guard_count, input)
             }
         }
     };
@@ -259,8 +255,7 @@ machine emit_param_embedded_sums(
         target_id: u32,
         param_start: u64,
         param_count: u64,
-        local_val: @[u64],
-        local_types: @[u16],
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_require: u64,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool8 {
@@ -269,7 +264,7 @@ machine emit_param_embedded_sums(
             false ->
                 match guard.predicate {
                     |lowered_program|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
-                        emit_embedded_sum_prop(factor, scale, addend, endpoint, param_start, param_count, local_val, local_types, first_require, input),
+                        emit_embedded_sum_prop(factor, scale, addend, endpoint, param_start, param_count, arenas, first_require, input),
                     |lowered_program|::ScalarGuard::Ordered { .. } -> true,
                     |lowered_program|::ScalarGuard::Alternative { .. } -> true,
                     |lowered_program|::ScalarGuard::Affine { .. } -> true,
@@ -293,8 +288,7 @@ machine emit_param_embedded_sums(
         endpoint: u64,
         param_start: u64,
         param_count: u64,
-        local_val: @[u64],
-        local_types: @[u16],
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_require: u64,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool8 {
@@ -303,15 +297,17 @@ machine emit_param_embedded_sums(
         let addend_slot: u64 = (addend.local as u64) -| 1u64;
         let factor_slot: u64 = (factor.local as u64) -| 1u64;
         let in_range: bool8 = !invalid_subject && addend_slot >= param_start && (addend_slot -| param_start) < param_count && factor_slot >= param_start
-            && (factor_slot -| param_start) < param_count && addend_slot < local_val.length && factor_slot < local_val.length && addend_slot < local_types.length
-            && factor_slot < local_types.length;
+            && (factor_slot -| param_start) < param_count && |arenas_mod|::contains_local(arenas, addend_slot) && |arenas_mod|::contains_local(
+            arenas,
+            factor_slot
+        );
         let outcome: bool8 = match !in_range {
             true -> true,
             false -> {
-                let av: u64 = local_val[addend_slot];
-                let fv: u64 = local_val[factor_slot];
-                let first_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(local_types[addend_slot]);
-                let second_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(local_types[factor_slot]);
+                let av: u64 = |arenas_mod|::local_val_at(arenas, addend_slot);
+                let fv: u64 = |arenas_mod|::local_val_at(arenas, factor_slot);
+                let first_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, addend_slot));
+                let second_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, factor_slot));
                 match av == 0u64 || fv == 0u64 || av == fv || !is_integer_carrier(first_scalar_type) || first_scalar_type.signed || first_scalar_type.width > 64u16
                         || !|scalar|::same_type(first_scalar_type, second_scalar_type) {
                     true -> true,
@@ -339,8 +335,7 @@ machine emit_param_embedded_sums(
         target_id: u32,
         param_start: u64,
         param_count: u64,
-        local_val: @[u64],
-        local_types: @[u16],
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_require: u64,
         slot_one_based: u64,
         fuel: u64,
@@ -357,8 +352,7 @@ machine emit_param_embedded_sums(
                         target_id,
                         param_start,
                         param_count,
-                        local_val,
-                        local_types,
+                        arenas,
                         first_require,
                         input
                     ) {
@@ -369,8 +363,7 @@ machine emit_param_embedded_sums(
                             target_id,
                             param_start,
                             param_count,
-                            local_val,
-                            local_types,
+                            arenas,
                             first_require,
                             |lowered_program|::next_guard_for_machine(program, slot_one_based),
                             fuel - 1u64,
@@ -386,8 +379,7 @@ machine emit_param_embedded_sums(
         target_id: u32,
         param_start: u64,
         param_count: u64,
-        local_val: @[u64],
-        local_types: @[u16],
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_require: u64,
         index: u64,
         limit: u64,
@@ -398,18 +390,9 @@ machine emit_param_embedded_sums(
         let outcome: bool8 = match {
             index >= limit || index >= program.guards.length -> true,
             _ ->
-                match emit_guard(
-                        |lowered_program|::guards_at(program, index),
-                        target_id,
-                        param_start,
-                        param_count,
-                        local_val,
-                        local_types,
-                        first_require,
-                        input
-                    ) {
+                match emit_guard(|lowered_program|::guards_at(program, index), target_id, param_start, param_count, arenas, first_require, input) {
                     false -> false,
-                    true -> scan_guards_linear(program, target_id, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
+                    true -> scan_guards_linear(program, target_id, param_start, param_count, arenas, first_require, index + 1u64, limit, input)
                 }
         };
         outcome
@@ -421,8 +404,7 @@ machine emit_param_comparisons(
     machine_slot: u64,
     param_start: u64,
     param_count: u64,
-    local_val: @[u64],
-    local_types: @[u16],
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     first_require: u64,
     index: u64,
     limit: u64,
@@ -438,14 +420,13 @@ machine emit_param_comparisons(
                 machine_slot,
                 param_start,
                 param_count,
-                local_val,
-                local_types,
+                arenas,
                 first_require,
                 |lowered_program|::first_comparison_for_owner(program, machine_slot),
                 limit,
                 input
             ),
-        false -> scan_linear(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index, limit, input)
+        false -> scan_linear(program, machine_slot, param_start, param_count, arenas, first_require, index, limit, input)
     };
     outcome
 
@@ -454,8 +435,7 @@ machine emit_param_comparisons(
         machine_slot: u64,
         param_start: u64,
         param_count: u64,
-        local_val: @[u64],
-        local_types: @[u16],
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_require: u64,
         slot_one_based: u64,
         fuel: u64,
@@ -472,8 +452,7 @@ machine emit_param_comparisons(
                         machine_slot,
                         param_start,
                         param_count,
-                        local_val,
-                        local_types,
+                        arenas,
                         first_require,
                         input
                     ) {
@@ -484,8 +463,7 @@ machine emit_param_comparisons(
                             machine_slot,
                             param_start,
                             param_count,
-                            local_val,
-                            local_types,
+                            arenas,
                             first_require,
                             |lowered_program|::next_comparison_for_owner(program, slot_one_based),
                             fuel - 1u64,
@@ -502,8 +480,7 @@ machine emit_param_comparisons(
         machine_slot: u64,
         param_start: u64,
         param_count: u64,
-        local_val: @[u64],
-        local_types: @[u16],
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_require: u64,
         index: u64,
         limit: u64,
@@ -520,13 +497,12 @@ machine emit_param_comparisons(
                         machine_slot,
                         param_start,
                         param_count,
-                        local_val,
-                        local_types,
+                        arenas,
                         first_require,
                         input
                     ) {
                     false -> false,
-                    true -> scan_linear(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
+                    true -> scan_linear(program, machine_slot, param_start, param_count, arenas, first_require, index + 1u64, limit, input)
                 }
             }
         };
@@ -714,7 +690,8 @@ machine op_in_codec_guarantee_fragment(
         operation.kind == |scalar|::SCALAR_CALL -> {
             let callee: u64 = |machine_order|::original(numbering, operation.callee);
             match {
-                operation.callee <= input.machine_count +| 1 -> |codec|::callee_has_wire_ensures(input, operation.callee),
+                operation.callee != 0 && operation.callee <= input.machines.length && input.machines[operation.callee - 1].block_count != 0 ->
+                    |codec|::callee_has_wire_ensures(input, operation.callee),
                 callee == 0 || callee > program.machine_count as u64 || callee > program.machines.length -> false,
                 _ -> interval_edges(program, callee - 1)
             }
@@ -898,6 +875,7 @@ machine return_sources(
 // integer propositions. Check the actual returned constant or a direct
 // call to an earlier machine whose identical equality was already checked.
 machine boolean_result(
+    numbering: |machine_order|::Numbering,
     program: @|lowered_program|::LoweredProgram,
     machine_slot: u64,
     input: @|codec|::CanonicalPublishInput,
@@ -927,8 +905,7 @@ machine boolean_result(
                 result == 0 || end <= body.first_op || last >= input.op_count || last >= input.ops.length -> false,
                 _ -> {
                     let producer: |scalar|::ScalarOperation = input.ops[last];
-                    let base: u64 = input.machine_count -| machine_slot;
-                    let callee: u64 = producer.callee -| base;
+                    let callee: u64 = |machine_order|::original(numbering, producer.callee);
                     let called_slot: u64 = callee -| 1;
                     match {
                         producer.result.id != result || !|scalar|::is_boolean(producer.result.scalar_type) -> false,
@@ -956,8 +933,7 @@ machine emit_parameter_identity(
     machine_slot: u64,
     param_start: u64,
     param_count: u64,
-    local_val: @[u64],
-    local_types: @[u16],
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
     first_block: u64,
@@ -974,11 +950,12 @@ machine emit_parameter_identity(
             };
             match {
                 parameter <= param_start || slot >= param_start +| param_count || slot >= program.locals.length || slot >= (program.local_count as u64) -> false,
-                slot >= local_val.length || slot >= local_types.length || !|lowered_program|::locals_at(program, slot).is_param || |lowered_program|::locals_at(program, slot).is_mutable ->
+                !|arenas_mod|::contains_local(arenas, slot) || !|lowered_program|::locals_at(program, slot).is_param || |lowered_program|::locals_at(program, slot).is_mutable ->
                     false,
-                local_val[slot] == 0 || !|scalar|::same_type(|value_bindings|::unpack_scalar_type(local_types[slot]), return_scalar_type) -> false,
+                |arenas_mod|::local_val_at(arenas, slot) == 0 || !|scalar|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, slot)), return_scalar_type) ->
+                    false,
                 _ ->
-                    result == local_val[slot] && |codec|::push_contract_ensure(
+                    result == |arenas_mod|::local_val_at(arenas, slot) && |codec|::push_contract_ensure(
                         input,
                         |facts|::ScalarContractProp {
                             relation_tag: |facts|::SCALAR_PROP_EQUAL,
@@ -1047,27 +1024,16 @@ machine emit_unsigned_relation(
     )
 }
 
-public machine emit(
-    numbering: |machine_order|::Numbering,
+public machine declare_requirements(
     program: @|lowered_program|::LoweredProgram,
-    verdict: @|checked|::CheckedProgramVerdict,
     machine_slot: u64,
     param_start: u64,
     param_count: u64,
-    local_val: @[u64],
-    local_types: @[u16],
-    declared_result_id: u64,
-    return_scalar_type: |scalar|::ScalarType,
-    declared_mask: u8,
-    guaranteed_crash: bool8,
-    first_block: u64,
-    block_count: u64,
-    block_ext_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> EmittedContract {
     let invalid: EmittedContract = EmittedContract { .. };
     let first_requirement: u64 = input.contract_require_count;
-    let first_ens: u64 = input.contract_ensure_count;
     let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
         true -> program.comparison_count,
         false -> program.comparisons.length
@@ -1075,23 +1041,13 @@ public machine emit(
     let outcome: EmittedContract = match machine_slot >= program.machine_meta.length {
         true -> invalid,
         false -> {
-            let ranges_ok: bool8 = param_count == 0u64 || emit_param_ranges(
-                program,
-                param_start,
-                0u64,
-                param_count,
-                local_val,
-                local_types,
-                first_requirement,
-                input
-            );
+            let ranges_ok: bool8 = param_count == 0u64 || emit_param_ranges(program, param_start, 0u64, param_count, arenas, first_requirement, input);
             let cmps_ok: bool8 = ranges_ok && (comparison_limit == 0u64 || emit_param_comparisons(
                 program,
                 machine_slot,
                 param_start,
                 param_count,
-                local_val,
-                local_types,
+                arenas,
                 first_requirement,
                 0u64,
                 comparison_limit,
@@ -1102,137 +1058,172 @@ public machine emit(
                 machine_slot,
                 param_start,
                 param_count,
-                local_val,
-                local_types,
+                arenas,
                 first_requirement,
                 input
             ));
-            match !requirement_valid {
-                true -> invalid,
-                false -> {
-                    let requirement_count: u64 = input.contract_require_count -| first_requirement;
-                    let clause: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, machine_slot);
-                    let interval: |lowered_program|::EntryRange = |lowered_program|::result_range_at(program, machine_slot);
-                    let stage06_proved: bool8 = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
-                        && !|lowered_program|::residual_ensures_at(program, machine_slot);
-                    let integer_result: bool8 = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
-                    match clause {
-                        // A literal false postcondition is represented by
-                        // impossible_return. The wire's must-crash check
-                        // independently verifies every exit and its cause.
-                        |lowered_program|::ScalarGuarantee::Pending ->
-                            match stage06_proved && |lowered_program|::impossible_return_at(program, machine_slot) && guaranteed_crash && declared_mask != 0
-                                    && block_ext_count == 0 && interval in |lowered_program|::EntryRange::Unrestricted {
-                                true -> make_emitted(first_requirement, requirement_count, first_ens, 0),
-                                false -> invalid
-                            },
-                        |lowered_program|::ScalarGuarantee::Relation { upper, strict, equal, literal } -> {
-                            match !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) {
-                                true -> invalid,
-                                false -> {
-                                    let sources: ReturnSources = collect_return_sources(
-                                        numbering,
-                                        program,
-                                        verdict,
-                                        machine_slot,
-                                        declared_mask,
-                                        block_ext_count,
-                                        first_block,
-                                        block_count,
-                                        interval,
-                                        input
-                                    );
-                                    let codec_verifiable: bool8 = sources.returned && sources.intervals;
-                                    match {
-                                        !return_scalar_type.signed && (codec_verifiable || (sources.returned && sources.literals)) ->
-                                            match emit_unsigned_relation(declared_result_id, return_scalar_type, interval, upper, strict, equal, literal, input) {
-                                                true -> make_emitted(first_requirement, requirement_count, first_ens, 1),
-                                                false -> invalid
-                                            },
-                                        !codec_verifiable -> make_emitted(first_requirement, requirement_count, first_ens, 0),
-                                        _ ->
-                                            emit_bounded_ensures(
-                                                interval,
-                                                declared_result_id,
-                                                return_scalar_type,
-                                                first_requirement,
-                                                requirement_count,
-                                                first_ens,
-                                                input
-                                            )
-                                    }
-                                }
-                            }
-                        },
-                        |lowered_program|::ScalarGuarantee::Other -> {
+
+            match requirement_valid {
+                true -> make_emitted(first_requirement, input.contract_require_count -| first_requirement, 0, 0),
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+public machine emit(
+    numbering: |machine_order|::Numbering,
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    declared_mask: u8,
+    guaranteed_crash: bool8,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> EmittedContract {
+    let invalid: EmittedContract = EmittedContract { .. };
+    let first_ens: u64 = input.contract_ensure_count;
+    let destination: u64 = |machine_order|::published(numbering, machine_slot +| 1) -| 1;
+    let outcome: EmittedContract = match machine_slot >= program.machine_meta.length || destination >= input.machines.length {
+        true -> invalid,
+        false -> {
+            let first_requirement: u64 = input.machines[destination].first_contract_require as u64;
+            let requirement_count: u64 = input.machines[destination].contract_require_count as u64;
+            let clause: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, machine_slot);
+            let interval: |lowered_program|::EntryRange = |lowered_program|::result_range_at(program, machine_slot);
+            let stage06_proved: bool8 = machine_slot < verdict.checked_machine_count as u64 && verdict.unproved_obligations == 0u64 && !|lowered_program|::residual_ensures_at(
+                program,
+                machine_slot
+            );
+            let integer_result: bool8 = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
+            match clause {
+                // A literal false postcondition is represented by
+                // impossible_return. The wire's must-crash check
+                // independently verifies every exit and its cause.
+                |lowered_program|::ScalarGuarantee::Pending ->
+                    match stage06_proved && |lowered_program|::impossible_return_at(program, machine_slot) && guaranteed_crash && declared_mask != 0
+                            && block_ext_count == 0 && interval in |lowered_program|::EntryRange::Unrestricted {
+                        true -> make_emitted(first_requirement, requirement_count, first_ens, 0),
+                        false -> invalid
+                    },
+                |lowered_program|::ScalarGuarantee::Relation { upper, strict, equal, literal } -> {
+                    match !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) {
+                        true -> invalid,
+                        false -> {
+                            let sources: ReturnSources = collect_return_sources(
+                                numbering,
+                                program,
+                                verdict,
+                                machine_slot,
+                                declared_mask,
+                                block_ext_count,
+                                first_block,
+                                block_count,
+                                interval,
+                                input
+                            );
+                            let codec_verifiable: bool8 = sources.returned && sources.intervals;
                             match {
-                                !stage06_proved -> invalid,
-                                |scalar|::is_boolean(return_scalar_type) && declared_result_id != 0 && block_count == 1 && block_ext_count == 0 && boolean_result(program, machine_slot, input, first_block, interval) ->
-                                    make_emitted(first_requirement, requirement_count, first_ens, 0),
-                                !integer_result ->
-                                    match interval in |lowered_program|::EntryRange::Unrestricted {
-                                        true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                                        false -> invalid
-                                    },
-                                declared_mask != 0u8 && interval in |lowered_program|::EntryRange::Unrestricted ->
-                                    make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                                // The scalar wire cannot express a binary result equation or
-                                // a disjunctive zero-or-lower-bound relation. Publish no wire
-                                // identity for the Stage-06-proved contract.
-                                interval in |lowered_program|::EntryRange::Unrestricted && (|lowered_program|::result_binary_at(program, machine_slot).left != 0 || has_result_lower_bound(program, machine_slot, 0u64)) ->
-                                    make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                                interval in |lowered_program|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
-                                    match emit_parameter_identity(
-                                            program,
-                                            machine_slot,
-                                            param_start,
-                                            param_count,
-                                            local_val,
-                                            local_types,
-                                            declared_result_id,
-                                            return_scalar_type,
-                                            first_block,
-                                            input
-                                        ) {
+                                !return_scalar_type.signed && (codec_verifiable || (sources.returned && sources.literals)) ->
+                                    match emit_unsigned_relation(declared_result_id, return_scalar_type, interval, upper, strict, equal, literal, input) {
                                         true -> make_emitted(first_requirement, requirement_count, first_ens, 1),
                                         false -> invalid
                                     },
-                                !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
-                                _ -> {
-                                    let sources: ReturnSources = collect_return_sources(
-                                        numbering,
-                                        program,
-                                        verdict,
-                                        machine_slot,
-                                        declared_mask,
-                                        block_ext_count,
-                                        first_block,
-                                        block_count,
+                                !codec_verifiable -> make_emitted(first_requirement, requirement_count, first_ens, 0),
+                                _ ->
+                                    emit_bounded_ensures(
                                         interval,
+                                        declared_result_id,
+                                        return_scalar_type,
+                                        first_requirement,
+                                        requirement_count,
+                                        first_ens,
                                         input
-                                    );
-                                    match !(sources.returned && sources.intervals) {
-                                        true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                                        false ->
-                                            emit_bounded_ensures(
-                                                interval,
-                                                declared_result_id,
-                                                return_scalar_type,
-                                                first_requirement,
-                                                requirement_count,
-                                                first_ens,
-                                                input
-                                            )
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
-                            match interval in |lowered_program|::EntryRange::Unrestricted {
-                                false -> invalid,
-                                true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64)
+                                    )
                             }
                         }
+                    }
+                },
+                |lowered_program|::ScalarGuarantee::Other -> {
+                    match {
+                        !stage06_proved -> invalid,
+                        |scalar|::is_boolean(return_scalar_type) && declared_result_id != 0 && block_count == 1 && block_ext_count == 0 && boolean_result(numbering, program, machine_slot, input, first_block, interval) ->
+                            make_emitted(first_requirement, requirement_count, first_ens, 0),
+                        !integer_result ->
+                            match interval in |lowered_program|::EntryRange::Unrestricted {
+                                true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64),
+                                false -> invalid
+                            },
+                        declared_mask != 0u8 && interval in |lowered_program|::EntryRange::Unrestricted ->
+                            make_emitted(first_requirement, requirement_count, first_ens, 0u64),
+                        // The scalar wire cannot express a binary result equation or
+                        // a disjunctive zero-or-lower-bound relation. Publish no wire
+                        // identity for the Stage-06-proved contract.
+                        interval in |lowered_program|::EntryRange::Unrestricted && (|lowered_program|::result_binary_at(program, machine_slot).left != 0 || has_result_lower_bound(program, machine_slot, 0u64)) ->
+                            make_emitted(first_requirement, requirement_count, first_ens, 0u64),
+                        interval in |lowered_program|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
+                            match emit_parameter_identity(
+                                    program,
+                                    machine_slot,
+                                    param_start,
+                                    param_count,
+                                    arenas,
+                                    declared_result_id,
+                                    return_scalar_type,
+                                    first_block,
+                                    input
+                                ) {
+                                true -> make_emitted(first_requirement, requirement_count, first_ens, 1),
+                                false -> invalid
+                            },
+                        !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
+                        _ -> {
+                            let sources: ReturnSources = collect_return_sources(
+                                numbering,
+                                program,
+                                verdict,
+                                machine_slot,
+                                declared_mask,
+                                block_ext_count,
+                                first_block,
+                                block_count,
+                                interval,
+                                input
+                            );
+                            match !(sources.returned && sources.intervals) {
+                                true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64),
+                                false ->
+                                    emit_bounded_ensures(
+                                        interval,
+                                        declared_result_id,
+                                        return_scalar_type,
+                                        first_requirement,
+                                        requirement_count,
+                                        first_ens,
+                                        input
+                                    )
+                            }
+                        }
+                    }
+                },
+                |lowered_program|::ScalarGuarantee::Absent -> {
+                    match interval in |lowered_program|::EntryRange::Unrestricted {
+                        false -> invalid,
+                        true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64)
+                    }
+                },
+                |lowered_program|::ScalarGuarantee::Precondition -> {
+                    match interval in |lowered_program|::EntryRange::Unrestricted {
+                        false -> invalid,
+                        true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64)
                     }
                 }
             }

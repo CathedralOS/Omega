@@ -30,18 +30,15 @@ use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
-machine translate_program(
-    resolved: @|resolved_table|::Publication,
-    typed: @|typed_table|::LoweredTypes,
-    verdict: @|checked_verdict|::CheckedProgramVerdict,
+machine declare_program(
     program: @|lowered_ir|::LoweredProgram,
     custody: @|publisher|::CanonicalPublicationCustody,
     entry: u64,
     numbering: |machine_order|::Numbering,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
-    companion_names: @mutable |build_requests|::CompanionNamePools
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
     let base: u64 = workspace.input.machine_count;
@@ -51,137 +48,194 @@ machine translate_program(
         count > program.machines.length || count > arenas.callers.length || count > |canonical_publish|::CANONICAL_MAX_MACHINES ->
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
+        !|callbacks|::bind_summaries(@program.types, program, @mutable arenas.callbacks) -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+        program.wave_end == 0 && program.callback_edges.length == 0 && has_callbacks(program, program.inst_count as u64) && !|callbacks|::collect(@program.types, program, @mutable arenas.callbacks, 0) ->
+            |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+        _ -> declare_machines(@program.types.publication, @program.types, program, custody, numbering, 0, count, workspace, arenas)
+    };
+    outcome
+
+    machine has_callbacks(
+        program: @|lowered_ir|::LoweredProgram,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 || remaining > program.insts.length -> false,
+            |lowered_ir|::insts_at(program, remaining - 1).op == |lowered_ir|::OP_MACHINE_VALUE -> true,
+            _ -> has_callbacks(program, remaining - 1)
+        };
+        outcome
+    }
+}
+
+machine finish_progress(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    numbering: |machine_order|::Numbering,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
+) -> bool8 {
+    let calls: @[|arenas_mod|::CallSite] = |dynamic_buffer|::as_slice::<|arenas_mod|::CallSite>(@arenas.block.calls);
+    record_calls(program, verdict, numbering, workspace, calls, 0)
+
+    machine record_calls(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        numbering: |machine_order|::Numbering,
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+        calls: @[|arenas_mod|::CallSite],
+        index: u64
+    ) -> bool8
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        let outcome: bool8 = match index == calls.length {
+            true -> true,
+            false -> {
+                let site: |arenas_mod|::CallSite = calls[index];
+                let state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
+                    numbering: numbering,
+                    machine_id: site.machine_id,
+                    direct_calls: site.ordinal,
+                    ..
+                };
+                match |block_state|::record_progress(
+                        @mutable workspace.input,
+                        program,
+                        state,
+                        |checked_verdict|::progress_at_global_slot(verdict, site.instruction)
+                    ) {
+                    true -> record_calls(program, verdict, numbering, workspace, calls, index + 1),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine translate_wave(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    first: u64,
+    end: u64,
+    numbering: |machine_order|::Numbering,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
+) -> u8 {
+    let count: u64 = program.machine_count as u64;
+
+    let outcome: u8 = match {
+        count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
+        count > program.machines.length || count > arenas.callers.length || count > |canonical_publish|::CANONICAL_MAX_MACHINES ->
+            |publisher|::CANONICAL_PUB_CAPACITY,
+        first >= end || end > count || numbering.base +| count != workspace.input.machine_count -> |publisher|::CANONICAL_PUB_CAPACITY,
         program.inst_count as u64 > program.insts.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable arenas.block.projections, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
+        !|arenas_mod|::begin_wave(arenas, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
             let projections: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
-            |view_writes|::mark_projections(typed, program, projections, program.inst_count as u64);
-            workspace.value_places_dirty = false;
-            let instruction_limit: u64 = clamp_limit(program.inst_count as u64, arenas.needs_value.length);
-            let local_limit: u64 = clamp_limit(program.local_count as u64, arenas.last_storage_use.length);
-            let selected: bool8 = |place_uses|::mark_value_uses(
-                resolved,
-                typed,
-                program,
-                @mutable |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.needs_value)[..instruction_limit],
-                @mutable |dynamic_buffer|::as_mut_slice::<u32>(@mutable arenas.last_storage_use)[..local_limit],
-                0,
-                false
-            );
-            let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable arenas.callbacks, 0) {
-                true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, 0u64, workspace, arenas, companion_names)
-            };
-            workspace.boundaries.has_pending = |roots|::pending_tables_has_any(@arenas.pending);
-            let bcount: u64 = workspace.input.boundary_machine_count;
-            match status != |publisher|::CANONICAL_PUB_OK {
-                true -> status,
+            let instruction_count: u64 = program.inst_count as u64;
+            match instruction_count > projections.length || instruction_count > program.insts.length || instruction_count > arenas.needs_value.length
+                    || (program.local_count as u64) > arenas.last_storage_use.length {
+                true -> |publisher|::CANONICAL_PUB_CAPACITY,
                 false -> {
-                    let callers_view: @[|call_arguments|::Caller] = |arenas_mod|::callers_slice(arenas);
-                    match bcount > workspace.boundaries.applications.length || count > callers_view.length {
-                        true -> |publisher|::CANONICAL_PUB_CAPACITY,
-                        false ->
-                            match |call_arguments|::bind_requirements_with_boundaries(
-                                    program,
-                                    typed,
-                                    numbering,
-                                    @workspace.boundaries.applications[..bcount],
-                                    @mutable workspace.input,
-                                    @callers_view[..count]
-                                ) {
-                                true -> |publisher|::CANONICAL_PUB_OK,
-                                false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                    |view_writes|::mark_projections(typed, program, projections, instruction_count);
+                    workspace.value_places_dirty = false;
+                    arenas.ownership.indexed_args = 0;
+                    arenas.ownership.indexed_ops = 0;
+                    |dynamic_buffer|::clear::<|cleanup|::PlaceUse>(@mutable arenas.ownership.places);
+                    let instruction_limit: u64 = instruction_count;
+                    let local_limit: u64 = program.local_count as u64;
+                    let selected: bool8 = |place_uses|::mark_value_uses(
+                        resolved,
+                        typed,
+                        program,
+                        @mutable |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.needs_value)[..instruction_limit],
+                        @mutable |dynamic_buffer|::as_mut_slice::<u32>(@mutable arenas.last_storage_use)[..local_limit],
+                        0,
+                        false
+                    );
+                    let status: u8 = match program.wave_end != 0 && (selected || program.callback_edges.length != 0) && !|callbacks|::collect(
+                            typed,
+                            program,
+                            @mutable arenas.callbacks,
+                            0
+                        ) {
+                        true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+                        false -> translate_machines(resolved, typed, verdict, program, numbering, first, end, workspace, arenas, companion_names)
+                    };
+                    workspace.boundaries.has_pending = |roots|::pending_tables_has_any(@arenas.pending);
+                    let bcount: u64 = workspace.input.boundary_machine_count;
+                    match status != |publisher|::CANONICAL_PUB_OK {
+                        true -> status,
+                        false -> {
+                            let callers_view: @[|call_arguments|::Caller] = |arenas_mod|::callers_slice(arenas);
+                            match bcount > workspace.boundaries.applications.length || end > callers_view.length || first > end {
+                                true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                false ->
+                                    match |call_arguments|::bind_requirements_with_boundaries(
+                                            program,
+                                            typed,
+                                            numbering,
+                                            @workspace.boundaries.applications[..bcount],
+                                            @mutable workspace.input,
+                                            @callers_view[first..end]
+                                        ) {
+                                        true -> |publisher|::CANONICAL_PUB_OK,
+                                        false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                                    }
                             }
+                        }
                     }
                 }
             }
         }
     };
     outcome
-
-    machine clamp_limit(
-        used: u64,
-        capacity: u64
-    ) -> u64
-        ensures result <= capacity
-    {
-        transition used <= capacity {
-            true -> used,
-            false -> capacity
-        }
-    }
 }
 
+// Discard the previous machine's bindings before growing any table. The
+// buffers keep their pages and clear only the reused part of each prefix.
 public machine begin_local_bindings(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     first: u64,
     count: u64
-) {
-    let places_slice: @mutable [|projection|::Place] = |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
-    let value_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.local_val);
-    let types_slice: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable arenas.local_types);
-    let end: u64 = first +| count;
-    workspace.local_start = first;
-    workspace.local_end = end;
-    match first <= end && end <= places_slice.length && end <= value_slice.length && end <= types_slice.length {
-        true -> |value_bindings|::reset_bindings(@mutable places_slice[first..end], @mutable value_slice[first..end], @mutable types_slice[first..end], 0),
-        false -> {}
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|projection|::Place>(@mutable arenas.local_places);
+    |dynamic_buffer|::clear::<u64>(@mutable arenas.local_val);
+    |dynamic_buffer|::clear::<u16>(@mutable arenas.local_types);
+    arenas.local_base = first;
+    let ready: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<|projection|::Place>(@mutable arenas.local_places, count) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+        @mutable arenas.local_val,
+        count
+    ) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable arenas.local_types, count);
+    match ready {
+        true -> {},
+        false -> {
+            workspace.input.exhausted = true;
+        }
     };
 }
 
-machine begin_local_bindings_bounded(
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
-    first: u64,
-    count: u64,
-    dirty_high_water: u64
-) -> u64 {
-    let end: u64 = first +| count;
-    workspace.local_start = first;
-    workspace.local_end = end;
-    match first < dirty_high_water && count > 0u64 {
-        true -> {
-            let clear_end: u64 = match end <= dirty_high_water {
-                true -> end,
-                false -> dirty_high_water
-            };
-            let places_slice: @mutable [|projection|::Place] = |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
-            let value_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.local_val);
-            let types_slice: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable arenas.local_types);
-            match first <= clear_end && clear_end <= places_slice.length && clear_end <= value_slice.length && clear_end <= types_slice.length {
-                true ->
-                    |value_bindings|::reset_bindings(
-                        @mutable places_slice[first..clear_end],
-                        @mutable value_slice[first..clear_end],
-                        @mutable types_slice[first..clear_end],
-                        0
-                    ),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-    transition end > dirty_high_water {
-        true -> end,
-        false -> dirty_high_water
-    }
-}
-
-machine translate_machines(
+machine declare_machines(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
-    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     custody: @|publisher|::CanonicalPublicationCustody,
     numbering: |machine_order|::Numbering,
     ordinal: u64,
     limit: u64,
-    local_high_water: u64,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
-    companion_names: @mutable |build_requests|::CompanionNamePools
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8
     requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
     terminates by limit - ordinal
@@ -232,7 +286,6 @@ machine translate_machines(
                         false -> {
                             let first_parameter: u64 = workspace.input.param_count;
                             let first_place: u64 = workspace.input.structural_place_count;
-                            let first_extension: u64 = workspace.input.block_ext_count;
                             workspace.byte_literal_count = 0;
                             let first_storage: u64 = workspace.input.structural_param_count;
                             let first_order: u64 = workspace.input.machine_param_order_count;
@@ -240,17 +293,17 @@ machine translate_machines(
                             let parameter_count: u64 = lowered_machine.param_count as u64;
                             let local_start: u64 = lowered_machine.local_start as u64;
                             let local_count: u64 = lowered_machine.local_count as u64;
-                            let local_cap: u64 = arenas.local_places.length;
+                            let local_cap: u64 = program.local_count as u64;
                             let locals_valid: bool8 = local_start <= local_cap && local_count <= local_cap - local_start && local_start <= 2147483647u64
                                 && local_count <= 2147483647u64 - local_start && local_start <= program.locals.length && local_count <= program.locals.length - local_start
                                 && parameter_start <= local_cap && parameter_count <= local_cap - parameter_start && parameter_start <= 2147483647u64
                                 && parameter_count <= 2147483647u64 - parameter_start && (parameter_count == 0u64 || (parameter_start >= local_start
                                 && (parameter_start - local_start) <= local_count && parameter_count <= local_count - (parameter_start - local_start)));
-                            let next_local_hw: u64 = match locals_valid {
-                                true -> begin_local_bindings_bounded(workspace, arenas, local_start, local_count, local_high_water),
-                                false -> local_high_water
+                            match locals_valid {
+                                true -> begin_local_bindings(workspace, arenas, local_start, local_count),
+                                false -> {}
                             };
-                            let parameters_error: u8 = match locals_valid {
+                            let parameters_error: u8 = match locals_valid && !workspace.input.exhausted {
                                 true ->
                                     emit_params(
                                         resolved,
@@ -280,209 +333,355 @@ machine translate_machines(
                                     let scalars: u64 = workspace.input.param_count -| first_parameter;
                                     let places: u64 = workspace.input.structural_param_count -| first_storage;
                                     let order: u64 = workspace.input.machine_param_order_count -| first_order;
-                                    let block_start: u64 = lowered_machine.block_start as u64;
-                                    let block_count: u64 = lowered_machine.block_count as u64;
-                                    let program_blocks: u64 = program.block_count as u64;
-                                    let local_entry_block: u64 = |block_state|::resolve_machine_local_block_id(
-                                        block_start,
-                                        block_count,
-                                        lowered_machine.entry_block
+                                    // The declared result follows the scalar formals. Each
+                                    // return still names its own value in the body.
+                                    let declared_result_id: u64 = match return_is_unit {
+                                        true -> 0,
+                                        false -> scalars +| 1
+                                    };
+                                    let machine_symbol_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
+                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && |semantics|::modality_is_possible(|typed_table|::waiting_at(
+                                        typed,
+                                        machine_symbol_slot
+                                    ).block_modality);
+
+                                    let emitted_contract: |scalar_contracts|::EmittedContract = |scalar_contracts|::declare_requirements(
+                                        program,
+                                        machine_slot,
+                                        parameter_start,
+                                        parameter_count,
+                                        arenas,
+                                        @mutable workspace.input
                                     );
-                                    let blocks_in_range: bool8 = block_count > 0u64 && block_count <= |scalar_body|::MAX_BLOCKS && block_start <= program_blocks
-                                        && block_count <= program_blocks - block_start && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
-                                        && local_entry_block != 0u64;
-                                    match !blocks_in_range {
-                                        true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
-                                        false -> {
-                                            let first_output_block: u64 = workspace.input.blocks.count;
-                                            let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable arenas.layout);
-                                            match emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block
-                                                    || emitted_blocks < block_count || !|cleanup|::reset(
-                                                    @mutable arenas.ownership,
-                                                    emitted_blocks,
-                                                    workspace.input.block_ext_count
-                                                ) {
-                                                true -> |publisher|::CANONICAL_PUB_CAPACITY,
-                                                false -> {
-                                                    // The declared result follows the scalar formals. Each
-                                                    // return still names its own value in the body.
-                                                    let declared_result_id: u64 = match return_is_unit {
-                                                        true -> 0,
-                                                        false -> scalars +| 1
-                                                    };
-                                                    let machine_symbol_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
-                                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && |semantics|::modality_is_possible(|typed_table|::waiting_at(
-                                                        typed,
-                                                        machine_symbol_slot
-                                                    ).block_modality);
-                                                    let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
-                                                        numbering: numbering,
-                                                        direct_calls: 0,
-                                                        pending_views: 0,
-                                                        entry_block: local_entry_block == 1,
-                                                        caller_may_block: machine_may_block,
-                                                        exit_boundary_id: 0u64,
-                                                        exit_arg_val: 0u64,
-                                                        forwarded_return: 0,
-                                                        machine_id: machine_id,
-                                                        next_obligation_id: |scalar_contracts|::first_body_obligation(
-                                                            |lowered_ir|::guarantee_at(program, machine_slot),
-                                                            |lowered_ir|::result_range_at(program, machine_slot),
-                                                            return_scalar_type
-                                                        ),
-                                                        error_code: |publisher|::CANONICAL_PUB_OK,
-                                                        next_op_id: 1u64,
-                                                        first_storage: first_storage,
-                                                        first_op: workspace.input.op_count,
-                                                        first_block: first_output_block,
-                                                        segment_op: 0,
-                                                        segment_param: 0,
-                                                        has_structural_join: false,
-                                                        next_value_id: match return_is_unit {
-                                                            true -> scalars +| 1,
-                                                            false -> declared_result_id +| 1
-                                                        },
-                                                        next_edge_id: 1u64,
-                                                        crash_mask: 0u8
-                                                    };
-                                                    let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
-                                                    mutable final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
-                                                        resolved,
-                                                        typed,
-                                                        verdict,
-                                                        program,
-                                                        block_start,
-                                                        0u64,
-                                                        block_count,
-                                                        local_start,
-                                                        local_count,
-                                                        shape,
-                                                        initial_state,
-                                                        workspace,
-                                                        arenas,
-                                                        companion_names
-                                                    );
-                                                    match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
-                                                        true -> {
-                                                            final_state.next_obligation_id = |index_evidence|::issue(
-                                                                @mutable workspace.input,
-                                                                machine_id,
-                                                                final_state.next_obligation_id
-                                                            );
-                                                            match final_state.next_obligation_id == 0 {
-                                                                true -> {
-                                                                    final_state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
-                                                        false -> |scalar_contracts|::EmittedContract { .. },
-                                                        true ->
-                                                            |scalar_contracts|::emit(
-                                                                numbering,
-                                                                program,
-                                                                verdict,
-                                                                machine_slot,
-                                                                parameter_start,
-                                                                parameter_count,
-                                                                |dynamic_buffer|::as_slice::<u64>(@arenas.local_val),
-                                                                |dynamic_buffer|::as_slice::<u16>(@arenas.local_types),
-                                                                declared_result_id,
-                                                                return_scalar_type,
-                                                                declared_mask,
-                                                                routes.guaranteed,
-                                                                first_output_block,
-                                                                emitted_blocks,
-                                                                workspace.input.block_ext_count -| first_extension,
-                                                                @mutable workspace.input
-                                                            )
-                                                    };
-                                                    match {
-                                                        final_state.error_code != |publisher|::CANONICAL_PUB_OK -> final_state.error_code,
-                                                        !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
-                                                            |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-                                                        first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
-                                                            |publisher|::CANONICAL_PUB_CAPACITY,
-                                                        first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
-                                                            |publisher|::CANONICAL_PUB_CAPACITY,
-                                                        workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
-                                                            |publisher|::CANONICAL_PUB_CAPACITY,
-                                                        (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
-                                                            |publisher|::CANONICAL_PUB_INVALID_CFG,
-                                                        _ -> {
-                                                            let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
-                                                            workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
-                                                                package_key: |storage|::declaration_key(name_result, custody.package_key),
-                                                                nested: name_result.nested,
-                                                                callback: |storage|::callback_identity(argument, custody.package_key),
-                                                                may_block: machine_may_block,
-                                                                declared_must_crash: routes.guaranteed,
-                                                                derived_termination: progress.derive_termination && !progress.may_diverge,
-                                                                promises: |canonical_publish|::ScalarPromises {
-                                                                    termination: !progress.may_diverge && !progress.derive_termination,
-                                                                    authored_reaches: |lowered_ir|::service_row_authored(@program.reach, machine_slot),
-                                                                    authored_invokes: |lowered_ir|::service_row_authored(@program.entries, machine_slot),
-                                                                    crash_mask: declared_mask
-                                                                },
-                                                                id: machine_id,
-                                                                name_start: name_result.start,
-                                                                name_len: name_result.len,
-                                                                first_param: first_parameter,
-                                                                param_count: scalars,
-                                                                first_structural_param: first_storage as u32,
-                                                                structural_param_count: places as u32,
-                                                                first_param_order: first_order as u32,
-                                                                param_order_count: order as u32,
-                                                                first_structural_place: first_place as u32,
-                                                                first_block_ext: first_extension as u32,
-                                                                block_ext_count: (workspace.input.block_ext_count -| first_extension) as u32,
-                                                                result_kind: shape.kind,
-                                                                result_place_id: result_place,
-                                                                result_structural_type: shape.storage,
-                                                                result_multiplicity: shape.multiplicity,
-                                                                structural_place_count: (workspace.input.structural_place_count -| first_place) as u32,
-                                                                first_block: first_output_block,
-                                                                block_count: emitted_blocks,
-                                                                entry_block: |boolean_edges|::block_id(@arenas.layout, local_entry_block),
-                                                                result: |scalar_body|::ScalarValue { id: declared_result_id, scalar_type: return_scalar_type },
-                                                                first_contract_require: emitted_contract.first_require,
-                                                                contract_require_count: emitted_contract.require_count,
-                                                                first_contract_ensure: emitted_contract.first_ensure,
-                                                                contract_ensure_count: emitted_contract.ensure_count,
-                                                                ..
-                                                            };
-                                                            |arenas_mod|::set_caller(
-                                                                arenas,
-                                                                ordinal,
-                                                                |call_arguments|::Caller {
-                                                                    first: initial_state.first_op,
-                                                                    end: workspace.input.op_count,
-                                                                    next_obligation: final_state.next_obligation_id,
-                                                                    has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
-                                                                }
-                                                            );
-                                                            workspace.input.machine_count = machine_id;
-                                                            translate_machines(
-                                                                resolved,
-                                                                typed,
-                                                                verdict,
-                                                                program,
-                                                                custody,
-                                                                numbering,
-                                                                ordinal + 1u64,
-                                                                limit,
-                                                                next_local_hw,
-                                                                workspace,
-                                                                arenas,
-                                                                companion_names
-                                                            )
-                                                        }
-                                                    }
+                                    match {
+                                        !emitted_contract.ok -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
+                                        first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
+                                            |publisher|::CANONICAL_PUB_CAPACITY,
+                                        _ -> {
+                                            let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
+                                            workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
+                                                package_key: |storage|::declaration_key(name_result, custody.package_key),
+                                                nested: name_result.nested,
+                                                callback: |storage|::callback_identity(argument, custody.package_key),
+                                                may_block: machine_may_block,
+                                                declared_must_crash: routes.guaranteed,
+                                                derived_termination: progress.derive_termination && !progress.may_diverge,
+                                                promises: |canonical_publish|::ScalarPromises {
+                                                    termination: !progress.may_diverge && !progress.derive_termination,
+                                                    authored_reaches: |lowered_ir|::service_row_authored(@program.reach, machine_slot),
+                                                    authored_invokes: |lowered_ir|::service_row_authored(@program.entries, machine_slot),
+                                                    crash_mask: declared_mask
+                                                },
+                                                id: machine_id,
+                                                name_start: name_result.start,
+                                                name_len: name_result.len,
+                                                first_param: first_parameter,
+                                                param_count: scalars,
+                                                first_structural_param: first_storage as u32,
+                                                structural_param_count: places as u32,
+                                                first_param_order: first_order as u32,
+                                                param_order_count: order as u32,
+
+                                                result_kind: shape.kind,
+                                                result_place_id: result_place,
+                                                result_structural_type: shape.storage,
+                                                result_multiplicity: shape.multiplicity,
+
+                                                result: |scalar_body|::ScalarValue { id: declared_result_id, scalar_type: return_scalar_type },
+                                                first_contract_require: emitted_contract.first_require,
+                                                contract_require_count: emitted_contract.require_count,
+                                                first_contract_ensure: emitted_contract.first_ensure,
+                                                contract_ensure_count: emitted_contract.ensure_count,
+                                                ..
+                                            };
+
+                                            workspace.input.structural_place_count = first_place;
+                                            workspace.input.machine_count = machine_id;
+                                            declare_machines(resolved, typed, program, custody, numbering, ordinal + 1, limit, workspace, arenas)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// The declaration owns the wire lane and order. Each body binds those
+// parameters to its fresh value and place coordinates.
+machine bind_parameters(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    spec: |canonical_publish|::PublishedMachineSpec,
+    slot: u64,
+    remaining: u64,
+    scalar: u64,
+    storage: u64
+) -> bool8
+    terminates by remaining
+{
+    let scalar_slot: u64 = spec.first_param +| scalar;
+    let storage_slot: u64 = (spec.first_structural_param as u64) +| storage;
+    let outcome: bool8 = match {
+        remaining == 0 -> scalar == spec.param_count && storage == spec.structural_param_count as u64,
+        slot >= program.locals.length || !|arenas_mod|::contains_local(arenas, slot) -> false,
+        _ -> {
+            let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, slot);
+            let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id);
+            match {
+                |typed_table|::is_erased_data_type(typed, local.type_id) || |callbacks|::signature(typed, local.type_id) != 0 ->
+                    bind_parameters(typed, program, workspace, arenas, spec, slot + 1, remaining - 1, scalar, storage),
+                |storage|::value_scalar(carrier) -> {
+                    match scalar >= spec.param_count || scalar_slot >= workspace.input.params.length {
+                        true -> false,
+                        false -> {
+                            let parameter: |scalar_body|::ScalarValue = workspace.input.params[scalar_slot].value;
+                            |arenas_mod|::set_local_val(arenas, slot, parameter.id);
+                            |arenas_mod|::set_local_types(arenas, slot, |value_bindings|::pack_scalar_type(parameter.scalar_type));
+                            bind_parameters(typed, program, workspace, arenas, spec, slot + 1, remaining - 1, scalar + 1, storage)
+                        }
+                    }
+                },
+                storage >= spec.structural_param_count as u64 || storage_slot >= workspace.input.structural_params.length -> false,
+                _ -> {
+                    let place: u64 = |canonical_publish|::bind_parameter_place(@mutable workspace.input, storage_slot);
+                    let parameter: |canonical_publish|::PublishedStructuralParam = workspace.input.structural_params[storage_slot];
+                    |arenas_mod|::set_local_places(
+                        arenas,
+                        slot,
+                        |projection|::Place {
+                            id: place,
+                            storage: parameter.structural_type,
+                            access: parameter.access,
+                            ..
+                        }
+                    );
+                    match place != 0 {
+                        true -> bind_parameters(typed, program, workspace, arenas, spec, slot + 1, remaining - 1, scalar, storage + 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine translate_machines(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    numbering: |machine_order|::Numbering,
+    ordinal: u64,
+    limit: u64,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
+) -> u8
+    requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
+    terminates by limit - ordinal
+{
+    let destination: u64 = numbering.base +| ordinal;
+    let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
+    let outcome: u8 = match {
+        ordinal >= limit -> |publisher|::CANONICAL_PUB_OK,
+        machine_slot >= program.machines.length || machine_slot >= program.machine_count as u64 || ordinal >= arenas.callers.length || destination >= workspace.input.machines.length ->
+            |publisher|::CANONICAL_PUB_CAPACITY,
+        numbering.base != 0 && (|lowered_ir|::service_row_count(@program.reach, machine_slot) != 0 || |lowered_ir|::service_row_count(@program.entries, machine_slot) != 0) ->
+            |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
+        _ -> {
+            let lowered_machine: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_slot);
+            let machine_id: u64 = destination + 1u64;
+            workspace.diagnostic_machine = machine_slot +| 1u64;
+            workspace.diagnostic_inst = 0u64;
+            let spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[destination];
+            let declared_mask: u8 = spec.promises.crash_mask;
+            let machine_may_block: bool8 = spec.may_block;
+            let declared_result_id: u64 = spec.result.id;
+            let return_scalar_type: |scalar_body|::ScalarType = spec.result.scalar_type;
+            let return_is_unit: bool8 = |value_bindings|::is_unit_scalar(return_scalar_type);
+            let scalars: u64 = spec.param_count;
+            let first_storage: u64 = spec.first_structural_param as u64;
+            let first_place: u64 = workspace.input.structural_place_count;
+            let first_extension: u64 = workspace.input.block_ext_count;
+            let parameter_start: u64 = lowered_machine.param_start as u64;
+            let parameter_count: u64 = lowered_machine.param_count as u64;
+            let local_start: u64 = lowered_machine.local_start as u64;
+            let local_count: u64 = lowered_machine.local_count as u64;
+            let shape: |machine_results|::Shape = |machine_results|::describe(
+                resolved,
+                typed,
+                program,
+                lowered_machine.return_type,
+                @mutable arenas.storage_types,
+                @mutable workspace.input
+            );
+            workspace.byte_literal_count = 0;
+            begin_local_bindings(workspace, arenas, local_start, local_count);
+            match {
+                workspace.input.exhausted -> |publisher|::CANONICAL_PUB_CAPACITY,
+                spec.id != machine_id || shape.storage != spec.result_structural_type || !bind_parameters(typed, program, workspace, arenas, spec, parameter_start, parameter_count, 0, 0) ->
+                    |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+                _ -> {
+                    let result_place: u64 = match shape.storage != 0 {
+                        true -> |canonical_publish|::push_result_place(@mutable workspace.input),
+                        false -> 0
+                    };
+                    let block_start: u64 = lowered_machine.block_start as u64;
+                    let block_count: u64 = lowered_machine.block_count as u64;
+                    let program_blocks: u64 = program.block_count as u64;
+                    let local_entry_block: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_machine.entry_block);
+                    let blocks_in_range: bool8 = block_count > 0u64 && block_count <= |scalar_body|::MAX_BLOCKS && block_start <= program_blocks
+                        && block_count <= program_blocks - block_start && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
+                        && local_entry_block != 0u64;
+                    match !blocks_in_range || (shape.storage != 0 && result_place == 0) {
+                        true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+                        false -> {
+                            let first_output_block: u64 = workspace.input.blocks.count;
+                            let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable arenas.layout);
+                            match emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block
+                                    || emitted_blocks < block_count || !|cleanup|::reset(
+                                    @mutable arenas.ownership,
+                                    emitted_blocks,
+                                    workspace.input.block_ext_count
+                                ) {
+                                true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                false -> {
+                                    let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
+                                        numbering: numbering,
+                                        direct_calls: 0,
+                                        pending_views: 0,
+                                        entry_block: local_entry_block == 1,
+                                        caller_may_block: machine_may_block,
+                                        exit_boundary_id: 0u64,
+                                        exit_arg_val: 0u64,
+                                        forwarded_return: 0,
+                                        machine_id: machine_id,
+                                        next_obligation_id: |scalar_contracts|::first_body_obligation(
+                                            |lowered_ir|::guarantee_at(program, machine_slot),
+                                            |lowered_ir|::result_range_at(program, machine_slot),
+                                            return_scalar_type
+                                        ),
+                                        error_code: |publisher|::CANONICAL_PUB_OK,
+                                        next_op_id: 1u64,
+                                        first_storage: first_storage,
+                                        end_storage: first_storage +| (spec.structural_param_count as u64),
+                                        first_op: workspace.input.op_count,
+                                        first_block: first_output_block,
+                                        segment_op: 0,
+                                        segment_param: 0,
+                                        has_structural_join: false,
+                                        next_value_id: match return_is_unit {
+                                            true -> scalars +| 1,
+                                            false -> declared_result_id +| 1
+                                        },
+                                        next_edge_id: 1u64,
+                                        crash_mask: 0u8
+                                    };
+                                    let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
+                                    mutable final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
+                                        resolved,
+                                        typed,
+                                        verdict,
+                                        program,
+                                        block_start,
+                                        0u64,
+                                        block_count,
+                                        local_start,
+                                        local_count,
+                                        shape,
+                                        initial_state,
+                                        workspace,
+                                        arenas,
+                                        companion_names
+                                    );
+                                    match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
+                                        true -> {
+                                            final_state.next_obligation_id = |index_evidence|::issue(
+                                                @mutable workspace.input,
+                                                machine_id,
+                                                final_state.next_obligation_id
+                                            );
+                                            match final_state.next_obligation_id == 0 {
+                                                true -> {
+                                                    final_state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
+                                        false -> |scalar_contracts|::EmittedContract { .. },
+                                        true ->
+                                            |scalar_contracts|::emit(
+                                                numbering,
+                                                program,
+                                                verdict,
+                                                machine_slot,
+                                                parameter_start,
+                                                parameter_count,
+                                                arenas,
+                                                declared_result_id,
+                                                return_scalar_type,
+                                                declared_mask,
+                                                spec.declared_must_crash,
+                                                first_output_block,
+                                                emitted_blocks,
+                                                workspace.input.block_ext_count -| first_extension,
+                                                @mutable workspace.input
+                                            )
+                                    };
+                                    match {
+                                        final_state.error_code != |publisher|::CANONICAL_PUB_OK -> final_state.error_code,
+                                        !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
+                                            |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
+                                        first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
+                                            |publisher|::CANONICAL_PUB_CAPACITY,
+                                        workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
+                                            |publisher|::CANONICAL_PUB_CAPACITY,
+                                        (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
+                                            |publisher|::CANONICAL_PUB_INVALID_CFG,
+                                        _ -> {
+                                            workspace.input.machines[destination].first_structural_place = first_place as u32;
+                                            workspace.input.machines[destination].first_block_ext = first_extension as u32;
+                                            workspace.input.machines[destination].block_ext_count = (workspace.input.block_ext_count -| first_extension) as u32;
+                                            workspace.input.machines[destination].result_place_id = result_place;
+                                            workspace.input.machines[destination].structural_place_count = (workspace.input.structural_place_count -| first_place) as u32;
+                                            workspace.input.machines[destination].first_block = first_output_block;
+                                            workspace.input.machines[destination].block_count = emitted_blocks;
+                                            workspace.input.machines[destination].entry_block = |boolean_edges|::block_id(@arenas.layout, local_entry_block);
+                                            workspace.input.machines[destination].first_contract_ensure = emitted_contract.first_ensure;
+                                            workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
+                                            |arenas_mod|::set_caller(
+                                                arenas,
+                                                ordinal,
+                                                |call_arguments|::Caller {
+                                                    first: initial_state.first_op,
+                                                    end: workspace.input.op_count,
+                                                    next_obligation: final_state.next_obligation_id,
+                                                    has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
                                                 }
-                                            }
+                                            );
+                                            translate_machines(
+                                                resolved,
+                                                typed,
+                                                verdict,
+                                                program,
+                                                numbering,
+                                                ordinal + 1u64,
+                                                limit,
+                                                workspace,
+                                                arenas,
+                                                companion_names
+                                            )
                                         }
                                     }
                                 }

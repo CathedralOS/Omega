@@ -1,18 +1,19 @@
-// Convert the admitted program into the path tables used by source complexity.
-use source_to_psi_envelope.omg as frontend;
-use driver/source_batch/inspection.omg;
+// Project each checked machine into the source complexity graph while its
+// instruction operands are live. Value IDs are local to a machine walk.
+use driver/source_batch/machine_selection.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega_source}/source.omg as src;
 use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
 use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
-use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg;
 
-// Compatibility storage for callers which still borrow the inline arrays.
-// Both entry points run the same extraction over caller-owned slices.
-public data ExtractionWorkspace {
+// Only the complexity command requests a graph. Its path tables survive
+// the wave so that calls can follow callees in either direction.
+public data ExtractionWorkspace [copy] {
+    state: Extraction;
+    cursor: ExtractCursor;
     machines: [|complexity_paths|::PathMachine; 512];
     blocks: [|complexity_paths|::PathBlock; 512];
     operations: [|complexity_paths|::PathOperation; 10240];
@@ -36,6 +37,7 @@ public data ExtractionWorkspace {
 }
 
 data ExtractCursor [copy] {
+    machine_count: u64;
     block_count: u64;
     op_count: u64;
     edge_count: u64;
@@ -230,6 +232,7 @@ machine extract_machine_blocks_loop(
                                 return_cleanup_count: 0u64
                             };
                             let next_cursor: ExtractCursor = ExtractCursor {
+                                machine_count: cursor.machine_count,
                                 block_count: cursor.block_count + 1u64,
                                 op_count: next_operation_count,
                                 edge_count: next_edge_count,
@@ -245,7 +248,7 @@ machine extract_machine_blocks_loop(
     outcome
 }
 
-machine extract_all_machines_loop(
+machine collect_machines(
     program: @|lowered_ir|::LoweredProgram,
     machine_index: u64,
     total_machines: u64,
@@ -262,13 +265,13 @@ machine extract_all_machines_loop(
     cycle_dfs_edge_cursor: @mutable [u64],
     machine_ids: @mutable [u64],
     cursor: ExtractCursor
-) -> bool8
+) -> ExtractCursor
     requires machine_index <= total_machines
     requires total_machines <= program.machines.length && total_machines <= machines.length && total_machines <= machine_ids.length
     terminates by total_machines - machine_index
 {
-    let outcome: bool8 = match machine_index == total_machines {
-        true -> true,
+    let outcome: ExtractCursor = match machine_index == total_machines {
+        true -> cursor,
         false -> {
             let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_index);
             let machine_id: u64 = machine_index + 1u64;
@@ -301,7 +304,7 @@ machine extract_all_machines_loop(
                 false -> 18446744073709551615u64
             };
             match detected_cycles == 18446744073709551615u64 || blocks_written != row.block_count as u64 {
-                true -> false,
+                true -> cursor,
                 false -> {
                     let entry_block_id: u64 = match row.entry_block > 0u32 {
                         true -> row.entry_block as u64,
@@ -320,12 +323,13 @@ machine extract_all_machines_loop(
                         cycle_count: detected_cycles
                     };
                     let next_cursor: ExtractCursor = ExtractCursor {
+                        machine_count: machine_index + 1u64,
                         block_count: after_blocks.block_count,
                         op_count: after_blocks.op_count,
                         edge_count: after_blocks.edge_count,
                         cycle_count: cycle_start +| detected_cycles
                     };
-                    extract_all_machines_loop(
+                    collect_machines(
                         program,
                         machine_index + 1u64,
                         total_machines,
@@ -357,110 +361,69 @@ public data Extraction [copy] {
     case Ready(count: u64);
 }
 
-public machine extract(
-    checked: @|frontend|::Stage06Workspace,
+machine collect(
+    program: @|lowered_ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     output: @mutable ExtractionWorkspace
 ) -> Extraction {
-    let count: u64 = checked.lowered.machine_count as u64;
+    let first: u64 = program.wave_start as u64;
+    let end: u64 = program.wave_end as u64;
+    let total: u64 = program.machine_count as u64;
+    match first == 0 {
+        true -> {
+            output.cursor = ExtractCursor { .. };
+            output.state = Extraction::Ready { count: 0 };
+        },
+        false -> {}
+    };
     let outcome: Extraction = match {
-        !|frontend|::admitted(checked) -> Extraction::Invalid,
-        count > checked.lowered.machines.length || count > output.machines.length || count > output.machine_ids.length -> Extraction::Capacity,
-        !|inspection|::pack_display_names(checked, @mutable output.name_bytes[..], @mutable output.name_starts[..], @mutable output.name_lengths[..]) ->
-            Extraction::Names,
+        first >= end || end > total || total > program.machines.length -> Extraction::Invalid,
+        !(output.state in Extraction::Ready) -> output.state,
+        output.cursor.machine_count != first -> Extraction::Invalid,
+        total > output.machines.length || total > output.machine_ids.length -> Extraction::Capacity,
         _ -> {
-            mutable empty: ExtractCursor;
-            match extract_all_machines_loop(
-                    @checked.lowered,
-                    0,
-                    count,
-                    @mutable output.machines[..],
-                    @mutable output.blocks[..],
-                    @mutable output.operations[..],
-                    @mutable output.edges[..],
-                    @mutable output.cycle_blocks[..],
-                    @mutable output.cycle_disc_index[..],
-                    @mutable output.cycle_lowlink[..],
-                    @mutable output.cycle_flags[..],
-                    @mutable output.cycle_tarjan_stack[..],
-                    @mutable output.cycle_dfs_node[..],
-                    @mutable output.cycle_dfs_edge_cursor[..],
-                    @mutable output.machine_ids[..],
-                    empty
-                ) {
-                true -> Extraction::Ready { count: count },
-                false -> Extraction::Capacity
+            let next: ExtractCursor = collect_machines(
+                program,
+                first,
+                end,
+                @mutable output.machines[..],
+                @mutable output.blocks[..],
+                @mutable output.operations[..],
+                @mutable output.edges[..],
+                @mutable output.cycle_blocks[..],
+                @mutable output.cycle_disc_index[..],
+                @mutable output.cycle_lowlink[..],
+                @mutable output.cycle_flags[..],
+                @mutable output.cycle_tarjan_stack[..],
+                @mutable output.cycle_dfs_node[..],
+                @mutable output.cycle_dfs_edge_cursor[..],
+                @mutable output.machine_ids[..],
+                output.cursor
+            );
+            output.cursor = next;
+            match {
+                next.machine_count != end -> Extraction::Capacity,
+                end == total && !|machine_selection|::pack_display_names(resolved, program, @mutable output.name_bytes[..], @mutable output.name_starts[..], @mutable output.name_lengths[..]) ->
+                    Extraction::Names,
+                _ -> Extraction::Ready { count: end }
             }
         }
     };
     outcome
 }
 
-// Callers retain the buffers across comparisons. Only the active prefixes
-// are exposed to the graph walk, even after a larger previous program.
-public machine extract_growing(
-    checked: @|frontend|::Stage06Workspace,
-    machines: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathMachine>,
-    blocks: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathBlock>,
-    operations: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathOperation>,
-    edges: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathEdge>,
-    cycle_blocks: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    cycle_disc_index: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    cycle_lowlink: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    cycle_flags: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    cycle_tarjan_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    cycle_dfs_node: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    cycle_dfs_edge_cursor: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    machine_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    name_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    name_starts: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    name_lengths: @mutable |dynamic_buffer|::DynamicBuffer<u64>
-) -> Extraction
-    reaches |virtual_memory|::OsPageMemory
-{
-    let count: u64 = checked.lowered.machine_count as u64;
-    let block_count: u64 = checked.lowered.block_count as u64;
-    let operation_count: u64 = checked.lowered.inst_count as u64;
-    let outcome: Extraction = match {
-        !|frontend|::admitted(checked) -> Extraction::Invalid,
-        count > checked.lowered.machines.length || block_count > checked.lowered.blocks.length || operation_count > checked.lowered.insts.length ->
-            Extraction::Invalid,
-        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathMachine>(machines, count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathBlock>(blocks, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathOperation>(operations, operation_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathEdge>(edges, block_count + block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_blocks, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_disc_index, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_lowlink, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u8>(cycle_flags, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_tarjan_stack, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_dfs_node, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_dfs_edge_cursor, block_count) -> Extraction::Capacity,
-        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(machine_ids, count) -> Extraction::Capacity,
-        count > machines.length || count > machine_ids.length -> Extraction::Capacity,
-        !|inspection|::pack_display_names_growing(checked, name_bytes, name_starts, name_lengths) -> Extraction::Names,
+public machine collect_wave(
+    program: @|lowered_ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    paths: @mutable [ExtractionWorkspace]
+) -> bool8 {
+    let outcome: bool8 = match {
+        paths.length == 0 -> true,
+        paths.length != 1 -> false,
         _ -> {
-            mutable empty: ExtractCursor;
-            match extract_all_machines_loop(
-                    @checked.lowered,
-                    0,
-                    count,
-                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathMachine>(machines),
-                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathBlock>(blocks),
-                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathOperation>(operations),
-                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathEdge>(edges),
-                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_blocks),
-                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_disc_index),
-                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_lowlink),
-                    |dynamic_buffer|::as_mut_slice::<u8>(cycle_flags),
-                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_tarjan_stack),
-                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_dfs_node),
-                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_dfs_edge_cursor),
-                    |dynamic_buffer|::as_mut_slice::<u64>(machine_ids),
-                    empty
-                ) {
-                true -> Extraction::Ready { count: count },
-                false -> Extraction::Capacity
-            }
+            let state: Extraction = collect(program, resolved, @mutable paths[0]);
+            paths[0].state = state;
+            !(state in Extraction::Invalid)
         }
     };
     outcome

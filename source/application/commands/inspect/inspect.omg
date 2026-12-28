@@ -1,4 +1,3 @@
-use project_build/inputs/hosted_sources.omg;
 use saved_program/identities.omg as index_pages;
 // Hosted console adapter for `omega psi inspect` (both `--artifact <file>` and source mode).
 // Mirrors `source-rust/application/src/commands/inspect/inspect.rs`:
@@ -1206,45 +1205,33 @@ machine compile_and_inspect_source(
                         |page_slabs|::Allocation::Failed -> false,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-                            let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
-                                |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
-                                source,
-                                logical_path,
-                                prefix,
-                                inventory,
-                                @mutable scratch.build_inputs,
-                                @mutable owned_pages,
-                                frontend_workspace
-                            );
-                            let ok: bool8 = match |project|::accepted(check) {
-                                false -> {
-                                    |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
-                                    false
-                                },
-                                true -> {
-                                    match blocks? |source_owner|::direct(
-                                            executable,
-                                            |build_sources|::product_view(@scratch.build_inputs, @owned_pages.scratch.sources),
-                                            |page_slabs|::slice_bytes(@owned_pages.product_pool),
-                                            @mutable scratch.children,
-                                            @mutable scratch.owner,
-                                            request.verbose
-                                        ) {
-                                        |source_owner|::Capture::Refused -> false,
-                                        |source_owner|::Capture::Captured { key } ->
-                                            blocks? publish_and_inspect_checked(
-                                                frontend_workspace,
-                                                |publication_api|::InspectionRequest { target: target, package_key: key },
-                                                machine_name,
-                                                request,
-                                                @mutable scratch.publication_workspace,
-                                                artifact_bytes,
-                                                @mutable scratch.inspect,
-                                                observation_buffer,
-                                                report_buffer
-                                            )
-                                    }
-                                }
+                            let ok: bool8 = match blocks? |project|::check_direct_product(
+                                    source,
+                                    logical_path,
+                                    display_path,
+                                    prefix,
+                                    inventory,
+                                    executable,
+                                    request.verbose,
+                                    @mutable scratch.build_inputs,
+                                    @mutable owned_pages,
+                                    @mutable scratch.children,
+                                    @mutable scratch.owner,
+                                    frontend_workspace
+                                ) {
+                                |source_owner|::Capture::Refused -> false,
+                                |source_owner|::Capture::Captured { key } ->
+                                    blocks? publish_and_inspect_checked(
+                                        frontend_workspace,
+                                        |publication_api|::InspectionRequest { target: target, package_key: key },
+                                        machine_name,
+                                        request,
+                                        @mutable scratch.publication_workspace,
+                                        artifact_bytes,
+                                        @mutable scratch.inspect,
+                                        observation_buffer,
+                                        report_buffer
+                                    )
                             };
                             |page_slabs|::release(move owned_pages);
                             ok

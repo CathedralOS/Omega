@@ -1,0 +1,640 @@
+// Project only the facts observed by another machine's borrow checker.
+// Every reference to a producer is resolved while this body's values are live.
+use lowered_program_ir.omg as ir;
+use lowered_types.omg as types;
+use value_sources.omg;
+use return_facts.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine formal_position(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    value: u64
+) -> u32 {
+    let outcome: u32 = match {
+        value == 0 || value > program.insts.length -> 0,
+        _ -> {
+            let load: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
+            let local: u64 = load.arg_a as u64;
+            let position: u32 = load.arg_a -| owner.param_start;
+            match {
+                load.op != |ir|::OP_LOAD_LOCAL && load.op != |ir|::OP_PARAM -> 0,
+                position == 0 || position > owner.param_count || local == 0 || local > program.locals.length -> 0,
+                !|ir|::locals_at(program, local - 1).is_param -> 0,
+                _ -> position
+            }
+        }
+    };
+    outcome
+}
+
+machine project_selector(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    row: |ir|::LoweredBlock
+) -> |ir|::ReferenceSelector {
+    let start: u64 = row.inst_start as u64;
+    let end: u64 = start + (row.inst_count as u64);
+    let value: u64 = row.term_val_a as u64;
+    let result: u32 = match row.terminator_kind == |ir|::TERM_RETURN {
+        true -> row.term_val_a,
+        false -> 0
+    };
+    let outcome: |ir|::ReferenceSelector = match {
+        end > program.insts.length || !pure_block(program, start, end, result) -> |ir|::ReferenceSelector::Unknown,
+        row.terminator_kind == |ir|::TERM_JUMP -> |ir|::ReferenceSelector::Jump,
+        value <= start || value > end || value == 0 || value > program.insts.length -> |ir|::ReferenceSelector::Unknown,
+        _ -> {
+            let definition: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
+            match {
+                row.terminator_kind == |ir|::TERM_BRANCH -> {
+                    let comparison: bool8 = definition.op == |ir|::OP_EQ || definition.op == |ir|::OP_NE;
+                    let left: u64 = match comparison {
+                        true -> definition.arg_a as u64,
+                        false -> value
+                    };
+                    let right: |ir|::SelectorInput = match comparison {
+                        true -> operand(program, owner, definition.arg_b as u64),
+                        false -> |ir|::SelectorInput { type_id: |types|::TYPE_BOOL, literal: 2u8, .. }
+                    };
+                    |ir|::ReferenceSelector::Branch {
+                        type_id: definition.type_id,
+                        left: operand(program, owner, left),
+                        right: right,
+                        unequal: definition.op == |ir|::OP_NE
+                    }
+                },
+                row.terminator_kind != |ir|::TERM_RETURN -> |ir|::ReferenceSelector::Unknown,
+                definition.op != |ir|::OP_CALL -> |ir|::ReferenceSelector::Parameter { position: formal_position(program, owner, value) },
+                definition.imm_u64 != owner.param_count as u64 || !forwards(program, owner, definition, definition.imm_u64) -> |ir|::ReferenceSelector::Unknown,
+                _ -> |ir|::ReferenceSelector::Forward { spec_id: definition.arg_a }
+            }
+        }
+    };
+    outcome
+
+    machine pure_block(
+        program: @|ir|::LoweredProgram,
+        start: u64,
+        end: u64,
+        result: u32
+    ) -> bool8
+        terminates by end
+    {
+        let outcome: bool8 = match {
+            end <= start -> true,
+            end > program.insts.length -> false,
+            _ -> {
+                let operation: u8 = |ir|::insts_at(program, end - 1).op;
+                match operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_EQ
+                        || operation == |ir|::OP_NE || (operation == |ir|::OP_CALL && end == result as u64) {
+                    true -> pure_block(program, start, end - 1, result),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine forwards(
+        program: @|ir|::LoweredProgram,
+        owner: |ir|::LoweredMachine,
+        call: |ir|::LoweredInst,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let offset: u64 = (call.arg_b as u64) +| (remaining -| 1);
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            offset >= program.args.length || offset >= program.arg_count as u64 -> false,
+            formal_position(program, owner, |ir|::args_at(program, offset) as u64) as u64 != remaining -> false,
+            _ -> forwards(program, owner, call, remaining - 1)
+        };
+        outcome
+    }
+
+    machine operand(
+        program: @|ir|::LoweredProgram,
+        owner: |ir|::LoweredMachine,
+        value: u64
+    ) -> |ir|::SelectorInput {
+        let outcome: |ir|::SelectorInput = match value == 0 || value > program.insts.length {
+            true -> |ir|::SelectorInput { .. },
+            false -> {
+                let definition: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
+                let literal: u8 = match {
+                    definition.op != |ir|::OP_CONST_BOOL -> 0,
+                    definition.imm_u64 == 0 -> 1,
+                    _ -> 2
+                };
+                |ir|::SelectorInput {
+                    type_id: definition.type_id,
+                    literal: literal,
+                    position: formal_position(program, owner, value)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine selector(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    block: |ir|::LoweredBlock
+) -> |ir|::ReferenceSelector {
+    let index: u64 = block.selector_id as u64;
+    let rows: @[|ir|::BorrowEffect] = |dynamic_buffer|::as_slice::<|ir|::BorrowEffect>(@program.borrow_effects);
+    let outcome: |ir|::ReferenceSelector = match {
+        program.wave_end == 0 -> project_selector(program, owner, block),
+        index == 0 || index > rows.length -> |ir|::ReferenceSelector::Unknown,
+        _ ->
+            match rows[index - 1] {
+                |ir|::BorrowEffect::Selector { route } -> route,
+                _ -> |ir|::ReferenceSelector::Unknown
+            }
+    };
+    outcome
+}
+
+machine kind(
+    kinds: @[u8],
+    type_id: u32
+) -> u8 {
+    let index: u64 = type_id as u64;
+    transition index > 0 && index <= kinds.length {
+        true -> kinds[index - 1],
+        false -> 0
+    }
+}
+
+machine detail(
+    values: @[u32],
+    type_id: u32
+) -> u32 {
+    let index: u64 = type_id as u64;
+    transition index > 0 && index <= values.length {
+        true -> values[index - 1],
+        false -> 0
+    }
+}
+
+machine exclusive(
+    kinds: @[u8],
+    access: @[u32],
+    type_id: u32
+) -> bool8 {
+    let mode: u32 = detail(access, type_id);
+    kind(kinds, type_id) == |types|::TY_KIND_REFERENCE && (mode == |types|::REF_ACCESS_MUTABLE || mode == |types|::REF_ACCESS_WRITE_ONLY)
+}
+
+machine type_of(
+    program: @|ir|::LoweredProgram,
+    value: u64
+) -> u32 {
+    let outcome: u32 = match value != 0 && value <= program.insts.length && value <= program.inst_count as u64 {
+        true -> |ir|::insts_at(program, value - 1).type_id,
+        false -> 0
+    };
+    outcome
+}
+
+machine local_value(
+    program: @|ir|::LoweredProgram,
+    kinds: @[u8],
+    target: u32,
+    depth: u64
+) -> bool8
+    terminates by depth
+{
+    let value: u64 = target as u64;
+    let outcome: bool8 = match depth == 0 || value == 0 || value > program.inst_count as u64 || value > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
+            let source: u64 = row.arg_a as u64;
+            match {
+                row.op == |ir|::OP_LOAD_LOCAL ->
+                    source > 0 && source <= program.locals.length && !|ir|::locals_at(program, source - 1).is_param && kind(
+                        kinds,
+                        |ir|::locals_at(program, source - 1).type_id
+                    ) != |types|::TY_KIND_REFERENCE,
+                (row.op == |ir|::OP_FIELD_READ || row.op == |ir|::OP_INDEX_READ) && kind(kinds, row.type_id) != |types|::TY_KIND_REFERENCE ->
+                    local_value(program, kinds, row.arg_a, depth - 1),
+                (row.op == |ir|::OP_BORROW || row.op == |ir|::OP_COLLECTION_WINDOW) && source > 0 && source <= program.insts.length && kind(kinds, |ir|::insts_at(program, source - 1).type_id) != |types|::TY_KIND_REFERENCE ->
+                    local_value(program, kinds, row.arg_a, depth - 1),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine formal_origin(
+    program: @|ir|::LoweredProgram,
+    kinds: @[u8],
+    bases: @[u32],
+    erased: @[u32],
+    erased_count: u64,
+    value: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let index: u64 = value as u64;
+    let outcome: u32 = match {
+        index == 0 || index > program.insts.length || index > program.inst_count as u64 -> 0,
+        remaining == 0 -> 4294967295u32,
+        _ -> {
+            let row: |ir|::LoweredInst = |ir|::insts_at(program, index - 1);
+            let local: u64 = row.arg_a as u64;
+            match {
+                row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM ->
+                    match local > 0 && local <= program.locals.length && |ir|::locals_at(program, local - 1).is_param {
+                        true -> row.arg_a,
+                        false -> 0
+                    },
+                row.op == |ir|::OP_BORROW || row.op == |ir|::OP_UPGRADE_MUTABILITY || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_COLLECTION_WINDOW ->
+                    formal_origin(program, kinds, bases, erased, erased_count, row.arg_a, remaining - 1),
+                row.op == |ir|::OP_FIELD_READ && !erased_field(program, kinds, bases, erased, erased_count, row) ->
+                    formal_origin(program, kinds, bases, erased, erased_count, row.arg_a, remaining - 1),
+                _ -> 0
+            }
+        }
+    };
+    outcome
+
+    machine erased_field(
+        program: @|ir|::LoweredProgram,
+        kinds: @[u8],
+        bases: @[u32],
+        erased: @[u32],
+        erased_count: u64,
+        field: |ir|::LoweredInst
+    ) -> bool8 {
+        let receiver: u32 = carrier(kinds, bases, type_of(program, field.arg_a as u64), kinds.length);
+        let category: u8 = kind(kinds, receiver);
+        let payload: u32 = carrier(kinds, bases, field.type_id, kinds.length);
+        let data_kind: u8 = kind(kinds, payload);
+        let is_erased: bool8 = data_kind == |types|::TY_KIND_MATHEMATICAL_SORT || data_kind == |types|::TY_KIND_MATHEMATICAL_INTEGER || ((data_kind == |types|::TY_KIND_DATA
+            || data_kind == |types|::TY_KIND_GENERIC_INSTANCE) && listed(erased, erased_count, detail(bases, payload)));
+        let outcome: bool8 = match is_erased && field.imm_u64 == 0 && (category == |types|::TY_KIND_DATA || category == |types|::TY_KIND_GENERIC_INSTANCE) {
+            false -> false,
+            true ->
+                match |ir|::record_for(program, detail(bases, receiver)) {
+                    |ir|::SourceRecord::Fields { first, count } -> {
+                        let slot: u64 = (first as u64) +| (field.arg_b as u64);
+                        field.arg_b < count && slot < program.field_count && slot < program.fields.length && |ir|::fields_at(program, slot).erased
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+
+        machine listed(
+            erased: @[u32],
+            count: u64,
+            symbol: u32
+        ) -> bool8
+            terminates by count
+        {
+            let outcome: bool8 = match {
+                count == 0 || count > erased.length || symbol == 0 -> false,
+                erased[count - 1] == symbol -> true,
+                _ -> listed(erased, count - 1, symbol)
+            };
+            outcome
+        }
+
+        machine carrier(
+            kinds: @[u8],
+            bases: @[u32],
+            type_id: u32,
+            remaining: u64
+        ) -> u32
+            terminates by remaining
+        {
+            let outcome: u32 = match remaining != 0 && kind(kinds, type_id) == |types|::TY_KIND_REFERENCE {
+                true -> carrier(kinds, bases, detail(bases, type_id), remaining - 1),
+                false -> type_id
+            };
+            outcome
+        }
+    }
+}
+
+public data Cursor [copy] {
+    block: u64;
+    instruction: u64;
+    argument: u64;
+}
+
+public data Step [copy] {
+    case Done;
+    case Invalid;
+    case Advance(fact: |ir|::BorrowEffect, cursor: Cursor);
+}
+
+// A body contributes one step per instruction plus one per passed value
+// and up to three per block (selector and two outgoing references).
+public machine budget(
+    program: @|ir|::LoweredProgram
+) -> u64 {
+    (program.inst_count as u64) + (program.arg_count as u64) + 3u64 * (program.block_count as u64) +| program.borrow_effects.length +| 1u64
+}
+
+machine inspect(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    kinds: @[u8],
+    bases: @[u32],
+    access: @[u32],
+    erased: @[u32],
+    erased_count: u64,
+    cursor: Cursor
+) -> Step {
+    let block_slot: u64 = (owner.block_start as u64) +| cursor.block;
+    let outcome: Step = match {
+        cursor.block == owner.block_count as u64 -> Step::Done,
+        block_slot >= program.blocks.length || cursor.block > owner.block_count as u64 -> Step::Invalid,
+        _ -> {
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_slot);
+            let count: u64 = block.inst_count as u64;
+            let index: u64 = (block.inst_start as u64) +| cursor.instruction;
+            let next: Cursor = Cursor { block: cursor.block, instruction: cursor.instruction +| 1, .. };
+            match {
+                cursor.instruction == count + 2 -> {
+                    let route: |ir|::ReferenceSelector = match kind(kinds, owner.return_type) == |types|::TY_KIND_REFERENCE {
+                        true -> project_selector(program, owner, block),
+                        false -> |ir|::ReferenceSelector::Unknown
+                    };
+                    let selector_fact: |ir|::BorrowEffect = match route in |ir|::ReferenceSelector::Unknown {
+                        true -> |ir|::BorrowEffect::None,
+                        false -> |ir|::BorrowEffect::Selector { route: route }
+                    };
+                    Step::Advance {
+                        fact: selector_fact,
+                        cursor: Cursor { block: cursor.block +| 1, .. }
+                    }
+                },
+                cursor.instruction >= count -> {
+                    let value: u32 = match cursor.instruction == count {
+                        true -> block.term_val_a,
+                        false -> block.term_val_b
+                    };
+                    let escaped: u32 = match exclusive(kinds, access, type_of(program, value as u64)) {
+                        true -> formal_origin(program, kinds, bases, erased, erased_count, value, program.inst_count as u64),
+                        false -> 0
+                    };
+                    Step::Advance { fact: write(0, 0, escaped), cursor: next }
+                },
+                index >= program.insts.length || index >= program.inst_count as u64 -> Step::Invalid,
+                _ -> {
+                    let row: |ir|::LoweredInst = |ir|::insts_at(program, index);
+                    let call: bool8 = row.op == |ir|::OP_CALL || row.op == |ir|::OP_BOUNDARY_CALL || row.op == |ir|::OP_INDIRECT_CALL;
+                    let aggregate: bool8 = row.op == |ir|::OP_STRUCT_INIT || row.op == |ir|::OP_ARRAY_INIT || row.op == |ir|::OP_CASE_INIT;
+                    let arguments: u64 = match call {
+                        true -> row.imm_u64,
+                        false -> row.arg_b as u64
+                    };
+                    match {
+                        (call || aggregate) && cursor.argument < arguments -> {
+                            let base: u64 = match call {
+                                true -> row.arg_b as u64,
+                                false -> row.arg_a as u64
+                            };
+                            let position: u64 = base +| cursor.argument;
+                            match position >= program.args.length || position >= program.arg_count as u64 || arguments > 4294967295u64 {
+                                true -> Step::Invalid,
+                                false -> {
+                                    let actual: u32 = |ir|::args_at(program, position);
+                                    let ty: u32 = type_of(program, actual as u64);
+                                    let fact: |ir|::BorrowEffect = match {
+                                        ty == 0 -> |ir|::BorrowEffect::Invalid,
+                                        !exclusive(kinds, access, ty) -> |ir|::BorrowEffect::None,
+                                        _ -> {
+                                            let formal: u32 = formal_origin(program, kinds, bases, erased, erased_count, actual, program.inst_count as u64);
+                                            let referent: u32 = match call && !local_value(program, kinds, actual, 8u64) {
+                                                true -> detail(bases, ty),
+                                                false -> 0
+                                            };
+                                            let spec_id: u32 = match row.op == |ir|::OP_CALL {
+                                                true -> row.arg_a,
+                                                false -> 0
+                                            };
+                                            match formal == 0 && referent == 0 {
+                                                true -> |ir|::BorrowEffect::None,
+                                                false ->
+                                                    |ir|::BorrowEffect::Argument {
+                                                        referent: referent,
+                                                        formal: formal,
+                                                        spec_id: spec_id,
+                                                        position: (cursor.argument +| 1) as u32
+                                                    }
+                                            }
+                                        }
+                                    };
+                                    let advance: Cursor = Cursor {
+                                        block: cursor.block,
+                                        instruction: cursor.instruction,
+                                        argument: cursor.argument +| 1
+                                    };
+                                    Step::Advance { fact: fact, cursor: advance }
+                                }
+                            }
+                        },
+                        row.op == |ir|::OP_STORE_LOCAL -> {
+                            let local: u64 = row.arg_a as u64;
+                            match local == 0 || local > program.locals.length {
+                                true -> Step::Invalid,
+                                false -> {
+                                    let receiver: |ir|::LoweredLocal = |ir|::locals_at(program, local - 1);
+                                    let changed: u32 = match receiver.is_param {
+                                        true -> row.arg_a,
+                                        false -> 0
+                                    };
+                                    let stored: u32 = match exclusive(kinds, access, receiver.type_id) && row.type_id == detail(bases, receiver.type_id) {
+                                        true -> row.type_id,
+                                        false -> 0
+                                    };
+                                    let escaped: u32 = match exclusive(kinds, access, type_of(program, row.arg_b as u64)) {
+                                        true -> formal_origin(program, kinds, bases, erased, erased_count, row.arg_b, program.inst_count as u64),
+                                        false -> 0
+                                    };
+                                    Step::Advance { fact: write(stored, changed, escaped), cursor: next }
+                                }
+                            }
+                        },
+                        row.op == |ir|::OP_ATOMIC_OP -> {
+                            let receiver: u32 = |value_sources|::atomic_receiver(program, row);
+                            match {
+                                receiver == |ir|::VALUE_NONE -> Step::Invalid,
+                                row.arg_a == |ir|::ATOMIC_OP_LOAD -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
+                                _ -> {
+                                    let changed: u32 = formal_origin(program, kinds, bases, erased, erased_count, receiver, program.inst_count as u64);
+                                    Step::Advance { fact: write(0, changed, 0), cursor: next }
+                                }
+                            }
+                        },
+                        row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || row.op == |ir|::OP_BYTE_WORD_WRITE -> {
+                            let changed: u32 = formal_origin(program, kinds, bases, erased, erased_count, row.arg_a, program.inst_count as u64);
+                            let carries: bool8 = (row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE) && !local_value(
+                                program,
+                                kinds,
+                                row.arg_a,
+                                8u64
+                            );
+                            let stored: u32 = match {
+                                !carries -> 0,
+                                row.op == |ir|::OP_FIELD_WRITE -> type_of(program, row.arg_b as u64),
+                                _ -> type_of(program, row.imm_u64)
+                            };
+                            match carries && stored == 0 {
+                                true -> Step::Advance { fact: |ir|::BorrowEffect::Invalid, cursor: next },
+                                false -> Step::Advance { fact: write(stored, changed, 0), cursor: next }
+                            }
+                        },
+                        row.op == |ir|::OP_AUTHORED_ASSEMBLY -> Step::Advance { fact: |ir|::BorrowEffect::Assembly, cursor: next },
+                        row.op >= |ir|::OP_CONST_UINT && row.op <= |ir|::OP_UPGRADE_MUTABILITY -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
+                        _ -> Step::Invalid
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write(
+        stored: u32,
+        changed: u32,
+        escaped: u32
+    ) -> |ir|::BorrowEffect {
+        let outcome: |ir|::BorrowEffect = match stored == 4294967295u32 || changed == 4294967295u32 || escaped == 4294967295u32 {
+            true -> |ir|::BorrowEffect::Invalid,
+            false ->
+                match stored == 0 && changed == 0 && escaped == 0 {
+                    true -> |ir|::BorrowEffect::None,
+                    false -> |ir|::BorrowEffect::Write { stored_type: stored, changed: changed, escaped: escaped }
+                }
+        };
+        outcome
+    }
+}
+
+public machine summarize(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    kinds: @[u8],
+    bases: @[u32],
+    access: @[u32],
+    erased: @[u32],
+    erased_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = program.borrow_effects.length;
+    let fuel: u64 = budget(program);
+    let outcome: bool8 = match slot >= program.machines.length || slot >= program.machine_meta.length {
+        true -> false,
+        false -> {
+            let owner: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+            match collect(program, owner, kinds, bases, access, erased, erased_count, Cursor { .. }, fuel) {
+                false -> false,
+                true -> |return_facts|::summarize(program, slot, first)
+            }
+        }
+    };
+    outcome
+
+    machine collect(
+        program: @mutable |ir|::LoweredProgram,
+        owner: |ir|::LoweredMachine,
+        kinds: @[u8],
+        bases: @[u32],
+        access: @[u32],
+        erased: @[u32],
+        erased_count: u64,
+        at: Cursor,
+        fuel: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let outcome: bool8 = match fuel == 0 {
+            true -> false,
+            false ->
+                match inspect(program, owner, kinds, bases, access, erased, erased_count, at) {
+                    Step::Invalid -> false,
+                    Step::Done -> true,
+                    Step::Advance { fact, cursor } -> {
+                        let retained: bool8 = match fact in |ir|::BorrowEffect::None {
+                            true -> true,
+                            false -> |dynamic_buffer|::push_in_place::<|ir|::BorrowEffect>(@mutable program.borrow_effects, fact)
+                        };
+                        let saved: bool8 = match fact in |ir|::BorrowEffect::Selector {
+                            false -> retained,
+                            true -> {
+                                let index: u64 = program.borrow_effects.length;
+                                let slot: u64 = (owner.block_start as u64) +| at.block;
+                                let blocks: @mutable [|ir|::LoweredBlock] = |ir|::blocks_mut_slice(program);
+                                match retained && slot < blocks.length && index <= 4294967295u64 {
+                                    true -> {
+                                        blocks[slot].selector_id = index as u32;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            }
+                        };
+                        match saved {
+                            false -> false,
+                            true -> collect(program, owner, kinds, bases, access, erased, erased_count, cursor, fuel - 1)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// A hand-built input owns its instructions and projects the same facts
+// directly. A wave is allowed to consult only the frozen summary.
+public machine next(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    slot: u64,
+    at: Cursor
+) -> Step {
+    let outcome: Step = match {
+        slot >= program.machines.length -> Step::Invalid,
+        program.wave_end == 0 ->
+            inspect(
+                program,
+                |ir|::machines_at(program, slot),
+                |types|::pool_kind_slice(@facts.pool),
+                |types|::pool_data_a_slice(@facts.pool),
+                |types|::pool_data_b_slice(@facts.pool),
+                |types|::erased_data_slice(facts),
+                facts.erased_data_count,
+                at
+            ),
+        slot >= program.machine_meta.length -> Step::Invalid,
+        _ -> {
+            let span: |ir|::BorrowEffects = |ir|::machine_meta_at(program, slot).borrows;
+            let rows: @[|ir|::BorrowEffect] = |dynamic_buffer|::as_slice::<|ir|::BorrowEffect>(@program.borrow_effects);
+            let index: u64 = span.first +| at.instruction;
+            match {
+                !span.complete || span.limit > rows.length || index > span.limit -> Step::Invalid,
+                index == span.limit -> Step::Done,
+                index >= rows.length -> Step::Invalid,
+                _ -> Step::Advance {
+                        fact: rows[index],
+                        cursor: Cursor { instruction: at.instruction +| 1, .. }
+                    }
+            }
+        }
+    };
+    outcome
+}

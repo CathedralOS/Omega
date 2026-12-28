@@ -419,6 +419,7 @@ public data TruthOnReturn [copy] {
 }
 
 public data LoweredLocal [copy] {
+    callback_target: u32;
     // One-based store instruction, zero if absent, u32::MAX if ambiguous.
     defining_store: u32;
     sym_id: u32;
@@ -441,7 +442,66 @@ public data ExitOrigin [copy] {
     statement: u32;
 }
 
+// Selectors carry only parameter positions, Boolean operands and direct
+// specialization IDs. No value or argument ID survives a body wave.
+public data SelectorInput [copy] {
+    type_id: u32;
+    position: u32;
+    literal: u8;
+}
+
+public data ReferenceSelector [copy] {
+    case Unknown;
+    case Jump;
+    case Parameter(position: u32);
+    case Forward(spec_id: u32);
+    case Branch(type_id: u32, left: SelectorInput, right: SelectorInput, unequal: bool8);
+}
+
+public data BorrowEffect [copy] {
+    case None;
+    case Invalid;
+    case Assembly;
+    case Write(stored_type: u32, changed: u32, escaped: u32);
+    case Argument(referent: u32, formal: u32, spec_id: u32, position: u32);
+    case Selector(route: ReferenceSelector);
+    case ReturnCall(spec_id: u32);
+}
+
+// Field identities are one-based. A zero field denotes the whole root.
+// Direct effects concern mutable references. Header effects and escapes
+// concern the slice and nested field preconditions carried by parameters.
+public data FieldEffect [copy] {
+    case None;
+    case Invalid;
+    case Escape(first: u32, second: u32, third: u32);
+    case Header(root: u32, outer: u64, field: u64, escaped: u32);
+    case Forward(local: u32, spec: u32, position: u32);
+    case Direct(root: u32, field: u64);
+    case Pass(root: u32, field: u64, spec: u32, position: u32, same: bool8);
+    case Signature(spec: u32, arity: u32);
+}
+
+public data FieldEffects [copy] {
+    first: u64;
+    limit: u64;
+    complete: bool8;
+}
+
+public data BorrowEffects [copy] {
+    first: u64;
+    limit: u64;
+    complete: bool8;
+    // Return dependencies follow the ordinary borrow effects in the same arena.
+    returns_checked: bool8;
+    return_count: u32;
+}
+
 public data LoweredBlock [copy] {
+    selector_id: u32;
+    first_edge: u64;
+    edge_count: u32;
+    opaque_call: bool8;
     exit_origin: ExitOrigin;
     inst_start: u32;
     inst_count: u32;
@@ -837,6 +897,7 @@ public data ResultBinary [copy] {
 public const MAX_RESULT_FIELD_IDENTITIES: u64 = 2048u64;
 
 public data ResultFieldIdentity [copy] {
+    preserves_source: bool8;
     owner: u64;
     parameter: u32;
     position: u32;
@@ -1013,6 +1074,10 @@ public const MAX_FIELD_PREFIXES: u64 = MAX_ROW_COUNT;
 
 // Per-machine metadata packed into one growable buffer (replaces 14 separate arrays).
 public data MachineContractRow [copy] {
+    calls: CallFacts;
+    borrows: BorrowEffects;
+    fields: FieldEffects;
+    returned: ReturnChoice;
     result_binary: ResultBinary;
     result_embedding: u32;
     guarantee: ScalarGuarantee;
@@ -1027,6 +1092,43 @@ public data MachineContractRow [copy] {
     machine_requirement: u32;
     machine_result_lifetime_binder: bool8;
     machine_result_lifetime_params: u64;
+    body: BodySummary;
+}
+
+// A location identifies one frozen declaration. Its specialization comes
+// from LoweredMachine. The page offset indexes the packed expression rows.
+public data BodyLocation [copy] {
+    page: u64;
+    offset: u64;
+    declaration: u64;
+    owner: BodyOwner;
+}
+
+public data BodyOwner [copy] {
+    case Root;
+    case Signature;
+    case Conformance;
+    case Nested;
+    case Prelude;
+}
+
+public data BodySummary [copy] {
+    location: BodyLocation;
+    first_edge: u64;
+    edge_count: u64;
+    first_literal: u64;
+    literal_limit: u64;
+    instructions: u32;
+    arguments: u32;
+    native_borrows: u8;
+}
+
+// Direct targets retain their specialization until the machine catalog
+// closes. Boundary applications keep the selection for service ancestry.
+public data ServiceEdge [copy] {
+    spec_id: u32;
+    application: u32;
+    selection: u32;
 }
 
 // Reusable growable FIFO / LIFO chain index (1-based `u32` slots, 0 = empty).
@@ -2186,6 +2288,20 @@ public data LoweredProgram [linear] {
     inst_count: u32;
     args: |dynamic_buffer|::DynamicBuffer<u32>;
     arg_count: u32;
+    service_edges: |dynamic_buffer|::DynamicBuffer<ServiceEdge>;
+    callback_edges: |dynamic_buffer|::DynamicBuffer<CallbackEdge>;
+    borrow_effects: |dynamic_buffer|::DynamicBuffer<BorrowEffect>;
+    field_effects: |dynamic_buffer|::DynamicBuffer<FieldEffect>;
+    service_boundary_count: u64;
+    type_catalog_ready: bool8;
+    typed_boundary_count: u64;
+    summarizing: bool8;
+    summarized: bool8;
+    location: BodyLocation;
+    total_instructions: u64;
+    wave_start: u32;
+    wave_end: u32;
+    wave_cursor: u32;
     refusal: LowerRefusal;
 }
 
@@ -2817,6 +2933,10 @@ machine release_lowered_buffers_c(
 }
 
 data LoweredBuffersD [linear] {
+    service_edges: |dynamic_buffer|::DynamicBuffer<ServiceEdge>;
+    callback_edges: |dynamic_buffer|::DynamicBuffer<CallbackEdge>;
+    borrow_effects: |dynamic_buffer|::DynamicBuffer<BorrowEffect>;
+    field_effects: |dynamic_buffer|::DynamicBuffer<FieldEffect>;
     locals: |dynamic_buffer|::DynamicBuffer<LoweredLocal>;
     blocks: |dynamic_buffer|::DynamicBuffer<LoweredBlock>;
     insts: |dynamic_buffer|::DynamicBuffer<LoweredInst>;
@@ -2854,37 +2974,57 @@ machine allocate_lowered_buffers_d(
                     release_buffer_quad::<LoweredLocal, LoweredBlock, LoweredInst, OperationOrigin>(move core_quad);
                     LoweredBuffersDOutcome::Failed
                 },
-                BufferQuadOutcome::Ok { quad as contract_extras } -> {
-                    let {
-                        first as locals,
-                        second as blocks,
-                        third as insts,
-                        fourth as origins
-                    } = move core_quad;
-                    let {
-                        first as origin_suspension_bits,
-                        second as origin_initializers,
-                        third as args
-                    } = move origin_and_args;
-                    let {
-                        first as param_element_comparisons,
-                        second as param_bitwise_guards,
-                        third as param_negated_conjunctions,
-                        fourth as result_guarded_equalities
-                    } = move contract_extras;
-                    LoweredBuffersDOutcome::Ok {
-                        group: LoweredBuffersD {
-                            locals: move locals,
-                            blocks: move blocks,
-                            insts: move insts,
-                            origins: move origins,
-                            origin_suspension_bits: move origin_suspension_bits,
-                            origin_initializers: move origin_initializers,
-                            args: move args,
-                            param_element_comparisons: move param_element_comparisons,
-                            param_bitwise_guards: move param_bitwise_guards,
-                            param_negated_conjunctions: move param_negated_conjunctions,
-                            result_guarded_equalities: move result_guarded_equalities
+                BufferQuadOutcome::Ok { quad as contract_extras } ->
+                    match allocate_buffer_quad::<ServiceEdge,
+                CallbackEdge, BorrowEffect, FieldEffect>() {
+                    BufferQuadOutcome::Failed -> {
+                        release_buffer_quad::<ParamElementComparison, ParamBitwiseGuard, ParamNegatedConjunction, ResultGuardedEquality>(move contract_extras);
+                        release_buffer_triple::<u64, u32, u32>(move origin_and_args);
+                        release_buffer_quad::<LoweredLocal, LoweredBlock, LoweredInst, OperationOrigin>(move core_quad);
+                        LoweredBuffersDOutcome::Failed
+                    },
+                    BufferQuadOutcome::Ok { quad as edge_buffers } -> {
+                        let {
+                            first as service_edges,
+                            second as callback_edges,
+                            third as borrow_effects,
+                            fourth as field_effects
+                        } = move edge_buffers;
+                        let {
+                            first as locals,
+                            second as blocks,
+                            third as insts,
+                            fourth as origins
+                        } = move core_quad;
+                        let {
+                            first as origin_suspension_bits,
+                            second as origin_initializers,
+                            third as args
+                        } = move origin_and_args;
+                        let {
+                            first as param_element_comparisons,
+                            second as param_bitwise_guards,
+                            third as param_negated_conjunctions,
+                            fourth as result_guarded_equalities
+                        } = move contract_extras;
+                        LoweredBuffersDOutcome::Ok {
+                            group: LoweredBuffersD {
+                                service_edges: move service_edges,
+                                borrow_effects: move borrow_effects,
+                                field_effects: move field_effects,
+                                callback_edges: move callback_edges,
+                                locals: move locals,
+                                blocks: move blocks,
+                                insts: move insts,
+                                origins: move origins,
+                                origin_suspension_bits: move origin_suspension_bits,
+                                origin_initializers: move origin_initializers,
+                                args: move args,
+                                param_element_comparisons: move param_element_comparisons,
+                                param_bitwise_guards: move param_bitwise_guards,
+                                param_negated_conjunctions: move param_negated_conjunctions,
+                                result_guarded_equalities: move result_guarded_equalities
+                            }
                         }
                     }
                 }
@@ -3040,10 +3180,18 @@ public machine lowered_program_create(
                                                         param_element_comparisons,
                                                         param_bitwise_guards,
                                                         param_negated_conjunctions,
-                                                        result_guarded_equalities
+                                                        result_guarded_equalities,
+                                                        service_edges,
+                                                        borrow_effects,
+                                                        field_effects,
+                                                        callback_edges
                                                     } = move buffers_d;
                                                     LoweredProgramCreateOutcome::Ok {
                                                         program: LoweredProgram {
+                                                            service_edges: move service_edges,
+                                                            borrow_effects: move borrow_effects,
+                                                            field_effects: move field_effects,
+                                                            callback_edges: move callback_edges,
                                                             types: move types,
                                                             sparse_u64: move sparse_u64,
                                                             sparse_ranges: move sparse_ranges,
@@ -3211,8 +3359,16 @@ public machine lowered_program_release(
         origin_suspension_bits,
         origin_initializers,
         args,
+        service_edges,
+        borrow_effects,
+        field_effects,
+        callback_edges,
         ..
     } = move program;
+    |dynamic_buffer|::release::<BorrowEffect>(move borrow_effects);
+    |dynamic_buffer|::release::<FieldEffect>(move field_effects);
+    |dynamic_buffer|::release::<CallbackEdge>(move callback_edges);
+    |dynamic_buffer|::release::<ServiceEdge>(move service_edges);
     |dynamic_buffer|::release::<u32>(move args);
     |dynamic_buffer|::release::<u32>(move origin_initializers);
     |dynamic_buffer|::release::<u64>(move origin_suspension_bits);
@@ -5701,6 +5857,20 @@ machine init_lowered_program_with_extents(
     program.inst_count = 0u32;
     |dynamic_buffer|::clear::<u32>(@mutable program.args);
     program.arg_count = 0u32;
+    |dynamic_buffer|::clear::<ServiceEdge>(@mutable program.service_edges);
+    |dynamic_buffer|::clear::<BorrowEffect>(@mutable program.borrow_effects);
+    |dynamic_buffer|::clear::<FieldEffect>(@mutable program.field_effects);
+    |dynamic_buffer|::clear::<CallbackEdge>(@mutable program.callback_edges);
+    program.type_catalog_ready = false;
+    program.typed_boundary_count = 0;
+    program.summarizing = false;
+    program.summarized = false;
+    program.service_boundary_count = 0;
+    program.location = BodyLocation { .. };
+    program.total_instructions = 0;
+    program.wave_start = 0;
+    program.wave_end = 0;
+    program.wave_cursor = 0;
     program.refusal = LowerRefusal {
         kind: LOWER_REFUSAL_NONE,
         span_start: 0u64,
@@ -7284,6 +7454,23 @@ public machine append_machine(
     outcome
 }
 
+// The next body or wave reuses these buffers. Truncate all correlated
+// columns together so even slice readers cannot see the previous wave.
+public machine clear_wave(
+    program: @mutable LoweredProgram
+) {
+    |dynamic_buffer|::clear::<LoweredInst>(@mutable program.insts);
+    |dynamic_buffer|::clear::<OperationOrigin>(@mutable program.origins);
+    |dynamic_buffer|::clear::<u64>(@mutable program.origin_suspension_bits);
+    |dynamic_buffer|::clear::<u32>(@mutable program.origin_initializers);
+    |dynamic_buffer|::clear::<u32>(@mutable program.args);
+    program.origin_suspension_words_used = 0;
+    program.origin_initializers_dirty_end = 0;
+    program.inst_count = 0;
+    program.arg_count = 0;
+    program.local_stores_indexed = false;
+}
+
 // Freeze the unique defining store for each local after lowering has
 // finished rewriting instructions. A second write anywhere in the
 // owning machine, including a different branch, makes it ambiguous.
@@ -7292,7 +7479,14 @@ public machine append_machine(
 public machine index_local_stores(
     program: @mutable LoweredProgram
 ) {
-    let machine_count: u64 = program.machine_count as u64;
+    index_local_stores_for(program, 0, program.machine_count as u64);
+}
+
+public machine index_local_stores_for(
+    program: @mutable LoweredProgram,
+    first: u64,
+    machine_count: u64
+) {
     let local_count: u64 = program.local_count as u64;
     let block_count: u64 = program.block_count as u64;
     let inst_count: u64 = program.inst_count as u64;
@@ -7300,11 +7494,11 @@ public machine index_local_stores(
     let blocks: @[LoweredBlock] = |dynamic_buffer|::as_slice::<LoweredBlock>(@program.blocks);
     let insts: @[LoweredInst] = |dynamic_buffer|::as_slice::<LoweredInst>(@program.insts);
     let locals: @mutable [LoweredLocal] = |dynamic_buffer|::as_mut_slice::<LoweredLocal>(@mutable program.locals);
-    let ready: bool8 = match machine_count <= machines.length && local_count <= locals.length && block_count <= blocks.length && inst_count <= insts.length {
+    let ready: bool8 = match first <= machine_count && machine_count <= machines.length && local_count <= locals.length && block_count <= blocks.length
+            && inst_count <= insts.length {
         false -> false,
         true -> {
-            clear(locals, 0, local_count);
-            index_machines(machines, blocks, insts, locals, 0, machine_count, local_count, block_count, inst_count, 0)
+            index_machines(machines, blocks, insts, locals, first, machine_count, local_count, block_count, inst_count, 0)
         }
     };
     program.local_stores_indexed = ready;
@@ -7352,11 +7546,13 @@ public machine index_local_stores(
                 let stop: u64 = start + owner.block_count as u64;
                 match first < previous_end || limit > local_count || stop > block_count {
                     true -> false,
-                    false ->
+                    false -> {
+                        clear(locals, first, limit);
                         match index_blocks(blocks, insts, locals, start, stop, first, limit, inst_count) {
                             false -> false,
                             true -> index_machines(machines, blocks, insts, locals, slot + 1, end, local_count, block_count, inst_count, limit)
                         }
+                    }
                 }
             }
         };
@@ -7444,7 +7640,16 @@ public machine append_local(
         is_mutable: is_mutable,
         ..
     };
-    let written: bool8 = column_write_at_bounded::<LoweredLocal>(@mutable program.locals, slot, 4294967294u64, row);
+    // A wave must use the exact local identities frozen by its summary.
+    // Keep parameter contracts and callback bindings on those rows.
+    let written: bool8 = match program.wave_end != 0 {
+        false -> column_write_at_bounded::<LoweredLocal>(@mutable program.locals, slot, 4294967294u64, row),
+        true -> {
+            let locals: @[LoweredLocal] = locals_slice(program);
+            slot < locals.length && slot < MAX_ROW_COUNT && locals[slot].sym_id == sym_id && locals[slot].type_id == type_id && locals[slot].is_param == is_param
+                && locals[slot].is_mutable == is_mutable
+        }
+    };
     let outcome: u32 = match written {
         false -> {
             record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, sym_id);
@@ -7466,7 +7671,18 @@ public machine append_block(
 {
     program.local_stores_indexed = false;
     let slot: u64 = program.block_count as u64;
-    let row: LoweredBlock = LoweredBlock { inst_start: program.inst_count, .. };
+    let retained: LoweredBlock = match program.wave_end != 0 && slot < program.blocks.length {
+        true -> blocks_at(program, slot),
+        false -> LoweredBlock { .. }
+    };
+    let row: LoweredBlock = LoweredBlock {
+        inst_start: program.inst_count,
+        selector_id: retained.selector_id,
+        first_edge: retained.first_edge,
+        edge_count: retained.edge_count,
+        opaque_call: retained.opaque_call,
+        ..
+    };
     let written: bool8 = column_write_at_bounded::<LoweredBlock>(@mutable program.blocks, slot, 4294967294u64, row);
     let outcome: u32 = match written {
         false -> {
@@ -7583,6 +7799,10 @@ public machine append_inst(
                                 implicit_discard: false
                             };
                             set_origin_suspension(program, slot, false);
+                            match op == OP_ATOMIC_OP && atomic_domain_at(program, slot) != 0 {
+                                true -> set_atomic_domain(program, slot, 0),
+                                false -> {}
+                            };
                             program.inst_count = (slot + 1u64) as u32;
                             bump_block_inst_count(program, block_id);
                             (slot + 1u64) as u32
@@ -9842,4 +10062,333 @@ public machine param_negated_conjunctions_at(
     reaches none
 {
     column_get::<ParamNegatedConjunction>(@program.param_negated_conjunctions, slot)
+}
+
+// The checked publisher can inspect a callee's result after its instructions
+// have left the wave. Each edge names either a parameter or an exact
+// forwarding call with arguments in the original order. Zero means unknown.
+public data ReturnOrigin [copy] {
+    parameter: u32;
+    forwarding_spec: u32;
+}
+
+public data ReturnChoice [copy] {
+    selector: u32;
+    selected: ReturnOrigin;
+    alternative: ReturnOrigin;
+}
+
+public data CallbackEdge [copy] {
+    target: u32;
+    formal: u32;
+    selected: u32;
+}
+
+// One-based parameter ordinal. Unknown origins conservatively include
+// all writable arguments. Only unchanged parameters may be forwarded.
+machine origin_parameter(
+    program: @LoweredProgram,
+    owner: LoweredMachine,
+    value: u32
+) -> u64 {
+    let source: u64 = value as u64;
+    let outcome: u64 = match {
+        source == 0 || source > program.insts.length || source > program.inst_count as u64 -> 0,
+        _ -> origin_read(program, owner, insts_at(program, source - 1))
+    };
+    outcome
+}
+
+machine origin_read(
+    program: @LoweredProgram,
+    owner: LoweredMachine,
+    read: LoweredInst
+) -> u64 {
+    let local: u64 = read.arg_a as u64;
+    let ordinal: u64 = local -| (owner.param_start as u64);
+    let outcome: u64 = match {
+        read.op != OP_PARAM && read.op != OP_LOAD_LOCAL -> 0,
+        local == 0 || local > program.locals.length || ordinal == 0 || ordinal > owner.param_count as u64 -> 0,
+        !locals_at(program, local - 1).is_param || locals_at(program, local - 1).type_id != read.type_id -> 0,
+        // Lowering marks a mutable reference parameter writable because
+        // of its referent. A scalar selector must itself be immutable.
+        locals_at(program, local - 1).is_mutable && read.type_id != owner.return_type -> 0,
+        _ -> ordinal
+    };
+    outcome
+}
+
+public machine return_choice(
+    program: @LoweredProgram,
+    owner: LoweredMachine
+) -> ReturnChoice {
+    let entry: u64 = owner.entry_block as u64;
+    let outcome: ReturnChoice = match {
+        entry == 0 || entry > program.blocks.length -> ReturnChoice { .. },
+        _ -> {
+            let block: LoweredBlock = blocks_at(program, entry - 1);
+            let selector: u64 = origin_parameter(program, owner, block.term_val_a);
+            match {
+                block.terminator_kind == TERM_RETURN -> ReturnChoice { selected: source(program, owner, entry), .. },
+                block.terminator_kind != TERM_BRANCH || selector == 0 || selector > 4294967295 -> ReturnChoice { .. },
+                _ ->
+                    ReturnChoice {
+                        selector: selector as u32,
+                        selected: source(program, owner, block.term_target_true as u64),
+                        alternative: source(program, owner, block.term_target_false as u64)
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine source(
+        program: @LoweredProgram,
+        owner: LoweredMachine,
+        edge: u64
+    ) -> ReturnOrigin {
+        let invalid: ReturnOrigin = ReturnOrigin { .. };
+        let block_slot: u64 = edge -| 1;
+        let outcome: ReturnOrigin = match {
+            edge == 0 || block_slot >= program.blocks.length || edge <= owner.block_start as u64 || edge -| (owner.block_start as u64) > owner.block_count as u64 ->
+                invalid,
+            _ -> {
+                let block: LoweredBlock = blocks_at(program, block_slot);
+                let result: u64 = block.term_val_a as u64;
+                let first: u64 = block.inst_start as u64;
+                match {
+                    block.terminator_kind != TERM_RETURN || result == 0 || result > program.insts.length || result > program.inst_count as u64 -> invalid,
+                    _ -> {
+                        let returned: LoweredInst = insts_at(program, result - 1);
+                        let ordinal: u64 = origin_read(program, owner, returned);
+                        // A single-block forwarding policy must define both
+                        // the call and its arguments in that same block.
+                        let floor: u64 = match owner.block_count == 1 {
+                            true -> first,
+                            false -> 0
+                        };
+                        match {
+                            owner.block_count == 1 && (result <= first || result -| first > block.inst_count as u64) -> invalid,
+                            returned.op == OP_CALL && returned.type_id == owner.return_type && forwarded(program, owner, returned, floor, result, 0) ->
+                                ReturnOrigin { forwarding_spec: returned.arg_a, .. },
+                            ordinal > 0 && ordinal <= 4294967295 -> ReturnOrigin { parameter: ordinal as u32, .. },
+                            _ -> invalid
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine forwarded(
+        program: @LoweredProgram,
+        owner: LoweredMachine,
+        call: LoweredInst,
+        floor: u64,
+        result: u64,
+        index: u64
+    ) -> bool8
+        requires index <= call.imm_u64
+        terminates by call.imm_u64 - index
+    {
+        let argument: u64 = (call.arg_b as u64) +| index;
+        let outcome: bool8 = match {
+            call.imm_u64 != owner.param_count as u64 -> false,
+            index >= call.imm_u64 -> true,
+            argument >= program.args.length || argument >= program.arg_count as u64 -> false,
+            _ -> {
+                let value: u32 = args_at(program, argument);
+                match {
+                    (value as u64) <= floor || (value as u64) >= result || origin_parameter(program, owner, value) != index + 1 -> false,
+                    _ -> forwarded(program, owner, call, floor, result, index + 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// The summary pass runs before all specialization IDs have a machine slot.
+// Retain only named function values and their argument positions. Publication
+// resolves them against the finished catalog and checks each actual in place.
+public machine summarize_returns(
+    program: @mutable LoweredProgram,
+    first: u64,
+    end: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        first > end || end > program.machines.length || end > program.machine_meta.length -> false,
+        _ -> summarize(program, first, end)
+    };
+    outcome
+
+    machine summarize(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        end: u64
+    ) -> bool8
+        requires slot <= end
+        terminates by end - slot
+    {
+        let outcome: bool8 = match {
+            slot == end -> true,
+            slot >= program.machine_meta.length || slot >= program.machines.length -> false,
+            _ -> {
+                let owner: LoweredMachine = machines_at(program, slot);
+                let origin: ReturnChoice = return_choice(program, owner);
+                let first: u64 = owner.block_start as u64;
+                let limit: u64 = first +| (owner.block_count as u64);
+                let rows: @mutable [MachineContractRow] = machine_meta_mut_slice(program);
+                rows[slot].returned = origin;
+                match first <= limit && limit <= program.blocks.length && collect_blocks(program, first, limit) {
+                    true -> summarize(program, slot + 1, end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_blocks(
+        program: @mutable LoweredProgram,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit
+        terminates by limit - index
+    {
+        let outcome: bool8 = match {
+            index == limit -> true,
+            index >= program.blocks.length -> false,
+            _ -> {
+                let block: LoweredBlock = blocks_at(program, index);
+                let first: u64 = block.inst_start as u64;
+                let end: u64 = first +| (block.inst_count as u64);
+                match first <= end && end <= program.insts.length && collect(program, first, end) {
+                    true -> collect_blocks(program, index + 1, limit),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        end: u64
+    ) -> bool8
+        requires slot <= end
+        terminates by end - slot
+    {
+        let outcome: bool8 = match {
+            slot == end -> true,
+            slot >= program.insts.length -> false,
+            _ -> {
+                let instruction: LoweredInst = insts_at(program, slot);
+                let value: u64 = instruction.arg_b as u64;
+                let local: u64 = instruction.arg_a as u64;
+                let recorded: bool8 = match {
+                    instruction.op == OP_MACHINE_VALUE ->
+                        |dynamic_buffer|::push_in_place::<CallbackEdge>(@mutable program.callback_edges, CallbackEdge { selected: instruction.arg_a,.. }),
+                    instruction.op == OP_STORE_LOCAL && local > 0 && local <= program.locals.length && value > 0 && value <= slot && insts_at(program, value - 1).op == OP_MACHINE_VALUE -> {
+                        let target: u32 = insts_at(program, value - 1).arg_a;
+                        let locals: @mutable [LoweredLocal] = locals_mut_slice(program);
+                        locals[local - 1].callback_target = target;
+                        true
+                    },
+                    instruction.op == OP_CALL -> collect_arguments(program, instruction, slot, 0),
+                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_UPGRADE_MUTABILITY
+                };
+                match recorded {
+                    true -> collect(program, slot + 1, end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_arguments(
+        program: @mutable LoweredProgram,
+        call: LoweredInst,
+        slot: u64,
+        index: u64
+    ) -> bool8
+        requires index <= call.imm_u64
+        terminates by call.imm_u64 - index
+    {
+        let argument: u64 = (call.arg_b as u64) +| index;
+        let outcome: bool8 = match {
+            index == call.imm_u64 -> true,
+            argument >= program.args.length || index >= 4294967295u64 -> false,
+            _ -> {
+                let actual: u64 = args_at(program, argument) as u64;
+                let target: u32 = match {
+                    actual == 0 || actual > slot || actual > program.insts.length -> 0,
+                    _ -> {
+                        let source: LoweredInst = insts_at(program, actual - 1);
+                        let local: u64 = source.arg_a as u64;
+                        match {
+                            source.op == OP_MACHINE_VALUE -> source.arg_a,
+                            source.op == OP_LOAD_LOCAL && local > 0 && local <= program.locals.length -> locals_at(program, local - 1).callback_target,
+                            _ -> 0
+                        }
+                    }
+                };
+                match target == 0 || |dynamic_buffer|::push_in_place::<CallbackEdge>(
+                        @mutable program.callback_edges,
+                        CallbackEdge {
+                            target: call.arg_a,
+                            formal: (index + 1) as u32,
+                            selected: target
+                        }
+                    ) {
+                    true -> collect_arguments(program, call, slot, index + 1),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Block identities survive wave turnover. Operand IDs stored in a block are
+// valid only in the contiguous range owned by these active machines.
+public data ActiveBlocks [copy] {
+    first: u64;
+    end: u64;
+}
+
+public machine active_blocks(
+    program: @LoweredProgram
+) -> ActiveBlocks {
+    let start: u64 = program.wave_start as u64;
+    let end: u64 = program.wave_end as u64;
+    let outcome: ActiveBlocks = match {
+        end == 0 -> ActiveBlocks { first: 0, end: program.block_count as u64 },
+        start >= end || end > program.machines.length -> ActiveBlocks { .. },
+        _ -> {
+            let final_machine: LoweredMachine = machines_at(program, end - 1);
+            ActiveBlocks {
+                first: machines_at(program, start).block_start as u64,
+                end: (final_machine.block_start as u64) +| (final_machine.block_count as u64)
+            }
+        }
+    };
+    outcome
+}
+
+// These call-site facts contain only global identities. A zero means the
+// body did not establish that projection, callback or replacement relation.
+public data CallFacts [copy] {
+    projected_field: u64;
+    callback_spec: u32;
+    replacement_target: u32;
+    replacement_source: u32;
+    reads_only: bool8;
+    constant_bytes: bool8;
 }

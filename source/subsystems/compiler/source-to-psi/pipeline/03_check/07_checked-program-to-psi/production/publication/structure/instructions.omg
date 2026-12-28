@@ -99,6 +99,7 @@ machine apply_next_state(
     state.error_code = next.error_code;
     state.next_op_id = next.next_op_id;
     state.first_storage = next.first_storage;
+    state.end_storage = next.end_storage;
     state.first_op = next.first_op;
     state.first_block = next.first_block;
     state.segment_op = next.segment_op;
@@ -874,7 +875,7 @@ machine emit_load_or_param(
         },
         !builtin_scalar && is_place_type(typed, type_id) ->
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
-        instruction.arg_a == |lowered_ir|::LOCAL_NONE || ((instruction.arg_a - 1u32) as u64) >= arenas.local_places.length -> {
+        instruction.arg_a == |lowered_ir|::LOCAL_NONE || !|arenas_mod|::contains_local(arenas, (instruction.arg_a - 1u32) as u64) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         _ -> {
@@ -1109,7 +1110,7 @@ machine emit_store_local(
         },
         !builtin_scalar && is_place_type(typed, type_id) ->
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
-        instruction.arg_a == |lowered_ir|::LOCAL_NONE || ((instruction.arg_a - 1u32) as u64) >= arenas.local_places.length -> {
+        instruction.arg_a == |lowered_ir|::LOCAL_NONE || !|arenas_mod|::contains_local(arenas, (instruction.arg_a - 1u32) as u64) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         _ -> {
@@ -1319,14 +1320,7 @@ machine emit_indirect_call(
 )
     requires inst_slot <= 2147483647u64 && offset < inst_count
 {
-    let target: u32 = |callbacks|::resolve_call(
-        typed,
-        program,
-        @arenas.callbacks,
-        inst_base,
-        inst_slot,
-        verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
-    );
+    let target: u32 = |callbacks|::resolve_call(typed, program, @arenas.callbacks, inst_base, inst_slot, |block_state|::checked_wave(program, verdict));
     mutable call: |lowered_ir|::LoweredInst = original;
     let callee: u64 = |lowered_ir|::find_machine_by_spec(program, target) as u64;
     let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
@@ -1527,7 +1521,14 @@ machine emit_machine_call(
     let progress_ok: bool8 = match opcode == |lowered_ir|::OP_CALL && !unsupported && emitted.ok {
         true -> {
             let current: |block_state|::MachineBlockState = $state;
-            |block_state|::record_progress(@mutable workspace.input, program, current, |checked_verdict|::progress_call_at(verdict, inst_slot))
+            |dynamic_buffer|::push_in_place::<|arenas_mod|::CallSite>(
+                @mutable arenas.block.calls,
+                |arenas_mod|::CallSite {
+                    instruction: verdict.wave_instruction_base +| inst_slot,
+                    machine_id: current.machine_id,
+                    ordinal: current.direct_calls
+                }
+            )
         },
         false -> true
     };

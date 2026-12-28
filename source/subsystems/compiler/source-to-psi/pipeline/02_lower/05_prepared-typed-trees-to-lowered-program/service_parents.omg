@@ -180,7 +180,7 @@ machine add_calls(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
     facts: @|frozen|::LoweredTypes,
-    insts: @[|lowered_program|::LoweredInst],
+    edges: @[|lowered_program|::ServiceEdge],
     n: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -188,11 +188,11 @@ machine add_calls(
 {
     let outcome: bool8 = match {
         n == 0 -> true,
-        n > insts.length -> false,
-        insts[n - 1].op != |lowered_program|::OP_BOUNDARY_CALL -> add_calls(graph, typed, facts, insts, n - 1),
-        !add_requirement(graph, typed, insts[n - 1].selection as u64) -> false,
-        !add_call_owner(graph, typed, facts, insts[n - 1].arg_a as u64) -> false,
-        _ -> add_calls(graph, typed, facts, insts, n - 1)
+        n > edges.length -> false,
+        edges[n - 1].application == 0 -> add_calls(graph, typed, facts, edges, n - 1),
+        !add_requirement(graph, typed, edges[n - 1].selection as u64) -> false,
+        !add_call_owner(graph, typed, facts, edges[n - 1].application as u64) -> false,
+        _ -> add_calls(graph, typed, facts, edges, n - 1)
     };
     outcome
 }
@@ -527,7 +527,7 @@ machine close_with_graph(
         (roots in ServiceRoots::Module) && !add_subjects(graph, resolved, resolved.symbol_count as u64) -> false,
         !add_rows(graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(graph, @program.reach, n) || !add_rows(graph, @program.entries, n) -> false,
-        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |lowered_program|::insts_slice(program), program.inst_count as u64) ->
+        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges), program.service_edges.length) ->
             false,
         !expand(graph, resolved, 0u64, budget) -> false,
         !|lowered_program|::ensure_service_closures_len(program, graph.count) -> false,

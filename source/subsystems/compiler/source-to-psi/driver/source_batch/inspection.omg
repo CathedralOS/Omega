@@ -54,7 +54,15 @@ public machine publish_for_inspection(
     custody.package_key = request.package_key;
     let published: |publisher|::CanonicalPsiCustodyPublishResult = match subject {
         InspectionSubject::Program ->
-            |publisher|::publish_canonical_psiart_with_custody(@checked.lowered, @checked.verdict, @custody, @mutable workspace.publication, output),
+            |publisher|::publish_for_entry(
+                @checked.lowered,
+                @checked.verdict,
+                @custody,
+                "",
+                |frontend|::product_columns(checked),
+                @mutable workspace.publication,
+                output
+            ),
         InspectionSubject::Machine { machine_id, symbol } ->
             |publisher|::publish_checked_callable(
                 @checked.lowered,
@@ -63,6 +71,7 @@ public machine publish_for_inspection(
                 |publisher|::CallablePurpose::Inspection,
                 machine_id,
                 symbol,
+                |frontend|::product_columns(checked),
                 @mutable workspace.publication,
                 output
             )

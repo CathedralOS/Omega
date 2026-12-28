@@ -251,11 +251,11 @@ public machine qualified_literal(
                     row.op == |lowered_program|::OP_LOAD_LOCAL -> {
                         let local_id: u32 = row.arg_a;
                         let local_slot: u64 = (local_id as u64) -| 1u64;
-                        let block_limit: u64 = match (program.block_count as u64) <= program.blocks.length {
-                            true -> program.block_count as u64,
-                            false -> program.blocks.length
+                        let active: |lowered_program|::ActiveBlocks = |lowered_program|::active_blocks(program);
+                        let block_start: u64 = match active.first < active.end && active.end <= program.blocks.length {
+                            true -> find_block_start(program, current - 1u64, active.first, active.end),
+                            false -> program.insts.length
                         };
-                        let block_start: u64 = find_block_start(program, current - 1u64, 0u64, block_limit);
                         match local_id > 0u32 && local_slot < program.locals.length && !|lowered_program|::locals_at(program, local_slot).is_mutable
                                 && block_start <= current - 1u64 {
                             true -> {

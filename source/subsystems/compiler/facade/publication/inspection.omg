@@ -113,10 +113,9 @@ public data Extraction [copy] {
 }
 
 public machine extract_complexity(
-    checked: @|driver|::CheckedSource,
-    output: @mutable ExtractionWorkspace
+    output: @ExtractionWorkspace
 ) -> Extraction {
-    let outcome: Extraction = match |complexity|::extract(checked, output) {
+    let outcome: Extraction = match output.state {
         |complexity|::Extraction::Invalid -> Extraction::Invalid,
         |complexity|::Extraction::Capacity -> Extraction::Capacity,
         |complexity|::Extraction::Names -> Extraction::Names,

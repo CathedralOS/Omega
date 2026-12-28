@@ -8,6 +8,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as bindings;
 use driver/source_batch/stages/type_source_batch.omg as pages;
 use driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use driver/source_batch/stages/lower_source_batch.omg as lowering;
+use driver/source_batch/wave_publication.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use driver/source_batch/entry/entry_realization.omg as realized;
 use driver/source_batch/entry/entry_candidates.omg as candidates;
@@ -1533,70 +1534,158 @@ machine predicates(
 
 public data PolicyCheckScratch = |checker|::MachineCheckScratch;
 
-// Validate helper bodies using a caller-owned demand-zero scratch slab so
-// hosted native emission never zero-initializes Stage 06 scratch on the stack.
-public machine check_policy_in(
-    body: @mutable PolicyBody,
-    owner: |realized|::Realization,
-    helper: u32,
-    source_id: u64,
-    types: @|typed|::TypedSyntaxSideTable,
-    scratch: @mutable PolicyCheckScratch
-) -> bool8 {
-    body.entry_id = 0;
-    let entry: u32 = match source_id != 0 && body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |typed|::is_ok(types) {
-        true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),
-        false -> 0
-    };
-    let outcome: bool8 = match entry == 0 {
-        true -> {
-            |checked|::init_checked_verdict(@mutable body.verdict);
-            false
-        },
-        false -> {
-            |checker|::check_lowered_program_in(@body.lowered.program, scratch, @mutable body.verdict);
-            match |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
-                true -> {
-                    body.entry_id = entry;
-                    true
-                },
-                false -> false
-            }
-        }
-    };
-    outcome
-}
-
-// The selected forwarding call identifies the entry but says nothing
-// about the rest of the helper bodies. Validate them before the projection
-// workspace can supply a policy to the saved application.
-public machine check_policy(
+// Validate the forwarding fact from the declaration catalog. The forwarder
+// can be in any wave and only the final verdict can expose its entry.
+public machine select_policy(
     body: @mutable PolicyBody,
     owner: |realized|::Realization,
     helper: u32,
     source_id: u64,
     types: @|typed|::TypedSyntaxSideTable
-) -> bool8 {
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     body.entry_id = 0;
-    let entry: u32 = match source_id != 0 && body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |typed|::is_ok(types) {
-        true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),
-        false -> 0
+    |checked|::init_checked_verdict(@mutable body.verdict);
+    let entry: u32 = match {
+        source_id == 0 || body.source_id != source_id || body.generation == 0 || body.generation != owner.generation || !|typed|::is_ok(types) -> 0,
+        body.lowered.program.wave_start != 0 || body.lowered.program.wave_end == 0 || body.lowered.program.wave_end > body.lowered.program.machine_count -> 0,
+        _ -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper)
     };
-    let outcome: bool8 = match entry == 0 {
-        true -> {
-            |checked|::init_checked_verdict(@mutable body.verdict);
-            false
-        },
-        false -> {
-            |checker|::check_lowered_program(@body.lowered.program, @mutable body.verdict);
-            match |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
-                true -> {
-                    body.entry_id = entry;
-                    true
-                },
-                false -> false
+    transition entry <= body.lowered.program.machine_count {
+        true -> entry,
+        false -> 0
+    }
+}
+
+// Retain the first materialization exactly as selected. Re-lowering it
+// could mask a damaged helper body between selection and checking.
+public machine check_policy_wave(
+    workspace: @mutable |candidates|::Workspace,
+    page: @mutable Shapes,
+    types: @mutable |typed|::TypedSyntaxSideTable,
+    scratch: @mutable PolicyCheckScratch,
+    first: u32,
+    end: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total: u32 = page.policy.lowered.program.machine_count;
+    let ready: bool8 = match {
+        first >= end || end > total || page.policy.entry_id != 0 || first != page.policy.verdict.checked_machine_count -> false,
+        !|checked|::is_ok(@page.policy.verdict) || !|typed|::is_ok(types) -> false,
+        first == 0 -> page.policy.lowered.program.wave_start == 0 && page.policy.lowered.program.wave_end == end,
+        first != page.policy.lowered.program.wave_end -> false,
+        _ -> {
+            let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@page.binding);
+            let provider: |pages|::TypedPage = |pages|::page_at(@workspace.provider_types, 0);
+            let helper_types: |pages|::TypedPage = |pages|::page_at(@page.types, 0);
+            match {
+                binding_slice.length == 0 || !provider.valid || !helper_types.valid -> false,
+                provider.source_id != page.policy.source_id || provider.generation != page.policy.generation -> false,
+                helper_types.source_id != binding_slice[0].source_id || helper_types.generation != binding_slice[0].generation || helper_types.module_scope != binding_slice[0].module_scope ->
+                    false,
+                _ ->
+                    |lowering|::lower_policy_wave(
+                        @workspace.page,
+                        @provider,
+                        @page.parsed,
+                        @binding_slice[0],
+                        @helper_types,
+                        @page.prepared,
+                        @mutable workspace.symbols,
+                        types,
+                        @mutable page.policy.lowered,
+                        end
+                    )
             }
         }
     };
+    let outcome: bool8 = match ready && page.policy.lowered.program.wave_start == first && page.policy.lowered.program.wave_end == end && page.policy.lowered.program.wave_cursor == end
+            && page.policy.lowered.program.machine_count == total {
+        false -> false,
+        true -> {
+            |checker|::check_wave(
+                @page.policy.lowered.program,
+                scratch,
+                |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                first as u64,
+                end as u64,
+                @mutable page.policy.verdict
+            );
+            |checked|::is_ok(@page.policy.verdict) && page.policy.verdict.checked_machine_count == end
+        }
+    };
     outcome
+}
+
+public machine finish_policy(
+    body: @mutable PolicyBody,
+    scratch: @mutable PolicyCheckScratch,
+    entry: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    body.entry_id = 0;
+    |checker|::finish_waves(@body.lowered.program, scratch, @mutable body.verdict);
+    let outcome: bool8 = match entry > 0 && entry <= body.lowered.program.machine_count && |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
+        true -> {
+            body.entry_id = entry;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+// A metadata query performs the same checks without appending an artifact.
+public machine check_policy(
+    workspace: @mutable |candidates|::Workspace,
+    page: @mutable Shapes,
+    owner: |realized|::Realization,
+    helper: u32,
+    source_id: u64,
+    types: @mutable |typed|::TypedSyntaxSideTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let entry: u32 = select_policy(@mutable page.policy, owner, helper, source_id, types);
+    let outcome: bool8 = match entry == 0 {
+        true -> false,
+        false ->
+            match |checker|::machine_check_scratch_create() {
+                |checker|::MachineCheckScratchCreateOutcome::Failed -> false,
+                |checker|::MachineCheckScratchCreateOutcome::Ok { scratch as created } -> {
+                    mutable scratch: PolicyCheckScratch = move created;
+                    let total: u32 = page.policy.lowered.program.machine_count;
+                    let result: bool8 = check_helpers(workspace, page, types, @mutable scratch, entry, 0, total);
+                    |checker|::machine_check_scratch_release(move scratch);
+                    result
+                }
+            }
+    };
+    outcome
+
+    machine check_helpers(
+        workspace: @mutable |candidates|::Workspace,
+        page: @mutable Shapes,
+        types: @mutable |typed|::TypedSyntaxSideTable,
+        scratch: @mutable PolicyCheckScratch,
+        entry: u32,
+        first: u32,
+        total: u32
+    ) -> bool8
+        requires first <= total
+        reaches |virtual_memory|::OsPageMemory
+        terminates by total - first
+    {
+        let end: u32 = |wave_publication|::next_limit(first, total);
+        let outcome: bool8 = match {
+            first == total -> finish_policy(@mutable page.policy, scratch, entry),
+            first >= end || end > total -> false,
+            !check_policy_wave(workspace, page, types, scratch, first, end) -> false,
+            _ -> check_helpers(workspace, page, types, scratch, entry, end, total)
+        };
+        outcome
+    }
 }

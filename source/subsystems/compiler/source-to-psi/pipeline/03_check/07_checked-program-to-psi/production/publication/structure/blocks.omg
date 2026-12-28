@@ -182,7 +182,13 @@ machine translate_block(
 {
     let source_first_operation: u64 = workspace.input.op_count;
     let source_first_struct: u64 = workspace.input.struct_op_count;
-    mutable roots: |cleanup|::BlockRoots = |cleanup|::enter(@mutable arenas.ownership, source_offset, state.first_storage, workspace.input.struct_arg_count);
+    mutable roots: |cleanup|::BlockRoots = |cleanup|::enter(
+        @mutable arenas.ownership,
+        source_offset,
+        state.first_storage,
+        state.end_storage,
+        workspace.input.struct_arg_count
+    );
     match arenas.block.block_byte_values_dirty {
         true -> {
             clear_block_byte_values(|dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values), 0u64);
@@ -270,6 +276,8 @@ machine translate_block(
                                 output_block_slot,
                                 edge_id,
                                 ops_state.next_op_id,
+                                state.first_storage,
+                                state.end_storage,
                                 @mutable workspace.input
                             ),
                         unit ->

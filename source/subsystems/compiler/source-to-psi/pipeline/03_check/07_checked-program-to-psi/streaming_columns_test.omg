@@ -1,0 +1,139 @@
+use {psi_artifact_codec}/streaming_columns.omg as streaming;
+use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/compact_module_test.omg as fixture;
+use {wire}/record_views.omg as views;
+
+public trait StreamingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Split the nested fixture where the declaration-dependent contract
+// starts. Exercise the same two submissions as the production publisher.
+machine append_body(
+    state: @mutable |streaming|::Stream,
+    body: @[u8],
+    pages: @mutable [u8]
+) -> bool8 {
+    mutable cursor: |rows|::Cursor;
+    let offset: u64 = contract_offset(body, @mutable cursor, body.length);
+    mutable header: [u8; 1024];
+    let outcome: bool8 = match offset == 0 || offset >= body.length {
+        true -> false,
+        false -> {
+            let end: u64 = |streaming|::append_children(state, @body[..offset], pages, @mutable header[..], 0);
+            end != 0 && end <= header.length && |streaming|::append_parent(state, pages, @header[..end], @body[offset..])
+        }
+    };
+    outcome
+}
+
+machine contract_offset(
+    body: @[u8],
+    cursor: @mutable |rows|::Cursor,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let outcome: u64 = match {
+        remaining == 0 -> 0,
+        _ ->
+            match |rows|::next(body, cursor) {
+                |rows|::Fragment::Invalid -> 0,
+                |rows|::Fragment::Machine { start, end } ->
+                    match cursor.in_machine {
+                        true -> contract_offset(body, cursor, remaining - 1),
+                        false ->
+                            match end == body.length {
+                                true -> start,
+                                false -> 0
+                            }
+                    },
+                |rows|::Fragment::Block { .. } -> contract_offset(body, cursor, remaining - 1),
+                |rows|::Fragment::Operation { .. } -> contract_offset(body, cursor, remaining - 1)
+            }
+    };
+    outcome
+}
+
+// The same Rust Format 330 field vectors as the codec's machine_columns_test.
+// The machines column is compressed. The block and operation columns are inline.
+public machine stream_one_body_and_reject_bad_counts()
+    satisfies StreamingTests::run
+    crashes? Trap
+{
+    let machines: @[u8] = "\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\x5e\x01\0\0\x5f\x01\0\0\x5d\x01\0\0\0\0\0\0\x60\x01\0\0\x61\x01\0\0\x2a\xb5\xcd\x2c\xd5\x62\xf6\xd6\xb3\x16\x89\x90\x72\x8a\xea\x9b\x19\x8d\x63\xe3\xbf\x43\x19\x56\x2d\x78\x13\x65\xe1\x5b\xc9\x33\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let blocks: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0";
+    let operations: @[u8] = "\x01\x01\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x27\x03\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    mutable nested: [u8; 1024];
+    mutable pages: [u8; 1024];
+    mutable actual: [u8; 1024];
+    mutable expected: [u8; 1024];
+    mutable page: |prefix|::PageScratch;
+    mutable state: |streaming|::Stream;
+    let length: u64 = |rows|::join(machines, blocks, operations, @mutable nested[..]);
+    check(length > 4 && length <= nested.length);
+    let body: @[u8] = @nested[4..length];
+    mutable empty: [u8; 0];
+    mutable parents: [u8; 1024];
+    mutable children: [u8; 1024];
+    mutable leaves: [u8; 1024];
+    let reference: u64 = |fixture|::write(
+        @empty[..],
+        @empty[..],
+        @empty[..],
+        @nested[..length],
+        @mutable parents[..],
+        @mutable children[..],
+        @mutable leaves[..],
+        @mutable expected[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    // Skip the twelve-byte wire header and three empty table lengths.
+    let start: u64 = 15u64;
+    check(reference > start && reference <= expected.length);
+    check(|streaming|::begin(@mutable state, 1));
+    check(append_body(@mutable state, body, @mutable pages[..]));
+    let written: u64 = |streaming|::finish_pages(@mutable state, @pages[..], @mutable actual[..]);
+    check(written == reference - start);
+    check(|views|::view_bytes_equal(@actual[..], |views|::FieldSpan { offset: 0, length: written }, @expected[start..reference]));
+
+    check(|streaming|::begin(@mutable state, 2));
+    check(append_body(@mutable state, body, @mutable pages[..]));
+    check(|streaming|::finish_pages(@mutable state, @pages[..], @mutable actual[..]) == 0);
+    check(|streaming|::begin(@mutable state, 2));
+    check(append_body(@mutable state, body, @mutable pages[..]));
+    check(!append_body(@mutable state, body, @mutable pages[..]));
+    check(|streaming|::finish_pages(@mutable state, @pages[..], @mutable actual[..]) == 0);
+    check(|streaming|::begin(@mutable state, 0));
+    check(!append_body(@mutable state, body, @mutable pages[..]));
+    check(|streaming|::begin(@mutable state, 1));
+    check(!append_body(@mutable state, @nested[4..length - 1], @mutable pages[..]));
+    check(|streaming|::begin(@mutable state, 1));
+    check(append_body(@mutable state, body, @mutable pages[..]));
+    check(|streaming|::finish_pages(@mutable state, @pages[..], @mutable actual[..1]) == 0);
+
+    // Recycle the same nested storage immediately after each append.
+    check(|streaming|::begin(@mutable state, 2));
+    check(append_body(@mutable state, body, @mutable pages[..]));
+    nested[4] = 2;
+    check(append_body(@mutable state, @nested[4..length], @mutable pages[..]));
+    check(|streaming|::finish_pages(@mutable state, @pages[..], @mutable actual[..]) > 0);
+}

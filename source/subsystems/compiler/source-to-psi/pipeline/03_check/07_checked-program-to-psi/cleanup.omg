@@ -157,6 +157,7 @@ public machine release(
 public data BlockRoots [copy] {
     inherited: InheritedLocals;
     first_param: u64;
+    end_param: u64;
     first_arg: u64;
     // The last argument belongs to the successor. The join reconciles
     // these transfers across its incoming paths after all arms arrive.
@@ -210,6 +211,7 @@ public machine enter(
     flow: @mutable ParameterFlow,
     index: u64,
     first_param: u64,
+    end_param: u64,
     first_arg: u64
 ) -> BlockRoots
     requires index < flow.
@@ -220,6 +222,7 @@ public machine enter(
     blocks[index].emitted = true;
     BlockRoots {
         first_param: first_param,
+        end_param: end_param,
         first_arg: first_arg,
         parameters: blocks[index].parameters,
         inherited: blocks[index].inherited,
@@ -387,11 +390,12 @@ machine outgoing(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let end: u64 = input.structural_param_count;
+    let end: u64 = roots.end_param;
     next.consumed = roots.parameters.consumed;
     next.projection_start = roots.parameters.projection_start;
     let outcome: bool8 = match {
-        end < roots.first_param || end > input.structural_params.length || end - roots.first_param > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
+        end < roots.first_param || end > input.structural_param_count || end > input.structural_params.length || end - roots.first_param > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS ->
+            false,
         !index_transfers(input, flow) -> false,
         roots.first_arg == input.struct_arg_count -> true,
         _ -> advance(input, roots, flow, next, end)
@@ -423,7 +427,7 @@ machine outgoing(
                         next.consumed = next.consumed | bit(index);
                         match {
                             mark.previous > roots.first_arg || mark.owned == 0 || mark.owned > input.struct_args.length -> false,
-                            mark.move_arg == mark.owned && input.struct_args[mark.owned - 1].seg_count != 0 && !remember_projection(flow, roots.parameters.projection_start, next, input.structural_param_count -| roots.first_param, index, mark.owned) ->
+                            mark.move_arg == mark.owned && input.struct_args[mark.owned - 1].seg_count != 0 && !remember_projection(flow, roots.parameters.projection_start, next, roots.end_param -| roots.first_param, index, mark.owned) ->
                                 false,
                             _ -> advance(input, roots, flow, next, end - 1)
                         }
@@ -891,7 +895,7 @@ public machine carry(
                                 target,
                                 carried,
                                 scan.jump_arg_place,
-                                input.structural_param_count -| roots.first_param
+                                roots.end_param -| roots.first_param
                             )
                         }
                     }
@@ -1905,7 +1909,7 @@ public machine branch_discards(
                     true
                 }
             };
-            let param_count: u64 = input.structural_param_count -| roots.first_param;
+            let param_count: u64 = roots.end_param -| roots.first_param;
             settled_branch && inherit(input, roots.first_param, next, param_count, program, base, block_index, false, yes, flow, @pending, settle_yes)
                 && inherit(input, roots.first_param, next, param_count, program, base, block_index, true, no, flow, @pending, settle_no)
         }
@@ -2026,7 +2030,7 @@ public machine return_discards(
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     mutable next: ParameterState;
-    let parameter_count: u64 = input.structural_param_count;
+    let parameter_count: u64 = roots.end_param;
     let last: u64 = input.block_ext_count -| 1;
     let returned: u64 = match structural_result && input.block_ext_count != 0 && last < input.block_exts.length && (input.block_exts[last].block_slot as u64) == block_index {
         true -> input.block_exts[last].term_source_place,

@@ -1,4 +1,3 @@
-use project_build/inputs/hosted_sources.omg;
 // Hosted console adapter for `omega source complexity`.
 // Mirrors `source-rust/application/src/commands/complexity/complexity.rs::run`:
 // compiles `<root.omg>` (and optional `--compare <baseline.omg>` sequentially)
@@ -65,7 +64,6 @@ data ComplexityWorkspace {
     roots: |planner|::EntryDeclarations;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
-    extraction: |publication_api|::ExtractionWorkspace;
 }
 
 data ComplexityBuffers [linear] {
@@ -374,18 +372,23 @@ machine analyze_checked_workspace(
     let outcome: SingleAnalysisOutcome = match publication {
         AnalysisPublication::Refused -> fail_analysis(),
         AnalysisPublication::Ready { selected_id, fingerprint, optimizations } -> {
-            match |publication_api|::extract_complexity(checked_ref, @mutable workspace.extraction) {
-                |publication_api|::Extraction::Invalid -> fail_analysis(),
-                |publication_api|::Extraction::Capacity -> {
-                    |diagnostics|::report_error("complexity machine table exceeds available storage", request.verbose);
-                    fail_analysis()
-                },
-                |publication_api|::Extraction::Names -> {
-                    |diagnostics|::report_error("could not store complete complexity machine names", request.verbose);
-                    fail_analysis()
-                },
-                |publication_api|::Extraction::Ready { count } ->
-                    analyze_extraction(request, effective_limit, selected_id, fingerprint, optimizations, count, workspace, buffers, report_text)
+            let paths: @[|publication_api|::ExtractionWorkspace] = |frontend|::complexity_paths(checked_ref);
+            match paths.length == 1 {
+                false -> fail_analysis(),
+                true ->
+                    match |publication_api|::extract_complexity(@paths[0]) {
+                        |publication_api|::Extraction::Invalid -> fail_analysis(),
+                        |publication_api|::Extraction::Capacity -> {
+                            |diagnostics|::report_error("complexity machine table exceeds available storage", request.verbose);
+                            fail_analysis()
+                        },
+                        |publication_api|::Extraction::Names -> {
+                            |diagnostics|::report_error("could not store complete complexity machine names", request.verbose);
+                            fail_analysis()
+                        },
+                        |publication_api|::Extraction::Ready { count } ->
+                            analyze_extraction(request, effective_limit, selected_id, fingerprint, optimizations, count, @paths[0], buffers, report_text)
+                    }
             }
         }
     };
@@ -399,7 +402,7 @@ machine analyze_extraction(
     fingerprint: [u8; 32],
     optimizations: [u8; 32],
     machine_count: u64,
-    workspace: @mutable ComplexityWorkspace,
+    extraction: @|publication_api|::ExtractionWorkspace,
     buffers: @mutable ComplexityBuffers,
     report_text: @mutable [u8]
 ) -> SingleAnalysisOutcome
@@ -415,18 +418,18 @@ machine analyze_extraction(
             mutable helper_bytes: [u8; 4096];
             match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_bytes[..]) {
                 |argv|::ArgumentRead::Ok { length as helper_length } -> {
-                    match helper_length <= helper_bytes.length && machine_count <= workspace.extraction.machine_ids.length && machine_count <= workspace.extraction.name_starts.length
-                            && machine_count <= workspace.extraction.name_lengths.length {
+                    match helper_length <= helper_bytes.length && machine_count <= extraction.machine_ids.length && machine_count <= extraction.name_starts.length
+                            && machine_count <= extraction.name_lengths.length {
                         false -> {
                             |stderr|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
                             helper_failed = true;
                         },
                         true -> {
                             let selected: |helpers|::Selection = |source_tools|::select_complexity_helper(
-                                @workspace.extraction.name_bytes[..],
-                                @workspace.extraction.machine_ids[..],
-                                @workspace.extraction.name_starts[..],
-                                @workspace.extraction.name_lengths[..],
+                                @extraction.name_bytes[..],
+                                @extraction.machine_ids[..],
+                                @extraction.name_starts[..],
+                                @extraction.name_lengths[..],
                                 machine_count,
                                 @helper_bytes[..helper_length]
                             );
@@ -460,7 +463,7 @@ machine analyze_extraction(
         false -> {}
     };
 
-    let outcome: SingleAnalysisOutcome = match helper_failed || machine_count > workspace.extraction.machines.length {
+    let outcome: SingleAnalysisOutcome = match helper_failed || machine_count > extraction.machines.length {
         true -> fail_analysis(),
         false -> {
             let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
@@ -468,17 +471,17 @@ machine analyze_extraction(
                 max_steps: effective_limit
             };
             let report: |complexity_rep|::ComplexityReport = |source_tools|::analyze_complexity_report(
-                @workspace.extraction.machines[..],
+                @extraction.machines[..],
                 machine_count,
-                @workspace.extraction.blocks[..],
-                @workspace.extraction.header_params[..],
-                @workspace.extraction.structural_params[..],
-                @workspace.extraction.operations[..],
-                @workspace.extraction.edges[..],
-                @workspace.extraction.scalar_args[..],
-                @workspace.extraction.view_args[..],
-                @workspace.extraction.cleanup_actions[..],
-                @workspace.extraction.cycle_blocks[..],
+                @extraction.blocks[..],
+                @extraction.header_params[..],
+                @extraction.structural_params[..],
+                @extraction.operations[..],
+                @extraction.edges[..],
+                @extraction.scalar_args[..],
+                @extraction.view_args[..],
+                @extraction.cleanup_actions[..],
+                @extraction.cycle_blocks[..],
                 has_entry,
                 entry_index,
                 entry_id,
@@ -495,9 +498,9 @@ machine analyze_extraction(
             );
             let rendered: |complexity_rep|::RenderedReport = |source_tools|::render_complexity_report_text(
                 @report,
-                @workspace.extraction.name_bytes[..],
-                @workspace.extraction.name_starts[..],
-                @workspace.extraction.name_lengths[..],
+                @extraction.name_bytes[..],
+                @extraction.name_starts[..],
+                @extraction.name_lengths[..],
                 |dynamic_buffer|::as_slice::<|complexity_rep|::PartialHelperEntry>(@buffers.partial_helpers),
                 report_text
             );
@@ -697,30 +700,37 @@ machine analyze_build_with_library_bytes(
                 @mutable slabs.query,
                 @mutable build_buffers
             );
-            let ready: bool8 = blocks? |project|::prepare_application(
-                command,
-                display_path,
-                logical_path,
-                plan_request,
-                build_res,
-                @workspace.build_inputs,
-                @mutable slabs.root,
-                @frontend_workspace.parsed,
-                @mutable workspace.runtime,
-                @workspace.publication_workspace,
-                inventory,
-                prefix,
-                target,
-                @mutable workspace.children,
-                library_bytes,
-                root,
-                @mutable workspace.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable workspace.bound,
-                @mutable build_buffers,
-                @mutable slabs.bound_checked
-            );
+            let ready: bool8 = match |frontend|::request_complexity(@mutable slabs.bound_checked) {
+                false -> {
+                    |diagnostics|::report_error("could not allocate complexity paths", request.verbose);
+                    false
+                },
+                true ->
+                    blocks? |project|::prepare_application(
+                        command,
+                        display_path,
+                        logical_path,
+                        plan_request,
+                        build_res,
+                        @workspace.build_inputs,
+                        @mutable slabs.root,
+                        @frontend_workspace.parsed,
+                        @mutable workspace.runtime,
+                        @workspace.publication_workspace,
+                        inventory,
+                        prefix,
+                        target,
+                        @mutable workspace.children,
+                        library_bytes,
+                        root,
+                        @mutable workspace.child,
+                        @mutable slabs.child,
+                        @mutable slabs.query,
+                        @mutable workspace.bound,
+                        @mutable build_buffers,
+                        @mutable slabs.bound_checked
+                    )
+            };
             |project|::release_build_buffers(move build_buffers);
             match ready {
                 false -> fail_analysis(),
@@ -767,29 +777,25 @@ machine check_product_and_analyze_with_slabs(
         |page_slabs|::Allocation::Failed -> fail_analysis(),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-            let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
-                |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
-                source,
-                logical_path,
-                prefix,
-                inventory,
-                @mutable workspace.build_inputs,
-                @mutable owned_pages,
-                frontend_workspace
-            );
-            let outcome: SingleAnalysisOutcome = match |project|::accepted(check) {
+            let outcome: SingleAnalysisOutcome = match |frontend|::request_complexity(frontend_workspace) {
                 false -> {
-                    |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
+                    |diagnostics|::report_error("could not allocate complexity paths", request.verbose);
                     fail_analysis()
                 },
                 true -> {
-                    match blocks? |source_owner|::direct(
+                    match blocks? |project|::check_direct_product(
+                            source,
+                            logical_path,
+                            display_path,
+                            prefix,
+                            inventory,
                             executable,
-                            |build_sources|::product_view(@workspace.build_inputs, @owned_pages.scratch.sources),
-                            |page_slabs|::slice_bytes(@owned_pages.product_pool),
+                            request.verbose,
+                            @mutable workspace.build_inputs,
+                            @mutable owned_pages,
                             @mutable workspace.children,
                             @mutable workspace.owner,
-                            request.verbose
+                            frontend_workspace
                         ) {
                         |source_owner|::Capture::Refused -> fail_analysis(),
                         |source_owner|::Capture::Captured { key } ->

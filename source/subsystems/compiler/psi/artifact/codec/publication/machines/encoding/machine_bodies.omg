@@ -2,7 +2,6 @@ use {wire}/codec_bytes.omg;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use publication/machines/encoding/block_encoding.omg;
 use publication/canonical_publish.omg as canon;
-use publication/machines/encoding/machine_signatures.omg;
 use publication/sections/tables/publication_lists.omg;
 use publication/machines/checks/structural_arguments.omg;
 
@@ -189,95 +188,81 @@ machine write_ranked_scc(
     }
 }
 
-machine write_machine_bodies(
+machine write_machine_body(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     semantic_out: @mutable [u8],
     offset: u64,
     machine_index: u64
 ) -> |codec_bytes|::WriteResult
-    requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    terminates by input.machine_count - machine_index
+    requires machine_index < input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
 {
-    let outcome: |codec_bytes|::WriteResult = match machine_index == input.machine_count {
-        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+    let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+    let calls: u64 = scratch.direct_call_count[machine_index];
+    let ext_exits: u64 = scratch.ext_exit_count[machine_index];
+    let outcome: |codec_bytes|::WriteResult = match calls > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
-            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
-            let calls: u64 = scratch.direct_call_count[machine_index];
-            let ext_exits: u64 = scratch.ext_exit_count[machine_index];
-            match calls > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS {
-                true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                _ -> {
-                    let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
-                    // Field 2: assembly_target_requirement = 0 (Any)
-                    let w1_tgt: |codec_bytes|::WriteResult = match spec_id_write_result.ok {
-                        true -> |codec_bytes|::write_byte(semantic_out, spec_id_write_result.next_pos, 0u8),
-                        _ -> spec_id_write_result
-                    };
-                    // Field 3: optional attachment (0 or 1 + u64 structural type ID)
-                    let w1a: |codec_bytes|::WriteResult = match w1_tgt.ok {
-                        false -> w1_tgt,
-                        true ->
-                            match spec.has_attachment {
-                                false -> |codec_bytes|::write_byte(semantic_out, w1_tgt.next_pos, 0u8),
-                                true -> {
-                                    let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, w1_tgt.next_pos, 1u8);
-                                    match wa.ok {
-                                        true -> |codec_bytes|::write_u64(semantic_out, wa.next_pos, spec.attachment_type),
-                                        _ -> wa
-                                    }
-                                }
+            let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
+            // Field 2: assembly_target_requirement = 0 (Any)
+            let w1_tgt: |codec_bytes|::WriteResult = match spec_id_write_result.ok {
+                true -> |codec_bytes|::write_byte(semantic_out, spec_id_write_result.next_pos, 0u8),
+                _ -> spec_id_write_result
+            };
+            // Field 3: optional attachment (0 or 1 + u64 structural type ID)
+            let w1a: |codec_bytes|::WriteResult = match w1_tgt.ok {
+                false -> w1_tgt,
+                true ->
+                    match spec.has_attachment {
+                        false -> |codec_bytes|::write_byte(semantic_out, w1_tgt.next_pos, 0u8),
+                        true -> {
+                            let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, w1_tgt.next_pos, 1u8);
+                            match wa.ok {
+                                true -> |codec_bytes|::write_u64(semantic_out, wa.next_pos, spec.attachment_type),
+                                _ -> wa
                             }
-                    };
-                    // Field 4: ranked_scc
-                    let w1b: |codec_bytes|::WriteResult = match w1a.ok {
-                        true -> write_ranked_scc(input, semantic_out, w1a.next_pos, spec),
-                        _ -> w1a
-                    };
-                    // Field 5: structural_places
-                    let w1p: |codec_bytes|::WriteResult = match w1b.ok {
-                        true -> |structural_arguments|::write_structural_places(input, semantic_out, w1b.next_pos, spec),
-                        _ -> w1b
-                    };
-                    // Field 6: block_entry_claims (0)
-                    let w1c: |codec_bytes|::WriteResult = match w1p.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, w1p.next_pos, 0u32),
-                        _ -> w1p
-                    };
-                    // Field 7: call_formations
-                    let write_result: |codec_bytes|::WriteResult = match w1c.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, w1c.next_pos, (calls + ext_exits) as u32),
-                        _ -> w1c
-                    };
-                    let w3_ops: |codec_bytes|::WriteResult = match write_result.ok {
-                        true -> |block_encoding|::write_call_formations_pass(input, semantic_out, write_result.next_pos, spec, false, 0u64),
-                        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
-                    };
-                    let call_formations_pass_write_result: |codec_bytes|::WriteResult = match w3_ops.ok {
-                        true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w3_ops.next_pos, spec, true, 0u64),
-                        _ -> w3_ops
-                    };
-                    // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
-                    let zero_u32s_write_result: |codec_bytes|::WriteResult = match call_formations_pass_write_result.ok {
-                        true -> |publication_lists|::write_zero_u32s(semantic_out, call_formations_pass_write_result.next_pos, 3u64),
-                        _ -> call_formations_pass_write_result
-                    };
-                    // Fields 11..12: entry + blocks
-                    let spec_write_result: |codec_bytes|::WriteResult = match zero_u32s_write_result.ok {
-                        true -> |block_encoding|::write_machine_blocks(input, @mutable scratch.calls, semantic_out, zero_u32s_write_result.next_pos, spec),
-                        _ -> zero_u32s_write_result
-                    };
-                    // Field 13: contract
-                    let spec_write_result_2: |codec_bytes|::WriteResult = match spec_write_result.ok {
-                        true -> |machine_signatures|::write_machine_signature(input, scratch, semantic_out, spec_write_result.next_pos, machine_index, spec),
-                        _ -> spec_write_result
-                    };
-                    match spec_write_result_2.ok {
-                        true -> write_machine_bodies(input, scratch, semantic_out, spec_write_result_2.next_pos, machine_index + 1u64),
-                        _ -> spec_write_result_2
+                        }
                     }
-                }
-            }
+            };
+            // Field 4: ranked_scc
+            let w1b: |codec_bytes|::WriteResult = match w1a.ok {
+                true -> write_ranked_scc(input, semantic_out, w1a.next_pos, spec),
+                _ -> w1a
+            };
+            // Field 5: structural_places
+            let w1p: |codec_bytes|::WriteResult = match w1b.ok {
+                true -> |structural_arguments|::write_structural_places(input, semantic_out, w1b.next_pos, spec),
+                _ -> w1b
+            };
+            // Field 6: block_entry_claims (0)
+            let w1c: |codec_bytes|::WriteResult = match w1p.ok {
+                true -> |codec_bytes|::write_u32(semantic_out, w1p.next_pos, 0u32),
+                _ -> w1p
+            };
+            // Field 7: call_formations
+            let write_result: |codec_bytes|::WriteResult = match w1c.ok {
+                true -> |codec_bytes|::write_u32(semantic_out, w1c.next_pos, (calls + ext_exits) as u32),
+                _ -> w1c
+            };
+            let w3_ops: |codec_bytes|::WriteResult = match write_result.ok {
+                true -> |block_encoding|::write_call_formations_pass(input, semantic_out, write_result.next_pos, spec, false, 0u64),
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            };
+            let call_formations_pass_write_result: |codec_bytes|::WriteResult = match w3_ops.ok {
+                true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w3_ops.next_pos, spec, true, 0u64),
+                _ -> w3_ops
+            };
+            // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
+            let zero_u32s_write_result: |codec_bytes|::WriteResult = match call_formations_pass_write_result.ok {
+                true -> |publication_lists|::write_zero_u32s(semantic_out, call_formations_pass_write_result.next_pos, 3u64),
+                _ -> call_formations_pass_write_result
+            };
+            // Fields 11..12: entry + blocks
+            let spec_write_result: |codec_bytes|::WriteResult = match zero_u32s_write_result.ok {
+                true -> |block_encoding|::write_machine_blocks(input, @mutable scratch.calls, semantic_out, zero_u32s_write_result.next_pos, spec),
+                _ -> zero_u32s_write_result
+            };
+            spec_write_result
         }
     };
     outcome

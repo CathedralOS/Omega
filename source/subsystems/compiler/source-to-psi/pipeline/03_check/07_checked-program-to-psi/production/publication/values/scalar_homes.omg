@@ -93,7 +93,7 @@ machine scalar_home(
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
     let outcome: |block_state|::MachineBlockState = match {
         base.op != |lowered_ir|::OP_LOAD_LOCAL && base.op != |lowered_ir|::OP_PARAM -> invalid,
-        base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 || local >= arenas.local_places.length || local >= arenas.local_val.length ->
+        base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 || !|arenas_mod|::contains_local(arenas, local) ->
             invalid,
         |lowered_ir|::locals_at(program, local).type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, source - 1))) ->
             invalid,

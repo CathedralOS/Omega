@@ -1,4 +1,4 @@
-use borrows/value_storage.omg;
+use {lowered_program_names}/reference_storage.omg as value_storage;
 use invocations/call_progress.omg as s6_call_progress;
 use fixture_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
@@ -106,11 +106,17 @@ public machine test_sparse_call_tables_grow_past_initial_limits()
     crashes? Trap
 {
     mutable graph: |s6_call_progress|::CallGraph = s06_test_make_call_graph(2u64);
+    // Tail targets and the earlier block chain survive growth for a later body.
+    |s6_call_progress|::record_site(@mutable graph, 1u64, 0u64, 1u64, true);
+    |s6_call_progress|::record_site(@mutable graph, 1u64, 0u64, 1u64, false);
     require_ok(|s6_call_progress|::call_graph_prepare(@mutable graph, 2u64, 131073u64, 262145u64, 1u64));
-    require_ok(graph.callees.keys.length > 262144u64 && graph.tail_callers.keys.length > 131072u64);
-    |s6_call_progress|::record_site(@mutable graph, 0u64, 1u64, 131072u64, 262144u64, true);
+    require_ok(|s6_call_progress|::block_call_callee_at(@graph, 0u64) == 1u32 && |s6_call_progress|::block_call_callee_at(@graph, 1u64) == 1u32);
+    require_ok(|s6_call_progress|::tail_caller_at(@graph, 1u64) == 2u32 && |s6_call_progress|::tail_callee_at(@graph, 1u64) == 1u32);
+    require_ok(|s6_call_progress|::block_call_head_at(@graph, 1u64) == 2u32 && |s6_call_progress|::block_call_next_at(@graph, 1u64) == 1u32);
+    require_ok(graph.block_call_callee.length > 262144u64 && graph.tail_callers.keys.length > 131072u64);
+    |s6_call_progress|::record_site(@mutable graph, 0u64, 1u64, 131072u64, true);
     require_ok(!graph.overflowed);
-    require_ok(|s6_call_progress|::callee_at(@graph, 262144u64) == 2u32 && |s6_call_progress|::callee_at(@graph, 262143u64) == 0u32);
+    require_ok(|s6_call_progress|::block_call_callee_at(@graph, 2u64) == 2u32 && |s6_call_progress|::block_call_head_at(@graph, 131072u64) == 3u32);
     require_ok(|s6_call_progress|::tail_caller_at(@graph, 131072u64) == 1u32 && |s6_call_progress|::tail_caller_at(@graph, 131071u64) == 0u32);
     |s6_call_progress|::call_graph_release(move graph);
 }

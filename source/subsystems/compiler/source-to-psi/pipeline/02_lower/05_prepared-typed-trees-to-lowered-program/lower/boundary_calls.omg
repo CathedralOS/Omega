@@ -197,27 +197,47 @@ machine find_application(
     member: u32,
     first: u32,
     count: u32,
+    prefix: u64,
     remaining: u64
 ) -> u64
     terminates by remaining
 {
-    let outcome: u64 = match remaining == 0 {
+    let outcome: u64 = match remaining == 0 || remaining <= prefix {
         true -> 0,
         false -> {
             let previous: |frozen|::BoundaryApplication = |frozen|::boundary_application_at(facts, remaining - 1);
             let tuple: StaticArgument = read_type(@facts.pool, previous.member_arguments);
             match previous.symbol == member && tuple.high == count && same_arguments(@facts.pool, tuple.low as u64, first as u64, count as u64) {
                 true -> remaining,
-                false -> find_application(facts, member, first, count, remaining - 1)
+                false -> find_application(facts, member, first, count, prefix, remaining - 1)
             }
         }
     };
     outcome
 }
 
-// While bodies stream, typed applications grow upwards and pending contracts
-// grow downwards. Once the typed prefix is final, publish dense one-based IDs.
+// A prepared program already has the complete typed prefix. Closed generic
+// applications receive their final IDs on first use, before body retirement.
 const LAST_APPLICATION: u64 = 4294967295u64;
+
+public machine freeze_catalog(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        program.type_catalog_ready -> program.typed_boundary_count == typed.boundary_count && program.types.symbol_count == (resolved.symbol_count as u64),
+        !|freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64) -> false,
+        _ -> {
+            program.type_catalog_ready = true;
+            program.typed_boundary_count = typed.boundary_count;
+            true
+        }
+    };
+    outcome
+}
 
 public machine bind(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -238,15 +258,14 @@ public machine bind(
     let parent: u64 = (owner as u64) -| 1;
     let limit: u64 = (first as u64) + (count as u64);
     let parameters: |location|::PageHandleSpan = |symbols|::type_parameters_get(resolved, member);
-    // IR-only resets can leave the preceding projection's frozen catalogue.
-    // Pending tuples have no symbol prefix until finish freezes this program.
-    match program.types.symbol_count != 0 {
-        true -> |frozen|::lowered_types_clear(@mutable program.types),
-        false -> {}
-    };
+    let ready: bool8 = freeze_catalog(resolved, typed, program);
     let start: u32 = program.types.pool.args_count;
     let before: u32 = program.types.pool.count;
     let outcome: u32 = match {
+        !ready -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
+            0
+        },
         symbol == 0 || symbol > resolved.symbol_count || |symbols|::symbol_kind_get(resolved, member) != |symbols|::KIND_STATE || owner == 0 || owner > resolved.symbol_count || |symbols|::symbol_kind_get(resolved, parent) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(resolved, parent) ->
             0,
         !|prepared_source|::has_sym_flag_bits(prepared, symbol, |prepared_source|::SYM_FLAG_BOUNDARY_CONTRACT) || signature != |types|::sym_types_get(typed, member) || |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != arity || result_type == 0 || |types|::type_data_c(@typed.pool, signature) != result_type ->
@@ -255,12 +274,18 @@ public machine bind(
             0,
         !collect(resolved, typed, prepared, symbol, (parameters.start.arena_index - 1) as u64, first as u64, count as u64, program) -> 0,
         _ -> {
-            let prior: u64 = find_application(@program.types, symbol, start, count, program.types.boundary_count);
+            let prior: u64 = find_application(@program.types, symbol, start, count, program.typed_boundary_count, program.types.boundary_count);
             match {
                 prior > 0 && prior <= LAST_APPLICATION -> {
                     program.types.pool.args_count = start;
                     program.types.pool.count = before;
-                    (LAST_APPLICATION - (prior - 1)) as u32
+                    prior as u32
+                },
+                program.wave_end != 0 -> {
+                    program.types.pool.args_count = start;
+                    program.types.pool.count = before;
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+                    0
                 },
                 _ -> {
                     let tuple: u32 = append_type(
@@ -273,12 +298,16 @@ public machine bind(
                         }
                     );
                     let index: u64 = program.types.boundary_count;
+                    let application: u32 = match index < LAST_APPLICATION {
+                        true -> (index + 1u64) as u32,
+                        false -> 0u32
+                    };
                     match {
-                        tuple == 0 || index >= LAST_APPLICATION -| typed.boundary_count || !|frozen|::push_boundary_application(@mutable program.types, |frozen|::BoundaryApplication { symbol: symbol, signature: signature, member_arguments: tuple,.. }) -> {
+                        tuple == 0 || application == 0 || !|frozen|::set_boundary_owner(@mutable program.types, member, owner) || !|frozen|::push_boundary_application(@mutable program.types, |frozen|::BoundaryApplication { symbol: symbol, signature: signature, member_arguments: tuple,.. }) -> {
                             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
                             0
                         },
-                        _ -> (LAST_APPLICATION -| index) as u32
+                        _ -> application
                     }
                 }
             }
@@ -312,135 +341,6 @@ public machine bind(
                         false
                     },
                     _ -> collect(resolved, typed, prepared, symbol, formal + 1, index +| 1, remaining - 1, program)
-                }
-            }
-        };
-        outcome
-    }
-}
-
-public machine finish(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |lowered_program|::LoweredProgram
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let count: u64 = program.types.boundary_count;
-    let instruction_count: u64 = program.inst_count as u64;
-    let outcome: bool8 = match {
-        count == 0 || program.types.symbol_count != 0 -> |freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64),
-        count > LAST_APPLICATION || typed.boundary_count > LAST_APPLICATION - count -> false,
-        _ ->
-            match |frozen|::lowered_types_create() {
-                |frozen|::LoweredTypesCreateOutcome::Failed -> false,
-                |frozen|::LoweredTypesCreateOutcome::Ok { types as fresh } -> {
-                    let pending: |frozen|::LoweredTypes = replace(@mutable program.types, move fresh);
-                    let freeze_succeeded: bool8 = |freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64)
-                        && publish(resolved, @pending, @mutable program.types, 0, count) && relocate(
-                        |lowered_program|::insts_mut_slice(program),
-                        instruction_count,
-                        typed.boundary_count,
-                        count
-                    );
-                    |frozen|::lowered_types_release(move pending);
-                    freeze_succeeded
-                }
-            }
-    };
-    outcome
-
-    machine replace(
-        output: @mutable |frozen|::LoweredTypes,
-        fresh: |frozen|::LoweredTypes
-    ) -> |frozen|::LoweredTypes {
-        let pending: |frozen|::LoweredTypes = move $output;
-        $output = move fresh;
-        move pending
-    }
-
-    machine publish(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        pending: @|frozen|::LoweredTypes,
-        output: @mutable |frozen|::LoweredTypes,
-        index: u64,
-        count: u64
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        requires index <= count
-        terminates by count - index
-    {
-        let outcome: bool8 = match index == count {
-            true -> true,
-            false -> {
-                mutable row: |frozen|::BoundaryApplication = |frozen|::boundary_application_at(pending, index);
-                let member: u64 = (row.symbol as u64) -| 1;
-                let owner: u32 = |symbols|::symbol_parent_get(resolved, member);
-                mutable tuple: StaticArgument = read_type(@pending.pool, row.member_arguments);
-                let start: u32 = output.pool.args_count;
-                match {
-                    !copy_arguments(@pending.pool, @mutable output.pool, tuple.low as u64, tuple.high as u64) -> false,
-                    _ -> {
-                        tuple.low = start;
-                        row.member_arguments = append_type(@mutable output.pool, tuple);
-                        match row.member_arguments != 0 && |frozen|::set_boundary_owner(output, member, owner) && |frozen|::push_boundary_application(
-                                output,
-                                row
-                            ) {
-                            false -> false,
-                            true -> publish(resolved, pending, output, index + 1, count)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine copy_arguments(
-        source: @|frozen|::TypePool,
-        output: @mutable |frozen|::TypePool,
-        first: u64,
-        remaining: u64
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            first >= source.args_count as u64 || !append_argument(output, read_type(source, |frozen|::pool_arg_at(source, first))) -> false,
-            _ -> copy_arguments(source, output, first +| 1, remaining - 1)
-        };
-        outcome
-    }
-
-    machine relocate(
-        instructions: @mutable [|lowered_program|::LoweredInst],
-        remaining: u64,
-        prefix: u64,
-        count: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            remaining > instructions.length || count > LAST_APPLICATION || prefix > LAST_APPLICATION -> false,
-            instructions[remaining - 1].op != |lowered_program|::OP_BOUNDARY_CALL -> relocate(instructions, remaining - 1, prefix, count),
-            _ -> {
-                let application: u64 = instructions[remaining - 1].arg_a as u64;
-                match {
-                    application > LAST_APPLICATION - count -> {
-                        let target: u64 = prefix +| (LAST_APPLICATION -| application) +| 1;
-                        match target > LAST_APPLICATION {
-                            true -> false,
-                            false -> {
-                                instructions[remaining - 1].arg_a = target as u32;
-                                relocate(instructions, remaining - 1, prefix, count)
-                            }
-                        }
-                    },
-                    application == 0 || application > prefix -> false,
-                    _ -> relocate(instructions, remaining - 1, prefix, count)
                 }
             }
         };

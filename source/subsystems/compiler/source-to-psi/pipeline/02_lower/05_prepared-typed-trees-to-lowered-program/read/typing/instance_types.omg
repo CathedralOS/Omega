@@ -1177,6 +1177,8 @@ machine argument_constant(
                 |typed_syntax_side_table|::FixedArrayLength::Literal { value } -> |prepared_syntax_side_table|::const_uint(value),
                 _ -> |prepared_syntax_side_table|::const_none()
             },
+        !|prepared_syntax_side_table|::valid_operand_extents(|prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, position) as u64, prepared.specs.count as u64) ->
+            |prepared_syntax_side_table|::const_none(),
         _ -> |prepared_syntax_side_table|::get_sym_const(prepared, |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, position))
     };
     outcome

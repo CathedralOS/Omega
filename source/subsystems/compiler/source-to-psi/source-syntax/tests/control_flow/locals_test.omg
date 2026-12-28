@@ -598,8 +598,10 @@ public machine test_statement_handles_across_machine_bodies()
 
             // Leave one free slot for two statements. The refused sequence must
             // rewind both pages before the retry with two slots.
+            check(file.roots.tables.statements.statements.length <= 4294967295u64);
             let capacity: u32 = file.roots.tables.statements.statements.length as u32;
-            check(capacity >= 512 && file.roots.tables.statements.handles.length == (capacity as u64));
+            check(capacity >= 512);
+            check(file.roots.tables.statements.handles.length == (capacity as u64));
             file.roots.tables.statements.count = capacity - 1u32;
             file.roots.tables.statements.handle_count = capacity - 1u32;
             check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
@@ -610,9 +612,9 @@ public machine test_statement_handles_across_machine_bodies()
             check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
             check(file.roots.tables.statements.count == capacity && file.roots.tables.statements.handle_count == capacity);
             check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 2);
-            check(|flow|::stmt_handles_get(@file.roots.tables.statements, (capacity as u64) - 2).arena_index == capacity - 1u32 && |flow|::stmt_handles_get(
+            check(|flow|::stmt_handles_get(@file.roots.tables.statements, (capacity - 2u32) as u64).arena_index == capacity - 1u32 && |flow|::stmt_handles_get(
                 @file.roots.tables.statements,
-                (capacity as u64) - 1
+                (capacity - 1u32) as u64
             ).arena_index == capacity);
             |syntax|::parsed_text_release(move file);
         }
@@ -659,7 +661,8 @@ public machine test_operator_span_at_the_end_of_the_expression_page()
             check(scan.status == |lexer|::OK);
             let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
             let capacity: u64 = file.roots.tables.expressions.nodes.length;
-            check(capacity >= 4096 && file.roots.tables.expressions.spans.length == capacity);
+            check(capacity >= 4096);
+            check(file.roots.tables.expressions.spans.length == capacity);
 
             // Both operands fit. If the binary node does not, retrying the
             // statement must be able to reuse both slots.
