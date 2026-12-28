@@ -778,6 +778,7 @@ fn prepare_issued_program<Publisher>(
         },
     )?;
     Ok(crate::NativeProgram {
+        retain_object_readback: false,
         terminal,
         policy_source,
         suppliers: components,

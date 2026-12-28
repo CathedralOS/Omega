@@ -18,6 +18,7 @@ pub(crate) struct NativeCompileRequest<'request> {
     pub(crate) suppliers: &'request super::inputs::components::VerifiedSuppliers, // Sorted by `PackageKeyIdentity` for binary search.
     /// Retain original stage inputs for explicitly requested correspondence audits.
     pub retain_native_stage_inputs: bool,
+    pub retain_object_readback: bool,
     pub private_entry_ram: &'request [psi_entry_memory::PrivateEntryRamInitialization],
     pub installation_assumptions:
         &'request [installation_conditions::InstallationEnvironmentAssumption],

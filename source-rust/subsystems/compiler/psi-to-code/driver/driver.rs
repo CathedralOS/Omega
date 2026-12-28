@@ -144,6 +144,7 @@ pub(crate) fn compile(
                 .clone(),
             image_request: request.image_request.clone(),
             retain_native_stage_inputs: false,
+            retain_object_readback: false,
             scalar_receipts: &mut receipts,
         };
         let image = compile_once(
@@ -553,6 +554,7 @@ fn produce_inner(
                     optimization_selections: optimizations,
                     budget: request::native_optimization_budget(),
                     retain_native_stage_inputs: request.retain_native_stage_inputs,
+                    retain_object_readback: request.retain_object_readback,
                 };
                 register::plan(
                     artifact,

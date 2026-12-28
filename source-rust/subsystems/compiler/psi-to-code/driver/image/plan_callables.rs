@@ -22,6 +22,7 @@ pub struct NativeProgramPlanningRequest<'request, 'proposal, 'contract> {
     pub optimization_selections: &'contract optimization_core::PostTerminalOptimizationSelections,
     pub budget: optimization_core::OptimizationWorkBudget,
     pub retain_native_stage_inputs: bool,
+    pub retain_object_readback: bool,
 }
 
 pub struct CallableTargetProduct {
