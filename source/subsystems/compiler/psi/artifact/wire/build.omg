@@ -30,6 +30,7 @@ use codecs/structural/structural_stores_test.omg as store_tests;
 use codecs/storage/element_view_reads_test.omg as view_read_tests;
 use codecs/storage/establish_reference_test.omg as reference_tests;
 use verification/operation_evidence_test.omg as evidence_tests;
+use verification/oracle_bitstream/oracle_bitstream_test.omg as oracle_tests;
 use codecs/sections/contracts/provider_and_schema_catalog_test.omg as provider_schema_tests;
 use codecs/sections/calling/tail_application_catalog_test.omg as tail_catalog_tests;
 use codecs/sections/contracts/proof_and_crash_catalog_test.omg as proof_crash_tests;
@@ -100,6 +101,7 @@ machine build(
     _ = builder.tests.group::<|view_read_tests|::ElementViewReadTests::run>();
     _ = builder.tests.group::<|reference_tests|::EstablishReferenceTests::run>();
     _ = builder.tests.group::<|evidence_tests|::OperationEvidenceTests::run>();
+    _ = builder.tests.group::<|oracle_tests|::OracleBitstreamTests::run>();
     _ = builder.tests.group::<|provider_schema_tests|::ProviderAndSchemaCatalogTests::run>();
     _ = builder.tests.group::<|tail_catalog_tests|::TailApplicationCatalogTests::run>();
     _ = builder.tests.group::<|proof_crash_tests|::ProofAndCrashCatalogTests::run>();

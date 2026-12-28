@@ -369,11 +369,12 @@ public machine goal_matches(
     expected: @|integer|::Payload
 ) -> bool8 {
     let offset: u64 = link.start;
+    let end: u64 = link.goal_end;
     let count: u64 = expected.cursor.next_pos;
     transition {
         link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false,
-        !expected.cursor.ok || count == 0 || offset > link.fingerprint_start || count > link.fingerprint_start - offset || count > expected.bytes.length ->
+        !expected.cursor.ok || count == 0 || offset == 0 || end > section.length || offset >= end || (end - offset) != count || count > expected.bytes.length ->
             false,
-        _ -> same(@section[offset..offset + count], @expected.bytes[..count], 0)
+        _ -> same(@section[offset..end], @expected.bytes[..count], 0)
     }
 }

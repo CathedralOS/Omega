@@ -1,10 +1,12 @@
-// operation_bounds.rs::operation_safety_goal on a suffix [start..].
-// Its end is the measurement just before the subslice, not the lower
-// bound established by a guard. Keep the live value on both conjuncts.
+// operation_bounds.rs::operation_safety_goal on a suffix [start..] or range
+// [start..end]. Emits canonical Oracle-PCC v3 (`PSIOEVD\0` format 3) goals and proofs.
 use publication/canonical_publish.omg as publish;
 use integer_evidence.omg as integer;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as synth;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {wire}/codec_bytes.omg as bytes;
 
 use publication/declaration_tags.omg as access;
@@ -13,9 +15,6 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 
-// The preceding operation supplies both the end and the exact descriptor.
-// Reuse its argument row so the measurement and suffix cannot select
-// distinct views. Only whole shared element views are supported here.
 public machine element_suffix(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
@@ -32,9 +31,6 @@ public machine element_suffix(
     view_subslice(input, machine_id, producer, false, source, storage, descriptor, obligation, start, length, length, offset, extent, extent)
 }
 
-// Publish a borrowed byte-sequence or element-view subslice `[start..end]`,
-// including suffixes where `end == length`. The immediately preceding
-// measurement supplies `length` and the exact source argument row.
 public machine view_subslice(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
@@ -81,8 +77,8 @@ public machine view_subslice_guarded(
         true -> |operations|::OP_BYTE_SEQUENCE_SUBSLICE,
         false -> |operations|::OP_ELEMENT_VIEW_SUBSLICE
     };
-    let mutable_view: bool8 = descriptor > 0 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length && input.structural_types[descriptor - 1].has_target_access
-        && input.structural_types[descriptor - 1].target_access == |access|::ACCESS_MUTABLE_BORROW;
+    let mutable_view: bool8 = descriptor > 0u64 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length && input.structural_types[descriptor - 1u64].has_target_access
+        && input.structural_types[descriptor - 1u64].target_access == |access|::ACCESS_MUTABLE_BORROW;
     let expected_access: u8 = match mutable_view {
         true -> |access|::ACCESS_MUTABLE_BORROW,
         false -> |access|::ACCESS_SHARED_BORROW
@@ -96,31 +92,31 @@ public machine view_subslice_guarded(
             compatible_byte(input, descriptor, expected_access, result_multiplicity) && (storage == descriptor || (mutable_view && compatible_byte(
                 input,
                 storage,
-                0,
+                0u8,
                 |access|::MULTIPLICITY_UNRESTRICTED
             ))),
         false -> compatible(input, storage, descriptor, mutable_view)
     };
     let outcome: u64 = match {
-        operation == 0 || operation >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
-        source == 0 || source > input.structural_place_count || source > input.structural_places.length -> 0,
-        !shape_ok || !source_type(input, source, storage, descriptor, mutable_view) -> 0,
+        operation == 0u64 || operation >= input.ops.length || item == 0u64 || item >= input.struct_ops.length -> 0u64,
+        source == 0u64 || source > input.structural_place_count || source > input.structural_places.length -> 0u64,
+        !shape_ok || !source_type(input, source, storage, descriptor, mutable_view) -> 0u64,
         _ -> {
-            let previous: |scalar|::ScalarOperation = input.ops[operation - 1];
-            let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1];
+            let previous: |scalar|::ScalarOperation = input.ops[operation - 1u64];
+            let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1u64];
             let first: u64 = measure.first_a as u64;
             match {
-                previous.kind != |publish|::OP_STRUCTURAL_DISPATCH || previous.constant != item - 1 || previous.id == 0 || previous.id >= producer -> 0,
-                previous.result.id != length || !|scalar|::same_type(previous.result.scalar_type, |scalar|::unsigned_type(64)) -> 0,
-                measure.op_tag != expected_measure || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0,
-                measure.count_a != 1 || first >= input.struct_arg_count || first >= input.struct_args.length -> 0,
-                input.struct_args[first].place_id != source || input.struct_args[first].seg_count != 0 || input.struct_args[first].access != expected_access ->
-                    0,
+                previous.kind != |publish|::OP_STRUCTURAL_DISPATCH || previous.constant != item - 1u64 || previous.id == 0u64 || previous.id >= producer -> 0u64,
+                previous.result.id != length || !|scalar|::same_type(previous.result.scalar_type, |scalar|::unsigned_type(64u16)) -> 0u64,
+                measure.op_tag != expected_measure || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0u64,
+                measure.count_a != 1u32 || first >= input.struct_arg_count || first >= input.struct_args.length -> 0u64,
+                input.struct_args[first].place_id != source || input.struct_args[first].seg_count != 0u32 || input.struct_args[first].access != expected_access ->
+                    0u64,
                 _ -> {
                     let count: u64 = input.evidence_seal_count;
                     let used: u64 = input.evidence_payload_len;
                     match push_range_guarded(input, machine_id, obligation, start, end, length, offset, limit, extent, guarded) {
-                        false -> 0,
+                        false -> 0u64,
                         true -> {
                             let id: u64 = |publish|::push_structural_home(
                                 input,
@@ -130,9 +126,9 @@ public machine view_subslice_guarded(
                                 subslice_tag,
                                 start,
                                 measure.first_a,
-                                1
+                                1u32
                             );
-                            match id == 0 {
+                            match id == 0u64 {
                                 true -> {
                                     input.evidence_seal_count = count;
                                     input.evidence_payload_len = used;
@@ -153,8 +149,6 @@ public machine view_subslice_guarded(
     outcome
 }
 
-// A formal stores the slice type. A temporary produced by a previous
-// view operation stores the reference descriptor instead.
 machine source_type(
     input: @|publish|::CanonicalPublishInput,
     source: u64,
@@ -166,15 +160,15 @@ machine source_type(
         true -> |access|::ACCESS_MUTABLE_BORROW,
         false -> |access|::ACCESS_SHARED_BORROW
     };
-    let outcome: bool8 = match source > 0 && source <= input.structural_place_count && source <= input.structural_places.length {
+    let outcome: bool8 = match source > 0u64 && source <= input.structural_place_count && source <= input.structural_places.length {
         false -> false,
         true -> {
-            let row: |publish|::PublishedStructuralPlace = input.structural_places[source - 1];
+            let row: |publish|::PublishedStructuralPlace = input.structural_places[source - 1u64];
             match {
                 row.place_id != source -> false,
                 row.kind.tag == |places|::PLACE_OPERATION_RESULT -> row.kind.id_b == descriptor,
                 row.kind.tag != |places|::PLACE_PARAMETER || input.structural_param_count > input.structural_params.length -> false,
-                _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0)
+                _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0u64)
             }
         }
     };
@@ -193,7 +187,7 @@ machine source_type(
         transition {
             index == rows.length -> false,
             rows[index].place_id == source -> rows[index].structural_type == storage && rows[index].access == expected_access,
-            _ -> parameter(rows, source, storage, expected_access, index + 1)
+            _ -> parameter(rows, source, storage, expected_access, index + 1u64)
         }
     }
 }
@@ -204,11 +198,11 @@ machine compatible_byte(
     expected_access: u8,
     expected_multiplicity: u8
 ) -> bool8 {
-    let outcome: bool8 = match storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length {
+    let outcome: bool8 = match storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length {
         true -> false,
         false -> {
-            let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            view.id == storage && view.shape_tag == |types|::TAG_BYTE_SEQUENCE && view.has_target_access == (expected_access != 0) && view.target_access == expected_access
+            let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1u64];
+            view.id == storage && view.shape_tag == |types|::TAG_BYTE_SEQUENCE && view.has_target_access == (expected_access != 0u8) && view.target_access == expected_access
                 && view.multiplicity == expected_multiplicity && !view.owns_linear_claim
         }
     };
@@ -230,14 +224,14 @@ machine compatible(
         false -> |access|::MULTIPLICITY_UNRESTRICTED
     };
     let outcome: bool8 = match {
-        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
-        descriptor == 0 || descriptor > input.structural_type_count || descriptor > input.structural_types.length -> false,
+        storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
+        descriptor == 0u64 || descriptor > input.structural_type_count || descriptor > input.structural_types.length -> false,
         _ -> {
-            let base: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[descriptor - 1];
+            let base: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1u64];
+            let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[descriptor - 1u64];
             base.id == storage && base.shape_tag == |types|::TAG_ELEMENT_VIEW && (!base.has_target_access || base.target_access == expected_access)
                 && view.id == descriptor && view.shape_tag == |types|::TAG_ELEMENT_VIEW && view.has_target_access && view.target_access == expected_access
-                && view.multiplicity == expected_mult && !view.owns_linear_claim && view.target_type > 0 && view.target_type < storage && view.target_type < descriptor
+                && view.multiplicity == expected_mult && !view.owns_linear_claim && view.target_type > 0u64 && view.target_type < storage && view.target_type < descriptor
                 && view.target_type == base.target_type
         }
     };
@@ -266,25 +260,26 @@ public machine push_suffix_guarded(
     extent: |integer|::OperandFact,
     guarded: bool8
 ) -> bool8 {
-    let upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
-    let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+    let upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0i128, 18446744073709551615i128);
+    let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0i128, 18446744073709551615i128);
     let interval_ok: bool8 = upper.known && lower.known && !lower.constant && upper.endpoint <= lower.endpoint;
     let outcome: bool8 = match {
-        machine_id == 0 || obligation == 0 || start == 0 || length == 0 || start == length -> false,
+        machine_id == 0u64 || obligation == 0u64 || start == 0u64 || length == 0u64 || start == length -> false,
         !interval_ok && !guarded -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
         _ -> {
             mutable payload: |integer|::Payload;
-            payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-            payload.carrier = |scalar|::unsigned_type(64);
+            payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+            payload.carrier = |scalar|::unsigned_type(64u16);
             payload.left = start;
             payload.right = length;
-            match interval_ok {
-                true -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower),
-                false -> encode_guarded_suffix(@mutable payload, input.evidence_seal_count + 1)
+            let identity: u64 = input.evidence_seal_count + 1u64;
+            let ok: bool8 = match interval_ok {
+                true -> encode_suffix_interval(@mutable payload, start, length, identity, upper, lower),
+                false -> encode_guarded_suffix(@mutable payload, start, length, identity)
             };
             let used: u64 = payload.cursor.next_pos;
-            match payload.cursor.ok && used <= payload.bytes.length {
+            match ok && payload.cursor.ok && used <= payload.bytes.length {
                 true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                 false -> false
             }
@@ -321,26 +316,27 @@ public machine push_range_guarded(
 ) -> bool8 {
     let outcome: bool8 = match {
         end == length -> push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, guarded),
-        machine_id == 0 || obligation == 0 || start == 0 || end == 0 || length == 0 || start == length -> false,
+        machine_id == 0u64 || obligation == 0u64 || start == 0u64 || end == 0u64 || length == 0u64 || start == length -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
         start == end -> {
-            let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
-            let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+            let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0i128, 18446744073709551615i128);
+            let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0i128, 18446744073709551615i128);
             let interval_ok: bool8 = end_upper.known && len_lower.known && !len_lower.constant && end_upper.endpoint <= len_lower.endpoint;
             match !interval_ok && !guarded {
                 true -> false,
                 false -> {
                     mutable payload: |integer|::Payload;
-                    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-                    payload.carrier = |scalar|::unsigned_type(64);
+                    payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+                    payload.carrier = |scalar|::unsigned_type(64u16);
                     payload.left = start;
                     payload.right = length;
-                    match interval_ok {
-                        true -> encode_empty_range(@mutable payload, input.evidence_seal_count + 1, end_upper, len_lower),
-                        false -> encode_guarded_empty_range(@mutable payload, input.evidence_seal_count + 1)
+                    let identity: u64 = input.evidence_seal_count + 1u64;
+                    let ok: bool8 = match interval_ok {
+                        true -> encode_empty_range(@mutable payload, start, length, identity, end_upper, len_lower),
+                        false -> encode_guarded_empty_range(@mutable payload, start, length, identity)
                     };
                     let used: u64 = payload.cursor.next_pos;
-                    match payload.cursor.ok && used <= payload.bytes.length {
+                    match ok && payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                         false -> false
                     }
@@ -348,26 +344,27 @@ public machine push_range_guarded(
             }
         },
         _ -> {
-            let start_upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
-            let end_lower: |integer|::Witness = |integer|::checked_endpoint(limit, false, 0, 18446744073709551615i128);
-            let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
-            let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+            let start_upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0i128, 18446744073709551615i128);
+            let end_lower: |integer|::Witness = |integer|::checked_endpoint(limit, false, 0i128, 18446744073709551615i128);
+            let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0i128, 18446744073709551615i128);
+            let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0i128, 18446744073709551615i128);
             let interval_ok: bool8 = start_upper.known && end_lower.known && end_upper.known && len_lower.known && !len_lower.constant && end_lower.constant == end_upper.constant
                 && start_upper.endpoint <= end_lower.endpoint && end_upper.endpoint <= len_lower.endpoint;
             match !interval_ok && !guarded {
                 true -> false,
                 false -> {
                     mutable payload: |integer|::Payload;
-                    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-                    payload.carrier = |scalar|::unsigned_type(64);
+                    payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+                    payload.carrier = |scalar|::unsigned_type(64u16);
                     payload.left = start;
                     payload.right = length;
-                    match interval_ok {
-                        true -> encode_range(@mutable payload, input.evidence_seal_count + 1, start, end, length, start_upper, end_lower, end_upper, len_lower),
-                        false -> encode_guarded_range(@mutable payload, input.evidence_seal_count + 1, start, end, length)
+                    let identity: u64 = input.evidence_seal_count + 1u64;
+                    let ok: bool8 = match interval_ok {
+                        true -> encode_range(@mutable payload, identity, start, end, length, start_upper, end_lower, end_upper, len_lower),
+                        false -> encode_guarded_range(@mutable payload, identity, start, end, length)
                     };
                     let used: u64 = payload.cursor.next_pos;
-                    match payload.cursor.ok && used <= payload.bytes.length {
+                    match ok && payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                         false -> false
                     }
@@ -378,74 +375,85 @@ public machine push_range_guarded(
     outcome
 }
 
+machine push_u64_cmp(
+    arena: @mutable |terms|::CompactTermArena,
+    left_id: u64,
+    right_id: u64,
+    equality: bool8
+) -> u32 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let l_h: u32 = |integer|::push_scalar_term(arena, u64_type, left_id, 0i128);
+    let r_h: u32 = |integer|::push_scalar_term(arena, u64_type, right_id, 0i128);
+    let kind: u8 = match equality {
+        true -> |terms|::PROP_EQUAL,
+        false -> |terms|::PROP_LESS_OR_EQUAL
+    };
+    |terms|::make_prop_binary(arena, kind, l_h, r_h)
+}
+
+machine push_slice_goal(
+    arena: @mutable |terms|::CompactTermArena,
+    start: u64,
+    end: u64,
+    length: u64
+) -> u32 {
+    let c0: u32 = push_u64_cmp(arena, start, end, false);
+    let c1: u32 = push_u64_cmp(arena, end, length, false);
+    let items: [u32; 2] = [c0, c1];
+    |terms|::make_prop_list(arena, |terms|::PROP_CONJUNCTION, @items[..])
+}
+
+machine prove_reflexive_le(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @mutable |oracle|::OracleProofArena,
+    value_id: u64
+) -> u32 {
+    let eq_prop: u32 = push_u64_cmp(arena, value_id, value_id, true);
+    let le_prop: u32 = push_u64_cmp(arena, value_id, value_id, false);
+    let refl_node: u32 = |oracle|::proof_make_primitive(proofs, eq_prop, |synth|::PRIM_REFLEXIVE_EQUALITY);
+    |oracle|::proof_make_unary(proofs, le_prop, |synth|::RULE_INTEGER_ORDER_WEAKENING, refl_node, 0u64)
+}
+
 machine encode_guarded_suffix(
     payload: @mutable |integer|::Payload,
+    start: u64,
+    length: u64,
     identity: u64
-) {
-    let start: u64 = payload.left;
-    let length: u64 = payload.right;
-    slice_goal(payload, length);
-    |integer|::count(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, start, length, false);
-    |integer|::count(payload, 0);
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 4);
-    // Node 0: assumption start <= length.
-    |integer|::tag(payload, 4);
-    |integer|::word(payload, 0);
-    |integer|::count(payload, 1);
-    comparison(payload, start, length, false);
-    // Nodes 1..2: length == length -> length <= length.
-    |integer|::tag(payload, 2);
-    |integer|::tag(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, length, length, true);
-    |integer|::tag(payload, 13);
-    |integer|::count(payload, 1);
-    comparison(payload, length, length, false);
-    |integer|::count(payload, 1);
-    // Node 3: start <= length && length <= length.
-    |integer|::tag(payload, 5);
-    |integer|::count(payload, 2);
-    slice_goal(payload, length);
-    |integer|::count(payload, 0);
-    |integer|::count(payload, 2);
+) -> bool8 {
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_slice_goal(@mutable arena, start, length, length);
+    let start_le_len: u32 = push_u64_cmp(@mutable arena, start, length, false);
+    let n0: u32 = |oracle|::proof_make_assumption(@mutable proofs, start_le_len, 0u64);
+    let n1: u32 = prove_reflexive_le(@mutable arena, @mutable proofs, length);
+    let children: [u32; 2] = [n0, n1];
+    let root_h: u32 = |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64);
+    let assumptions: [u32; 1] = [start_le_len];
+    let empty_axioms: [u32; 0] = [];
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..], @empty_axioms[..], root_h, identity, payload)
 }
 
 machine encode_guarded_empty_range(
     payload: @mutable |integer|::Payload,
+    start: u64,
+    length: u64,
     identity: u64
-) {
-    let start: u64 = payload.left;
-    let length: u64 = payload.right;
-    slice_goal(payload, start);
-    |integer|::count(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, start, length, false);
-    |integer|::count(payload, 0);
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 4);
-    // Nodes 0..1: start == start -> start <= start.
-    |integer|::tag(payload, 2);
-    |integer|::tag(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, start, start, true);
-    |integer|::tag(payload, 13);
-    |integer|::count(payload, 1);
-    comparison(payload, start, start, false);
-    |integer|::count(payload, 0);
-    // Node 2: assumption start <= length.
-    |integer|::tag(payload, 4);
-    |integer|::word(payload, 0);
-    |integer|::count(payload, 1);
-    comparison(payload, start, length, false);
-    // Node 3: start <= start && start <= length.
-    |integer|::tag(payload, 5);
-    |integer|::count(payload, 2);
-    slice_goal(payload, start);
-    |integer|::count(payload, 1);
-    |integer|::count(payload, 2);
+) -> bool8 {
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_slice_goal(@mutable arena, start, start, length);
+    let start_le_len: u32 = push_u64_cmp(@mutable arena, start, length, false);
+    let n0: u32 = prove_reflexive_le(@mutable arena, @mutable proofs, start);
+    let n1: u32 = |oracle|::proof_make_assumption(@mutable proofs, start_le_len, 0u64);
+    let children: [u32; 2] = [n0, n1];
+    let root_h: u32 = |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64);
+    let assumptions: [u32; 1] = [start_le_len];
+    let empty_axioms: [u32; 0] = [];
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..], @empty_axioms[..], root_h, identity, payload)
 }
 
 machine encode_guarded_range(
@@ -454,187 +462,125 @@ machine encode_guarded_range(
     start: u64,
     end: u64,
     length: u64
-) {
-    payload.left = start;
-    payload.right = length;
-    slice_goal(payload, end);
-    |integer|::count(payload, 2);
-    |integer|::count(payload, 1);
-    comparison(payload, start, end, false);
-    |integer|::count(payload, 1);
-    comparison(payload, end, length, false);
-    |integer|::count(payload, 0);
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 3);
-    // Node 0: assumption start <= end.
-    |integer|::tag(payload, 4);
-    |integer|::word(payload, 0);
-    |integer|::count(payload, 1);
-    comparison(payload, start, end, false);
-    // Node 1: assumption end <= length.
-    |integer|::tag(payload, 4);
-    |integer|::word(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, end, length, false);
-    // Node 2: start <= end && end <= length.
-    |integer|::tag(payload, 5);
-    |integer|::count(payload, 2);
-    slice_goal(payload, end);
-    |integer|::count(payload, 0);
-    |integer|::count(payload, 1);
+) -> bool8 {
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_slice_goal(@mutable arena, start, end, length);
+    let p0: u32 = push_u64_cmp(@mutable arena, start, end, false);
+    let p1: u32 = push_u64_cmp(@mutable arena, end, length, false);
+    let n0: u32 = |oracle|::proof_make_assumption(@mutable proofs, p0, 0u64);
+    let n1: u32 = |oracle|::proof_make_assumption(@mutable proofs, p1, 1u64);
+    let children: [u32; 2] = [n0, n1];
+    let root_h: u32 = |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64);
+    let assumptions: [u32; 2] = [p0, p1];
+    let empty_axioms: [u32; 0] = [];
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..], @empty_axioms[..], root_h, identity, payload)
 }
 
-machine comparison(
+machine encode_suffix_interval(
     payload: @mutable |integer|::Payload,
-    left: u64,
-    right: u64,
-    equality: bool8
-) {
-    |integer|::tag(
-        payload,
-        match equality {
-            true -> 4,
-            false -> 6
-        }
-    );
-    |integer|::term(payload, left, 0);
-    |integer|::term(payload, right, 0);
-}
-
-machine slice_goal(
-    payload: @mutable |integer|::Payload,
-    end: u64
-) {
-    let start: u64 = payload.left;
-    let length: u64 = payload.right;
-    |integer|::count(payload, 3);
-    comparison(payload, start, end, false);
-    comparison(payload, end, length, false);
-    |integer|::tag(payload, 7);
-    |integer|::count(payload, 2);
-    |integer|::count(payload, 0);
-    |integer|::count(payload, 1);
-}
-
-machine encode(
-    payload: @mutable |integer|::Payload,
+    start: u64,
+    length: u64,
     identity: u64,
     upper: |integer|::Witness,
     lower: |integer|::Witness
-) {
-    let start: u64 = payload.left;
-    let length: u64 = payload.right;
-    let offset: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: lower.endpoint, .. };
-    let extent: |goal|::ScalarBound = |goal|::ScalarBound { limit: lower.endpoint, .. };
-    slice_goal(payload, length);
-    // A literal start contributes a definition. A bounded start needs
-    // an assumption before the one for the measured length.
+) -> bool8 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let offset_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: lower.endpoint, .. };
+    let extent_bound: |goal|::ScalarBound = |goal|::ScalarBound { limit: lower.endpoint, .. };
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_slice_goal(@mutable arena, start, length, length);
+    let hyp_offset: u32 = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, length, offset_bound, upper);
+    let hyp_extent: u32 = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, length, extent_bound, lower);
+    mutable assumptions: [u32; 2];
+    mutable axioms: [u32; 1];
+    let assump_len: u64 = match upper.constant {
+        true -> 1u64,
+        false -> 2u64
+    };
+    let axiom_len: u64 = match upper.constant {
+        true -> 1u64,
+        false -> 0u64
+    };
     match upper.constant {
         true -> {
-            |integer|::count(payload, 1);
-            |integer|::hypothesis(payload, extent, lower);
-            |integer|::count(payload, 1);
-            |integer|::hypothesis(payload, offset, upper);
+            assumptions[0u64] = hyp_extent;
+            axioms[0u64] = hyp_offset;
         },
         false -> {
-            |integer|::count(payload, 2);
-            |integer|::hypothesis(payload, offset, upper);
-            |integer|::hypothesis(payload, extent, lower);
-            |integer|::count(payload, 0);
+            assumptions[0u64] = hyp_offset;
+            assumptions[1u64] = hyp_extent;
         }
     };
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 8);
-    // Nodes 0..4 derive start <= minimum <= length.
-    |integer|::prove(payload, offset, upper, 0, 0);
-    |integer|::tag(payload, 4);
-    |integer|::word(
-        payload,
-        match upper.constant {
-            true -> 0,
-            false -> 1
-        }
-    );
-    |integer|::hypothesis(payload, extent, lower);
-    |integer|::tag(payload, 20);
-    |integer|::count(payload, 1);
-    comparison(payload, start, length, false);
-    |integer|::count(payload, 2);
-    |integer|::count(payload, 3);
-    // Nodes 5 and 6 weaken reflexive equality to length <= length.
-    |integer|::tag(payload, 2);
-    |integer|::tag(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, length, length, true);
-    |integer|::tag(payload, 13);
-    |integer|::count(payload, 1);
-    comparison(payload, length, length, false);
-    |integer|::count(payload, 5);
-    |integer|::tag(payload, 5);
-    |integer|::count(payload, 2);
-    slice_goal(payload, length);
-    |integer|::count(payload, 4);
-    |integer|::count(payload, 6);
+    let n_offset: u32 = |integer|::prove_bound_node(@mutable arena, @mutable proofs, u64_type, start, length, offset_bound, upper, 0u64);
+    let ext_slot: u64 = match upper.constant {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let n_extent: u32 = |oracle|::proof_make_assumption(@mutable proofs, hyp_extent, ext_slot);
+    let start_le_len: u32 = push_u64_cmp(@mutable arena, start, length, false);
+    let n_trans: u32 = |oracle|::proof_make_binary(@mutable proofs, start_le_len, |synth|::RULE_INTEGER_LE_TRANSITIVITY, n_offset, n_extent, 0u64);
+    let n_refl: u32 = prove_reflexive_le(@mutable arena, @mutable proofs, length);
+    let children: [u32; 2] = [n_trans, n_refl];
+    let root_h: u32 = |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64);
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..assump_len], @axioms[..axiom_len], root_h, identity, payload)
 }
 
 machine encode_empty_range(
     payload: @mutable |integer|::Payload,
+    start: u64,
+    length: u64,
     identity: u64,
     end_upper: |integer|::Witness,
     length_lower: |integer|::Witness
-) {
-    let start: u64 = payload.left;
-    let length: u64 = payload.right;
-    let offset: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: length_lower.endpoint, .. };
-    let extent: |goal|::ScalarBound = |goal|::ScalarBound { limit: length_lower.endpoint, .. };
-    slice_goal(payload, start);
+) -> bool8 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let offset_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: length_lower.endpoint, .. };
+    let extent_bound: |goal|::ScalarBound = |goal|::ScalarBound { limit: length_lower.endpoint, .. };
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_slice_goal(@mutable arena, start, start, length);
+    let hyp_offset: u32 = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, length, offset_bound, end_upper);
+    let hyp_extent: u32 = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, length, extent_bound, length_lower);
+    mutable assumptions: [u32; 2];
+    mutable axioms: [u32; 1];
+    let assump_len: u64 = match end_upper.constant {
+        true -> 1u64,
+        false -> 2u64
+    };
+    let axiom_len: u64 = match end_upper.constant {
+        true -> 1u64,
+        false -> 0u64
+    };
     match end_upper.constant {
         true -> {
-            |integer|::count(payload, 1);
-            |integer|::hypothesis(payload, extent, length_lower);
-            |integer|::count(payload, 1);
-            |integer|::hypothesis(payload, offset, end_upper);
+            assumptions[0u64] = hyp_extent;
+            axioms[0u64] = hyp_offset;
         },
         false -> {
-            |integer|::count(payload, 2);
-            |integer|::hypothesis(payload, offset, end_upper);
-            |integer|::hypothesis(payload, extent, length_lower);
-            |integer|::count(payload, 0);
+            assumptions[0u64] = hyp_offset;
+            assumptions[1u64] = hyp_extent;
         }
     };
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 8);
-    // Nodes 0..1 derive start <= start from reflexive equality.
-    |integer|::tag(payload, 2);
-    |integer|::tag(payload, 1);
-    |integer|::count(payload, 1);
-    comparison(payload, start, start, true);
-    |integer|::tag(payload, 13);
-    |integer|::count(payload, 1);
-    comparison(payload, start, start, false);
-    |integer|::count(payload, 0);
-    // Nodes 2..6 derive start <= minimum <= length.
-    |integer|::prove(payload, offset, end_upper, 0, 2);
-    |integer|::tag(payload, 4);
-    |integer|::word(
-        payload,
-        match end_upper.constant {
-            true -> 0,
-            false -> 1
-        }
-    );
-    |integer|::hypothesis(payload, extent, length_lower);
-    |integer|::tag(payload, 20);
-    |integer|::count(payload, 1);
-    comparison(payload, start, length, false);
-    |integer|::count(payload, 4);
-    |integer|::count(payload, 5);
-    // Node 7: start <= start && start <= length.
-    |integer|::tag(payload, 5);
-    |integer|::count(payload, 2);
-    slice_goal(payload, start);
-    |integer|::count(payload, 1);
-    |integer|::count(payload, 6);
+    let n_refl: u32 = prove_reflexive_le(@mutable arena, @mutable proofs, start);
+    let n_offset: u32 = |integer|::prove_bound_node(@mutable arena, @mutable proofs, u64_type, start, length, offset_bound, end_upper, 0u64);
+    let ext_slot: u64 = match end_upper.constant {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let n_extent: u32 = |oracle|::proof_make_assumption(@mutable proofs, hyp_extent, ext_slot);
+    let start_le_len: u32 = push_u64_cmp(@mutable arena, start, length, false);
+    let n_trans: u32 = |oracle|::proof_make_binary(@mutable proofs, start_le_len, |synth|::RULE_INTEGER_LE_TRANSITIVITY, n_offset, n_extent, 0u64);
+    let children: [u32; 2] = [n_refl, n_trans];
+    let root_h: u32 = |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64);
+    |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..assump_len], @axioms[..axiom_len], root_h, identity, payload)
 }
 
 machine encode_range(
@@ -647,27 +593,14 @@ machine encode_range(
     end_lower: |integer|::Witness,
     end_upper: |integer|::Witness,
     length_lower: |integer|::Witness
-) {
+) -> bool8 {
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
     let start_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: end_lower.endpoint, .. };
     let end_lo_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: false, upper: false, limit: end_lower.endpoint, .. };
     let end_hi_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: length_lower.endpoint, .. };
     let length_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: false, upper: false, limit: length_lower.endpoint, .. };
     let has_start_hyp: bool8 = !start_upper.constant;
     let has_end_hyp: bool8 = !end_lower.constant;
-    let hyp_count: u32 = 1u32 + match has_start_hyp {
-        true -> 1u32,
-        false -> 0u32
-    } + match has_end_hyp {
-        true -> 2u32,
-        false -> 0u32
-    };
-    let def_count: u32 = match start_upper.constant {
-        true -> 1u32,
-        false -> 0u32
-    } + match end_lower.constant {
-        true -> 1u32,
-        false -> 0u32
-    };
     let start_hypothesis_index: u64 = 0u64;
     let end_low_hypothesis_index: u64 = match has_start_hyp {
         true -> 1u64,
@@ -696,89 +629,102 @@ machine encode_range(
         false -> end_high_hypothesis_index
     };
 
-    payload.left = start;
-    payload.right = length;
-    slice_goal(payload, end);
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let goal_h: u32 = push_slice_goal(@mutable arena, start, end, length);
 
-    // Assumptions list: non-constant bounds for start, end (lower & upper), and length.
-    |integer|::count(payload, hyp_count);
-    payload.left = start;
-    payload.right = end;
+    mutable assumptions: [u32; 4];
+    mutable assump_len: u64 = 0u64;
     match has_start_hyp {
-        true -> |integer|::hypothesis(payload, start_bound, start_upper),
+        true -> {
+            assumptions[assump_len] = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, end, start_bound, start_upper);
+            assump_len = assump_len + 1u64;
+        },
         false -> {}
     };
-    match has_end_hyp {
-        true -> |integer|::hypothesis(payload, end_lo_bound, end_lower),
+    match has_end_hyp && assump_len < 4u64 {
+        true -> {
+            assumptions[assump_len] = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, end, end_lo_bound, end_lower);
+            assump_len = assump_len + 1u64;
+        },
         false -> {}
     };
-    payload.left = end;
-    payload.right = length;
-    match has_end_hyp {
-        true -> |integer|::hypothesis(payload, end_hi_bound, end_upper),
+    match has_end_hyp && assump_len < 4u64 {
+        true -> {
+            assumptions[assump_len] = |integer|::push_hypothesis_prop(@mutable arena, u64_type, end, length, end_hi_bound, end_upper);
+            assump_len = assump_len + 1u64;
+        },
         false -> {}
     };
-    |integer|::hypothesis(payload, length_bound, length_lower);
+    let len_hyp_prop: u32 = |integer|::push_hypothesis_prop(@mutable arena, u64_type, end, length, length_bound, length_lower);
+    match assump_len < 4u64 {
+        true -> {
+            assumptions[assump_len] = len_hyp_prop;
+            assump_len = assump_len + 1u64;
+        },
+        false -> {}
+    };
 
-    // Definitions list: constant equalities for start and/or end.
-    |integer|::count(payload, def_count);
-    payload.left = start;
-    payload.right = end;
+    mutable axioms: [u32; 2];
+    mutable axiom_len: u64 = 0u64;
     match start_upper.constant {
-        true -> |integer|::hypothesis(payload, start_bound, start_upper),
+        true -> {
+            axioms[axiom_len] = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, end, start_bound, start_upper);
+            axiom_len = axiom_len + 1u64;
+        },
         false -> {}
     };
-    match end_lower.constant {
-        true -> |integer|::hypothesis(payload, end_lo_bound, end_lower),
+    match end_lower.constant && axiom_len < 2u64 {
+        true -> {
+            axioms[axiom_len] = |integer|::push_hypothesis_prop(@mutable arena, u64_type, start, end, end_lo_bound, end_lower);
+            axiom_len = axiom_len + 1u64;
+        },
         false -> {}
     };
 
-    |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 13);
+    let n_start: u32 = |integer|::prove_bound_node(@mutable arena, @mutable proofs, u64_type, start, end, start_bound, start_upper, start_index);
+    let n_end_lo: u32 = |integer|::prove_bound_node(@mutable arena, @mutable proofs, u64_type, start, end, end_lo_bound, end_lower, end_low_index);
+    let start_le_end: u32 = push_u64_cmp(@mutable arena, start, end, false);
+    let n_first: u32 = |oracle|::proof_make_binary(@mutable proofs, start_le_end, |synth|::RULE_INTEGER_LE_TRANSITIVITY, n_start, n_end_lo, 0u64);
 
-    // Nodes 0..6 derive start <= end_lower.endpoint <= end.
-    payload.left = start;
-    payload.right = end;
-    |integer|::prove(payload, start_bound, start_upper, start_index, 0);
-    |integer|::prove(payload, end_lo_bound, end_lower, end_low_index, 3);
-    |integer|::tag(payload, 20);
-    |integer|::count(payload, 1);
-    comparison(payload, start, end, false);
-    |integer|::count(payload, 2);
-    |integer|::count(payload, 5);
+    let n_end_hi: u32 = |integer|::prove_bound_node(@mutable arena, @mutable proofs, u64_type, end, length, end_hi_bound, end_upper, end_high_index);
+    let n_len: u32 = |oracle|::proof_make_assumption(@mutable proofs, len_hyp_prop, length_hypothesis_index);
+    let end_le_len: u32 = push_u64_cmp(@mutable arena, end, length, false);
+    let n_second: u32 = |oracle|::proof_make_binary(@mutable proofs, end_le_len, |synth|::RULE_INTEGER_LE_TRANSITIVITY, n_end_hi, n_len, 0u64);
 
-    // Nodes 7..11 derive end <= len_lower.endpoint <= length.
-    payload.left = end;
-    payload.right = length;
-    |integer|::prove(payload, end_hi_bound, end_upper, end_high_index, 7);
-    |integer|::tag(payload, 4);
-    |integer|::word(payload, length_hypothesis_index);
-    |integer|::hypothesis(payload, length_bound, length_lower);
-    |integer|::tag(payload, 20);
-    |integer|::count(payload, 1);
-    comparison(payload, end, length, false);
-    |integer|::count(payload, 9);
-    |integer|::count(payload, 10);
-
-    // Node 12: start <= end && end <= length.
-    payload.left = start;
-    payload.right = length;
-    |integer|::tag(payload, 5);
-    |integer|::count(payload, 2);
-    slice_goal(payload, end);
-    |integer|::count(payload, 6);
-    |integer|::count(payload, 11);
+    let children: [u32; 2] = [n_first, n_second];
+    let root_h: u32 = |oracle|::proof_make_nary(@mutable proofs, goal_h, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64);
+    let a_len: u64 = assump_len;
+    let x_len: u64 = axiom_len;
+    let outcome: bool8 = match a_len <= 4u64 && x_len <= 2u64 {
+        true -> |integer|::write_seal_to_payload(@mutable arena, @proofs, goal_h, @assumptions[..a_len], @axioms[..x_len], root_h, identity, payload),
+        false -> false
+    };
+    outcome
 }
 
 public machine encode_goal(
     payload: @mutable |integer|::Payload,
     index: |scalar|::RuntimeIndex
 ) -> bool8 {
-    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-    payload.carrier = |scalar|::unsigned_type(64);
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+    payload.carrier = u64_type;
     payload.left = index.value;
     payload.right = index.measurement;
-    slice_goal(payload, index.end);
-    index.value != 0 && index.end != 0 && index.measurement != 0 && index.obligation != 0 && |scalar|::same_type(index.carrier, payload.carrier)
-        && payload.cursor.ok
+    let outcome: bool8 = match index.value == 0u64 || index.end == 0u64 || index.measurement == 0u64 || index.obligation == 0u64 || !|scalar|::same_type(
+            index.carrier,
+            u64_type
+        ) {
+        true -> false,
+        false -> {
+            mutable arena: |terms|::CompactTermArena;
+            |terms|::arena_reset(@mutable arena);
+            let goal_h: u32 = push_slice_goal(@mutable arena, index.value, index.end, index.measurement);
+            |integer|::write_goal_to_payload(@arena, goal_h, payload)
+        }
+    };
+    outcome
 }

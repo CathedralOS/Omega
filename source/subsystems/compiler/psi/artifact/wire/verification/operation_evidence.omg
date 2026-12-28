@@ -1,10 +1,13 @@
 use codecs/sections/structure/expanded_module.omg as expanded;
-use {omega}/language/core/collections/byte_observation.omg as bytes_le;
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/varint.omg;
-// Rust verification/obligation_evidence.rs. Receipt checks the companion
-// against the semantic identity and the recorded bytes of each seal. A caller
-// still has to establish site ownership and goal equality before attachment.
+// Oracle-PCC v3 (`PSIOEVD\0` format marker 3) companion codec matching
+// `source-rust/.../wire/src/verification/obligation_evidence/codec.rs`.
+// Receipt checks module semantic identity, deduplicated compact proposition
+// pool canonicality, constant-RAM oracle proof stream validity, and every
+// clear 32-byte BLAKE3 seal fingerprint. Callers still establish site
+// ownership and goal equality before attachment.
+use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
@@ -15,8 +18,23 @@ use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
-use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use loading_and_sections.omg as loading;
+use verification/oracle_bitstream/bitstream.omg as bits;
+use verification/oracle_bitstream/compact_terms.omg as terms;
+use verification/oracle_bitstream/oracle_codec.omg as oracle;
+use verification/oracle_bitstream/prop_pool.omg;
+
+public const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 3u16;
+const MAX_PSIOEVD_SEALS_FOR_FP: u64 = 134217728u64;
+const ENCODE_GOAL_END_SLOTS: u64 = 4096u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data RawSealRecord [copy] {
+    machine_id: u64;
+    obligation_id: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
 
 public data Receipt {
     case Invalid;
@@ -50,7 +68,8 @@ public machine read(
 }
 
 // The seal count bounds the expanded table. Each goal span addresses the
-// retained rows, never the compressed companion or its header.
+// retained compact proposition pool inside `rows`, and each verified 32-byte
+// fingerprint is copied immediately after the unpacked columnar body in `rows`.
 public machine read_packed(
     bytes: @[u8],
     module: |loading|::TerminalPsiIdentity,
@@ -62,14 +81,13 @@ public machine read_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> Receipt {
-    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, "", false, false, 0u64)
+    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, 0u64, false, false, 0u64)
 }
 
-// Reads Section 4 publication `PSIOEVD\0` evidence bytes with explicit
+// Reads Section 4 publication `PSIOEVD\0` format-3 evidence bytes with explicit
 // `1 <= machine_id <= machine_count` ownership bounds on every seal.
-// Unlike `read_candidates`, Section 4 has no aligned machine range table;
-// unsorted unique seals are accepted when `scratch` is large enough for an
-// index, while unindexed disorder still returns `Receipt::ResourceLimit`.
+// Unsorted unique seals are accepted when `scratch` is large enough for an
+// index, while unindexed disorder returns `Receipt::ResourceLimit`.
 public machine read_publication_evidence(
     bytes: @[u8],
     module: |loading|::TerminalPsiIdentity,
@@ -90,41 +108,740 @@ public machine read_publication_evidence(
         @mutable page.dictionary[..],
         @mutable page.model[..],
         @mutable page.stream[..],
-        "",
+        0u64,
         false,
         true,
         machine_count
     )
 }
 
-// A proof ledger is never an execution index. The unindexed reader enforces
-// strict (machine, obligation) order. Each seal must also belong to the range
-// of records declared by its owner in the aligned machine table.
-public machine read_candidates(
+// Verifies one standalone per-machine `PSIOEVD\0` format-3 candidate seal blob
+// (used by Section 6 `PSIALN\0\0` rev 4 aligned stdlib mode). Enforces that
+// every seal belongs to `expected_machine_id` in strictly increasing obligation
+// order with intact oracle proof streams and BLAKE3 fingerprints.
+public machine read_machine_candidates(
     bytes: @[u8],
     module: |loading|::TerminalPsiIdentity,
-    machines: @[u8],
+    expected_machine_id: u64,
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
-    mutable scratch: [|prefix|::IdentitySlot; 0] = [];
-    mutable goals: [GoalLink; 0] = [];
-    mutable page: |prefix|::PageScratch;
-    mutable rows: [u8; |expanded|::CAPACITY];
-    read_bundle(
-        bytes,
-        module,
-        @mutable scratch[..],
-        @mutable goals[..],
-        work,
-        @mutable rows[..],
-        @mutable page.dictionary[..],
-        @mutable page.model[..],
-        @mutable page.stream[..],
-        machines,
-        true,
-        false,
-        0u64
-    )
+    let outcome: Receipt = match expected_machine_id == 0u64 {
+        true -> Receipt::Invalid,
+        false -> {
+            mutable scratch: [|prefix|::IdentitySlot; 0] = [];
+            mutable goals: [GoalLink; 0] = [];
+            mutable page: |prefix|::PageScratch;
+            mutable rows: [u8; |expanded|::CAPACITY];
+            read_bundle(
+                bytes,
+                module,
+                @mutable scratch[..],
+                @mutable goals[..],
+                work,
+                @mutable rows[..],
+                @mutable page.dictionary[..],
+                @mutable page.model[..],
+                @mutable page.stream[..],
+                expected_machine_id,
+                true,
+                false,
+                0u64
+            )
+        }
+    };
+    outcome
+}
+
+// Encodes canonical `PSIOEVD\0` format-3 companion bytes matching
+// `source-rust/.../wire/src/verification/obligation_evidence/codec.rs::write_seal_chunks`
+// bit-for-bit:
+//   `PSIOEVD\0 || u16(3) || u16(143) || program_fingerprint(32) || u32(count)
+//    || raw_fingerprints[count * 32] || packed(pool || 9 columns)`
+// Returns total written byte length, or `0` on failure.
+public machine encode_psioevd_v3(
+    module: |loading|::TerminalPsiIdentity,
+    seals: @[RawSealRecord],
+    payload_bytes: @[u8],
+    validate_payloads: bool8,
+    output: @mutable [u8],
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> u64 {
+    let count: u64 = seals.length;
+    let outcome: u64 = match {
+        module.vocabulary_marker != 143u16 -> 0u64,
+        count > |wire|::U32_MAX_U64 || count > MAX_PSIOEVD_SEALS_FOR_FP -> 0u64,
+        output.length < 48u64 -> 0u64,
+        _ -> {
+            let fp_bytes: u64 = count * 32u64;
+            match fp_bytes > output.length - 48u64 {
+                true -> 0u64,
+                false -> {
+                    let h0: bool8 = |codec_bytes|::write_bytes(output, 0u64, "PSIOEVD\0\x03\0\x8F\0").ok;
+                    let h1: bool8 = h0 && |codec_bytes|::write_bytes(output, 12u64, @module.program_fingerprint[..]).ok;
+                    let h2: bool8 = h1 && |codec_bytes|::write_u32(output, 44u64, count as u32).ok;
+                    match !h2 {
+                        true -> 0u64,
+                        false -> encode_body(seals, payload_bytes, validate_payloads, output, 48u64 + fp_bytes, rows, dictionary, model, stream)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine encode_body(
+        seals: @[RawSealRecord],
+        payload_bytes: @[u8],
+        validate_payloads: bool8,
+        output: @mutable [u8],
+        packed_start: u64,
+        rows: @mutable [u8],
+        dictionary: @mutable [u32],
+        model: @mutable [u32],
+        stream: @mutable [u8]
+    ) -> u64
+        requires seals.length <= MAX_PSIOEVD_SEALS_FOR_FP && packed_start <= output.length && packed_start == 48u64 + seals.length * 32u64
+    {
+        mutable arena: |terms|::CompactTermArena;
+        mutable prop_scratch: |tables|::PropositionScratch;
+        mutable pool: |prop_pool|::PropositionBytePool;
+        |prop_pool|::prop_pool_reset(@mutable pool);
+        mutable encoder: |digest|::DomainDigestEncoder;
+        mutable cached_goal_ends: [u32; ENCODE_GOAL_END_SLOTS];
+
+        let pass1_ok: bool8 = pass1_intern_and_fingerprint(
+            seals,
+            payload_bytes,
+            validate_payloads,
+            @mutable arena,
+            @mutable prop_scratch,
+            @mutable pool,
+            @mutable encoder,
+            @mutable cached_goal_ends,
+            output,
+            0u64
+        );
+        let outcome: u64 = match !pass1_ok {
+            true -> 0u64,
+            false -> {
+                let r0: |bits|::UlebWriteResult = |prop_pool|::prop_pool_write_entries(@pool, payload_bytes, rows, 0u64);
+                let r1: |bits|::UlebWriteResult = match r0.ok && r0.next <= rows.length {
+                    true -> write_machines_col(seals, rows, r0.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r2: |bits|::UlebWriteResult = match r1.ok && r1.next <= rows.length {
+                    true -> write_obligations_col(seals, rows, r1.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r3: |bits|::UlebWriteResult = match r2.ok && r2.next <= rows.length {
+                    true -> write_identities_col(seals, payload_bytes, @mutable arena, @mutable prop_scratch, @cached_goal_ends, rows, r2.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r4: |bits|::UlebWriteResult = match r3.ok && r3.next <= rows.length {
+                    true -> write_markers_col(seals, payload_bytes, @mutable arena, @mutable prop_scratch, @cached_goal_ends, rows, r3.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r5: |bits|::UlebWriteResult = match r4.ok && r4.next <= rows.length {
+                    true -> write_bit_lens_col(seals, payload_bytes, @mutable arena, @mutable prop_scratch, @cached_goal_ends, rows, r4.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r6: |bits|::UlebWriteResult = match r5.ok && r5.next <= rows.length {
+                    true -> write_lit_lens_col(seals, payload_bytes, @mutable arena, @mutable prop_scratch, @cached_goal_ends, rows, r5.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                mutable next_expected_new_id: u64 = 0u64;
+                mutable prev_assumptions: [u32; 256];
+                mutable prev_assumptions_len: u64 = 0u64;
+                mutable prev_axioms: [u32; 256];
+                mutable prev_axioms_len: u64 = 0u64;
+                let r7: |bits|::UlebWriteResult = match r6.ok && r6.next <= rows.length {
+                    true ->
+                        write_pool_refs_col(
+                            seals,
+                            payload_bytes,
+                            @mutable arena,
+                            @mutable prop_scratch,
+                            @mutable pool,
+                            @cached_goal_ends,
+                            rows,
+                            r6.next,
+                            @mutable next_expected_new_id,
+                            @mutable prev_assumptions[..],
+                            @mutable prev_assumptions_len,
+                            @mutable prev_axioms[..],
+                            @mutable prev_axioms_len,
+                            0u64
+                        ),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r8: |bits|::UlebWriteResult = match r7.ok && r7.next <= rows.length && next_expected_new_id == (pool.count as u64) {
+                    true -> write_bits_col(seals, payload_bytes, @mutable arena, @mutable prop_scratch, @cached_goal_ends, rows, r7.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                let r9: |bits|::UlebWriteResult = match r8.ok && r8.next <= rows.length {
+                    true -> write_lits_col(seals, payload_bytes, @mutable arena, @mutable prop_scratch, @cached_goal_ends, rows, r8.next, 0u64),
+                    false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
+                };
+                match !r9.ok || r9.next == 0u64 || r9.next > rows.length {
+                    true -> 0u64,
+                    false -> {
+                        let packed_len: u64 = |packed|::write(@rows[..r9.next], @mutable output[packed_start..], dictionary, model, stream);
+                        match packed_len == 0u64 || packed_len > output.length - packed_start {
+                            true -> 0u64,
+                            false -> packed_start + packed_len
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine parse_seal_cached(
+            seal: RawSealRecord,
+            seal_index: u64,
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            out_assumptions: @mutable [|oracle|::ByteSpan],
+            out_axioms: @mutable [|oracle|::ByteSpan]
+        ) -> |oracle|::RawSealPartsResult {
+            let fail: |oracle|::RawSealPartsResult = |oracle|::RawSealPartsResult {
+                ok: false,
+                goal_end: 0u64,
+                assumption_count: 0u64,
+                axiom_count: 0u64,
+                identity: 0u64,
+                proof_system_marker: 0u16,
+                bit_start: 0u64,
+                bit_len: 0u64,
+                literal_start: 0u64,
+                literal_len: 0u64
+            };
+            let outcome: |oracle|::RawSealPartsResult = match seal.payload_offset > payload_bytes.length || seal.payload_len == 0u64 || seal.payload_len > payload_bytes.length - seal.payload_offset {
+                true -> fail,
+                false -> {
+                    let slice: @[u8] = @payload_bytes[seal.payload_offset..seal.payload_offset + seal.payload_len];
+                    match seal_index < ENCODE_GOAL_END_SLOTS && cached_goal_ends[seal_index] > 0u32 {
+                        true -> |oracle|::parse_raw_seal_parts(slice, cached_goal_ends[seal_index] as u64, out_assumptions, out_axioms),
+                        false -> |prop_pool|::parse_raw_seal_parts_with_arena(arena, prop_scratch, slice, out_assumptions, out_axioms)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine pass1_intern_and_fingerprint(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            validate_payloads: bool8,
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            pool: @mutable |prop_pool|::PropositionBytePool,
+            encoder: @mutable |digest|::DomainDigestEncoder,
+            cached_goal_ends: @mutable [u32; ENCODE_GOAL_END_SLOTS],
+            output: @mutable [u8],
+            index: u64
+        ) -> bool8
+            requires seals.length <= MAX_PSIOEVD_SEALS_FOR_FP && index <= seals.length && output.length >= 48u64 + seals.length * 32u64
+            terminates by seals.length - index
+        {
+            let outcome: bool8 = match index == seals.length {
+                true -> true,
+                false -> {
+                    let seal: RawSealRecord = seals[index];
+                    match seal.machine_id == 0u64 || seal.obligation_id == 0u64 || seal.payload_offset > payload_bytes.length || seal.payload_len == 0u64
+                            || seal.payload_len > payload_bytes.length - seal.payload_offset {
+                        true -> false,
+                        false -> {
+                            let slice: @[u8] = @payload_bytes[seal.payload_offset..seal.payload_offset + seal.payload_len];
+                            let valid_ok: bool8 = match validate_payloads {
+                                true -> |oracle|::validate_raw_seal_payload(slice),
+                                false -> true
+                            };
+                            match !valid_ok {
+                                true -> false,
+                                false -> {
+                                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                                    let raw: |oracle|::RawSealPartsResult = |prop_pool|::parse_raw_seal_parts_with_arena(
+                                        arena,
+                                        prop_scratch,
+                                        slice,
+                                        @mutable assump_spans[..],
+                                        @mutable axiom_spans[..]
+                                    );
+                                    match !raw.ok || raw.identity == 0u64 || raw.proof_system_marker != |oracle|::PROOF_SYSTEM_MARKER_CANONICAL
+                                            || raw.assumption_count > 256u64 || raw.axiom_count > 256u64 {
+                                        true -> false,
+                                        false -> {
+                                            match index < ENCODE_GOAL_END_SLOTS && raw.goal_end <= |wire|::U32_MAX_U64 {
+                                                true -> {
+                                                    cached_goal_ends[index] = raw.goal_end as u32;
+                                                },
+                                                false -> {}
+                                            };
+                                            let fp: [u8; 32] = |oracle|::compute_raw_seal_fingerprint(encoder, seal.machine_id, seal.obligation_id, slice);
+                                            let fp_ok: bool8 = |codec_bytes|::write_bytes(output, 48u64 + index * 32u64, @fp[..]).ok;
+                                            let intern_ok: bool8 = fp_ok && |prop_pool|::intern_seal_spans_into_pool(
+                                                pool,
+                                                payload_bytes,
+                                                seal.payload_offset,
+                                                raw.goal_end,
+                                                @assump_spans[..raw.assumption_count],
+                                                @axiom_spans[..raw.axiom_count]
+                                            );
+                                            match !intern_ok {
+                                                true -> false,
+                                                false ->
+                                                    pass1_intern_and_fingerprint(
+                                                        seals,
+                                                        payload_bytes,
+                                                        validate_payloads,
+                                                        arena,
+                                                        prop_scratch,
+                                                        pool,
+                                                        encoder,
+                                                        cached_goal_ends,
+                                                        output,
+                                                        index + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_machines_col(
+            seals: @[RawSealRecord],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    let res: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, seals[index].machine_id);
+                    match !res.ok {
+                        true -> res,
+                        false -> write_machines_col(seals, rows, res.next, index + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_obligations_col(
+            seals: @[RawSealRecord],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    let res: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, seals[index].obligation_id);
+                    match !res.ok {
+                        true -> res,
+                        false -> write_obligations_col(seals, rows, res.next, index + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_identities_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seals[index],
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let res: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, raw.identity);
+                            match !res.ok {
+                                true -> res,
+                                false -> write_identities_col(seals, payload_bytes, arena, prop_scratch, cached_goal_ends, rows, res.next, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_markers_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seals[index],
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok || raw.proof_system_marker == 0u16 {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let res: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, (raw.proof_system_marker - 1u16) as u64);
+                            match !res.ok {
+                                true -> res,
+                                false -> write_markers_col(seals, payload_bytes, arena, prop_scratch, cached_goal_ends, rows, res.next, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_bit_lens_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seals[index],
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let res: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, raw.bit_len);
+                            match !res.ok {
+                                true -> res,
+                                false -> write_bit_lens_col(seals, payload_bytes, arena, prop_scratch, cached_goal_ends, rows, res.next, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_lit_lens_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seals[index],
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let res: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, raw.literal_len);
+                            match !res.ok {
+                                true -> res,
+                                false -> write_lit_lens_col(seals, payload_bytes, arena, prop_scratch, cached_goal_ends, rows, res.next, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_pool_refs_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            pool: @mutable |prop_pool|::PropositionBytePool,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            next_expected_new_id: @mutable u64,
+            prev_assumptions: @mutable [u32],
+            prev_assumptions_len: @mutable u64,
+            prev_axioms: @mutable [u32],
+            prev_axioms_len: @mutable u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let seal: RawSealRecord = seals[index];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seal,
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok || raw.assumption_count > 256u64 || raw.axiom_count > 256u64 {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let res: |bits|::UlebWriteResult = |prop_pool|::write_seal_pool_refs(
+                                pool,
+                                payload_bytes,
+                                seal.payload_offset,
+                                raw.goal_end,
+                                @assump_spans[..raw.assumption_count],
+                                @axiom_spans[..raw.axiom_count],
+                                rows,
+                                cursor,
+                                next_expected_new_id,
+                                prev_assumptions,
+                                prev_assumptions_len,
+                                prev_axioms,
+                                prev_axioms_len
+                            );
+                            match !res.ok {
+                                true -> res,
+                                false ->
+                                    write_pool_refs_col(
+                                        seals,
+                                        payload_bytes,
+                                        arena,
+                                        prop_scratch,
+                                        pool,
+                                        cached_goal_ends,
+                                        rows,
+                                        res.next,
+                                        next_expected_new_id,
+                                        prev_assumptions,
+                                        prev_assumptions_len,
+                                        prev_axioms,
+                                        prev_axioms_len,
+                                        index + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_bits_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let seal: RawSealRecord = seals[index];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seal,
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok || seal.payload_offset > payload_bytes.length || seal.payload_len > payload_bytes.length - seal.payload_offset
+                            || raw.bit_start > seal.payload_len || raw.bit_len > seal.payload_len - raw.bit_start || raw.bit_len > rows.length - cursor {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let src_start: u64 = seal.payload_offset + raw.bit_start;
+                            match src_start > MAX_U64 - raw.bit_len {
+                                true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                false -> {
+                                    let src_end: u64 = src_start + raw.bit_len;
+                                    match src_end > payload_bytes.length {
+                                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                        false -> {
+                                            let wr: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(rows, cursor, @payload_bytes[src_start..src_end]);
+                                            match !wr.ok || wr.next_pos > rows.length {
+                                                true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                                false ->
+                                                    write_bits_col(seals, payload_bytes, arena, prop_scratch, cached_goal_ends, rows, wr.next_pos, index + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine write_lits_col(
+            seals: @[RawSealRecord],
+            payload_bytes: @[u8],
+            arena: @mutable |terms|::CompactTermArena,
+            prop_scratch: @mutable |tables|::PropositionScratch,
+            cached_goal_ends: @[u32; ENCODE_GOAL_END_SLOTS],
+            rows: @mutable [u8],
+            cursor: u64,
+            index: u64
+        ) -> |bits|::UlebWriteResult
+            requires index <= seals.length && cursor <= rows.length
+            ensures !result.ok || result.next <= rows.length
+            terminates by seals.length - index
+        {
+            let outcome: |bits|::UlebWriteResult = match index == seals.length {
+                true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+                false -> {
+                    mutable assump_spans: [|oracle|::ByteSpan; 256];
+                    mutable axiom_spans: [|oracle|::ByteSpan; 256];
+                    let seal: RawSealRecord = seals[index];
+                    let raw: |oracle|::RawSealPartsResult = parse_seal_cached(
+                        seal,
+                        index,
+                        payload_bytes,
+                        arena,
+                        prop_scratch,
+                        cached_goal_ends,
+                        @mutable assump_spans[..],
+                        @mutable axiom_spans[..]
+                    );
+                    match !raw.ok || seal.payload_offset > payload_bytes.length || seal.payload_len > payload_bytes.length - seal.payload_offset
+                            || raw.literal_start > seal.payload_len || raw.literal_len > seal.payload_len - raw.literal_start || raw.literal_len > rows.length - cursor {
+                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                        false -> {
+                            let src_start: u64 = seal.payload_offset + raw.literal_start;
+                            match src_start > MAX_U64 - raw.literal_len {
+                                true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                false -> {
+                                    let src_end: u64 = src_start + raw.literal_len;
+                                    match src_end > payload_bytes.length {
+                                        true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                        false -> {
+                                            let wr: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(rows, cursor, @payload_bytes[src_start..src_end]);
+                                            match !wr.ok || wr.next_pos > rows.length {
+                                                true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                                                false ->
+                                                    write_lits_col(seals, payload_bytes, arena, prop_scratch, cached_goal_ends, rows, wr.next_pos, index + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
 }
 
 machine read_bundle(
@@ -137,34 +854,69 @@ machine read_bundle(
     dictionary: @mutable [u32],
     model: @mutable [u32],
     stream: @mutable [u8],
-    machines: @[u8],
+    expected_machine_id: u64,
     require_ordered: bool8,
     enforce_machine_bound: bool8,
     max_machine_id: u64
 ) -> Receipt {
     mutable position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 2u32 | (143u32 << 16u32));
-    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32);
+    // Strictly require format marker 3 + vocabulary marker 143; reject marker <= 2.
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 3u32 | (143u32 << 16u32));
+    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32u64);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
-    let start: u64 = position.offset;
+    let seals: u64 = count.value as u64;
     let outcome: Receipt = match {
-        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || start >= bytes.length -> Receipt::Invalid,
-        require_ordered && (machines.length % 128 != 0) -> Receipt::Invalid,
+        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || seals > MAX_PSIOEVD_SEALS_FOR_FP -> Receipt::Invalid,
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
         _ -> {
-            let table: @[u8] = @bytes[start..];
-            let size: |varint|::Number = |varint|::get(table, 0);
-            let seals: u64 = count.value as u64;
-            match {
-                !size.ok || seals > size.value / 48 || (seals == 0 && size.value != 0) -> Receipt::Invalid,
-                size.value > rows.length || !charge(work, size.value) -> Receipt::ResourceLimit,
-                _ -> {
-                    let decoded: |packed|::Read = |packed|::read(table, rows, dictionary, model, stream);
-                    let end: u64 = decoded.length;
-                    match !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
-                        true -> Receipt::Invalid,
-                        false -> receive_rows(@rows[..end], machines, require_ordered, enforce_machine_bound, max_machine_id, seals, scratch, goals, work)
+            let fp_bytes: u64 = seals * 32u64;
+            let fp_span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, fp_bytes);
+            let start: u64 = position.offset;
+            match !fp_span.ok || start >= bytes.length {
+                true -> Receipt::Invalid,
+                false -> {
+                    let table: @[u8] = @bytes[start..];
+                    let size: |varint|::Number = |varint|::get(table, 0u64);
+                    match {
+                        !size.ok || size.value == 0u64 -> Receipt::Invalid,
+                        size.value > rows.length || fp_bytes > rows.length - size.value || !charge(work, size.value) -> Receipt::ResourceLimit,
+                        _ -> {
+                            let decoded: |packed|::Read = |packed|::read(table, @mutable rows[..size.value], dictionary, model, stream);
+                            let end: u64 = decoded.length;
+                            match !decoded.ok || decoded.next != table.length || end != size.value || end > MAX_U64 - fp_bytes || fp_span.start > MAX_U64 - fp_bytes {
+                                true -> Receipt::Invalid,
+                                false -> {
+                                    let fp_rows_end: u64 = end + fp_bytes;
+                                    let fp_src_end: u64 = fp_span.start + fp_bytes;
+                                    match fp_rows_end > rows.length || fp_src_end > bytes.length {
+                                        true -> Receipt::Invalid,
+                                        false -> {
+                                            // Retain the clear 32-byte BLAKE3 fingerprints in `rows[end..fp_rows_end]`
+                                            // so GoalLink.fingerprint_start addresses `rows` directly.
+                                            let copied: bool8 = |codec_bytes|::write_bytes(rows, end, @bytes[fp_span.start..fp_src_end]).ok;
+                                            match !copied || fp_rows_end > rows.length {
+                                                true -> Receipt::Invalid,
+                                                false ->
+                                                    receive_v3_bundle(
+                                                        @rows[..end],
+                                                        @rows[end..fp_rows_end],
+                                                        end,
+                                                        expected_machine_id,
+                                                        require_ordered,
+                                                        enforce_machine_bound,
+                                                        max_machine_id,
+                                                        seals,
+                                                        scratch,
+                                                        goals,
+                                                        work
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -173,9 +925,30 @@ machine read_bundle(
     outcome
 }
 
-machine receive_rows(
-    bytes: @[u8],
-    machines: @[u8],
+data ColumnScanResult [copy] {
+    ok: bool8;
+    next: u64;
+    total: u64;
+}
+
+data ColumnLayout [copy] {
+    ok: bool8;
+    machines_start: u64;
+    obligations_start: u64;
+    identities_start: u64;
+    markers_start: u64;
+    bit_lens_start: u64;
+    lit_lens_start: u64;
+    pool_refs_start: u64;
+    bits_start: u64;
+    lits_start: u64;
+}
+
+machine receive_v3_bundle(
+    unpacked: @[u8],
+    fingerprints: @[u8],
+    fp_base_offset: u64,
+    expected_machine_id: u64,
     require_ordered: bool8,
     enforce_machine_bound: bool8,
     max_machine_id: u64,
@@ -184,37 +957,478 @@ machine receive_rows(
     goals: @mutable [GoalLink],
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    mutable enc: |digest|::DomainDigestEncoder;
-    mutable proof_scratch: |contracts|::ProofFramedScratch;
-    let size: u64 = index_size(count, scratch.length);
-    mutable previous: |prefix|::IdentitySlot;
-    let status: u8 = match size <= scratch.length && charge(work, size) {
-        true -> {
-            clear_index(@mutable scratch[..size], goals, 0);
-            read_seals(
-                bytes,
-                @mutable reader,
-                @mutable enc,
-                @mutable proof_scratch,
-                @mutable scratch[..size],
-                goals,
-                @mutable previous,
-                work,
-                machines,
-                require_ordered,
-                enforce_machine_bound,
-                max_machine_id,
-                count,
-                count
-            )
-        },
-        false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
+    mutable arena: |terms|::CompactTermArena;
+    mutable prop_scratch: |tables|::PropositionScratch;
+    mutable pool: |prop_pool|::DecodedPropPool;
+    let pool_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool(unpacked, 0u64, @mutable arena, @mutable prop_scratch, @mutable pool);
+    let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@arena);
+    let outcome: Receipt = match !pool_res.ok || count > MAX_PSIOEVD_SEALS_FOR_FP || count >(unpacked.length - pool_res.next) / 9u64 || fingerprints.length != count * 32u64 {
+        true -> Receipt::Invalid,
+        false -> {
+            let layout: ColumnLayout = scan_v3_columns(unpacked, pool_res.next, pool_res.count, count);
+            match !layout.ok {
+                true -> Receipt::Invalid,
+                false -> {
+                    let size: u64 = index_size(count, scratch.length);
+                    mutable previous: |prefix|::IdentitySlot;
+                    let status: u8 = match size <= scratch.length && charge(work, size) {
+                        false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                        true -> {
+                            clear_index(@mutable scratch[..size], goals, 0u64);
+                            mutable enc: |digest|::DomainDigestEncoder;
+                            mutable next_expected_new_id: u64 = 0u64;
+                            mutable prev_assumptions: [u32; 256];
+                            mutable prev_assumptions_len: u64 = 0u64;
+                            mutable prev_axioms: [u32; 256];
+                            mutable prev_axioms_len: u64 = 0u64;
+                            validate_seals_loop(
+                                unpacked,
+                                fingerprints,
+                                fp_base_offset,
+                                @mutable arena,
+                                pool_mark,
+                                @mutable prop_scratch,
+                                @pool,
+                                pool_res.count,
+                                @mutable enc,
+                                @mutable scratch[..size],
+                                goals,
+                                @mutable previous,
+                                work,
+                                expected_machine_id,
+                                require_ordered,
+                                enforce_machine_bound,
+                                max_machine_id,
+                                count,
+                                0u64,
+                                layout.machines_start,
+                                layout.obligations_start,
+                                layout.identities_start,
+                                layout.markers_start,
+                                layout.bit_lens_start,
+                                layout.lit_lens_start,
+                                layout.pool_refs_start,
+                                layout.bits_start,
+                                layout.lits_start,
+                                @mutable next_expected_new_id,
+                                @mutable prev_assumptions[..],
+                                @mutable prev_assumptions_len,
+                                @mutable prev_axioms[..],
+                                @mutable prev_axioms_len
+                            )
+                        }
+                    };
+                    match {
+                        status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count },
+                        status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
+                        _ -> Receipt::Invalid
+                    }
+                }
+            }
+        }
     };
-    transition {
-        status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count },
-        status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
-        _ -> Receipt::Invalid
+    outcome
+
+    machine scan_nonzero_u64_col(
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64
+    ) -> ColumnScanResult
+        terminates by remaining
+    {
+        let outcome: ColumnScanResult = match remaining == 0u64 {
+            true -> ColumnScanResult { ok: true, next: offset, total: 0u64 },
+            false -> {
+                let num: |varint|::Number = |bits|::read_uleb128(bytes, offset);
+                match !num.ok || num.value == 0u64 {
+                    true -> ColumnScanResult { ok: false, next: offset, total: 0u64 },
+                    false -> scan_nonzero_u64_col(bytes, num.next, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_markers_col(
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64
+    ) -> ColumnScanResult
+        terminates by remaining
+    {
+        let outcome: ColumnScanResult = match remaining == 0u64 {
+            true -> ColumnScanResult { ok: true, next: offset, total: 0u64 },
+            false -> {
+                let num: |varint|::Number = |bits|::read_uleb128(bytes, offset);
+                match !num.ok || num.value != ((|oracle|::PROOF_SYSTEM_MARKER_CANONICAL - 1u16) as u64) {
+                    true -> ColumnScanResult { ok: false, next: offset, total: 0u64 },
+                    false -> scan_markers_col(bytes, num.next, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_sum_lens_col(
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64,
+        accumulated: u64
+    ) -> ColumnScanResult
+        terminates by remaining
+    {
+        let outcome: ColumnScanResult = match remaining == 0u64 {
+            true -> ColumnScanResult { ok: true, next: offset, total: accumulated },
+            false -> {
+                let num: |varint|::Number = |bits|::read_uleb128(bytes, offset);
+                match !num.ok || num.value > bytes.length || accumulated > bytes.length - num.value {
+                    true -> ColumnScanResult { ok: false, next: offset, total: 0u64 },
+                    false -> scan_sum_lens_col(bytes, num.next, remaining - 1u64, accumulated + num.value)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_pool_refs_col(
+        bytes: @[u8],
+        offset: u64,
+        pool_len: u64,
+        remaining: u64,
+        next_expected_new_id: @mutable u64,
+        prev_assumptions: @mutable [u32],
+        prev_assumptions_len: @mutable u64,
+        prev_axioms: @mutable [u32],
+        prev_axioms_len: @mutable u64
+    ) -> ColumnScanResult
+        terminates by remaining
+    {
+        let outcome: ColumnScanResult = match remaining == 0u64 {
+            true ->
+                match $next_expected_new_id == pool_len {
+                    true -> ColumnScanResult { ok: true, next: offset, total: 0u64 },
+                    false -> ColumnScanResult { ok: false, next: offset, total: 0u64 }
+                },
+            false -> {
+                let goal_ref: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(bytes, offset, pool_len, next_expected_new_id);
+                match !goal_ref.ok {
+                    true -> ColumnScanResult { ok: false, next: offset, total: 0u64 },
+                    false -> {
+                        mutable scratch_assump: [u32; 256];
+                        mutable scratch_axiom: [u32; 256];
+                        let assump_ref: |bits|::HypothesisRefsReadResult = |bits|::read_hypothesis_pool_refs(
+                            bytes,
+                            goal_ref.next,
+                            pool_len,
+                            next_expected_new_id,
+                            prev_assumptions,
+                            prev_assumptions_len,
+                            @mutable scratch_assump[..]
+                        );
+                        let axiom_ref: |bits|::HypothesisRefsReadResult = match assump_ref.ok {
+                            true ->
+                                |bits|::read_hypothesis_pool_refs(
+                                    bytes,
+                                    assump_ref.next,
+                                    pool_len,
+                                    next_expected_new_id,
+                                    prev_axioms,
+                                    prev_axioms_len,
+                                    @mutable scratch_axiom[..]
+                                ),
+                            false -> assump_ref
+                        };
+                        match !assump_ref.ok || !axiom_ref.ok {
+                            true -> ColumnScanResult { ok: false, next: offset, total: 0u64 },
+                            false ->
+                                scan_pool_refs_col(
+                                    bytes,
+                                    axiom_ref.next,
+                                    pool_len,
+                                    remaining - 1u64,
+                                    next_expected_new_id,
+                                    prev_assumptions,
+                                    prev_assumptions_len,
+                                    prev_axioms,
+                                    prev_axioms_len
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_v3_columns(
+        unpacked: @[u8],
+        pool_end: u64,
+        pool_len: u64,
+        count: u64
+    ) -> ColumnLayout {
+        let bad: ColumnLayout = ColumnLayout {
+            ok: false,
+            machines_start: 0u64,
+            obligations_start: 0u64,
+            identities_start: 0u64,
+            markers_start: 0u64,
+            bit_lens_start: 0u64,
+            lit_lens_start: 0u64,
+            pool_refs_start: 0u64,
+            bits_start: 0u64,
+            lits_start: 0u64
+        };
+        let s_m: ColumnScanResult = scan_nonzero_u64_col(unpacked, pool_end, count);
+        let s_o: ColumnScanResult = match s_m.ok {
+            true -> scan_nonzero_u64_col(unpacked, s_m.next, count),
+            false -> s_m
+        };
+        let s_id: ColumnScanResult = match s_o.ok {
+            true -> scan_nonzero_u64_col(unpacked, s_o.next, count),
+            false -> s_o
+        };
+        let s_mk: ColumnScanResult = match s_id.ok {
+            true -> scan_markers_col(unpacked, s_id.next, count),
+            false -> s_id
+        };
+        let s_bl: ColumnScanResult = match s_mk.ok {
+            true -> scan_sum_lens_col(unpacked, s_mk.next, count, 0u64),
+            false -> s_mk
+        };
+        let s_ll: ColumnScanResult = match s_bl.ok {
+            true -> scan_sum_lens_col(unpacked, s_bl.next, count, 0u64),
+            false -> s_bl
+        };
+        mutable scan_next_id: u64 = 0u64;
+        mutable scan_prev_a: [u32; 256];
+        mutable scan_prev_a_len: u64 = 0u64;
+        mutable scan_prev_x: [u32; 256];
+        mutable scan_prev_x_len: u64 = 0u64;
+        let s_pr: ColumnScanResult = match s_ll.ok {
+            true ->
+                scan_pool_refs_col(
+                    unpacked,
+                    s_ll.next,
+                    pool_len,
+                    count,
+                    @mutable scan_next_id,
+                    @mutable scan_prev_a[..],
+                    @mutable scan_prev_a_len,
+                    @mutable scan_prev_x[..],
+                    @mutable scan_prev_x_len
+                ),
+            false -> s_ll
+        };
+        let outcome: ColumnLayout = match !s_pr.ok || s_pr.next > unpacked.length || s_bl.total > unpacked.length - s_pr.next {
+            true -> bad,
+            false -> {
+                let lits_start: u64 = s_pr.next + s_bl.total;
+                match s_ll.total != unpacked.length - lits_start {
+                    true -> bad,
+                    false ->
+                        ColumnLayout {
+                            ok: true,
+                            machines_start: pool_end,
+                            obligations_start: s_m.next,
+                            identities_start: s_o.next,
+                            markers_start: s_id.next,
+                            bit_lens_start: s_mk.next,
+                            lit_lens_start: s_bl.next,
+                            pool_refs_start: s_ll.next,
+                            bits_start: s_pr.next,
+                            lits_start: lits_start
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine validate_seals_loop(
+        unpacked: @[u8],
+        fingerprints: @[u8],
+        fp_base_offset: u64,
+        arena: @mutable |terms|::CompactTermArena,
+        pool_mark: |terms|::ArenaMark,
+        prop_scratch: @mutable |tables|::PropositionScratch,
+        pool: @|prop_pool|::DecodedPropPool,
+        pool_len: u64,
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        slots: @mutable [|prefix|::IdentitySlot],
+        goals: @mutable [GoalLink],
+        previous: @mutable |prefix|::IdentitySlot,
+        work: @mutable |loading|::LoadAccount,
+        expected_machine_id: u64,
+        require_ordered: bool8,
+        enforce_machine_bound: bool8,
+        max_machine_id: u64,
+        count: u64,
+        index: u64,
+        m_off: u64,
+        o_off: u64,
+        id_off: u64,
+        mk_off: u64,
+        bl_off: u64,
+        ll_off: u64,
+        pr_off: u64,
+        bit_off: u64,
+        lit_off: u64,
+        next_expected_new_id: @mutable u64,
+        prev_assumptions: @mutable [u32],
+        prev_assumptions_len: @mutable u64,
+        prev_axioms: @mutable [u32],
+        prev_axioms_len: @mutable u64
+    ) -> u8
+        requires count <= MAX_PSIOEVD_SEALS_FOR_FP && index <= count && pool_len <= |prop_pool|::PROP_POOL_CAP && fingerprints.length == count * 32u64
+        terminates by count - index
+    {
+        let outcome: u8 = match index == count {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let m_num: |varint|::Number = |bits|::read_uleb128(unpacked, m_off);
+                let o_num: |varint|::Number = |bits|::read_uleb128(unpacked, o_off);
+                let id_num: |varint|::Number = |bits|::read_uleb128(unpacked, id_off);
+                let mk_num: |varint|::Number = |bits|::read_uleb128(unpacked, mk_off);
+                let bl_num: |varint|::Number = |bits|::read_uleb128(unpacked, bl_off);
+                let ll_num: |varint|::Number = |bits|::read_uleb128(unpacked, ll_off);
+                let goal_ref: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(unpacked, pr_off, pool_len, next_expected_new_id);
+                mutable cur_assumptions: [u32; 256];
+                mutable cur_axioms: [u32; 256];
+                let assump_ref: |bits|::HypothesisRefsReadResult = match goal_ref.ok {
+                    true ->
+                        |bits|::read_hypothesis_pool_refs(
+                            unpacked,
+                            goal_ref.next,
+                            pool_len,
+                            next_expected_new_id,
+                            prev_assumptions,
+                            prev_assumptions_len,
+                            @mutable cur_assumptions[..]
+                        ),
+                    false -> |bits|::HypothesisRefsReadResult { ok: false, count: 0u64, next: pr_off }
+                };
+                let axiom_ref: |bits|::HypothesisRefsReadResult = match assump_ref.ok {
+                    true ->
+                        |bits|::read_hypothesis_pool_refs(
+                            unpacked,
+                            assump_ref.next,
+                            pool_len,
+                            next_expected_new_id,
+                            prev_axioms,
+                            prev_axioms_len,
+                            @mutable cur_axioms[..]
+                        ),
+                    false -> assump_ref
+                };
+                match !m_num.ok || !o_num.ok || !id_num.ok || !mk_num.ok || !bl_num.ok || !ll_num.ok || !goal_ref.ok || !assump_ref.ok || !axiom_ref.ok
+                        || assump_ref.count > 256u64 || axiom_ref.count > 256u64 || goal_ref.pool_index >= pool_len || goal_ref.pool_index >= |prop_pool|::PROP_POOL_CAP
+                        || bit_off > unpacked.length || bl_num.value > unpacked.length - bit_off || lit_off > unpacked.length || ll_num.value > unpacked.length - lit_off
+                        || (expected_machine_id != 0u64 && m_num.value != expected_machine_id) || (enforce_machine_bound && (m_num.value == 0u64
+                        || m_num.value > max_machine_id)) {
+                    true -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                    false -> {
+                        let key: |wire|::ReadU64Result = remember(slots, previous, m_num.value, o_num.value, require_ordered, work);
+                        match key.status != |codec|::CODEC_OK {
+                            true -> key.status,
+                            false -> {
+                                |terms|::arena_rewind(arena, pool_mark);
+                                mutable assump_handles: [u32; 256];
+                                mutable axiom_handles: [u32; 256];
+                                let map_ok: bool8 = |prop_pool|::map_pool_handles(
+                                    pool,
+                                    pool_len,
+                                    @cur_assumptions[..assump_ref.count],
+                                    @mutable assump_handles[..assump_ref.count]
+                                ) && |prop_pool|::map_pool_handles(pool, pool_len, @cur_axioms[..axiom_ref.count], @mutable axiom_handles[..axiom_ref.count]);
+                                let bit_slice: @[u8] = @unpacked[bit_off..bit_off + bl_num.value];
+                                let lit_slice: @[u8] = @unpacked[lit_off..lit_off + ll_num.value];
+                                let val_res: |oracle|::OracleValidateResult = match map_ok {
+                                    true ->
+                                        |oracle|::validate_oracle_proof_streams(
+                                            arena,
+                                            pool.handles[goal_ref.pool_index],
+                                            @assump_handles[..assump_ref.count],
+                                            @axiom_handles[..axiom_ref.count],
+                                            bit_slice,
+                                            lit_slice,
+                                            prop_scratch
+                                        ),
+                                    false -> |oracle|::OracleValidateResult { ok: false, node_count: 0u64 }
+                                };
+                                mutable computed_fp: [u8; 32];
+                                let hash_ok: bool8 = val_res.ok && |oracle|::hash_canonical_seal_payload_from_pool(
+                                    encoder,
+                                    unpacked,
+                                    @pool.spans[..pool_len],
+                                    m_num.value,
+                                    o_num.value,
+                                    goal_ref.pool_index as u32,
+                                    @cur_assumptions[..assump_ref.count],
+                                    @cur_axioms[..axiom_ref.count],
+                                    id_num.value,
+                                    |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+                                    bit_slice,
+                                    lit_slice,
+                                    @mutable computed_fp
+                                );
+                                match !hash_ok || !matches_digest(fingerprints, index * 32u64, @computed_fp[..]) {
+                                    true -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                                    false -> {
+                                        let slot_idx: u64 = key.value;
+                                        let fp_offset_in_block: u64 = index * 32u64;
+                                        match slot_idx < slots.length && slot_idx < goals.length && fp_offset_in_block <= 18446744073709551615u64 - fp_base_offset {
+                                            true -> {
+                                                let g_span: |oracle|::ByteSpan = pool.spans[goal_ref.pool_index];
+                                                goals[slot_idx].start = g_span.start as u64;
+                                                goals[slot_idx].goal_end = g_span.end as u64;
+                                                goals[slot_idx].fingerprint_start = fp_base_offset + fp_offset_in_block;
+                                            },
+                                            false -> {}
+                                        };
+                                        validate_seals_loop(
+                                            unpacked,
+                                            fingerprints,
+                                            fp_base_offset,
+                                            arena,
+                                            pool_mark,
+                                            prop_scratch,
+                                            pool,
+                                            pool_len,
+                                            encoder,
+                                            slots,
+                                            goals,
+                                            previous,
+                                            work,
+                                            expected_machine_id,
+                                            require_ordered,
+                                            enforce_machine_bound,
+                                            max_machine_id,
+                                            count,
+                                            index + 1u64,
+                                            m_num.next,
+                                            o_num.next,
+                                            id_num.next,
+                                            mk_num.next,
+                                            bl_num.next,
+                                            ll_num.next,
+                                            axiom_ref.next,
+                                            bit_off + bl_num.value,
+                                            lit_off + ll_num.value,
+                                            next_expected_new_id,
+                                            prev_assumptions,
+                                            prev_assumptions_len,
+                                            prev_axioms,
+                                            prev_axioms_len
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
     }
 }
 
@@ -251,225 +1465,12 @@ machine matches_digest(
     |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: 32 }, expected)
 }
 
-machine owns_record(
-    machines: @[u8],
-    owner: u64,
-    ordinal: u64
-) -> bool8 {
-    let outcome: bool8 = match {
-        owner == 0 || owner > machines.length / 128 -> false,
-        _ -> {
-            let offset: u64 = (owner - 1) *% 128;
-            match offset <= machines.length {
-                false -> false,
-                true -> includes(@machines[offset..], owner, ordinal)
-            }
-        }
-    };
-    outcome
-
-    machine includes(
-        row: @[u8],
-        expected_owner: u64,
-        record: u64
-    ) -> bool8 {
-        let outcome: bool8 = match row.length >= 128 && |bytes_le|::load_u64_le(row, 0) == expected_owner {
-            false -> false,
-            true -> {
-                let first: u64 = |bytes_le|::load_u32_le(row, 8) as u64;
-                let length: u64 = |bytes_le|::load_u32_le(row, 12) as u64;
-                record >= first && record -% first < length
-            }
-        };
-        outcome
-    }
-}
-
-machine read_seals(
-    bytes: @[u8],
-    reader: @mutable |wire|::WireReader,
-    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
-    proof_scratch: @mutable |contracts|::ProofFramedScratch,
-    slots: @mutable [|prefix|::IdentitySlot],
-    goals: @mutable [GoalLink],
-    previous: @mutable |prefix|::IdentitySlot,
-    work: @mutable |loading|::LoadAccount,
-    machines: @[u8],
-    require_ordered: bool8,
-    enforce_machine_bound: bool8,
-    max_machine_id: u64,
-    count: u64,
-    remaining: u64
-) -> u8
-    requires remaining <= count
-    terminates by remaining
-{
-    let start: u64 = reader.offset;
-    let outcome: u8 = match {
-        remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
-        remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
-        _ -> {
-            let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, require_ordered, enforce_machine_bound, max_machine_id, work);
-            let end: u64 = reader.offset;
-            match {
-                status != |codec|::CODEC_OK -> status,
-                require_ordered && !owns_record(machines, previous.start, count - remaining) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                end < start || end > bytes.length || bytes.length - end < 32 -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                _ -> {
-                    // The fingerprint binds the little-endian u64 length and the
-                    // original parts, excluding the stored digest itself.
-                    |digest|::dde_init(domain_digest_encoder, "psi-obligation-evidence-fingerprint\0");
-                    |digest|::dde_bytes(domain_digest_encoder, @bytes[start..end]);
-                    let expected: [u8; 32] = |digest|::dde_finish(domain_digest_encoder);
-                    match matches_digest(bytes, end, @expected[..]) {
-                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                        true -> {
-                            reader.offset = end + 32;
-                            read_seals(
-                                bytes,
-                                reader,
-                                domain_digest_encoder,
-                                proof_scratch,
-                                slots,
-                                goals,
-                                previous,
-                                work,
-                                machines,
-                                require_ordered,
-                                enforce_machine_bound,
-                                max_machine_id,
-                                count,
-                                remaining - 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine read_parts(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    proof_scratch: @mutable |contracts|::ProofFramedScratch,
-    slots: @mutable [|prefix|::IdentitySlot],
-    goals: @mutable [GoalLink],
-    previous: @mutable |prefix|::IdentitySlot,
-    require_ordered: bool8,
-    enforce_machine_bound: bool8,
-    max_machine_id: u64,
-    work: @mutable |loading|::LoadAccount
-) -> u8 {
-    let owner: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let outcome: u8 = match {
-        owner.status != |codec|::CODEC_OK -> owner.status,
-        obligation.status != |codec|::CODEC_OK -> obligation.status,
-        enforce_machine_bound && (owner.value == 0u64 || owner.value > max_machine_id) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-        _ -> {
-            let key: |wire|::ReadU64Result = remember(slots, previous, owner.value, obligation.value, require_ordered, work);
-            match key.status == |codec|::CODEC_OK {
-                false -> key.status,
-                true -> {
-                    let start: u64 = reader.offset;
-                    let status: u8 = read_payload_framed(reader, bytes, proof_scratch);
-                    let index: u64 = key.value;
-                    match index < slots.length && index < goals.length {
-                        true -> {
-                            goals[index].start = start;
-                            goals[index].fingerprint_start = reader.offset;
-                        },
-                        false -> {}
-                    };
-                    status
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine read_payload_framed(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    proof_scratch: @mutable |contracts|::ProofFramedScratch
-) -> u8 {
-    let start: u64 = reader.offset;
-    let goal: u8 = |tables|::read_framed_status_with_scratch(reader, bytes, @mutable proof_scratch.prop);
-    let end: u64 = reader.offset;
-    let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
-        true -> |tables|::read_list_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop),
-        false -> |wire|::ReadU64Result { status: goal, value: 0 }
-    };
-    let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
-        true -> |tables|::read_list_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop),
-        false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
-    };
-    let outcome: u8 = match axioms.status == |codec|::CODEC_OK {
-        true -> {
-            let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope_framed(reader, bytes, proof_scratch);
-            match {
-                proof.status != |codec|::CODEC_OK -> proof.status,
-                proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
-                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: end - start }, @bytes[proof.conclusion_start..proof.conclusion_end]) ->
-                    |codec|::CODEC_OK,
-                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            }
-        },
-        false -> axioms.status
-    };
-    outcome
-}
-
-// The producer checks its proof bytes before fingerprinting them. Receipt
-// shares the same parser but only checks the scope and root linkage.
-// Neither path grants an execution trust witness.
+// Validates one canonical v3 `ObligationEvidenceSeal::payload` (`compact_goal ||
+// assumptions || axioms || oracle_envelope`) in constant RAM before publication.
 public machine check_publication_payload(
     bytes: @[u8]
 ) -> bool8 {
-    mutable reader: |wire|::WireReader;
-    let status: u8 = read_payload(@mutable reader, bytes, true);
-    status == |codec|::CODEC_OK && reader.offset == bytes.length
-}
-
-machine read_payload(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    check_steps: bool8
-) -> u8 {
-    let start: u64 = reader.offset;
-    let goal: u8 = |tables|::read(reader, bytes, |tables|::Mode::Framed).status;
-    let end: u64 = reader.offset;
-    let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
-        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims),
-        false -> |wire|::ReadU64Result { status: goal, value: 0 }
-    };
-    let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
-        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims),
-        false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
-    };
-    let outcome: u8 = match axioms.status == |codec|::CODEC_OK {
-        true -> {
-            // Match Rust bounded/proof::check_proof_evidence on the root
-            // statement. Both propositions have canonical table encodings.
-            let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(reader, bytes, check_steps);
-            match {
-                proof.status != |codec|::CODEC_OK -> proof.status,
-                proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
-                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: end - start }, @bytes[proof.conclusion_start..proof.conclusion_end]) ->
-                    |codec|::CODEC_OK,
-                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            }
-        },
-        false -> axioms.status
-    };
-    outcome
+    |oracle|::validate_raw_seal_payload(bytes)
 }
 
 // Index full-width pairs in the prefix reader's retired hash slots.
@@ -626,7 +1627,11 @@ public data GoalLink [copy] {
     // A receiving-range seal names the stored SSA value. Its predicate
     // is recovered from the destination's validated memberships.
     receiving_value: u64;
+    // Compact goal proposition span `[start..goal_end)` inside the unpacked
+    // `rows` proposition pool, plus the verified 32-byte BLAKE3 fingerprint
+    // copied at `fingerprint_start` immediately after the unpacked columnar body.
     start: u64;
+    goal_end: u64;
     fingerprint_start: u64;
     site: IntegerSite;
     previous: u64;
@@ -1084,7 +2089,7 @@ public machine integer_seal(
                     let link: GoalLink = goals[index];
                     let start: u64 = link.fingerprint_start;
                     match {
-                        link.psi_block != 0 || link.psi_operation != operation || link.site.operation == 0 || link.projection_index != 0 || link.receiving_value != 0 || link.start >= start ->
+                        link.psi_block != 0 || link.psi_operation != operation || link.site.operation == 0 || link.projection_index != 0 || link.receiving_value != 0 || link.start >= link.goal_end || link.goal_end > section.length ->
                             IntegerSeal::Invalid,
                         start > section.length || section.length - start < 32 -> IntegerSeal::Invalid,
                         _ -> IntegerSeal::Sealed {

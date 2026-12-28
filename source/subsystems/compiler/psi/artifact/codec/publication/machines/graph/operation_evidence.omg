@@ -1,59 +1,37 @@
+// Oracle-PCC v3 (`PSIOEVD\0` format marker 3) publisher for Section 4
+// publication operation evidence, backed by `{psi_artifact_wire}/verification/operation_evidence.omg`.
+
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_packed_tables}/packed.omg;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
-use {wire}/hashes/digest_encoder.omg as digest;
 use publication/canonical_publish.omg as canon;
 
-machine encode_operation_evidence_seals(
+machine collect_seal_records(
     input: @|canon|::CanonicalPublishInput,
-    output_bytes: @mutable [u8],
-    position: u64,
-    index: u64
-) -> |codec_bytes|::WriteResult
-    requires index <= |canon|::CANONICAL_MAX_EVIDENCE_SEALS
-    terminates by |canon|::CANONICAL_MAX_EVIDENCE_SEALS - index
+    out_records: @mutable [|proofs|::RawSealRecord],
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count && count <= |canon|::CANONICAL_MAX_EVIDENCE_SEALS && count <= out_records.length
+    terminates by count - index
 {
-    let outcome: |codec_bytes|::WriteResult = match index < input.evidence_seal_count && index < |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
-        false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
-        true -> {
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
             let seal: |canon|::PublishedObligationSeal = input.evidence_seals[index];
             let p_off: u64 = seal.payload_offset;
             let payload_length: u64 = seal.payload_len;
-            match p_off > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || payload_length > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off
-                    || payload_length == 0u64 || !|proofs|::check_publication_payload(@input.evidence_payload_bytes[p_off..p_off + payload_length]) {
-                true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
-                _ -> {
-                    let seal_start: u64 = position;
-                    let machine_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position, seal.machine_id);
-                    let obligation_id_write_result: |codec_bytes|::WriteResult = match machine_id_write_result.ok {
-                        true -> |codec_bytes|::write_u64(output_bytes, machine_id_write_result.next_pos, seal.obligation_id),
-                        _ -> machine_id_write_result
+            match p_off > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || payload_length == 0u64 || payload_length > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off {
+                true -> false,
+                false -> {
+                    out_records[index] = |proofs|::RawSealRecord {
+                        machine_id: seal.machine_id,
+                        obligation_id: seal.obligation_id,
+                        payload_offset: p_off,
+                        payload_len: payload_length
                     };
-                    let evidence_payload_bytes_write_result: |codec_bytes|::WriteResult = match obligation_id_write_result.ok {
-                        true ->
-                            |codec_bytes|::write_bytes(
-                                output_bytes,
-                                obligation_id_write_result.next_pos,
-                                @input.evidence_payload_bytes[p_off..p_off + payload_length]
-                            ),
-                        _ -> obligation_id_write_result
-                    };
-                    let seal_end: u64 = evidence_payload_bytes_write_result.next_pos;
-                    match !evidence_payload_bytes_write_result.ok || seal_end < seal_start || seal_end > output_bytes.length {
-                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
-                        _ -> {
-                            mutable dde: |digest|::DomainDigestEncoder;
-                            |digest|::dde_init(@mutable dde, "psi-obligation-evidence-fingerprint\0");
-                            |digest|::dde_bytes(@mutable dde, @output_bytes[seal_start..seal_end]);
-                            let seal_fp: [u8; 32] = |digest|::dde_finish(@dde);
-                            let seal_fp_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, seal_end, @seal_fp[..]);
-                            match seal_fp_write_result.ok {
-                                true -> encode_operation_evidence_seals(input, output_bytes, seal_fp_write_result.next_pos, index + 1u64),
-                                _ -> seal_fp_write_result
-                            }
-                        }
-                    }
+                    collect_seal_records(input, out_records, index + 1u64, count)
                 }
             }
         }
@@ -69,11 +47,12 @@ machine encode_operation_evidence_section(
     mutable page: |prefix|::PageScratch;
     mutable rows: [u8; |canon|::CANONICAL_MAX_EVIDENCE_BYTES];
     let length: u64 = encode_packed(input, fp, output_bytes, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
-    |codec_bytes|::WriteResult { ok: length != 0, next_pos: length }
+    |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
 }
 
-// Fingerprint each seal over its original parts, then pack the concatenated
-// rows once. The count and module fingerprint remain in the clear header.
+// Encodes canonical `PSIOEVD\0` format-3 (Oracle-PCC v3) companion bytes:
+// validates every seal payload, emits clear 32-byte BLAKE3 seal fingerprints,
+// and writes the packed deduplicated proposition pool + 9 columnar streams.
 public machine encode_packed(
     input: @|canon|::CanonicalPublishInput,
     fingerprint: @[u8; 32],
@@ -83,22 +62,16 @@ public machine encode_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    let outcome: u64 = match {
-        input.evidence_seal_count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || output.length < 49 -> 0u64,
-        !|codec_bytes|::write_bytes(output, 0, "PSIOEVD\0\x02\0\x8F\0").ok -> 0u64,
-        !|codec_bytes|::write_bytes(output, 12, @fingerprint[..]).ok -> 0u64,
-        !|codec_bytes|::write_u32(output, 44, input.evidence_seal_count as u32).ok -> 0u64,
-        _ -> {
-            let encoded: |codec_bytes|::WriteResult = encode_operation_evidence_seals(input, rows, 0, 0);
-            let end: u64 = encoded.next_pos;
-            match !encoded.ok || end > rows.length {
+    let count: u64 = input.evidence_seal_count;
+    let outcome: u64 = match count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
+        true -> 0u64,
+        false -> {
+            mutable records: [|proofs|::RawSealRecord; |canon|::CANONICAL_MAX_EVIDENCE_SEALS];
+            match !collect_seal_records(input, @mutable records[..], 0u64, count) {
                 true -> 0u64,
                 false -> {
-                    let length: u64 = |packed|::write(@rows[..end], @mutable output[48..], dictionary, model, stream);
-                    match length == 0 || length > output.length - 48 {
-                        true -> 0u64,
-                        false -> 48 + length
-                    }
+                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: $fingerprint };
+                    |proofs|::encode_psioevd_v3(module, @records[..count], @input.evidence_payload_bytes[..], true, output, rows, dictionary, model, stream)
                 }
             }
         }

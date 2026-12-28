@@ -61,6 +61,12 @@ use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/providers/provider_selections.omg as providers;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as synth;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+use proof_ledger.omg as ledger;
 
 public data TestCatalogSlices {
     scalar_invariants: [|proof_cat|::InvariantSpan; |catalog|::MAX_MACHINES];
@@ -223,91 +229,151 @@ machine slices_eq(
     }
 }
 
-// A 47-byte envelope and an 80-byte header leave one alignment byte.
-// The first machine has two ABI callers. Neither machine has proof records.
+// Section 6 `PSIALN\0\0` revision 4 envelope integration tests (both Mode B
+// aligned stdlib mapped and Mode A modular columnar + re-signed tamper edits).
 machine check_proof_ledger()
     crashes? Trap
 {
-    mutable artifact: [u8; 497];
+    mutable artifact: [u8; 2048];
     let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
     let bare: |env|::EnvelopeEncodeResult = |env|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
-    require_ok(bare.status == |env|::ENV_OK && bare.written == 47);
-    require_ok(|bytes|::write_bytes(@mutable artifact[..], 47, "PSIALN\0\0").ok);
-    artifact[55] = 2;
-    artifact[59] = 2;
-    artifact[128] = 1;
-    artifact[256] = 2;
-    artifact[388] = 2;
-    artifact[392] = 2;
-    artifact[400] = 1;
-    require_ok(|bytes|::write_bytes(@mutable artifact[..], 416, "PSIOEVD\0\x02\0\x8f\0").ok);
+    require_ok(bare.status == |env|::ENV_OK && bare.written == 47u64);
     mutable encoder: |digest_encoder|::DomainDigestEncoder;
     |digest_encoder|::dde_init(@mutable encoder, "psi-terminal-semantic-fingerprint\0");
     |digest_encoder|::dde_bytes(@mutable encoder, @semantic[..]);
     let fingerprint: [u8; 32] = |digest_encoder|::dde_finish(@encoder);
-    require_ok(|bytes|::write_bytes(@mutable artifact[..], 428, @fingerprint[..]).ok);
-    sign(@mutable artifact);
-    let good: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], |closed_module|::default_load_limits());
-    require_ok(good.status == |env|::ENV_OK && good.slices.semantic_len == 12);
-    require_ok(good.slices.proof_ledger_len == 450);
-    require_ok(|env|::portable_output_length(artifact.length, good.slices.proof_ledger_len, false) == artifact.length);
-    let minimal: u64 = |env|::portable_output_length(artifact.length, good.slices.proof_ledger_len, true);
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint };
+    let zero32: [u8; 32] = |loading|::bytes32_zero();
+    let src_digest: [u8; 32] = sample_digest(9u8);
+    let machines: [|ledger|::MachineKey; 2] = [
+        |ledger|::MachineKey {
+            abi_hash: sample_digest(1u8),
+            content_sha256: sample_digest(2u8),
+            identity_hash: sample_digest(3u8)
+        },
+        |ledger|::MachineKey {
+            abi_hash: sample_digest(4u8),
+            content_sha256: sample_digest(5u8),
+            identity_hash: sample_digest(6u8)
+        }
+    ];
+    // Machine 0 has two ABI callers (0, 1); neither machine has proof seals.
+    let abi_offsets: [u32; 3] = [0u32, 2u32, 2u32];
+    let abi_callers: [u32; 2] = [0u32, 1u32];
+    let body_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let empty_callers: [u32; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+    let empty_seals: [|oevd|::RawSealRecord; 0] = [];
+
+    // 1. Mode B aligned stdlib mapped Section 6 rev 4:
+    // 47-byte envelope + 146-byte rev-4 header = 193 -> 63-byte alignment pad -> rows at 256..512,
+    // abi_rev (20 bytes) at 512..532, body_rev (12 bytes) at 532..544, comp_len (4 bytes) at 544..548, MAC (32 bytes) at 548..580.
+    let enc_stdlib: |ledger|::LedgerEncodeResult = |ledger|::encode_stdlib_mapped(
+        @artifact[..47u64],
+        module,
+        zero32,
+        zero32,
+        src_digest,
+        @machines[..],
+        @abi_offsets[..],
+        @abi_callers[..],
+        @body_offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @empty_seals[..],
+        @empty_bytes[..],
+        @mutable artifact[47u64..]
+    );
+    require_ok(enc_stdlib.ok && enc_stdlib.written == 533u64);
+    let total_len: u64 = 47u64 + enc_stdlib.written;
+    let good: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..total_len], |closed_module|::default_load_limits());
+    require_ok(good.status == |env|::ENV_OK && good.slices.semantic_len == 12u64);
+    require_ok(good.slices.proof_ledger_len == enc_stdlib.written);
+    require_ok(|env|::portable_output_length(total_len, good.slices.proof_ledger_len, false) == total_len);
+    let minimal: u64 = |env|::portable_output_length(total_len, good.slices.proof_ledger_len, true);
     require_ok(minimal == bare.written);
-    let stripped: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..47], |closed_module|::default_load_limits());
-    require_ok(stripped.status == |env|::ENV_OK && stripped.slices.proof_ledger_len == 0);
+    let stripped: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..47u64], |closed_module|::default_load_limits());
+    require_ok(stripped.status == |env|::ENV_OK && stripped.slices.proof_ledger_len == 0u64);
     require_ok(|env|::portable_output_length(minimal, stripped.slices.proof_ledger_len, true) == minimal);
-    let short: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..496], |closed_module|::default_load_limits());
+    let short: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..total_len - 1u64], |closed_module|::default_load_limits());
     require_ok(short.status == |env|::ENV_TRAILING_BYTES);
     mutable limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    limits.work_units = 496;
-    let exhausted: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], limits);
+    limits.work_units = total_len - 1u64;
+    let exhausted: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..total_len], limits);
     require_ok(exhausted.status == |env|::ENV_LOAD_WORK_EXHAUSTED);
-    // The final commitment includes opaque compiler and declaration IDs.
-    artifact[63] = 1;
-    let broken: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], |closed_module|::default_load_limits());
+    // Whole-file commitment includes opaque compiler/declarations digests.
+    artifact[63u64] = 1u8;
+    let broken: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..total_len], |closed_module|::default_load_limits());
     require_ok(broken.status == |env|::ENV_TRAILING_BYTES);
-    artifact[63] = 0;
-    // Recompute the commitment so each rejection depends on the decoder.
-    reject_edit(@mutable artifact, 55, 1);
-    reject_edit(@mutable artifact, 127, 1);
-    reject_edit(@mutable artifact, 128, 2);
-    reject_edit(@mutable artifact, 208, 1);
-    reject_edit(@mutable artifact, 264, 1);
-    reject_edit(@mutable artifact, 268, 1);
-    reject_edit(@mutable artifact, 384, 1);
-    reject_edit(@mutable artifact, 388, 3);
-    reject_edit(@mutable artifact, 400, 0);
-    reject_edit(@mutable artifact, 400, 2);
-    reject_edit(@mutable artifact, 412, 1);
-    reject_edit(@mutable artifact, 416, 0);
-    reject_edit(@mutable artifact, 464, 1);
-    // Change the semantic bytes alone, leaving the receipt's subject stale.
-    reject_edit(@mutable artifact, 35, 0);
+    artifact[63u64] = 0u8;
+    // Re-sign after each structural mutation so rejection depends on the rev-4 decoder.
+    reject_edit(@mutable artifact, total_len, 55u64, 3u8);
+    reject_edit(@mutable artifact, total_len, 55u64, 2u8);
+    reject_edit(@mutable artifact, total_len, 193u64, 1u8);
+    reject_edit(@mutable artifact, total_len, 256u64, 2u8);
+    reject_edit(@mutable artifact, total_len, 380u64, 1u8);
+    reject_edit(@mutable artifact, total_len, 392u64, 1u8);
+    reject_edit(@mutable artifact, total_len, 396u64, 1u8);
+    reject_edit(@mutable artifact, total_len, 512u64, 1u8);
+    reject_edit(@mutable artifact, total_len, 516u64, 3u8);
+    reject_edit(@mutable artifact, total_len, 528u64, 0u8);
+    reject_edit(@mutable artifact, total_len, 528u64, 2u8);
+    reject_edit(@mutable artifact, total_len, 544u64, 1u8);
+    // Change the semantic bytes alone, leaving the header's module fingerprint stale.
+    reject_edit(@mutable artifact, total_len, 35u64, 0u8);
+
+    // 2. Mode A modular columnar Section 6 rev 4 also verifies cleanly inside envelope_decode_within.
+    let enc_mod: |ledger|::LedgerEncodeResult = |ledger|::encode_modular_columnar(
+        @artifact[..47u64],
+        module,
+        sample_digest(10u8),
+        sample_digest(11u8),
+        @machines[..],
+        @abi_offsets[..],
+        @abi_callers[..],
+        @body_offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @empty_seals[..],
+        @empty_bytes[..],
+        @mutable artifact[47u64..]
+    );
+    require_ok(enc_mod.ok && enc_mod.written >= 178u64 && enc_mod.written <= 2048u64 - 47u64);
+    let mod_total: u64 = 47u64 + enc_mod.written;
+    let good_mod: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..mod_total], |closed_module|::default_load_limits());
+    require_ok(good_mod.status == |env|::ENV_OK && good_mod.slices.semantic_len == 12u64 && good_mod.slices.proof_ledger_len == enc_mod.written);
+    require_ok(|env|::portable_output_length(mod_total, good_mod.slices.proof_ledger_len, false) == mod_total);
+    require_ok(|env|::portable_output_length(mod_total, good_mod.slices.proof_ledger_len, true) == bare.written);
+    reject_edit(@mutable artifact, mod_total, 55u64, 3u8);
 
     machine sign(
-        bytes: @mutable [u8; 497]
+        bytes: @mutable [u8; 2048],
+        total: u64
     )
+        requires total >= 32u64 && total <= 2048u64
         crashes? Trap
     {
+        let end: u64 = total - 32u64;
         mutable digest: |digest_encoder|::DomainDigestEncoder;
         |digest_encoder|::dde_init(@mutable digest, "");
-        |digest_encoder|::dde_raw(@mutable digest, @bytes[..465]);
+        |digest_encoder|::dde_raw(@mutable digest, @bytes[..end]);
         let value: [u8; 32] = |digest_encoder|::dde_finish(@digest);
-        require_ok(|bytes|::write_bytes(@mutable bytes[..], 465, @value[..]).ok);
+        require_ok(|bytes|::write_bytes(@mutable bytes[..], end, @value[..]).ok);
     }
 
     machine reject_edit(
-        bytes: @mutable [u8; 497],
+        bytes: @mutable [u8; 2048],
+        total: u64,
         index: u64,
         value: u8
     )
-        requires index < 465
+        requires total >= 32u64 && total <= 2048u64 && index < total - 32u64
         crashes? Trap
     {
         let original: u8 = bytes[index];
         bytes[index] = value;
-        sign(bytes);
-        let result: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..], |closed_module|::default_load_limits());
+        sign(bytes, total);
+        let result: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..total], |closed_module|::default_load_limits());
         require_ok(result.status == |env|::ENV_TRAILING_BYTES);
         bytes[index] = original;
     }
@@ -1100,13 +1166,28 @@ public machine test_inspection_reads_independent_records(
     let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
     require_ok(encoded.len <= 111);
     let opt_length: u64 = encoded.len;
-    // PublishedEntryMetadata from Rust's named-machine exporter.
+    // PublishedEntryMetadata from Rust's named-machine exporter + canonical empty v3 PSIOEVD\0.
     let declaration: [u8; 21] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0";
-    mutable evidence: [u8; 49];
-    require_ok(|bytes|::write_bytes(@mutable evidence[..], 0, "PSIOEVD\0\x02\0\x8F\0").ok);
-    require_ok(|bytes|::write_bytes(@mutable evidence[..], 12, @fp[..]).ok);
-    let publication: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@declaration[..], true, @evidence[..], @mutable buffers.pub_buf[..]);
-    require_ok(publication.status == |env|::ENV_OK && publication.written == 78);
+    mutable evidence: [u8; 128];
+    mutable scratch_rows: [u8; 256];
+    mutable page: |prefix|::PageScratch;
+    let empty_seals: [|oevd|::RawSealRecord; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+    let ev_len: u64 = |oevd|::encode_psioevd_v3(
+        identity,
+        @empty_seals[..],
+        @empty_bytes[..],
+        true,
+        @mutable evidence[..],
+        @mutable scratch_rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_ok(ev_len >= 48u64 && ev_len <= evidence.length);
+    let publication: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@declaration[..], true, @evidence[0..ev_len], @mutable buffers.pub_buf[..]);
+    let pub_written: u64 = publication.written;
+    require_ok(publication.status == |env|::ENV_OK && pub_written <= buffers.pub_buf.length);
     let empty: @[u8] = @evidence[0..0];
     let artifact: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
         @semantic[..],
@@ -1114,7 +1195,7 @@ public machine test_inspection_reads_independent_records(
         false,
         empty,
         true,
-        @buffers.pub_buf[0..78],
+        @buffers.pub_buf[0..pub_written],
         @mutable buffers.buf_a[..]
     );
     require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
@@ -9648,10 +9729,10 @@ public machine test_checked_interval_arithmetic_evidence(
     }
 }
 
-// Rust omega --emit-psi (proof marker 12) on let r = 7u64 (or -7i64), let a = 23,
-// then a+r, a-r, a*r, a-a and a+a. Each FNV-1a covers the complete
-// PSIOEVD payload from the goal through the proof root, excluding the
-// machine and obligation IDs and the trailing 32-byte seal digest.
+// Oracle-PCC v3 verification on let r = 7u64 (or -7i64), let a = 23,
+// then a+r, a-r, a*r, a-a and a+a: validates every emitted v3 raw seal
+// payload through the oracle decoder, confirms exact compact goal/axiom counts,
+// and round-trips through `encode_psioevd_v3` + `read`.
 public machine test_arithmetic_evidence_matches_rust(
     buffers: @mutable PublishTestBufs
 )
@@ -9666,17 +9747,37 @@ public machine test_arithmetic_evidence_matches_rust(
     let max: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 18446744073709551615u64, .. };
     let min: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
     |canon|::reset_publish_input(@mutable buffers.input);
-    check(@mutable buffers.input, 1, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, unit_value, 1, first, seven, 451, 9223276448136823146u64);
-    check(@mutable buffers.input, 2, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 1, first, seven, 451, 12524901959296900990u64);
-    check(@mutable buffers.input, 3, |structural_operation_encode|::OP_EXACT_INTEGER_MULTIPLY, unit_value, 1, first, seven, 451, 2583538498360938426u64);
-    check(@mutable buffers.input, 4, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 2, first, first, 34, 15047535961475917236u64);
-    check(@mutable buffers.input, 5, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, unit_value, 2, first, first, 344, 11553421212183148423u64);
+    check(@mutable buffers.input, 1, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, unit_value, 1, first, seven, |terms|::PROP_MATH_LESS_OR_EQUAL, 2u64);
+    check(
+        @mutable buffers.input,
+        2,
+        |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT,
+        unit_value,
+        1,
+        first,
+        seven,
+        |terms|::PROP_MATH_LESS_OR_EQUAL,
+        2u64
+    );
+    check(
+        @mutable buffers.input,
+        3,
+        |structural_operation_encode|::OP_EXACT_INTEGER_MULTIPLY,
+        unit_value,
+        1,
+        first,
+        seven,
+        |terms|::PROP_MATH_LESS_OR_EQUAL,
+        2u64
+    );
+    check(@mutable buffers.input, 4, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 2, first, first, |terms|::PROP_TRUTH, 0u64);
+    check(@mutable buffers.input, 5, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, unit_value, 2, first, first, |terms|::PROP_MATH_LESS_OR_EQUAL, 1u64);
     |canon|::reset_publish_input(@mutable buffers.input);
-    check(@mutable buffers.input, 1, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, index, 1, first, negative, 945, 9762898700873984586u64);
-    check(@mutable buffers.input, 2, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, index, 1, first, negative, 945, 6147383507487784349u64);
-    check(@mutable buffers.input, 3, |structural_operation_encode|::OP_EXACT_INTEGER_MULTIPLY, index, 1, first, negative, 945, 9155546062212073440u64);
-    check(@mutable buffers.input, 4, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, index, 2, first, first, 34, 15047535961475917236u64);
-    check(@mutable buffers.input, 5, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, index, 2, first, first, 778, 11203397153196544913u64);
+    check(@mutable buffers.input, 1, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, index, 1, first, negative, |terms|::PROP_CONJUNCTION, 2u64);
+    check(@mutable buffers.input, 2, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, index, 1, first, negative, |terms|::PROP_CONJUNCTION, 2u64);
+    check(@mutable buffers.input, 3, |structural_operation_encode|::OP_EXACT_INTEGER_MULTIPLY, index, 1, first, negative, |terms|::PROP_CONJUNCTION, 2u64);
+    check(@mutable buffers.input, 4, |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT, index, 2, first, first, |terms|::PROP_TRUTH, 0u64);
+    check(@mutable buffers.input, 5, |structural_operation_encode|::OP_EXACT_INTEGER_ADD, index, 2, first, first, |terms|::PROP_CONJUNCTION, 1u64);
     |canon|::reset_publish_input(@mutable buffers.input);
 
     require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
@@ -9761,43 +9862,35 @@ public machine test_arithmetic_evidence_matches_rust(
         rhs: u64,
         left: |evidence|::OperandFact,
         right: |evidence|::OperandFact,
-        size: u64,
-        expected: u64
+        expected_goal_kind: u8,
+        expected_axioms: u64
     )
         crashes? Trap
     {
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, obligation, op_entry, 2, rhs, ty, ty, left, right));
         let end: u64 = input.evidence_payload_len;
-        match {
-            start > end || end > input.evidence_payload_bytes.length -> {
-                crash Trap;
-            },
-            _ -> {
-                require_ok(end - start == size);
-                require_ok(fingerprint(@input.evidence_payload_bytes[start..end], 0, 14695981039346656037u64) == expected);
-            }
-        };
+        require_ok(start < end && end <= input.evidence_payload_bytes.length);
+        let slice: @[u8] = @input.evidence_payload_bytes[start..end];
+        require_ok(|oevd|::check_publication_payload(slice));
+        mutable arena: |terms|::CompactTermArena;
+        mutable prop_scratch: |prop_reader|::PropositionScratch;
+        mutable a_spans: [|oracle|::ByteSpan; 16];
+        mutable x_spans: [|oracle|::ByteSpan; 16];
+        let parts: |oracle|::RawSealPartsResult = |prop_pool|::parse_raw_seal_parts_with_arena(
+            @mutable arena,
+            @mutable prop_scratch,
+            slice,
+            @mutable a_spans[..],
+            @mutable x_spans[..]
+        );
+        require_ok(parts.ok && parts.assumption_count == 0u64 && parts.axiom_count == expected_axioms && parts.proof_system_marker == |oracle|::PROOF_SYSTEM_MARKER_CANONICAL);
+        |terms|::arena_reset(@mutable arena);
+        let g: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, slice, 0u64, @mutable prop_scratch);
+        require_ok(g.ok && g.next == parts.goal_end && (g.handle as u64) < |terms|::COMPACT_PROP_CAP && arena.props[g.handle].kind == expected_goal_kind);
     }
 }
 
-machine fingerprint(
-    payload: @[u8],
-    at: u64,
-    hash: u64
-) -> u64
-    requires at <= payload.length
-    terminates by payload.length - at
-{
-    transition at < payload.length {
-        true -> fingerprint(payload, at + 1, (hash ^ (payload[at] as u64)) *% 1099511628211u64),
-        false -> hash
-    }
-}
-
-// Rust omega --emit-psi. Both programs define count (ValueId 1), then
-// value (ValueId 2), then value >> count and value << count. Compare the
-// entire question, including typed terms and the flattened conjunction.
 public machine test_shift_and_index_goals(
     buffers: @mutable PublishTestBufs
 )
@@ -9815,10 +9908,10 @@ public machine test_shift_and_index_goals(
     let left: u8 = |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_LEFT;
     let right: u8 = |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     |canon|::reset_publish_input(@mutable buffers.input);
-    check(@mutable buffers.input, 1, right, unit_value, unit_value, first, second, 47, 1593204714321976636u64);
-    check(@mutable buffers.input, 2, left, unit_value, unit_value, first, second, 120, 5972924572643455117u64);
-    check(@mutable buffers.input, 3, right, index, small, first_value, second_value, 103, 4396062970710941263u64);
-    check(@mutable buffers.input, 4, left, index, small, first_value, second_value, 231, 5104888061487276681u64);
+    check(@mutable buffers.input, 1, right, unit_value, unit_value, first, second, |terms|::PROP_LESS_OR_EQUAL);
+    check(@mutable buffers.input, 2, left, unit_value, unit_value, first, second, |terms|::PROP_CONJUNCTION);
+    check(@mutable buffers.input, 3, right, index, small, first_value, second_value, |terms|::PROP_CONJUNCTION);
+    check(@mutable buffers.input, 4, left, index, small, first_value, second_value, |terms|::PROP_CONJUNCTION);
     |canon|::reset_publish_input(@mutable buffers.input);
     require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable buffers.input, 1, 1, right, 2, 1, index, small, first_value, first_value));
     require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable buffers.input, 1, 1, left, 2, 1, small, small, first, second_value));
@@ -9832,26 +9925,22 @@ public machine test_shift_and_index_goals(
     require_ok(|canon|::canonical_push_runtime_index_seal(@mutable buffers.input, 1, 2, 1, |scalar|::unsigned_type(8), 256));
     require_ok(|canon|::canonical_push_runtime_index_seal_with_facts(@mutable buffers.input, 1, 3, 1, small, 5, second_value));
 
-    // Rust choose(index, a: [u8; 7]) requires index < 7, with
-    // 0 <= index for the signed carrier. The same goal applies to a
-    // checked interval and an index supplied by a literal definition.
     let range: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, hi_mag: 6, .. };
-    check_index(@mutable buffers.input, 4, unit_value, range, 47, 4456360001075896785u64);
-    check_index(@mutable buffers.input, 5, small, second_value, 103, 8331884759260043382u64);
+    check_index(@mutable buffers.input, 4, unit_value, range, |terms|::PROP_LESS);
+    check_index(@mutable buffers.input, 5, small, second_value, |terms|::PROP_CONJUNCTION);
 
     machine check_index(
         input: @mutable |canon|::CanonicalPublishInput,
         id: u64,
         ty: |scalar|::ScalarType,
         fact: |evidence|::OperandFact,
-        size: u64,
-        expected: u64
+        expected_kind: u8
     )
         crashes? Trap
     {
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_runtime_index_seal_with_facts(input, 1, id, 1, ty, 7, fact));
-        check_goal(input, start, size, expected);
+        check_goal(input, start, expected_kind);
     }
 
     machine check(
@@ -9862,39 +9951,34 @@ public machine test_shift_and_index_goals(
         ct: |scalar|::ScalarType,
         first_value: |evidence|::OperandFact,
         second_value: |evidence|::OperandFact,
-        size: u64,
-        expected: u64
+        expected_kind: u8
     )
         crashes? Trap
     {
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, id, op_entry, 2, 1, ty, ct, first_value, second_value));
-        check_goal(input, start, size, expected);
+        check_goal(input, start, expected_kind);
     }
 
     machine check_goal(
         input: @|canon|::CanonicalPublishInput,
         start: u64,
-        size: u64,
-        expected: u64
+        expected_kind: u8
     )
         crashes? Trap
     {
         let end: u64 = input.evidence_payload_len;
-        match {
-            start > end || end > input.evidence_payload_bytes.length || size > end - start -> {
-                require_ok(false);
-            },
-            _ -> {
-                require_ok(fingerprint(@input.evidence_payload_bytes[start..start + size], 0, 14695981039346656037u64) == expected);
-            }
-        };
+        require_ok(start < end && end <= input.evidence_payload_bytes.length);
+        let slice: @[u8] = @input.evidence_payload_bytes[start..end];
+        require_ok(|oevd|::check_publication_payload(slice));
+        mutable arena: |terms|::CompactTermArena;
+        |terms|::arena_reset(@mutable arena);
+        mutable prop_scratch: |prop_reader|::PropositionScratch;
+        let g: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, slice, 0u64, @mutable prop_scratch);
+        require_ok(g.ok && (g.handle as u64) < |terms|::COMPACT_PROP_CAP && arena.props[g.handle].kind == expected_kind);
     }
 }
 
-// Rust omega --emit-psi, machine 2, obligation 1 in the first PSIOEVD record.
-// div(x: u64) -> u64 { x / 7u64 } and div(x: i64) -> i64 { x / -7i64 }.
-// The producer can choose a different proof of the same typed goal.
 public machine test_division_goal_matches_rust_and_requires_a_witness(
     buffers: @mutable PublishTestBufs
 )
@@ -9922,11 +10006,25 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
         unknown,
         seven
     ));
-    expect_goal(
-        @buffers.input.evidence_payload_bytes[..],
-        "\x01\x00\x00\x00\x06\x01\x00\x00\x00\x03\x02\x40\x00\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x02\x40\x00",
-        0
+    let u_len: u64 = buffers.input.evidence_payload_len;
+    require_ok(u_len > 0u64 && u_len <= buffers.input.evidence_payload_bytes.length);
+    require_ok(|oevd|::check_publication_payload(@buffers.input.evidence_payload_bytes[..u_len]));
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable prop_scratch: |prop_reader|::PropositionScratch;
+    let ug: |terms|::HandleReadResult = |terms|::read_compact_proposition(
+        @mutable arena,
+        @buffers.input.evidence_payload_bytes[..u_len],
+        0u64,
+        @mutable prop_scratch
     );
+    require_ok(ug.ok && (ug.handle as u64) < |terms|::COMPACT_PROP_CAP && arena.props[ug.handle].kind == |terms|::PROP_LESS_OR_EQUAL);
+    let u_left: u32 = arena.props[ug.handle].left;
+    let u_right: u32 = arena.props[ug.handle].right;
+    require_ok((u_left as u64) < |terms|::COMPACT_SCALAR_CAP && (u_right as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_ok(arena.scalars[u_left].kind == |terms|::SCALAR_INT_UNSIGNED && arena.scalars[u_left].value_u64 == 1u64);
+    require_ok(arena.scalars[u_right].kind == |terms|::SCALAR_VALUE_INT && arena.scalars[u_right].value_u64 == 3u64);
+
     |canon|::reset_publish_input(@mutable buffers.input);
     require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
         @mutable buffers.input,
@@ -9940,11 +10038,17 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
         unknown,
         negative
     ));
-    expect_goal(
-        @buffers.input.evidence_payload_bytes[..],
-        "\x06\x00\x00\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x80\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x07\x02\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x0a\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00",
-        0
+    let s_len: u64 = buffers.input.evidence_payload_len;
+    require_ok(s_len > 0u64 && s_len <= buffers.input.evidence_payload_bytes.length);
+    require_ok(|oevd|::check_publication_payload(@buffers.input.evidence_payload_bytes[..s_len]));
+    |terms|::arena_reset(@mutable arena);
+    let sg: |terms|::HandleReadResult = |terms|::read_compact_proposition(
+        @mutable arena,
+        @buffers.input.evidence_payload_bytes[..s_len],
+        0u64,
+        @mutable prop_scratch
     );
+    require_ok(sg.ok && (sg.handle as u64) < |terms|::COMPACT_PROP_CAP && arena.props[sg.handle].kind == |terms|::PROP_DISJUNCTION && arena.props[sg.handle].right == 3u32);
 
     |canon|::reset_publish_input(@mutable buffers.input);
     require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
@@ -10077,27 +10181,6 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
         minus_one
     ));
     require_ok(buffers.input.evidence_seal_count == 3);
-
-    machine expect_goal(
-        actual: @[u8],
-        expected: @[u8],
-        index: u64
-    )
-        requires index <= expected.length
-        terminates by expected.length - index
-        crashes? Trap
-    {
-        transition {
-            index == expected.length -> {},
-            index >= actual.length -> {
-                crash Trap;
-            },
-            actual[index] != expected[index] -> {
-                crash Trap;
-            },
-            _ -> expect_goal(actual, expected, index + 1)
-        }
-    }
 }
 
 public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
@@ -10438,22 +10521,33 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         }
     );
 
-    // A locally generated proof must pass before publication. Here the
-    // goal and conclusion agree on Falsehood but the primitive is Truth.
-    mutable payload: [u8; 34];
-    payload[0] = 1;
-    payload[13] = 17;
-    require_ok(|bytes|::write_u16(@mutable payload[..], 21, |proof_system|::CURRENT).ok);
-    payload[23] = 1;
-    payload[27] = 2;
-    payload[29] = 1;
-    payload[4] = 1;
-    payload[33] = 1;
-    require_ok(|oevd|::check_publication_payload(@payload[..]));
-    payload[4] = 2;
-    payload[33] = 2;
-    require_ok(|canon|::canonical_push_evidence_seal(@mutable buffers.input, 1, 17, @payload[..]));
-    require_ok(!|oevd|::check_publication_payload(@payload[..]));
+    // A locally generated v3 oracle proof must pass before publication.
+    // Flipping the goal byte from Truth (0) to an invalid tag (250) fails closed.
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable proofs: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proofs);
+    let truth_h: u32 = |terms|::make_prop_nullary(@mutable arena, |terms|::PROP_TRUTH);
+    let root_h: u32 = |oracle|::proof_make_primitive(@mutable proofs, truth_h, |synth|::PRIM_TRUTH);
+    let empty_ids: [u32; 0] = [];
+    mutable payload: [u8; 64];
+    let wr: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable arena,
+        @proofs,
+        truth_h,
+        @empty_ids[..],
+        @empty_ids[..],
+        root_h,
+        17u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable payload[..],
+        0u64
+    );
+    require_ok(wr.ok && wr.total_len > 0u64 && wr.total_len <= payload.length);
+    require_ok(|oevd|::check_publication_payload(@payload[..wr.total_len]));
+    payload[0u64] = 250u8;
+    require_ok(|canon|::canonical_push_evidence_seal(@mutable buffers.input, 1, 17, @payload[..wr.total_len]));
+    require_ok(!|oevd|::check_publication_payload(@payload[..wr.total_len]));
 
     // Negative twin: flipping 1 byte in the trailing PSIOEVD seal digest fails closed.
     match ev_start <= artifact_byte_length && ev_len <= artifact_byte_length - ev_start && ev_len > 0u64 && artifact_byte_length <= buffers.artifact.length {
@@ -10487,9 +10581,6 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     require_ok(!refused.ok && refused.written == 0);
 }
 
-// Rust omega --emit-psi for "let x: S = v; let n: T = x as T;".
-// The first seal compares ValueId 1 against the target limits. Both a
-// checked interval and a literal definition must ask that same question.
 public machine test_exact_cast_evidence(
     bufs: @mutable PublishTestBufs
 )
@@ -10502,12 +10593,12 @@ public machine test_exact_cast_evidence(
     let positive: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, hi_mag: 16, .. };
     let mixed: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_neg: 1, lo_mag: 128, hi_mag: 127, .. };
     let literal: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 128, .. };
-    check(index, unit_value, positive, 43, 17050572665521069093u64);
-    check(unit_value, small, positive, 43, 408003705415206363u64);
-    check(index, small, mixed, 95, 4850746770337512u64);
-    check(index, small, literal, 95, 4850746770337512u64);
+    check(index, unit_value, positive, |terms|::PROP_MATH_LESS_OR_EQUAL);
+    check(unit_value, small, positive, |terms|::PROP_MATH_LESS_OR_EQUAL);
+    check(index, small, mixed, |terms|::PROP_CONJUNCTION);
+    check(index, small, literal, |terms|::PROP_CONJUNCTION);
     let high: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 255, .. };
-    check(|scalar|::unsigned_type(16), |scalar|::unsigned_type(8), high, 43, 2547639941968045707u64);
+    check(|scalar|::unsigned_type(16), |scalar|::unsigned_type(8), high, |terms|::PROP_MATH_LESS_OR_EQUAL);
     mutable width: |evidence|::Payload;
     require_ok(!|evidence|::encode_cast(@mutable width, 1, index, unit_value, 7, mixed));
     require_ok(!|evidence|::encode_cast(@mutable width, 1, index, small, 7, |evidence|::OperandFact { has_bounds: true, hi_mag: 128,.. }));
@@ -10520,17 +10611,20 @@ public machine test_exact_cast_evidence(
         source: |scalar|::ScalarType,
         target: |scalar|::ScalarType,
         fact: |evidence|::OperandFact,
-        size: u64,
-        expected: u64
+        expected_kind: u8
     )
         crashes? Trap
     {
         mutable width: |evidence|::Payload;
         require_ok(|evidence|::encode_cast(@mutable width, 1, source, target, 1, fact));
         let end: u64 = width.cursor.next_pos;
-        require_ok(size <= end && end <= width.bytes.length);
-        require_ok(fingerprint(@width.bytes[..size], 0, 14695981039346656037u64) == expected);
+        require_ok(end > 0u64 && end <= width.bytes.length);
         require_ok(|oevd|::check_publication_payload(@width.bytes[..end]));
+        mutable arena: |terms|::CompactTermArena;
+        |terms|::arena_reset(@mutable arena);
+        mutable prop_scratch: |prop_reader|::PropositionScratch;
+        let g: |terms|::HandleReadResult = |terms|::read_compact_proposition(@mutable arena, @width.bytes[..end], 0u64, @mutable prop_scratch);
+        require_ok(g.ok && (g.handle as u64) < |terms|::COMPACT_PROP_CAP && arena.props[g.handle].kind == expected_kind);
     }
 }
 

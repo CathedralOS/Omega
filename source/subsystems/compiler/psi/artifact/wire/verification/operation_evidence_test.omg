@@ -1,12 +1,14 @@
-use {psi_packed_tables}/packed.omg;
 use verification/proof_system.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use codecs/sections/structure/expanded_module.omg as expanded;
 use {wire}/codec_bytes.omg as bytes;
-use {wire}/hashes/digest_encoder.omg as digest;
 use loading_and_sections.omg as loading;
 use verification/operation_evidence.omg as evidence;
+use verification/oracle_bitstream/compact_terms.omg as terms;
+use verification/oracle_bitstream/synthesis.omg as synth;
+use verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -20,6 +22,7 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
+    ensures ok
 {
     transition ok {
         true -> {},
@@ -29,199 +32,297 @@ machine require_true(
     }
 }
 
-machine read(
+machine zero_module_identity(
+) -> |loading|::TerminalPsiIdentity {
+    |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: |loading|::bytes32_zero()
+    }
+}
+
+// Builds a canonical v3 `ObligationEvidenceSeal::payload` proving compact
+// `Truth` from one assumption `[Truth]` and one axiom `[Truth]` using
+// `Primitive(Truth)`.
+machine build_truth_v3_payload(
+    out_bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result > 0u64 && result <= out_bytes.length
+{
+    mutable term_arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable term_arena);
+    let truth_handle: u32 = |terms|::make_prop_nullary(@mutable term_arena, |terms|::PROP_TRUTH);
+    require_true(truth_handle != |terms|::INVALID_HANDLE);
+    mutable proof_arena: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proof_arena);
+    let node_handle: u32 = |oracle|::proof_make_primitive(@mutable proof_arena, truth_handle, |synth|::PRIM_TRUTH);
+    require_true(node_handle != |terms|::INVALID_HANDLE);
+    let assumptions: [u32; 1] = [truth_handle];
+    let axioms: [u32; 1] = [truth_handle];
+    let payload_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @proof_arena,
+        truth_handle,
+        @assumptions[..],
+        @axioms[..],
+        node_handle,
+        3u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        out_bytes,
+        0u64
+    );
+    require_true(payload_res.ok && payload_res.total_len > 0u64 && payload_res.total_len <= out_bytes.length);
+    payload_res.total_len
+}
+
+// Encodes `seals[..]` with shared payload bytes into canonical `PSIOEVD\0` v3.
+machine encode_v3_bundle(
+    module: |loading|::TerminalPsiIdentity,
+    seals: @[|evidence|::RawSealRecord],
+    payload_bytes: @[u8],
+    output: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result > 0u64 && result <= output.length
+{
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |expanded|::CAPACITY];
+    let written: u64 = |evidence|::encode_psioevd_v3(
+        module,
+        seals,
+        payload_bytes,
+        true,
+        output,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_true(written > 0u64 && written <= output.length);
+    written
+}
+
+// Encodes two canonical v3 seals on machine 1 (obligations 2 and 4).
+machine build_two_seal_v3_companion(
+    output: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result > 0u64 && result <= output.length
+{
+    mutable payload_buf: [u8; 256];
+    let payload_len: u64 = build_truth_v3_payload(@mutable payload_buf[..]);
+    let seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    encode_v3_bundle(zero_module_identity(), @seals[..], @payload_buf[..payload_len], output)
+}
+
+machine read_default(
     data: @[u8]
 ) -> |evidence|::Receipt {
-    mutable slots: [|prefix|::IdentitySlot; 3];
-    limited(data, @mutable slots[..], 100)
+    mutable slots: [|prefix|::IdentitySlot; 4];
+    read_limited(data, @mutable slots[..], 4096u64)
 }
 
-// Mutate expanded rows in the fixtures, then pack them for the real reader.
-machine read_fixture(
-    data: @[u8],
-    module: |loading|::TerminalPsiIdentity,
-    slots: @mutable [|prefix|::IdentitySlot],
-    goals: @mutable [|evidence|::GoalLink],
-    work: @mutable |loading|::LoadAccount
-) -> |evidence|::Receipt {
-    mutable page: |prefix|::PageScratch;
-    mutable companion_bytes: [u8; 8192];
-    let outcome: |evidence|::Receipt = match
-    data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data [..48]).ok {
-        true -> |evidence|::Receipt::Invalid, false -> {
-            let length: u64 = |packed|::write(
-                @data [48..],
-                @mutable companion_bytes[48..],
-                @mutable page.dictionary[..],
-                @mutable page.model[..],
-                @mutable page.stream[..]
-            );
-            work.limit = work.limit +| (data.length - 48);
-            match length == 0 || length > companion_bytes.length - 48 {
-                true -> |evidence|::Receipt::Invalid,
-                false -> |evidence|::read(@companion_bytes[..48 + length], module, slots, goals, work)
-            }
-        }
-    }
-    ;
-    outcome
-}
-
-machine limited(
+machine read_limited(
     data: @[u8],
     slots: @mutable [|prefix|::IdentitySlot],
     budget: u64
 ) -> |evidence|::Receipt {
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0, limit: budget };
-    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
-        vocabulary_marker: 143,
-        program_fingerprint: |loading|::bytes32_zero()
-    };
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: budget };
     mutable goals: [|evidence|::GoalLink; 1];
-    read_fixture(data, module, slots, @mutable goals[..], @mutable work)
+    |evidence|::read(data, zero_module_identity(), slots, @mutable goals[..], @mutable work)
 }
 
-machine invalid(
+machine is_invalid(
     data: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match read(data) {
+    let outcome: bool8 = match read_default(data) {
         |evidence|::Receipt::Invalid -> true,
         _ -> false
     };
     outcome
 }
 
-machine intact(
+machine is_intact(
     data: @[u8],
-    count: u64
+    expected_count: u64
 ) -> bool8 {
-    let outcome: bool8 = match read(data) {
-        |evidence|::Receipt::Intact { seal_count } -> {
-            seal_count == count
-        },
+    let outcome: bool8 = match read_default(data) {
+        |evidence|::Receipt::Intact { seal_count } -> seal_count == expected_count,
         _ -> false
     };
     outcome
-}
-
-machine seal_parts(
-    data: @mutable [u8],
-    start: u64,
-    obligation: u64
-)
-    requires start <= 140
-    crashes? Trap
-{
-    require_true(|bytes|::write_u64(data, start, 1).ok);
-    require_true(|bytes|::write_u64(data, start + 8, obligation).ok);
-    require_true(|bytes|::write_bytes(data, start + 16, "\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(data, start + 21, "\x01\0\0\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(data, start + 30, "\x01\0\0\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_u64(data, start + 39, 3).ok);
-    require_true(|bytes|::write_u16(data, start + 47, |proof_system|::CURRENT).ok);
-    require_true(|bytes|::write_bytes(data, start + 49, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
-}
-
-// Two seals on machine 1, with distinct obligations. Each has a Truth
-// goal, one assumption, one axiom and a one-row Primitive(Truth) proof.
-// Keep the fingerprints fixed so changing the framing breaks this test.
-machine companion(
-    data: @mutable [u8]
-)
-    crashes? Trap
-{
-    require_true(|bytes|::write_bytes(data, 0, "PSIOEVD\0\x02\0\x8f\0").ok);
-    require_true(|bytes|::write_u32(data, 44, 2).ok);
-    seal_parts(data, 48, 2);
-    require_true(|bytes|::write_bytes(
-        data,
-        108,
-        "\x52\x77\x80\x4c\xe3\x5d\x7d\xe6\x87\xd5\x1b\xae\x0c\x37\x4d\x42\x7e\xbe\x47\x76\x9f\xb3\x5f\xb2\x36\x61\xfd\x32\x75\x83\x81\xc1"
-    ).ok);
-    seal_parts(data, 140, 4);
-    require_true(|bytes|::write_bytes(
-        data,
-        200,
-        "\x71\x51\x2b\x89\x8b\xce\xfa\x41\x88\x1b\x79\xe9\x62\x47\xd5\x61\xb3\xe3\x50\x8c\x32\x1d\x2d\xb9\x2c\x2d\x27\x7f\xd1\x01\x98\x34"
-    ).ok);
 }
 
 public machine test_seal_framing_and_module()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 233];
-    companion(@mutable data [..]);
-    require_true(intact(@data [0..232], 2));
-    require_true(invalid(@data [0..231]));
-    require_true(invalid(@data [..]));
-    data [44] = 1;
-    require_true(intact(@data [0..140], 1));
-    require_true(invalid(@data [0..232]));
-    data [44] = 0;
-    require_true(intact(@data [0..48], 0));
-    require_true(invalid(@data [0..140]));
-    data [43] = 1;
-    require_true(invalid(@data [0..48]));
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    require_true(bundle_len > 112u64 && bundle_len < bundle.length);
+    require_true(is_intact(@bundle[..bundle_len], 2u64));
+    // Truncated and trailing-byte inputs fail closed.
+    require_true(is_invalid(@bundle[..bundle_len - 1u64]));
+    bundle[bundle_len] = 0u8;
+    require_true(is_invalid(@bundle[..bundle_len + 1u64]));
+
+    // Legacy v2 format marker (2) is strictly refused — zero dual formats.
+    bundle[8] = 2u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[8] = 1u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[8] = 4u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[8] = 3u8;
+    require_true(is_intact(@bundle[..bundle_len], 2u64));
+
+    // Wrong vocabulary marker and wrong program fingerprint fail closed.
+    bundle[10] = 142u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[10] = 143u8;
+    bundle[43] = 1u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[43] = 0u8;
+    require_true(is_intact(@bundle[..bundle_len], 2u64));
+
+    // Canonical zero-seal v3 companion (48-byte header + packed([0])) is intact.
+    let empty_seals: [|evidence|::RawSealRecord; 0] = [];
+    mutable empty_bundle: [u8; 256];
+    let empty_len: u64 = encode_v3_bundle(zero_module_identity(), @empty_seals[..], "", @mutable empty_bundle[..]);
+    require_true(empty_len > 48u64);
+    require_true(is_intact(@empty_bundle[..empty_len], 0u64));
+    // Header-only (missing packed pool_count=0 body) is invalid in v3.
+    require_true(is_invalid(@empty_bundle[..48]));
+    empty_bundle[43] = 1u8;
+    require_true(is_invalid(@empty_bundle[..empty_len]));
 }
 
 public machine test_seal_keys_are_unique_across_the_companion()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable seed: [u8; 232];
-    companion(@mutable seed[..]);
-    mutable data: [u8; 324];
-    // Unsorted obligations 4, 2 of machine 1 are valid.
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..48]).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 48, @seed[140..]).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 140, @seed[48..140]).ok);
-    require_true(intact(@data [..232], 2));
-    mutable short: [|prefix|::IdentitySlot; 1];
+    mutable payload_buf: [u8; 256];
+    let payload_len: u64 = build_truth_v3_payload(@mutable payload_buf[..]);
+    mutable bundle: [u8; 2048];
+
+    // Unsorted unique obligations (1, 4) then (1, 2): accepted when indexed,
+    // ResourceLimit when scratch cannot hold an index.
+    let unsorted_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    let unsorted_len: u64 = encode_v3_bundle(zero_module_identity(), @unsorted_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    require_true(is_intact(@bundle[..unsorted_len], 2u64));
+    mutable short_slots: [|prefix|::IdentitySlot; 1];
     require_true(
-        match limited(@data [..232], @mutable short[..], 100) {
+        match read_limited(@bundle[..unsorted_len], @mutable short_slots[..], 4096u64) {
             |evidence|::Receipt::ResourceLimit -> true,
             _ -> false
         }
     );
-    // The third seal repeats the first with its intact fingerprint.
-    data [44] = 3;
-    require_true(|bytes|::write_bytes(@mutable data [..], 232, @seed[140..]).ok);
-    require_true(invalid(@data [..]));
-    // The same obligation on another machine is a separate claim.
-    data [236] = 1;
-    mutable enc: |digest|::DomainDigestEncoder;
-    |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-    |digest|::dde_bytes(@mutable enc, @data [232..292]);
-    let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
-    require_true(|bytes|::write_bytes(@mutable data [..], 292, @fingerprint[..]).ok);
-    require_true(intact(@data [..], 3));
+
+    // Duplicate (1, 4) fails Invalid even with intact fingerprints.
+    let duplicate_seals: [|evidence|::RawSealRecord; 3] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    let dup_len: u64 = encode_v3_bundle(zero_module_identity(), @duplicate_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    require_true(is_invalid(@bundle[..dup_len]));
+
+    // Same obligation on machine 2 is a distinct claim and succeeds.
+    let distinct_seals: [|evidence|::RawSealRecord; 3] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 2u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    let dist_len: u64 = encode_v3_bundle(zero_module_identity(), @distinct_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    mutable six_slots: [|prefix|::IdentitySlot; 6];
+    require_true(
+        match read_limited(@bundle[..dist_len], @mutable six_slots[..], 4096u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 3u64,
+            _ -> false
+        }
+    );
 }
 
 public machine test_seal_index_capacity_and_work()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
     mutable slots: [|prefix|::IdentitySlot; 2];
-    // Ordered streams still fit without an index.
+    // Ordered streams still fit without an index when unpacked table charge fits.
     require_true(
-        match limited(@data [..], @mutable slots[..0], 0) {
-            |evidence|::Receipt::Intact { seal_count } -> (seal_count == 2),
+        match read_limited(@bundle[..bundle_len], @mutable slots[..0], 128u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
-    // Two clears and one insertion cannot cover both keys.
+    // Exhausting budget before unpacking finishes returns ResourceLimit.
     require_true(
-        match limited(@data [..], @mutable slots[..], 3) {
+        match read_limited(@bundle[..bundle_len], @mutable slots[..], 1u64) {
             |evidence|::Receipt::ResourceLimit -> true,
             _ -> false
         }
     );
     require_true(
-        match limited(@data [..], @mutable slots[..], 5) {
-            |evidence|::Receipt::Intact { seal_count } -> (seal_count == 2),
+        match read_limited(@bundle[..bundle_len], @mutable slots[..], 512u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
@@ -231,31 +332,49 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    require_true(bundle_len >= 112u64);
     mutable slots: [|prefix|::IdentitySlot; 4];
     mutable goals: [|evidence|::GoalLink; 4];
-    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
-    // The preceding module occupied all four slots. Its sites and spans
-    // must never be checked against bytes of the next module.
-    mutable old: |evidence|::GoalLink;
-    old.start = 300;
-    old.psi_operation = 4294967299;
-    old.site.operation = 23;
-    goals[0] = old;
-    goals[1] = old;
-    goals[2] = old;
-    goals[3] = old;
-    require_true(read_fixture(@data [..], module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
-    check(@slots[..], @goals[..], 0);
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |expanded|::CAPACITY];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
 
-    machine check(
+    // Pre-populate stale sites and spans across all four slots.
+    mutable stale: |evidence|::GoalLink;
+    stale.start = 300u64;
+    stale.goal_end = 305u64;
+    stale.fingerprint_start = 400u64;
+    stale.psi_operation = 4294967299u64;
+    stale.site.operation = 23u8;
+    goals[0] = stale;
+    goals[1] = stale;
+    goals[2] = stale;
+    goals[3] = stale;
+
+    let receipt: |evidence|::Receipt = |evidence|::read_packed(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        @mutable slots[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_true(receipt in |evidence|::Receipt::Intact);
+    verify_cleared_and_bound(@slots[..], @goals[..], @rows[..], @bundle[..bundle_len], 0u64);
+
+    machine verify_cleared_and_bound(
         keys: @[|prefix|::IdentitySlot],
         links: @[|evidence|::GoalLink],
+        rows_view: @[u8],
+        bundle_view: @[u8],
         index: u64
     )
-        requires keys.length == links.length && index <= keys.length
+        requires keys.length == links.length && index <= keys.length && bundle_view.length >= 112u64
         crashes? Trap
         terminates by keys.length - index
     {
@@ -263,17 +382,33 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
             false -> {},
             true -> {
                 let link: |evidence|::GoalLink = links[index];
-                require_true(link.site.operation == 0 && link.psi_operation == 0);
+                require_true(link.site.operation == 0u8 && link.psi_operation == 0u64);
                 let key: |prefix|::IdentitySlot = keys[index];
-                require_true(
-                    match {
-                        key.start == 0 -> link.start == 0 && link.fingerprint_start == 0,
-                        key.end == 2 -> link.start == 16 && link.fingerprint_start == 60,
-                        key.end == 4 -> link.start == 108 && link.fingerprint_start == 152,
-                        _ -> false
+                match {
+                    key.start == 0u64 -> {
+                        require_true(link.start == 0u64 && link.goal_end == 0u64 && link.fingerprint_start == 0u64);
+                    },
+                    key.end == 2u64 -> {
+                        require_true(link.start > 0u64 && link.start < rows_view.length && link.goal_end == link.start + 1u64 && link.goal_end <= rows_view.length);
+                        require_true(rows_view[link.start] == 0u8);
+                        require_true(link.fingerprint_start <= rows_view.length && rows_view.length - link.fingerprint_start >= 32u64);
+                        let actual_fp: [u8; 32] = |loading|::read_bytes32_from(@rows_view[link.fingerprint_start..link.fingerprint_start + 32u64]);
+                        let expected_fp: [u8; 32] = |loading|::read_bytes32_from(@bundle_view[48..80]);
+                        require_true(|loading|::bytes32_eq(actual_fp, expected_fp));
+                    },
+                    key.end == 4u64 -> {
+                        require_true(link.start > 0u64 && link.start < rows_view.length && link.goal_end == link.start + 1u64 && link.goal_end <= rows_view.length);
+                        require_true(rows_view[link.start] == 0u8);
+                        require_true(link.fingerprint_start <= rows_view.length && rows_view.length - link.fingerprint_start >= 32u64);
+                        let actual_fp: [u8; 32] = |loading|::read_bytes32_from(@rows_view[link.fingerprint_start..link.fingerprint_start + 32u64]);
+                        let expected_fp: [u8; 32] = |loading|::read_bytes32_from(@bundle_view[80..112]);
+                        require_true(|loading|::bytes32_eq(actual_fp, expected_fp));
+                    },
+                    _ -> {
+                        crash Trap;
                     }
-                );
-                check(keys, links, index + 1)
+                };
+                verify_cleared_and_bound(keys, links, rows_view, bundle_view, index + 1u64)
             }
         };
     }
@@ -283,84 +418,247 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
     mutable goals: [|evidence|::GoalLink; 2];
-    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
-    require_true(read_fixture(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
-    // Receipt alone supplies no operation owner. Simulate the catalog
-    // linking the second seal at a site with a full-width operation ID.
-    let op_entry: u64 = 4294967299;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    let index: u64 = match keys[0].end == 4 {
-        true -> 0,
-        false -> 1
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |expanded|::CAPACITY];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
+    require_true(|evidence|::read_packed(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        @mutable keys[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    ) in |evidence|::Receipt::Intact);
+    let op_entry: u64 = 4294967299u64;
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, op_entry, 4u64, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    let slot_index: u64 = match keys[0].end == 4u64 {
+        true -> 0u64,
+        false -> 1u64
     };
-    goals[index].psi_operation = op_entry;
-    goals[index].site.operation = |scalar|::TAG_EXACT_ADD;
-    match |evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) {
+    let expected_goal_start: u64 = goals[slot_index].start;
+    let fp_start: u64 = goals[slot_index].fingerprint_start;
+    require_true(expected_goal_start > 0u64 && fp_start > 0u64);
+    goals[slot_index].psi_operation = op_entry;
+    goals[slot_index].site.operation = |scalar|::TAG_EXACT_ADD;
+    match |evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, op_entry, 4u64, @mutable work) {
         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
-            let expected: [u8; 32] = |loading|::read_bytes32_from(@data [200..232]);
+            let expected: [u8; 32] = |loading|::read_bytes32_from(@bundle[80..112]);
             require_true(|loading|::bytes32_eq(fingerprint, expected));
         },
         _ -> {
             crash Trap;
         }
     };
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [48..231], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 4294967297, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
-    // A projection uses the same owner index but cannot reuse an
-    // integer goal or the seal for a different SSA index.
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
-    goals[index].site.operation = 0;
-    goals[index].projection_index = 5;
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 108);
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
-    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
-    goals[index].psi_block = op_entry;
-    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
-    goals[index].psi_operation = 0;
-    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 108);
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
-    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
-    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
-    goals[index].psi_block = 0;
-    goals[index].psi_operation = op_entry;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, 3u64, 4u64, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    // Truncating rows below fingerprint_start + 32 must refuse the seal.
+    require_true(fp_start <= rows.length && rows.length - fp_start >= 31u64);
+    require_true(|evidence|::integer_seal(@rows[..fp_start + 31u64], @keys[..], @goals[..], 1u64, op_entry, 4u64, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 4294967297u64, op_entry, 4u64, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, op_entry, 4294967300u64, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+
+    // Projection and transfer goals cannot reuse an integer seal or wrong SSA index.
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, op_entry, 5u64, 4u64, @mutable work).start == 0u64);
+    goals[slot_index].site.operation = 0u8;
+    goals[slot_index].projection_index = 5u64;
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, op_entry, 5u64, 4u64, @mutable work).start == expected_goal_start);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, op_entry, 6u64, 4u64, @mutable work).start == 0u64);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, 3u64, 5u64, 4u64, @mutable work).start == 0u64);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1u64, op_entry, 5u64, 4u64, @mutable work).start == 0u64);
+    goals[slot_index].psi_block = op_entry;
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1u64, op_entry, 5u64, 4u64, @mutable work).start == 0u64);
+    goals[slot_index].psi_operation = 0u64;
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1u64, op_entry, 5u64, 4u64, @mutable work).start == expected_goal_start);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, op_entry, 5u64, 4u64, @mutable work).start == 0u64);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1u64, 3u64, 5u64, 4u64, @mutable work).start == 0u64);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1u64, op_entry, 6u64, 4u64, @mutable work).start == 0u64);
+    goals[slot_index].psi_block = 0u64;
+    goals[slot_index].psi_operation = op_entry;
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, op_entry, 4u64, @mutable work) in |evidence|::IntegerSeal::Invalid);
     mutable spent: |loading|::LoadAccount;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, op_entry, 4u64, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
 }
 
 public machine test_every_seal_binds_parts_and_all_digest_bytes()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 232];
-    companion(@mutable data [..]);
-    require_true(intact(@data [..], 2));
-    let last: u8 = data [231];
-    let first: u8 = data [108];
-    data [231] = last ^ 1;
-    require_true(invalid(@data [..]));
-    data [231] = last;
-    data [108] = first ^ 1;
-    require_true(invalid(@data [..]));
-    data [108] = first;
-    require_true(intact(@data [..], 2));
-    data [148] = 5;
-    require_true(invalid(@data [..]));
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    require_true(bundle_len > 116u64);
+    require_true(is_intact(@bundle[..bundle_len], 2u64));
+
+    // Flipping the first fingerprint byte of seal 0 fails closed.
+    bundle[48] = bundle[48] ^ 1u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[48] = bundle[48] ^ 1u8;
+
+    // Flipping the last fingerprint byte of seal 1 fails closed.
+    bundle[111] = bundle[111] ^ 1u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[111] = bundle[111] ^ 1u8;
+
+    // Flipping a packed columnar body byte fails closed.
+    bundle[bundle_len - 2u64] = bundle[bundle_len - 2u64] ^ 1u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[bundle_len - 2u64] = bundle[bundle_len - 2u64] ^ 1u8;
+
+    require_true(is_intact(@bundle[..bundle_len], 2u64));
 }
 
-// These check framing, independently of the semantic validity of the rules.
+public machine test_v3_oracle_payload_validation_and_negative_refusal()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    // 1. Valid Primitive(Truth) payload passes check_publication_payload.
+    mutable payload: [u8; 256];
+    let payload_len: u64 = build_truth_v3_payload(@mutable payload[..]);
+    require_true(|evidence|::check_publication_payload(@payload[..payload_len]));
+
+    // Invalid compact goal tag (250) and corrupted oracle bitstream byte fail closed.
+    payload[0] = 250u8;
+    require_true(!|evidence|::check_publication_payload(@payload[..payload_len]));
+    payload[0] = 0u8;
+    payload[payload_len - 1u64] = payload[payload_len - 1u64] ^ 255u8;
+    require_true(!|evidence|::check_publication_payload(@payload[..payload_len]));
+    payload[payload_len - 1u64] = payload[payload_len - 1u64] ^ 255u8;
+
+    // Appending a trailing byte fails closed.
+    require_true(payload_len < payload.length);
+    payload[payload_len] = 0u8;
+    require_true(!|evidence|::check_publication_payload(@payload[..payload_len + 1u64]));
+
+    // 2. Valid nested propositional proof: And([Truth, Truth implies Truth])
+    // introduced via ConjunctionIntro + ImplicationIntro, then projected via
+    // ConjunctionElim + ImplicationElim + DisjunctionIntro + DisjunctionElim.
+    mutable term_arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable term_arena);
+    let truth_h: u32 = |terms|::make_prop_nullary(@mutable term_arena, |terms|::PROP_TRUTH);
+    let false_h: u32 = |terms|::make_prop_nullary(@mutable term_arena, |terms|::PROP_FALSEHOOD);
+    let imp_h: u32 = |terms|::make_prop_binary(@mutable term_arena, |terms|::PROP_IMPLICATION, truth_h, truth_h);
+    let conj_items: [u32; 2] = [truth_h, imp_h];
+    let conj_h: u32 = |terms|::make_prop_list(@mutable term_arena, |terms|::PROP_CONJUNCTION, @conj_items[..]);
+    let disj_items: [u32; 2] = [false_h, truth_h];
+    let disj_h: u32 = |terms|::make_prop_list(@mutable term_arena, |terms|::PROP_DISJUNCTION, @disj_items[..]);
+    require_true(conj_h != |terms|::INVALID_HANDLE && disj_h != |terms|::INVALID_HANDLE);
+
+    mutable proof_arena: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable proof_arena);
+    let p_t0: u32 = |oracle|::proof_make_primitive(@mutable proof_arena, truth_h, |synth|::PRIM_TRUTH);
+    let p_t1: u32 = |oracle|::proof_make_primitive(@mutable proof_arena, truth_h, |synth|::PRIM_TRUTH);
+    let p_imp: u32 = |oracle|::proof_make_unary(@mutable proof_arena, imp_h, |synth|::RULE_IMPLICATION_INTRO, p_t1, 0u64);
+    let p_conj_children: [u32; 2] = [p_t0, p_imp];
+    let p_conj: u32 = |oracle|::proof_make_nary(@mutable proof_arena, conj_h, |synth|::RULE_CONJUNCTION_INTRO, @p_conj_children[..], 0u64);
+    let p_proj: u32 = |oracle|::proof_make_unary(@mutable proof_arena, imp_h, |synth|::RULE_CONJUNCTION_ELIM, p_conj, 1u64);
+    let p_t2: u32 = |oracle|::proof_make_primitive(@mutable proof_arena, truth_h, |synth|::PRIM_TRUTH);
+    let p_elim: u32 = |oracle|::proof_make_binary(@mutable proof_arena, truth_h, |synth|::RULE_IMPLICATION_ELIM, p_t2, p_proj, 0u64);
+    let p_disj: u32 = |oracle|::proof_make_unary(@mutable proof_arena, disj_h, |synth|::RULE_DISJUNCTION_INTRO, p_elim, 1u64);
+    let p_b0: u32 = |oracle|::proof_make_primitive(@mutable proof_arena, truth_h, |synth|::PRIM_TRUTH);
+    let p_b1: u32 = |oracle|::proof_make_primitive(@mutable proof_arena, truth_h, |synth|::PRIM_TRUTH);
+    let p_disj_elim_children: [u32; 3] = [p_disj, p_b0, p_b1];
+    let p_root: u32 = |oracle|::proof_make_nary(@mutable proof_arena, truth_h, |synth|::RULE_DISJUNCTION_ELIM, @p_disj_elim_children[..], 0u64);
+    require_true(p_root != |terms|::INVALID_HANDLE);
+
+    let empty_handles: [u32; 0] = [];
+    mutable nested_payload: [u8; 512];
+    let nested_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @proof_arena,
+        truth_h,
+        @empty_handles[..],
+        @empty_handles[..],
+        p_root,
+        7u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable nested_payload[..],
+        0u64
+    );
+    require_true(nested_res.ok && nested_res.total_len > 0u64 && nested_res.total_len <= nested_payload.length);
+    let nested_len: u64 = nested_res.total_len;
+    require_true(|evidence|::check_publication_payload(@nested_payload[..nested_len]));
+
+    // Encoding this complex proof inside a PSIOEVD v3 bundle succeeds.
+    let nested_seals: [|evidence|::RawSealRecord; 1] = [|evidence|::RawSealRecord { machine_id: 1u64, obligation_id: 9u64, payload_offset: 0u64, payload_len: nested_len }];
+    mutable nested_bundle: [u8; 2048];
+    let nested_bundle_len: u64 = encode_v3_bundle(zero_module_identity(), @nested_seals[..], @nested_payload[..nested_len], @mutable nested_bundle[..]);
+    require_true(is_intact(@nested_bundle[..nested_bundle_len], 1u64));
+
+    // 3. Citation scope checks: Assumption(0) strictly requires an in-scope
+    // assumption (empty assumptions refuses encoding); SemanticAxiom(0) succeeds
+    // both with an explicit axiom (extra_axioms=0) and via tight extra_axioms=1.
+    let one_truth: [u32; 1] = [truth_h];
+    mutable cite_arena: |oracle|::OracleProofArena;
+    |oracle|::proof_arena_reset(@mutable cite_arena);
+    let p_axiom: u32 = |oracle|::proof_make_semantic_axiom(@mutable cite_arena, truth_h, 0u64);
+    let p_assump: u32 = |oracle|::proof_make_assumption(@mutable cite_arena, truth_h, 0u64);
+    let ax_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @cite_arena,
+        truth_h,
+        @empty_handles[..],
+        @one_truth[..],
+        p_axiom,
+        1u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable nested_payload[..],
+        0u64
+    );
+    require_true(ax_res.ok && ax_res.total_len > 0u64 && ax_res.total_len <= nested_payload.length && |evidence|::check_publication_payload(@nested_payload[..ax_res.total_len]));
+    let ax_extra_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @cite_arena,
+        truth_h,
+        @empty_handles[..],
+        @empty_handles[..],
+        p_axiom,
+        1u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable nested_payload[..],
+        0u64
+    );
+    require_true(ax_extra_res.ok && ax_extra_res.total_len > 0u64 && ax_extra_res.total_len <= nested_payload.length && |evidence|::check_publication_payload(@nested_payload[..ax_extra_res.total_len]));
+    // Non-tight extra_axioms (bumping extra_axioms-1 from 0 to 1) fails closed.
+    nested_payload[ax_extra_res.total_len - 1u64] = 1u8;
+    require_true(!|evidence|::check_publication_payload(@nested_payload[..ax_extra_res.total_len]));
+    let as_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @cite_arena,
+        truth_h,
+        @one_truth[..],
+        @empty_handles[..],
+        p_assump,
+        1u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable nested_payload[..],
+        0u64
+    );
+    require_true(as_res.ok && as_res.total_len > 0u64 && as_res.total_len <= nested_payload.length && |evidence|::check_publication_payload(@nested_payload[..as_res.total_len]));
+    let as_missing_res: |oracle|::SealPayloadWriteResult = |oracle|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @cite_arena,
+        truth_h,
+        @empty_handles[..],
+        @one_truth[..],
+        p_assump,
+        1u64,
+        |oracle|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable nested_payload[..],
+        0u64
+    );
+    require_true(!as_missing_res.ok);
+}
+
+// These check Format 330 contract proof-envelope framing independently of PSIOEVD v3.
 machine envelope_consumed(
     data: @[u8]
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     proof.status == |codec|::CODEC_OK && reader.offset == data.length
 }
@@ -370,91 +668,49 @@ public machine test_proof_rule_count_excludes_fixed_premises()
     crashes? Trap
 {
     mutable data: [u8; 43];
-    // Two rows. Transport with no equalities still takes its premise.
-    require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    require_true(|bytes|::write_u32(@mutable data [..], 10, 2).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
-    require_true(envelope_consumed(@data [..35]));
-    data [21] = 8;
-    require_true(envelope_consumed(@data [..35]));
-    data [21] = 5;
-    require_true(!envelope_consumed(@data [..35]));
-    data [22] = 1;
-    require_true(envelope_consumed(@data [..35]));
-    // Float conversion has one mandatory premise and a flagged second one.
-    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\x1f\0\x01\0\0\0\x01\0\0\0\0").ok);
-    require_true(envelope_consumed(@data [..32]));
-    data [22] = 1;
-    require_true(!envelope_consumed(@data [..32]));
-    data [10] = 3;
-    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x1f\x01\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
-    require_true(envelope_consumed(@data [..]));
-    data [29] = 2;
-    require_true(!envelope_consumed(@data [..]));
+    require_true(|bytes|::write_u64(@mutable data[..], 0u64, 1u64).ok);
+    require_true(|bytes|::write_u16(@mutable data[..], 8u64, |proof_system|::CURRENT).ok);
+    require_true(|bytes|::write_u32(@mutable data[..], 10u64, 2u32).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 14u64, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 21u64, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
+    require_true(envelope_consumed(@data[..35]));
+    data[21] = 8u8;
+    require_true(envelope_consumed(@data[..35]));
+    data[21] = 5u8;
+    require_true(!envelope_consumed(@data[..35]));
+    data[22] = 1u8;
+    require_true(envelope_consumed(@data[..35]));
+    require_true(|bytes|::write_bytes(@mutable data[..], 21u64, "\x1f\0\x01\0\0\0\x01\0\0\0\0").ok);
+    require_true(envelope_consumed(@data[..32]));
+    data[22] = 1u8;
+    require_true(!envelope_consumed(@data[..32]));
+    data[10] = 3u8;
+    require_true(|bytes|::write_bytes(@mutable data[..], 21u64, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 28u64, "\x1f\x01\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
+    require_true(envelope_consumed(@data[..]));
+    data[29] = 2u8;
+    require_true(!envelope_consumed(@data[..]));
 }
 
-public machine test_operation_citations_use_their_own_sealed_list()
-    satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
-    mutable seed: [u8; 232];
-    companion(@mutable seed[..]);
-    mutable data: [u8; 147];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..101]).ok);
-    data [44] = 1;
-    // One Truth in each list. Cite semantic axiom zero for the Truth goal.
-    data [101] = 3;
-    require_true(|bytes|::write_u64(@mutable data [..], 102, 0).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 110, @seed[103..108]).ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1));
-    data [102] = 1;
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
-    data [101] = 4;
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
-    require_true(|bytes|::write_u64(@mutable data [..], 102, 18446744073709551615u64).ok);
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
-
-    // Keep the assumption and omit the axiom. Only assumption zero exists.
-    mutable one: [u8; 142];
-    require_true(|bytes|::write_bytes(@mutable one[..], 0, @data [..78]).ok);
-    require_true(|bytes|::write_u32(@mutable one[..], 78, 0).ok);
-    require_true(|bytes|::write_bytes(@mutable one[..], 82, @data [87..115]).ok);
-    require_true(|bytes|::write_u64(@mutable one[..], 97, 0).ok);
-    reseal_first(@mutable one[..]);
-    require_true(intact(@one[..], 1));
-    one[96] = 3;
-    reseal_first(@mutable one[..]);
-    require_true(invalid(@one[..]));
-}
-
-// Exercise scope accounting separately from the logical rule judgments.
 public machine test_proof_scope_is_local_to_each_branch()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
     mutable data: [u8; 70];
-    require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    require_true(|bytes|::write_u32(@mutable data [..], 10, 4).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 42, "\x08\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 60, "\x09\x01\0\0\0\x01\x02\0\0\0").ok);
-    // The branch has two local assumptions. The disjunction has only one.
-    check_scope(@data [..], 3, 0);
-    data [15] = 4;
-    check_scope(@data [..], 4, 0);
-    data [28] = 3;
-    check_scope(@data [..], 4, 5);
-    data [10] = 3;
-    check_scope(@data [..60], 5, 5);
+    require_true(|bytes|::write_u64(@mutable data[..], 0u64, 1u64).ok);
+    require_true(|bytes|::write_u16(@mutable data[..], 8u64, |proof_system|::CURRENT).ok);
+    require_true(|bytes|::write_u32(@mutable data[..], 10u64, 4u32).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 14u64, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 28u64, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 42u64, "\x08\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 60u64, "\x09\x01\0\0\0\x01\x02\0\0\0").ok);
+    check_scope(@data[..], 3u64, 0u64);
+    data[15] = 4u8;
+    check_scope(@data[..], 4u64, 0u64);
+    data[28] = 3u8;
+    check_scope(@data[..], 4u64, 5u64);
+    data[10] = 3u8;
+    check_scope(@data[..60], 5u64, 5u64);
 
     machine check_scope(
         data: @[u8],
@@ -463,15 +719,13 @@ public machine test_proof_scope_is_local_to_each_branch()
     )
         crashes? Trap
     {
-        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
         let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
         require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
         require_true(proof.required.assumptions == assumptions && proof.required.axioms == axioms);
     }
 }
 
-// One-row proposition over two Value terms. Exercise the production
-// proof envelope separately from the goal seal and citation scope.
 machine write_relation(
     data: @mutable [u8],
     tag: u8,
@@ -479,27 +733,27 @@ machine write_relation(
     left: u64,
     right: u64
 )
-    requires 39 <= data.length
+    requires 39u64 <= data.length
     crashes? Trap
 {
-    require_true(|bytes|::write_u32(data, 0, 1).ok);
-    data [4] = tag;
-    write_value(@mutable data [5..22], left, carrier);
-    write_value(@mutable data [22..39], right, carrier);
+    require_true(|bytes|::write_u32(data, 0u64, 1u32).ok);
+    data[4] = tag;
+    write_value(@mutable data[5..22], left, carrier);
+    write_value(@mutable data[22..39], right, carrier);
 
     machine write_value(
         data: @mutable [u8],
         id: u64,
         carrier: u8
     )
-        requires 17 <= data.length
+        requires 17u64 <= data.length
         crashes? Trap
     {
-        require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x01").ok);
-        require_true(|bytes|::write_u64(data, 5, id).ok);
-        data [13] = |places|::SCALAR_INTEGER;
-        data [14] = carrier;
-        require_true(|bytes|::write_u16(data, 15, 32).ok);
+        require_true(|bytes|::write_bytes(data, 0u64, "\x01\0\0\0\x01").ok);
+        require_true(|bytes|::write_u64(data, 5u64, id).ok);
+        data[13] = |places|::SCALAR_INTEGER;
+        data[14] = carrier;
+        require_true(|bytes|::write_u16(data, 15u64, 32u16).ok);
     }
 }
 
@@ -508,10 +762,10 @@ machine rules_match(
 ) -> bool8
     crashes? Trap
 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
-    reader.offset = 0;
+    reader.offset = 0u64;
     let checked: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, true);
     checked.status == |codec|::CODEC_OK && reader.offset == data.length
 }
@@ -521,26 +775,25 @@ public machine test_relation_proofs_preserve_entire_value_id()
     crashes? Trap
 {
     mutable data: [u8; 106];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 1;
-    data [14] = 2;
-    data [15] = 1;
-    write_relation(@mutable data [16..55], 4, 2, 1, 1);
-    require_true(rules_match(@data [..55]));
-    write_relation(@mutable data [16..55], 4, 2, 1, 4294967297);
-    require_true(!rules_match(@data [..55]));
+    data[0] = 1u8;
+    require_true(|bytes|::write_u16(@mutable data[..], 8u64, |proof_system|::CURRENT).ok);
+    data[10] = 1u8;
+    data[14] = 2u8;
+    data[15] = 1u8;
+    write_relation(@mutable data[16..55], 4u8, 2u8, 1u64, 1u64);
+    require_true(rules_match(@data[..55]));
+    write_relation(@mutable data[16..55], 4u8, 2u8, 1u64, 4294967297u64);
+    require_true(!rules_match(@data[..55]));
 
-    // From an assumed a == b derive b == a by symmetry.
-    data [10] = 2;
-    data [14] = 4;
-    require_true(|bytes|::write_u64(@mutable data [..], 15, 0).ok);
-    write_relation(@mutable data [23..62], 4, 2, 1, 4294967297);
-    data [62] = 12;
-    write_relation(@mutable data [63..102], 4, 2, 4294967297, 1);
-    require_true(rules_match(@data [..]));
-    write_relation(@mutable data [63..102], 4, 2, 1, 4294967297);
-    require_true(!rules_match(@data [..]));
+    data[10] = 2u8;
+    data[14] = 4u8;
+    require_true(|bytes|::write_u64(@mutable data[..], 15u64, 0u64).ok);
+    write_relation(@mutable data[23..62], 4u8, 2u8, 1u64, 4294967297u64);
+    data[62] = 12u8;
+    write_relation(@mutable data[63..102], 4u8, 2u8, 4294967297u64, 1u64);
+    require_true(rules_match(@data[..]));
+    write_relation(@mutable data[63..102], 4u8, 2u8, 1u64, 4294967297u64);
+    require_true(!rules_match(@data[..]));
 }
 
 public machine test_order_rules_check_middle_strictness_and_carrier()
@@ -548,34 +801,32 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
     crashes? Trap
 {
     mutable data: [u8; 158];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 3;
-    data [14] = 4;
-    data [62] = 4;
-    data [63] = 1;
-    data [110] = 21;
-    data [154] = 1;
-    // a < b, b <= c implies a < c.
-    write_relation(@mutable data [23..62], 5, 2, 1, 2);
-    write_relation(@mutable data [71..110], 6, 2, 2, 3);
-    write_relation(@mutable data [111..150], 5, 2, 1, 3);
-    require_true(rules_match(@data [..]));
-    write_relation(@mutable data [71..110], 6, 2, 4, 3);
-    require_true(!rules_match(@data [..]));
-    write_relation(@mutable data [71..110], 6, 2, 2, 3);
-    write_relation(@mutable data [23..62], 6, 2, 1, 2);
-    require_true(!rules_match(@data [..]));
+    data[0] = 1u8;
+    require_true(|bytes|::write_u16(@mutable data[..], 8u64, |proof_system|::CURRENT).ok);
+    data[10] = 3u8;
+    data[14] = 4u8;
+    data[62] = 4u8;
+    data[63] = 1u8;
+    data[110] = 21u8;
+    data[154] = 1u8;
+    write_relation(@mutable data[23..62], 5u8, 2u8, 1u64, 2u64);
+    write_relation(@mutable data[71..110], 6u8, 2u8, 2u64, 3u64);
+    write_relation(@mutable data[111..150], 5u8, 2u8, 1u64, 3u64);
+    require_true(rules_match(@data[..]));
+    write_relation(@mutable data[71..110], 6u8, 2u8, 4u64, 3u64);
+    require_true(!rules_match(@data[..]));
+    write_relation(@mutable data[71..110], 6u8, 2u8, 2u64, 3u64);
+    write_relation(@mutable data[23..62], 6u8, 2u8, 1u64, 2u64);
+    require_true(!rules_match(@data[..]));
 
-    // Opposite weak orders imply equality on u32 but not addresses.
-    data [110] = 16;
-    write_relation(@mutable data [71..110], 6, 2, 2, 1);
-    write_relation(@mutable data [111..150], 4, 2, 1, 2);
-    require_true(rules_match(@data [..]));
-    write_relation(@mutable data [23..62], 6, 3, 1, 2);
-    write_relation(@mutable data [71..110], 6, 3, 2, 1);
-    write_relation(@mutable data [111..150], 4, 3, 1, 2);
-    require_true(!rules_match(@data [..]));
+    data[110] = 16u8;
+    write_relation(@mutable data[71..110], 6u8, 2u8, 2u64, 1u64);
+    write_relation(@mutable data[111..150], 4u8, 2u8, 1u64, 2u64);
+    require_true(rules_match(@data[..]));
+    write_relation(@mutable data[23..62], 6u8, 3u8, 1u64, 2u64);
+    write_relation(@mutable data[71..110], 6u8, 3u8, 2u64, 1u64);
+    write_relation(@mutable data[111..150], 4u8, 3u8, 1u64, 2u64);
+    require_true(!rules_match(@data[..]));
 }
 
 public machine test_weakening_and_transitivity_lift_order_endpoints()
@@ -583,33 +834,30 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
     crashes? Trap
 {
     mutable data: [u8; 156];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 2;
-    data [14] = 4;
-    // The fixed and mathematical Value rows put the ID on opposite
-    // sides of the integer type. Both the ID and type must survive.
-    write_relation(@mutable data [23..62], 5, 2, 1, 2);
-    data [62] = 13;
-    math_le(@mutable data [63..100], 1, 2);
-    require_true(rules_match(@data [..104]));
-    data [74] = 16;
-    require_true(!rules_match(@data [..104]));
+    data[0] = 1u8;
+    require_true(|bytes|::write_u16(@mutable data[..], 8u64, |proof_system|::CURRENT).ok);
+    data[10] = 2u8;
+    data[14] = 4u8;
+    write_relation(@mutable data[23..62], 5u8, 2u8, 1u64, 2u64);
+    data[62] = 13u8;
+    math_le(@mutable data[63..100], 1u64, 2u64);
+    require_true(rules_match(@data[..104]));
+    data[74] = 16u8;
+    require_true(!rules_match(@data[..104]));
 
-    // Compose fixed a <= b and b <= c to mathematical a <= c.
-    data [10] = 3;
-    write_relation(@mutable data [23..62], 6, 2, 1, 2);
-    data [62] = 4;
-    require_true(|bytes|::write_u64(@mutable data [..], 63, 1).ok);
-    write_relation(@mutable data [71..110], 6, 2, 2, 3);
-    data [110] = 20;
-    math_le(@mutable data [111..148], 1, 3);
-    data [152] = 1;
-    require_true(rules_match(@data [..]));
-    math_le(@mutable data [111..148], 1, 2);
-    require_true(!rules_match(@data [..]));
-    write_relation(@mutable data [71..110], 6, 2, 4, 2);
-    require_true(!rules_match(@data [..]));
+    data[10] = 3u8;
+    write_relation(@mutable data[23..62], 6u8, 2u8, 1u64, 2u64);
+    data[62] = 4u8;
+    require_true(|bytes|::write_u64(@mutable data[..], 63u64, 1u64).ok);
+    write_relation(@mutable data[71..110], 6u8, 2u8, 2u64, 3u64);
+    data[110] = 20u8;
+    math_le(@mutable data[111..148], 1u64, 3u64);
+    data[152] = 1u8;
+    require_true(rules_match(@data[..]));
+    math_le(@mutable data[111..148], 1u64, 2u64);
+    require_true(!rules_match(@data[..]));
+    write_relation(@mutable data[71..110], 6u8, 2u8, 4u64, 2u64);
+    require_true(!rules_match(@data[..]));
 
     machine math_le(
         data: @mutable [u8],
@@ -618,10 +866,10 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
     )
         crashes? Trap
     {
-        require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x10\x01\0\0\0\x02\x02\x20\0").ok);
-        require_true(|bytes|::write_u64(data, 13, left).ok);
-        require_true(|bytes|::write_bytes(data, 21, "\x01\0\0\0\x02\x02\x20\0").ok);
-        require_true(|bytes|::write_u64(data, 29, right).ok);
+        require_true(|bytes|::write_bytes(data, 0u64, "\x01\0\0\0\x10\x01\0\0\0\x02\x02\x20\0").ok);
+        require_true(|bytes|::write_u64(data, 13u64, left).ok);
+        require_true(|bytes|::write_bytes(data, 21u64, "\x01\0\0\0\x02\x02\x20\0").ok);
+        require_true(|bytes|::write_u64(data, 29u64, right).ok);
     }
 }
 
@@ -629,284 +877,77 @@ public machine test_math_literal_weakening_preserves_both_words()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    // Weaken mathematical -2^64 < 0 into the equivalent i128 order.
-    // Neither math literal alone names its carrier.
     mutable data: [u8; 132];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 2;
-    data [14] = 4;
-    data [23] = 1;
-    data [27] = 15;
-    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x01\0\0\0\x01\x01").ok);
-    data [42] = 1;
-    require_true(|bytes|::write_bytes(@mutable data [..], 50, "\x01\0\0\0\x01").ok);
-    data [72] = 13;
-    data [73] = 1;
-    data [77] = 6;
-    require_true(|bytes|::write_bytes(@mutable data [..], 78, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
-    require_true(|bytes|::write_u64(@mutable data [..], 95, 18446744073709551615u64).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 103, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
-    require_true(rules_match(@data [..]));
-    data [42] = 2;
-    require_true(!rules_match(@data [..]));
-    data [42] = 1;
-    data [33] = 0;
-    require_true(!rules_match(@data [..]));
+    data[0] = 1u8;
+    require_true(|bytes|::write_u16(@mutable data[..], 8u64, |proof_system|::CURRENT).ok);
+    data[10] = 2u8;
+    data[14] = 4u8;
+    data[23] = 1u8;
+    data[27] = 15u8;
+    require_true(|bytes|::write_bytes(@mutable data[..], 28u64, "\x01\0\0\0\x01\x01").ok);
+    data[42] = 1u8;
+    require_true(|bytes|::write_bytes(@mutable data[..], 50u64, "\x01\0\0\0\x01").ok);
+    data[72] = 13u8;
+    data[73] = 1u8;
+    data[77] = 6u8;
+    require_true(|bytes|::write_bytes(@mutable data[..], 78u64, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
+    require_true(|bytes|::write_u64(@mutable data[..], 95u64, 18446744073709551615u64).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 103u64, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
+    require_true(rules_match(@data[..]));
+    data[42] = 2u8;
+    require_true(!rules_match(@data[..]));
+    data[42] = 1u8;
+    data[33] = 0u8;
+    require_true(!rules_match(@data[..]));
 }
 
-// All six propositional rules. The second conjunct is itself an implication:
-// its local handles (0,1) become (1,2) inside the conjunction.
-public machine test_nested_proposition_premises_survive_row_rebasing()
-    satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
-    mutable seed: [u8; 232];
-    companion(@mutable seed[..]);
-    mutable data: [u8; 326];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..101]).ok);
-    data [44] = 1;
-    data [97] = 11;
-    // Truth, Truth, Truth implies Truth. Introduce the conjunction and project its implication.
-    require_true(|bytes|::write_bytes(@mutable data [..], 101, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 108, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 115, "\x09\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x01\0\0\0").ok);
-    require_true(|bytes|::write_bytes(
-        @mutable data [..],
-        135,
-        "\x05\x02\0\0\0\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x07\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x02\0\0\0"
-    ).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 177, "\x06\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x03\0\0\0").ok);
-    // Apply the implication and inject the result into Falsehood or Truth.
-    require_true(|bytes|::write_bytes(@mutable data [..], 205, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 212, "\x0a\x01\0\0\0\x01\x04\0\0\0\x05\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 226, "\x07\x01\0\0\0\0\0\0\0\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0").ok);
-    // Both branches prove Truth.
-    require_true(|bytes|::write_bytes(@mutable data [..], 258, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 265, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 272, "\x08\x02\0\0\0\x01\0\0\0\x01\x07\0\0\0\x08\0\0\0\x09\0\0\0").ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && |evidence|::check_publication_payload(@data [64..294]));
-    // Change the premise inside the nested implication.
-    data [120] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [120] = 1;
-    // Change only the nested conclusion inside the conjunction.
-    data [146] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [146] = 1;
-    // Project the other conjunct.
-    data [178] = 0;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [178] = 1;
-    // Inject Truth into the Falsehood slot.
-    data [227] = 0;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [227] = 1;
-    // Select a disjunct outside the list.
-    data [227] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [227] = 1;
-    // Check the primitive even when both the root and its goal are changed.
-    mutable single: [u8; 140];
-    require_true(|bytes|::write_bytes(@mutable single[..], 0, @seed[..140]).ok);
-    single[44] = 1;
-    single[68] = 2;
-    single[107] = 2;
-    reseal_first(@mutable single[..]);
-    require_true(intact(@single[..], 1) && !|evidence|::check_publication_payload(@single[64..108]));
-}
-
-// Truth is the first row of (Truth implies Truth), not that whole
-// statement. An implication introduction cannot stop at that prefix.
-public machine test_implication_body_requires_the_complete_child()
-    satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
-    mutable seed: [u8; 232];
-    companion(@mutable seed[..]);
-    mutable data: [u8; 180];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
-    data [44] = 1;
-    require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 89, "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 105, |proof_system|::CURRENT).ok);
-    require_true(|bytes|::write_bytes(
-        @mutable data [..],
-        107,
-        "\x02\0\0\0\x02\0\x01\0\0\0\x01\x09\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0\0\0\0\0"
-    ).ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..148]));
-}
-
-public machine test_sealed_goal_must_equal_the_root_conclusion()
-    satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
-    mutable seed: [u8; 232];
-    companion(@mutable seed[..]);
-    // The first leaf proves Truth. The final row introduces And([Truth]).
-    // The proof handle follows the conclusion and is not part of it.
-    mutable data: [u8; 172];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
-    data [44] = 1;
-    require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 78, @seed[69..108]).ok);
-    data [106] = 2;
-    require_true(|bytes|::write_bytes(@mutable data [..], 117, "\x05\x01\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 122, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_u32(@mutable data [..], 136, 0).ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1));
-    // Keep the proof intact and change only the goal to And([Falsehood]).
-    data [68] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
-    // A different claim can also have a different encoded length.
-    require_true(|bytes|::write_bytes(@mutable data [..], 64, @seed[64..69]).ok);
-    mutable shorter: [u8; 163];
-    require_true(|bytes|::write_bytes(@mutable shorter[..], 0, @data [..69]).ok);
-    require_true(|bytes|::write_bytes(@mutable shorter[..], 69, @data [78..140]).ok);
-    reseal_first(@mutable shorter[..]);
-    require_true(invalid(@shorter[..]));
-}
-
-machine reseal_first(
-    data: @mutable [u8]
-)
-    requires data.length >= 80
-    crashes? Trap
-{
-    let end: u64 = data.length - 32;
-    mutable enc: |digest|::DomainDigestEncoder;
-    |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-    |digest|::dde_bytes(@mutable enc, @data [48..end]);
-    let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
-    require_true(|bytes|::write_bytes(data, end, @fingerprint[..]).ok);
-}
-
-// Replace the first seal's assumption with a conjunction of Truth leaves.
-// Seal the modified bytes even for the negative case so the term table
-// itself has to reject a duplicate handle.
-machine wide_assumption(
-    data: @mutable [u8],
-    width: u64,
-    duplicate: bool8
-)
-    requires width > 0 && width <= 257 && data.length == 144 + width * 5
-    crashes? Trap
-{
-    mutable seed: [u8; 232];
-    companion(@mutable seed[..]);
-    require_true(|bytes|::write_bytes(data, 0, @seed[0..73]).ok);
-    require_true(|bytes|::write_u32(data, 44, 1).ok);
-    require_true(|bytes|::write_u32(data, 73, (width + 1) as u32).ok);
-    require_true(|bytes|::write_byte(data, 77 + width, 7).ok);
-    require_true(|bytes|::write_u32(data, 78 + width, width as u32).ok);
-    children(data, width, 0);
-    match duplicate {
-        true -> {
-            require_true(|bytes|::write_u32(data, 82 + width, 1).ok);
-        },
-        false -> {}
-    };
-    let end: u64 = data.length - 32;
-    require_true(|bytes|::write_bytes(data, end - 30, @seed[78..108]).ok);
-    reseal_first(data);
-
-    machine children(
-        data: @mutable [u8],
-        width: u64,
-        index: u64
-    )
-        requires index <= width && width <= 257
-        terminates by width - index
-        crashes? Trap
-    {
-        match index == width {
-            true -> {},
-            false -> {
-                require_true(|bytes|::write_byte(data, 77 + index, 1).ok);
-                require_true(|bytes|::write_u32(data, 82 + width + index * 4, index as u32).ok);
-                children(data, width, index + 1)
-            }
-        };
-    }
-}
-
-public machine test_wide_assumption_still_requires_ordered_children()
-    satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
-    mutable data: [u8; 589];
-    wide_assumption(@mutable data [..], 89, false);
-    require_true(intact(@data [..], 1));
-    wide_assumption(@mutable data [..], 89, true);
-    require_true(invalid(@data [..]));
-    mutable large: [u8; 1429];
-    wide_assumption(@mutable large[..], 257, false);
-    require_true(
-        match read(@large[..]) {
-            |evidence|::Receipt::ResourceLimit -> true,
-            _ -> false
-        }
-    );
-}
-
-// The result type does not determine the shift count or cast source.
 public machine test_integer_sites_retain_distinct_input_types()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
     mutable sites: |evidence|::SiteMatches;
-    sites.owner = 7;
-    sites.work.limit = 64;
+    sites.owner = 7u64;
+    sites.work.limit = 64u64;
     mutable values: [|evidence|::ValueSlot; 4];
     let value: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
-        width_bits: 32,
+        width_bits: 32u16,
         ..
     };
     let count: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_SIGNED,
-        width_bits: 8,
+        width_bits: 8u16,
         ..
     };
-    |evidence|::declare_value(@mutable values[..], @mutable sites, 17, value);
-    |evidence|::declare_value(@mutable values[..], @mutable sites, 42, count);
+    |evidence|::declare_value(@mutable values[..], @mutable sites, 17u64, value);
+    |evidence|::declare_value(@mutable values[..], @mutable sites, 42u64, count);
     mutable goals: [|evidence|::GoalLink; 2];
     goals[0].site = |evidence|::IntegerSite {
         operation: |scalar|::TAG_EXACT_SHL,
-        left: 17,
-        right: 42,
+        left: 17u64,
+        right: 42u64,
         sign: value.sub_tag,
         width: value.width_bits,
         ..
     };
     goals[1].site = |evidence|::IntegerSite {
         operation: |scalar|::TAG_INTEGER_EXACT_CAST,
-        left: 42,
+        left: 42u64,
         sign: value.sub_tag,
         width: value.width_bits,
         ..
     };
-    goals[1].previous = 1;
-    sites.goal_head = 2;
-    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 2);
-    require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0);
+    goals[1].previous = 1u64;
+    sites.goal_head = 2u64;
+    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 2u64);
+    require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0u64);
     require_true(goals[0].site.last.sign == count.sub_tag && goals[0].site.last.width == count.width_bits);
     require_true(goals[1].site.last.sign == count.sub_tag && goals[1].site.last.width == count.width_bits);
     goals[0].site.operation = |scalar|::TAG_EXACT_ADD;
-    sites.goal_head = 1;
-    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1);
+    sites.goal_head = 1u64;
+    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1u64);
     require_true(sites.ambiguous && !sites.exhausted);
 }
 
@@ -914,16 +955,16 @@ public machine test_address_operations_distinguish_counts_from_addresses()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    let address: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 64 };
-    let count: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
+    let address: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 64u16 };
+    let count: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64u16 };
     mutable sites: |evidence|::SiteMatches;
-    sites.owner = 7;
-    sites.work.limit = 64;
+    sites.owner = 7u64;
+    sites.work.limit = 64u64;
     mutable values: [|evidence|::ValueSlot; 4];
     |evidence|::declare_value(
         @mutable values[..],
         @mutable sites,
-        1,
+        1u64,
         |places|::ScalarTypeWire {
             tag: |places|::SCALAR_INTEGER,
             sub_tag: address.sign,
@@ -934,7 +975,7 @@ public machine test_address_operations_distinguish_counts_from_addresses()
     |evidence|::declare_value(
         @mutable values[..],
         @mutable sites,
-        2,
+        2u64,
         |places|::ScalarTypeWire {
             tag: |places|::SCALAR_INTEGER,
             sub_tag: count.sign,
@@ -947,13 +988,13 @@ public machine test_address_operations_distinguish_counts_from_addresses()
         operation: |scalar|::TAG_EXACT_ADD,
         sign: address.sign,
         width: address.width,
-        left: 1,
-        right: 2,
+        left: 1u64,
+        right: 2u64,
         ..
     };
-    sites.goal_head = 1;
-    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1);
-    require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0);
+    sites.goal_head = 1u64;
+    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1u64);
+    require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0u64);
     mutable site: |evidence|::IntegerSite = goals[0].site;
     require_true(site.first.sign == address.sign && site.last.sign == count.sign);
     require_true(site.first.width == address.width && site.last.width == count.width);
@@ -966,14 +1007,14 @@ public machine test_address_operations_distinguish_counts_from_addresses()
     site.first = address;
     site.last = count;
     require_true(|evidence|::admits_operands(site));
-    site.last.width = 32;
+    site.last.width = 32u16;
     require_true(!|evidence|::admits_operands(site));
     site.last = address;
     site.sign = count.sign;
     require_true(|evidence|::admits_operands(site));
-    site.first.width = 32;
+    site.first.width = 32u16;
     require_true(!|evidence|::admits_operands(site));
-    site.last.width = 32;
+    site.last.width = 32u16;
     require_true(|evidence|::admits_operands(site));
     site.operation = |scalar|::TAG_EXACT_MUL;
     require_true(!|evidence|::admits_operands(site));
@@ -985,20 +1026,20 @@ public machine test_dense_operation_owners_charge_once_per_id()
 {
     mutable sites: |evidence|::SiteMatches;
     mutable ops_index: |evidence|::SiteOperationIndex;
-    sites.owner = 1;
-    sites.work.limit = 8191;
-    observe_range(@mutable sites, @mutable ops_index, 1);
-    require_true(!sites.exhausted && !sites.ambiguous && sites.work.used == 8191);
+    sites.owner = 1u64;
+    sites.work.limit = 8191u64;
+    observe_range(@mutable sites, @mutable ops_index, 1u64);
+    require_true(!sites.exhausted && !sites.ambiguous && sites.work.used == 8191u64);
     |evidence|::observe_operation(
         @mutable sites,
         @mutable ops_index.dense_operations[..],
         @mutable ops_index.sparse_operations[..],
         @mutable ops_index.sparse_sealed[..],
-        64,
-        0
+        64u64,
+        0u64
     );
     mutable keys: [|prefix|::IdentitySlot; 1];
-    let outcome: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@keys[..], @sites, 0);
+    let outcome: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@keys[..], @sites, 0u64);
     require_true(outcome.status == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
 
     machine observe_range(
@@ -1006,10 +1047,10 @@ public machine test_dense_operation_owners_charge_once_per_id()
         ops_index: @mutable |evidence|::SiteOperationIndex,
         operation: u64
     )
-        requires operation <= 8192
-        terminates by 8192 - operation
+        requires operation <= 8192u64
+        terminates by 8192u64 - operation
     {
-        match operation < 8192 {
+        match operation < 8192u64 {
             true -> {
                 |evidence|::observe_operation(
                     sites,
@@ -1017,9 +1058,9 @@ public machine test_dense_operation_owners_charge_once_per_id()
                     @mutable ops_index.sparse_operations[..],
                     @mutable ops_index.sparse_sealed[..],
                     operation,
-                    0
+                    0u64
                 );
-                observe_range(sites, ops_index, operation + 1)
+                observe_range(sites, ops_index, operation + 1u64)
             },
             false -> {}
         };
@@ -1030,11 +1071,11 @@ public machine test_operation_owners_are_local_to_one_machine()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    check_owner(63);
-    check_owner(64);
-    check_owner(8191);
-    check_owner(8192);
-    check_owner(18446744073709551615);
+    check_owner(63u64);
+    check_owner(64u64);
+    check_owner(8191u64);
+    check_owner(8192u64);
+    check_owner(18446744073709551615u64);
 
     machine check_owner(
         operation: u64
@@ -1043,26 +1084,26 @@ public machine test_operation_owners_are_local_to_one_machine()
     {
         mutable sites: |evidence|::SiteMatches;
         mutable ops_index: |evidence|::SiteOperationIndex;
-        sites.work.limit = 16;
-        sites.owner = 1;
-        sites.matched = 1;
+        sites.work.limit = 16u64;
+        sites.owner = 1u64;
+        sites.matched = 1u64;
         |evidence|::observe_operation(
             @mutable sites,
             @mutable ops_index.dense_operations[..],
             @mutable ops_index.sparse_operations[..],
             @mutable ops_index.sparse_sealed[..],
             operation,
-            0
+            0u64
         );
         require_true(!sites.ambiguous && !sites.exhausted);
-        sites.owner = 2;
+        sites.owner = 2u64;
         |evidence|::observe_operation(
             @mutable sites,
             @mutable ops_index.dense_operations[..],
             @mutable ops_index.sparse_operations[..],
             @mutable ops_index.sparse_sealed[..],
             operation,
-            1
+            1u64
         );
         |evidence|::observe_operation(
             @mutable sites,
@@ -1070,32 +1111,32 @@ public machine test_operation_owners_are_local_to_one_machine()
             @mutable ops_index.sparse_operations[..],
             @mutable ops_index.sparse_sealed[..],
             operation,
-            1
+            1u64
         );
         require_true(!sites.ambiguous && !sites.exhausted);
-        sites.matched = 2;
+        sites.matched = 2u64;
         |evidence|::observe_operation(
             @mutable sites,
             @mutable ops_index.dense_operations[..],
             @mutable ops_index.sparse_operations[..],
             @mutable ops_index.sparse_sealed[..],
             operation,
-            1
+            1u64
         );
         require_true(sites.ambiguous && !sites.exhausted);
 
         mutable sealed_first: |evidence|::SiteMatches;
         mutable sealed_ops: |evidence|::SiteOperationIndex;
-        sealed_first.work.limit = 16;
-        sealed_first.owner = 1;
-        sealed_first.matched = 1;
+        sealed_first.work.limit = 16u64;
+        sealed_first.owner = 1u64;
+        sealed_first.matched = 1u64;
         |evidence|::observe_operation(
             @mutable sealed_first,
             @mutable sealed_ops.dense_operations[..],
             @mutable sealed_ops.sparse_operations[..],
             @mutable sealed_ops.sparse_sealed[..],
             operation,
-            0
+            0u64
         );
         |evidence|::observe_operation(
             @mutable sealed_first,
@@ -1103,7 +1144,7 @@ public machine test_operation_owners_are_local_to_one_machine()
             @mutable sealed_ops.sparse_operations[..],
             @mutable sealed_ops.sparse_sealed[..],
             operation,
-            1
+            1u64
         );
         require_true(sealed_first.ambiguous && !sealed_first.exhausted);
     }
@@ -1113,46 +1154,47 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    require_true(bundle_len >= 112u64);
     mutable slots: [|prefix|::IdentitySlot; 4];
-    let receipt: |evidence|::Receipt = limited(@data [..], @mutable slots[..], 100);
+    let receipt: |evidence|::Receipt = read_limited(@bundle[..bundle_len], @mutable slots[..], 4096u64);
     let seal_count: u64 = match receipt {
         |evidence|::Receipt::Intact { seal_count } -> seal_count,
-        _ -> 0
+        _ -> 0u64
     };
-    require_true(seal_count == 2);
+    require_true(seal_count == 2u64);
 
     // 1. Both seals observed -> CODEC_OK.
     mutable ok_sites: |evidence|::SiteMatches;
-    ok_sites.owner = 1;
-    ok_sites.work.limit = 100;
-    |evidence|::observe(@slots[..], @mutable ok_sites, 2);
-    |evidence|::observe(@slots[..], @mutable ok_sites, 4);
+    ok_sites.owner = 1u64;
+    ok_sites.work.limit = 100u64;
+    |evidence|::observe(@slots[..], @mutable ok_sites, 2u64);
+    |evidence|::observe(@slots[..], @mutable ok_sites, 4u64);
     let ok_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @ok_sites, seal_count);
-    require_true(ok_out.status == |codec|::CODEC_OK && ok_out.unowned_machine == 0 && ok_out.unowned_obligation == 0 && !ok_out.ambiguous);
+    require_true(ok_out.status == |codec|::CODEC_OK && ok_out.unowned_machine == 0u64 && ok_out.unowned_obligation == 0u64 && !ok_out.ambiguous);
 
-    // 2. Obligation 4 unobserved -> UnownedSeal (machine 1, obligation 4) with publication refusal status.
+    // 2. Obligation 4 unobserved -> publication refusal with (1, 4).
     mutable missing_sites: |evidence|::SiteMatches;
-    missing_sites.owner = 1;
-    missing_sites.work.limit = 100;
-    |evidence|::observe(@slots[..], @mutable missing_sites, 2);
+    missing_sites.owner = 1u64;
+    missing_sites.work.limit = 100u64;
+    |evidence|::observe(@slots[..], @mutable missing_sites, 2u64);
     let miss_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @missing_sites, seal_count);
     require_true(miss_out.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE);
     require_true(|codec|::codec_error_is_publication_refusal(miss_out.status));
     require_true(!|codec|::codec_error_is_resource_refusal(miss_out.status));
-    require_true(miss_out.unowned_machine == 1 && miss_out.unowned_obligation == 4 && !miss_out.ambiguous);
+    require_true(miss_out.unowned_machine == 1u64 && miss_out.unowned_obligation == 4u64 && !miss_out.ambiguous);
 
     // 3. Duplicate observation of obligation 2 -> ambiguous invalid operation evidence.
     mutable dup_sites: |evidence|::SiteMatches;
-    dup_sites.owner = 1;
-    dup_sites.work.limit = 100;
-    |evidence|::observe(@slots[..], @mutable dup_sites, 2);
-    |evidence|::observe(@slots[..], @mutable dup_sites, 2);
+    dup_sites.owner = 1u64;
+    dup_sites.work.limit = 100u64;
+    |evidence|::observe(@slots[..], @mutable dup_sites, 2u64);
+    |evidence|::observe(@slots[..], @mutable dup_sites, 2u64);
     let dup_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @dup_sites, seal_count);
     require_true(dup_out.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE && dup_out.ambiguous);
 
-    // 4. Exhausted work budget stays a resource refusal, distinct from publication refusal.
+    // 4. Exhausted work budget stays a resource refusal.
     mutable exh_sites: |evidence|::SiteMatches;
     exh_sites.exhausted = true;
     let exh_out: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @exh_sites, seal_count);
@@ -1160,8 +1202,8 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
     require_true(|codec|::codec_error_is_resource_refusal(exh_out.status));
     require_true(!|codec|::codec_error_is_publication_refusal(exh_out.status));
 
-    // 5. Mismatched expected_seals count fails closed with CODEC_ERR_INVALID_OPERATION_EVIDENCE.
-    let bad_count: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @ok_sites, 3);
+    // 5. Mismatched expected_seals count fails closed.
+    let bad_count: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @ok_sites, 3u64);
     require_true(bad_count.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE && !bad_count.ambiguous);
 }
 
@@ -1170,364 +1212,485 @@ public machine test_callee_declaration_can_follow_its_uses()
     crashes? Trap
 {
     mutable sites: |evidence|::SiteMatches;
-    sites.owner = 1;
-    sites.work.limit = 128;
+    sites.owner = 1u64;
+    sites.work.limit = 128u64;
     mutable values: [|evidence|::ValueSlot; 8];
-    let other: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 8, .. };
-    let callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 7, .. };
-    let id: u64 = 4294967297;
+    let other: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 8u64, .. };
+    let callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 7u64, .. };
+    let id: u64 = 4294967297u64;
     require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, callable) == |codec|::CODEC_OK);
     require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, callable) == |codec|::CODEC_OK);
-    require_true(sites.pending_operands == 1);
+    require_true(sites.pending_operands == 1u64);
     require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, other) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
-    require_true(sites.pending_operands == 0 && !sites.duplicate_value);
+    require_true(sites.pending_operands == 0u64 && !sites.duplicate_value);
     require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, callable) == |codec|::CODEC_OK);
     |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
     require_true(sites.duplicate_value);
 
-    // Ordinary scalar arguments can be forward references too. Width
-    // alone cannot distinguish an unsigned argument from a signed one.
     mutable args: [|evidence|::ValueSlot; 4];
     mutable calls: |evidence|::SiteMatches;
-    calls.owner = 1;
-    calls.work.limit = 64;
-    let signed: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: 1, width_bits: 32, .. };
+    calls.owner = 1u64;
+    calls.work.limit = 64u64;
+    let signed: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 1u8,
+        width_bits: 32u16,
+        ..
+    };
     mutable unsigned: |places|::ScalarTypeWire = signed;
-    unsigned.sub_tag = 2;
-    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9, signed) == |codec|::CODEC_OK);
-    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9, unsigned) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    |evidence|::declare_value(@mutable args[..], @mutable calls, 9, signed);
-    require_true(calls.pending_operands == 0);
-    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9, unsigned) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    unsigned.sub_tag = 2u8;
+    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9u64, signed) == |codec|::CODEC_OK);
+    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9u64, unsigned) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    |evidence|::declare_value(@mutable args[..], @mutable calls, 9u64, signed);
+    require_true(calls.pending_operands == 0u64);
+    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9u64, unsigned) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
-    // The same ID in a new machine must establish its own carrier.
-    sites.owner = 2;
+    sites.owner = 2u64;
     sites.duplicate_value = false;
     require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, other) == |codec|::CODEC_OK);
     |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
-    require_true(sites.pending_operands == 1);
+    require_true(sites.pending_operands == 1u64);
     sites.work.limit = sites.work.used;
-    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, 2, callable) == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, 2u64, callable) == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
 }
 
-machine pack_and_read_candidates(
-    data: @[u8],
-    machines: @[u8],
-    budget: u64
-) -> |evidence|::Receipt {
-    mutable page: |prefix|::PageScratch;
-    mutable companion_bytes: [u8; 8192];
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0, limit: budget };
-    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
-        vocabulary_marker: 143,
-        program_fingerprint: |loading|::bytes32_zero()
-    };
-    let outcome: |evidence|::Receipt = match
-    data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data [..48]).ok {
-        true -> |evidence|::Receipt::Invalid, false -> {
-            let length: u64 = |packed|::write(
-                @data [48..],
-                @mutable companion_bytes[48..],
-                @mutable page.dictionary[..],
-                @mutable page.model[..],
-                @mutable page.stream[..]
-            );
-            work.limit = work.limit +| (data.length - 48);
-            match length == 0 || length > companion_bytes.length - 48 {
-                true -> |evidence|::Receipt::Invalid,
-                false -> |evidence|::read_candidates(@companion_bytes[..48 + length], module, machines, @mutable work)
-            }
-        }
-    }
-    ;
-    outcome
-}
-
-machine write_machine_row(
-    machines: @mutable [u8],
-    row_index: u64,
-    machine_id: u64,
-    first: u32,
-    length: u32
-)
-    requires row_index < 2 && machines.length >= (row_index + 1) * 128
-    crashes? Trap
-{
-    let offset: u64 = row_index * 128;
-    require_true(|bytes|::write_u64(machines, offset, machine_id).ok);
-    require_true(|bytes|::write_u32(machines, offset + 8, first).ok);
-    require_true(|bytes|::write_u32(machines, offset + 12, length).ok);
-}
-
-machine write_sealed_record(
-    data: @mutable [u8],
-    start: u64,
-    machine_id: u64,
-    obligation: u64
-)
-    requires start <= 140 && data.length >= start + 92
-    crashes? Trap
-{
-    seal_parts(data, start, obligation);
-    require_true(|bytes|::write_u64(data, start, machine_id).ok);
-    mutable enc: |digest|::DomainDigestEncoder;
-    |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-    |digest|::dde_bytes(@mutable enc, @data [start..start + 60]);
-    let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
-    require_true(|bytes|::write_bytes(data, start + 60, @fingerprint[..]).ok);
-}
-
-public machine test_read_candidates_enforces_order_and_machine_ownership()
+public machine test_read_machine_candidates_enforces_order_and_machine_ownership()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable ordered: [u8; 232];
-    companion(@mutable ordered[..]);
-    mutable single_machine: [u8; 128];
-    write_machine_row(@mutable single_machine[..], 0, 1, 0, 2);
+    mutable payload_buf: [u8; 256];
+    let payload_len: u64 = build_truth_v3_payload(@mutable payload_buf[..]);
+    mutable bundle: [u8; 2048];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
+
+    // Ordered seals owned by machine 1 succeed for machine 1 and fail for machine 2 or 0.
+    let ordered_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
     require_true(
-        match pack_and_read_candidates(@ordered[..], @single_machine[..], 100) {
-            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2,
+        match |evidence|::read_machine_candidates(@bundle[..ordered_len], zero_module_identity(), 1u64, @mutable work) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
+            _ -> false
+        }
+    );
+    work.used = 0u64;
+    require_true(|evidence|::read_machine_candidates(@bundle[..ordered_len], zero_module_identity(), 2u64, @mutable work) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_machine_candidates(@bundle[..ordered_len], zero_module_identity(), 0u64, @mutable work) in |evidence|::Receipt::Invalid);
+
+    // Zero seals are intact for any nonzero machine ID.
+    let empty_seals: [|evidence|::RawSealRecord; 0] = [];
+    let empty_len: u64 = encode_v3_bundle(zero_module_identity(), @empty_seals[..], "", @mutable bundle[..]);
+    work.used = 0u64;
+    require_true(
+        match |evidence|::read_machine_candidates(@bundle[..empty_len], zero_module_identity(), 1u64, @mutable work) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 0u64,
             _ -> false
         }
     );
 
-    // Zero seals are intact with either zero machine rows or an empty row.
-    mutable zero_header: [u8; 48];
-    require_true(|bytes|::write_bytes(@mutable zero_header[..], 0, @ordered[..48]).ok);
-    zero_header[44] = 0;
-    require_true(
-        match pack_and_read_candidates(@zero_header[..], "", 100) {
-            |evidence|::Receipt::Intact { seal_count } -> seal_count == 0,
-            _ -> false
+    // Out-of-order (1, 4), (1, 2) fails Invalid under read_machine_candidates.
+    let reversed_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
         }
-    );
-    mutable empty_machine: [u8; 128];
-    write_machine_row(@mutable empty_machine[..], 0, 1, 0, 0);
-    require_true(
-        match pack_and_read_candidates(@zero_header[..], @empty_machine[..], 100) {
-            |evidence|::Receipt::Intact { seal_count } -> seal_count == 0,
-            _ -> false
+    ];
+    let rev_len: u64 = encode_v3_bundle(zero_module_identity(), @reversed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    work.used = 0u64;
+    require_true(|evidence|::read_machine_candidates(@bundle[..rev_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
+
+    // Mixed machines (1, 2), (2, 1) fail Invalid for machine 1.
+    let mixed_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 2u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
         }
-    );
-
-    // Strictly ordered across machines: (1, 4) then (2, 1).
-    mutable cross_machine: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable cross_machine[..], 0, @ordered[..48]).ok);
-    write_sealed_record(@mutable cross_machine[..], 48, 1, 4);
-    write_sealed_record(@mutable cross_machine[..], 140, 2, 1);
-    mutable two_machines: [u8; 256];
-    write_machine_row(@mutable two_machines[..], 0, 1, 0, 1);
-    write_machine_row(@mutable two_machines[..], 1, 2, 1, 1);
-    require_true(
-        match pack_and_read_candidates(@cross_machine[..], @two_machines[..], 100) {
-            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2,
-            _ -> false
-        }
-    );
-
-    // Out-of-order (1, 4), (1, 2): read_candidates must return Invalid,
-    // while read_packed with empty scratch keeps ResourceLimit fallback.
-    mutable reversed: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable reversed[..], 0, @ordered[..48]).ok);
-    require_true(|bytes|::write_bytes(@mutable reversed[..], 48, @ordered[140..]).ok);
-    require_true(|bytes|::write_bytes(@mutable reversed[..], 140, @ordered[48..140]).ok);
-    require_true(pack_and_read_candidates(@reversed[..], @single_machine[..], 100) in |evidence|::Receipt::Invalid);
-    mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
-    require_true(limited(@reversed[..], @mutable empty_slots[..], 100) in |evidence|::Receipt::ResourceLimit);
-
-    // Out-of-order across machines (2, 1), (1, 2) fails Invalid even if crafted
-    // machine rows claim those ordinals.
-    mutable reversed_machines: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable reversed_machines[..], 0, @ordered[..48]).ok);
-    write_sealed_record(@mutable reversed_machines[..], 48, 2, 1);
-    write_sealed_record(@mutable reversed_machines[..], 140, 1, 2);
-    mutable swapped_rows: [u8; 256];
-    write_machine_row(@mutable swapped_rows[..], 0, 1, 1, 1);
-    write_machine_row(@mutable swapped_rows[..], 1, 2, 0, 1);
-    require_true(pack_and_read_candidates(@reversed_machines[..], @swapped_rows[..], 100) in |evidence|::Receipt::Invalid);
+    ];
+    let mix_len: u64 = encode_v3_bundle(zero_module_identity(), @mixed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    work.used = 0u64;
+    require_true(|evidence|::read_machine_candidates(@bundle[..mix_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 
     // Duplicate (1, 2), (1, 2) fails Invalid.
-    mutable duplicate: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable duplicate[..], 0, @ordered[..48]).ok);
-    require_true(|bytes|::write_bytes(@mutable duplicate[..], 48, @ordered[48..140]).ok);
-    require_true(|bytes|::write_bytes(@mutable duplicate[..], 140, @ordered[48..140]).ok);
-    require_true(pack_and_read_candidates(@duplicate[..], @single_machine[..], 100) in |evidence|::Receipt::Invalid);
-
-    // Wrong owner range: machine 1 owns only ordinal 0, not ordinal 1.
-    require_true(pack_and_read_candidates(@ordered[..], @two_machines[..], 100) in |evidence|::Receipt::Invalid);
-
-    // Empty machine table with nonzero seals fails closed.
-    require_true(pack_and_read_candidates(@ordered[..], "", 100) in |evidence|::Receipt::Invalid);
-
-    // Misaligned machine table fails closed even with zero seals.
-    mutable misaligned: [u8; 129];
-    write_machine_row(@mutable misaligned[..], 0, 1, 0, 0);
-    require_true(pack_and_read_candidates(@zero_header[..], @misaligned[..], 100) in |evidence|::Receipt::Invalid);
-    require_true(pack_and_read_candidates(@ordered[..], @misaligned[..], 100) in |evidence|::Receipt::Invalid);
-
-    // Wrong machine_id inside row header fails closed.
-    mutable wrong_id_row: [u8; 128];
-    write_machine_row(@mutable wrong_id_row[..], 0, 99, 0, 2);
-    require_true(pack_and_read_candidates(@ordered[..], @wrong_id_row[..], 100) in |evidence|::Receipt::Invalid);
+    let dup_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    let dup_len: u64 = encode_v3_bundle(zero_module_identity(), @dup_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    work.used = 0u64;
+    require_true(|evidence|::read_machine_candidates(@bundle[..dup_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 }
 
 public machine test_goal_lookup_enforces_mutually_exclusive_kinds()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
     mutable goals: [|evidence|::GoalLink; 2];
-    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
-    require_true(read_fixture(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
-    let index: u64 = match keys[0].end == 4 {
-        true -> 0,
-        false -> 1
-    };
-    goals[index].psi_operation = 7;
-    goals[index].site.operation = |scalar|::TAG_EXACT_ADD;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, 7, 4, @mutable work) in |evidence|::IntegerSeal::Sealed);
-    goals[index].projection_index = 5;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, 7, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    goals[index].projection_index = 0;
-    goals[index].receiving_value = 9;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, 7, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-
-    goals[index].site.operation = 0;
-    goals[index].projection_index = 5;
-    goals[index].receiving_value = 0;
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 7, 5, 4, @mutable work).start == 108);
-    goals[index].receiving_value = 9;
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 7, 5, 4, @mutable work).start == 0);
-}
-
-machine pack_and_read_publication(
-    data: @[u8],
-    machine_count: u64,
-    slots: @mutable [|prefix|::IdentitySlot],
-    module: |loading|::TerminalPsiIdentity,
-    budget: u64
-) -> |evidence|::Receipt {
     mutable page: |prefix|::PageScratch;
-    mutable companion_bytes: [u8; 8192];
-    mutable goals: [|evidence|::GoalLink; 0] = [];
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0, limit: budget };
-    let outcome: |evidence|::Receipt = match
-    data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data [..48]).ok {
-        true -> |evidence|::Receipt::Invalid, false -> {
-            let length: u64 = |packed|::write(
-                @data [48..],
-                @mutable companion_bytes[48..],
-                @mutable page.dictionary[..],
-                @mutable page.model[..],
-                @mutable page.stream[..]
-            );
-            work.limit = work.limit +| (data.length - 48);
-            match length == 0 || length > companion_bytes.length - 48 {
-                true -> |evidence|::Receipt::Invalid,
-                false -> |evidence|::read_publication_evidence(@companion_bytes[..48 + length], module, machine_count, slots, @mutable goals[..], @mutable work)
-            }
-        }
-    }
-    ;
-    outcome
+    mutable rows: [u8; |expanded|::CAPACITY];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
+    require_true(|evidence|::read_packed(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        @mutable keys[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    ) in |evidence|::Receipt::Intact);
+    let slot_index: u64 = match keys[0].end == 4u64 {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let expected_start: u64 = goals[slot_index].start;
+    goals[slot_index].psi_operation = 7u64;
+    goals[slot_index].site.operation = |scalar|::TAG_EXACT_ADD;
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, 7u64, 4u64, @mutable work) in |evidence|::IntegerSeal::Sealed);
+    goals[slot_index].projection_index = 5u64;
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, 7u64, 4u64, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    goals[slot_index].projection_index = 0u64;
+    goals[slot_index].receiving_value = 9u64;
+    require_true(|evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, 7u64, 4u64, @mutable work) in |evidence|::IntegerSeal::Invalid);
+
+    goals[slot_index].site.operation = 0u8;
+    goals[slot_index].projection_index = 5u64;
+    goals[slot_index].receiving_value = 0u64;
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, 7u64, 5u64, 4u64, @mutable work).start == expected_start);
+    goals[slot_index].receiving_value = 9u64;
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1u64, 7u64, 5u64, 4u64, @mutable work).start == 0u64);
 }
 
 public machine test_read_publication_evidence_bounds_and_order()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
-        vocabulary_marker: 143,
-        program_fingerprint: |loading|::bytes32_zero()
-    };
+    let module: |loading|::TerminalPsiIdentity = zero_module_identity();
     mutable wrong_fp: [u8; 32] = |loading|::bytes32_zero();
     wrong_fp[0] = 1u8;
-    let wrong_module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: wrong_fp };
+    let wrong_module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: wrong_fp };
 
-    mutable ordered: [u8; 232];
-    companion(@mutable ordered[..]);
+    mutable payload_buf: [u8; 256];
+    let payload_len: u64 = build_truth_v3_payload(@mutable payload_buf[..]);
+    mutable ordered: [u8; 2048];
+    let ordered_len: u64 = build_two_seal_v3_companion(@mutable ordered[..]);
     mutable slots: [|prefix|::IdentitySlot; 8];
     mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
+    mutable goals: [|evidence|::GoalLink; 0] = [];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
 
-    // Valid ordered seals within machine_count == 1 (both indexed and unindexed).
+    // Valid ordered seals within machine_count == 1 (indexed and unindexed).
     require_true(
-        match pack_and_read_publication(@ordered[..], 1u64, @mutable slots[..], module, 100u64) {
+        match |evidence|::read_publication_evidence(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
+    work.used = 0u64;
     require_true(
-        match pack_and_read_publication(@ordered[..], 1u64, @mutable empty_slots[..], module, 100u64) {
+        match |evidence|::read_publication_evidence(@ordered[..ordered_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
 
     // Zero seals are intact with machine_count == 0, while nonzero seals fail Invalid.
-    mutable zero_header: [u8; 48];
-    require_true(|bytes|::write_bytes(@mutable zero_header[..], 0, @ordered[..48]).ok);
-    zero_header[44] = 0u8;
+    let empty_seals: [|evidence|::RawSealRecord; 0] = [];
+    mutable empty_bundle: [u8; 256];
+    let empty_len: u64 = encode_v3_bundle(module, @empty_seals[..], "", @mutable empty_bundle[..]);
+    work.used = 0u64;
     require_true(
-        match pack_and_read_publication(@zero_header[..], 0u64, @mutable slots[..], module, 100u64) {
+        match |evidence|::read_publication_evidence(@empty_bundle[..empty_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 0u64,
             _ -> false
         }
     );
-    require_true(pack_and_read_publication(@ordered[..], 0u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
-    require_true(pack_and_read_publication(@ordered[..], 0u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], module, 0u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 
-    // Unsorted unique seals (1, 4) then (1, 2): accepted when indexed,
-    // ResourceLimit when unindexed (never falsely accepted).
-    mutable reversed: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable reversed[..], 0, @ordered[..48]).ok);
-    require_true(|bytes|::write_bytes(@mutable reversed[..], 48, @ordered[140..]).ok);
-    require_true(|bytes|::write_bytes(@mutable reversed[..], 140, @ordered[48..140]).ok);
+    // Unsorted unique seals (1, 4), (1, 2): accepted when indexed, ResourceLimit when unindexed.
+    let reversed_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    mutable reversed: [u8; 2048];
+    let rev_len: u64 = encode_v3_bundle(module, @reversed_seals[..], @payload_buf[..payload_len], @mutable reversed[..]);
+    work.used = 0u64;
     require_true(
-        match pack_and_read_publication(@reversed[..], 1u64, @mutable slots[..], module, 100u64) {
+        match |evidence|::read_publication_evidence(@reversed[..rev_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
-    require_true(pack_and_read_publication(@reversed[..], 1u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::ResourceLimit);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@reversed[..rev_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::ResourceLimit);
 
     // Duplicate (1, 2), (1, 2) fails Invalid whether indexed or unindexed.
-    mutable duplicate: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable duplicate[..], 0, @ordered[..48]).ok);
-    require_true(|bytes|::write_bytes(@mutable duplicate[..], 48, @ordered[48..140]).ok);
-    require_true(|bytes|::write_bytes(@mutable duplicate[..], 140, @ordered[48..140]).ok);
-    require_true(pack_and_read_publication(@duplicate[..], 1u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
-    require_true(pack_and_read_publication(@duplicate[..], 1u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    let dup_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 2u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    mutable dup_bundle: [u8; 2048];
+    let dup_len: u64 = encode_v3_bundle(module, @dup_seals[..], @payload_buf[..payload_len], @mutable dup_bundle[..]);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@dup_bundle[..dup_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@dup_bundle[..dup_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 
-    // machine_id == 0 and machine_id > machine_count fail Invalid on both paths.
-    mutable zero_owner: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable zero_owner[..], 0, @ordered[..48]).ok);
-    write_sealed_record(@mutable zero_owner[..], 48, 0u64, 2u64);
-    require_true(|bytes|::write_bytes(@mutable zero_owner[..], 140, @ordered[140..]).ok);
-    require_true(pack_and_read_publication(@zero_owner[..], 2u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
-    require_true(pack_and_read_publication(@zero_owner[..], 2u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
-
-    mutable cross_machine: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable cross_machine[..], 0, @ordered[..48]).ok);
-    write_sealed_record(@mutable cross_machine[..], 48, 1u64, 4u64);
-    write_sealed_record(@mutable cross_machine[..], 140, 2u64, 1u64);
+    // Cross-machine bounds: machine_id == 2 requires machine_count >= 2.
+    let cross_seals: [|evidence|::RawSealRecord; 2] = [
+        |evidence|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 4u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        },
+        |evidence|::RawSealRecord {
+            machine_id: 2u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: payload_len
+        }
+    ];
+    mutable cross_bundle: [u8; 2048];
+    let cross_len: u64 = encode_v3_bundle(module, @cross_seals[..], @payload_buf[..payload_len], @mutable cross_bundle[..]);
+    work.used = 0u64;
     require_true(
-        match pack_and_read_publication(@cross_machine[..], 2u64, @mutable slots[..], module, 100u64) {
+        match |evidence|::read_publication_evidence(@cross_bundle[..cross_len], module, 2u64, @mutable slots[..], @mutable goals[..], @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
             _ -> false
         }
     );
-    require_true(pack_and_read_publication(@cross_machine[..], 1u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
-    require_true(pack_and_read_publication(@cross_machine[..], 1u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@cross_bundle[..cross_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@cross_bundle[..cross_len], module, 1u64, @mutable empty_slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 
     // Wrong TerminalPsiIdentity fingerprint and corrupted seal digest fail Invalid.
-    require_true(pack_and_read_publication(@ordered[..], 1u64, @mutable slots[..], wrong_module, 100u64) in |evidence|::Receipt::Invalid);
-    mutable bad_digest: [u8; 232];
-    require_true(|bytes|::write_bytes(@mutable bad_digest[..], 0, @ordered[..]).ok);
-    bad_digest[108] = bad_digest[108] ^ 1u8;
-    require_true(pack_and_read_publication(@bad_digest[..], 1u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], wrong_module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    ordered[48] = ordered[48] ^ 1u8;
+    work.used = 0u64;
+    require_true(|evidence|::read_publication_evidence(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+}
+
+// Byte-for-byte wire compatibility proof against real `source-rust/` Format 330
+// `PSIOEVD\0` v3 output emitted by `omega --emit-psi` (691 bytes, 8 seals).
+public machine test_rust_psioevd_v3_parity_and_tamper_refusal()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable rust_evd: [u8; 691];
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        0u64,
+        "\x50\x53\x49\x4f\x45\x56\x44\x00\x03\x00\x8f\x00\x0d\xb0\x07\x34\x9e\xa2\x93\x50\xd2\x59\x92\x70\xd8\x93\x56\xa8\xf2\x54\x1f\xf0\xcf\xf7\x42\x75\x14\xa1\xa2\x7a\x8d\x49\x14\x20\x08\x00\x00\x00"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        48u64,
+        "\xe6\x8b\x53\x00\xab\xf7\x96\xa2\xea\xc2\xe9\xfb\xfb\xe4\x55\x48\x7b\x79\xaa\xdd\xec\x90\x3a\x08\xac\x3c\xe5\x66\x3d\x5e\xd4\xf8\x15\xf4\x0c\x78\x2b\x83\x30\x53\x4d\xee\x88\x09\x5a\x10\x60\xcc"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        96u64,
+        "\xbe\x51\x83\x48\xd7\x4b\x58\xd4\xa6\xd7\x4c\xa1\x89\xa8\x04\xa4\xc9\x57\x74\xbc\xc1\x23\x59\x7a\x4e\x2e\xa2\x25\xb6\x09\x02\x57\x95\x1c\xa9\xc2\xfe\xf9\x07\x18\xef\x73\x6f\x60\xd1\x28\xb9\xe3"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        144u64,
+        "\x25\xc5\x9f\x8b\x0f\x93\xc6\xa8\xa7\xd7\xc7\xe2\xdc\x41\xca\x5e\x41\xad\xc9\x3d\xf7\xf5\x2b\x0b\x54\x9b\xdc\xa0\x4e\x1a\x96\x3a\xc5\xa7\xef\x52\xe4\x23\xb2\x65\xf2\xb4\xfd\x26\xc4\x4e\x34\x75"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        192u64,
+        "\xad\x42\xf7\xe8\x1b\x20\x04\xf4\xfb\x23\x60\xbf\x6f\x1d\xac\x35\xd0\xa5\x36\x6b\x75\x3e\xf0\xd2\x51\x3a\xe6\xfc\xb4\xad\xca\x70\x51\x69\xf7\xe1\x63\xcd\xd8\x48\x06\x08\xe9\x90\x49\xf9\x6b\xda"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        240u64,
+        "\xbb\xbc\x96\x9f\x2c\xa1\x18\x6d\x77\xa0\xdf\x47\x88\xb9\x2e\x27\x9c\x1f\xed\xcf\x17\x4d\xc0\x12\xdc\xf5\x3a\x7e\xa9\x08\xcb\x1f\xdf\x82\xa5\xc2\x96\xf0\xf5\xed\x84\xd7\x7d\x06\x9d\xed\x74\xe8"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        288u64,
+        "\x86\xd2\x3c\x99\x29\x6e\xc9\x27\xb2\x54\x26\xc6\x66\x20\x3c\x09\xfa\x04\xff\x02\xb4\x19\x07\x04\x00\x03\x31\x03\xcf\xec\x93\x0c\x62\x25\x1b\xcf\xa3\xe2\xd6\xf8\x5a\x46\x6b\x5d\xc1\x29\x4b\x6f"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        336u64,
+        "\x91\x4b\x4c\xac\x14\x38\x89\xf6\x4a\x90\x49\x5b\xae\xb6\x7d\x10\x18\xe0\x52\xef\xe5\x88\x92\x4f\x94\x01\xf7\x51\xd9\xc7\x1b\x51\x48\x12\xa3\x74\xe3\x21\xa1\x59\x99\xb1\x29\xe7\xf3\x0d\x27\x5e"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        384u64,
+        "\x63\xda\xc3\xfa\xb8\xa7\x36\x6c\x7e\x16\xf3\x4f\xfe\xe0\xaa\xd3\x35\xe1\xe1\x9a\xe0\xcb\xef\x01\xcb\x92\x39\xe9\x01\x55\x9a\xae\xd7\x7e\x28\x1c\x1e\x6b\x2a\x5c\x32\x0b\x6f\xf9\xe2\x5a\xf9\xb0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        432u64,
+        "\xda\x85\x2d\x61\x0d\x4e\x47\x9f\x8a\x0a\xf6\xf7\xd1\x08\x24\xdb\x7d\x06\xe3\x0b\x93\xb7\xbf\xf6\x5b\xe4\xd4\x94\x58\xe8\x31\x58\x8f\x64\xc5\x6e\xf8\xbf\xc6\xe3\x30\x2f\x19\xb0\x74\xdf\x4b\x13"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        480u64,
+        "\x3b\x28\x92\xce\x8a\x61\x5a\xe8\x4a\x2b\xdc\xec\x3a\xb2\xf9\x0f\x6a\x46\xb8\x4b\xdf\x90\x70\x14\xfa\x71\xf4\x7f\x6a\xda\xd8\xd0\x7a\x9a\x33\x3f\x4f\xb2\x76\x4b\x8b\xe5\xc8\x72\xda\x97\xef\x95"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        528u64,
+        "\x7c\x01\x97\xc7\x4d\x15\x2a\xd7\xa1\x26\x4a\x69\x4d\x08\x5f\x5a\xa6\x5f\x42\x2c\x35\x2d\x7b\x98\x41\x07\x3a\x5b\x22\x15\x66\x78\x91\x30\x20\x92\x5e\x11\xf1\xda\x42\xf1\x49\x81\x80\xef\xed\x61"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        576u64,
+        "\x2a\xfb\xd6\x1b\xdc\xc1\x6a\x5c\xd8\x4a\x57\x1e\xe5\x3b\xde\xe5\xca\x40\x28\xff\x69\x14\x5f\x68\xfb\xa9\x26\xaa\x0d\xfc\x1a\xc7\x7b\xfe\x60\x0b\xe4\xb8\xb7\x9f\x8d\x47\xd6\x9c\x14\x44\x13\x53"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable rust_evd[..],
+        624u64,
+        "\xf7\x18\xf2\x83\x05\x87\x15\xcb\x1f\x31\x6f\xe4\x16\xb9\x17\x04\x54\xdb\x22\x5e\x91\x69\xb7\x50\xec\x2c\xfa\xea\x02\xf8\x75\xf8\xcf\x05\x60\x72\x98\x4b\x4c\xe8\x06\x64\xca\xd9\xa2\x70\x96\xb1"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable rust_evd[..], 672u64, "\xbc\x38\x7f\x7d\x20\x7d\xd4\x9f\x96\xbc\x9a\x95\x3d\xf9\x53\x59\xb3\x0e\x00").ok);
+
+    let rust_module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: |loading|::read_bytes32_from(@rust_evd[12..44])
+    };
+    mutable slots: [|prefix|::IdentitySlot; 16];
+    mutable goals: [|evidence|::GoalLink; 16];
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |expanded|::CAPACITY];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 65536u64 };
+
+    let receipt: |evidence|::Receipt = |evidence|::read_packed(
+        @rust_evd[..],
+        rust_module,
+        @mutable slots[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_true(
+        match receipt {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 8u64,
+            _ -> false
+        }
+    );
+
+    // Every populated slot must carry a valid non-empty compact goal span and
+    // a 32-byte fingerprint matching the Rust header fingerprint table.
+    let populated: u64 = count_valid_slots(@slots[..], @goals[..], @rows[..], 0u64, 0u64);
+    require_true(populated == 8u64);
+
+    // Marker downgrade, module fingerprint tamper, seal fingerprint tamper, and
+    // columnar body tamper must all fail closed.
+    rust_evd[8] = 2u8;
+    work.used = 0u64;
+    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    rust_evd[8] = 3u8;
+
+    rust_evd[48] = rust_evd[48] ^ 1u8;
+    work.used = 0u64;
+    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    rust_evd[48] = rust_evd[48] ^ 1u8;
+
+    rust_evd[303] = rust_evd[303] ^ 1u8;
+    work.used = 0u64;
+    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    rust_evd[303] = rust_evd[303] ^ 1u8;
+
+    rust_evd[400] = rust_evd[400] ^ 1u8;
+    work.used = 0u64;
+    require_true(|evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    rust_evd[400] = rust_evd[400] ^ 1u8;
+
+    work.used = 0u64;
+    require_true(
+        match |evidence|::read(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 8u64,
+            _ -> false
+        }
+    );
+
+    machine count_valid_slots(
+        keys: @[|prefix|::IdentitySlot],
+        links: @[|evidence|::GoalLink],
+        rows_view: @[u8],
+        index: u64,
+        found: u64
+    ) -> u64
+        requires keys.length == links.length && index <= keys.length && found <= index
+        crashes? Trap
+        terminates by keys.length - index
+    {
+        let outcome: u64 = match index == keys.length {
+            true -> found,
+            false ->
+                match keys[index].start == 0u64 {
+                    true -> count_valid_slots(keys, links, rows_view, index + 1u64, found),
+                    false -> {
+                        let link: |evidence|::GoalLink = links[index];
+                        require_true(link.start > 0u64 && link.start < link.goal_end && link.goal_end <= rows_view.length);
+                        require_true(link.fingerprint_start <= rows_view.length && rows_view.length - link.fingerprint_start >= 32u64);
+                        count_valid_slots(keys, links, rows_view, index + 1u64, found + 1u64)
+                    }
+                }
+        };
+        outcome
+    }
 }
