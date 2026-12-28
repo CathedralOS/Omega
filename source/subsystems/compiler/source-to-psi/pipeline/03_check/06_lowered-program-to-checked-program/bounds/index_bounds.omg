@@ -7413,14 +7413,14 @@ machine shard2_same_u64(
                         true -> {
                             let first_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, ia - 1u64);
                             let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, ib - 1u64);
-                            first_instruction.op == |lowered_program|::OP_ADD && second_instruction.op == |lowered_program|::OP_ADD && first_instruction.imm_u64 == second_instruction.imm_u64
-                                && first_instruction.type_id == |lowered_types|::TYPE_U64 && second_instruction.type_id == |lowered_types|::TYPE_U64
-                                && shard2_same_u64_mul_or_atom(program, workspace, first_instruction.arg_a, second_instruction.arg_a) && shard2_same_u64_mul_or_atom(
+                            (first_instruction.op == |lowered_program|::OP_ADD || first_instruction.op == |lowered_program|::OP_SUB) && second_instruction.op == first_instruction.op
+                                && first_instruction.imm_u64 == second_instruction.imm_u64 && first_instruction.type_id == |lowered_types|::TYPE_U64
+                                && second_instruction.type_id == |lowered_types|::TYPE_U64 && shard2_same_u64_mul_or_atom(
                                 program,
                                 workspace,
-                                first_instruction.arg_b,
-                                second_instruction.arg_b
-                            )
+                                first_instruction.arg_a,
+                                second_instruction.arg_a
+                            ) && shard2_same_u64_mul_or_atom(program, workspace, first_instruction.arg_b, second_instruction.arg_b)
                         }
                     }
                 }
