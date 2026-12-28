@@ -9,7 +9,7 @@ machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
     row: OmegaCallableSignatureSyntax, mutable_only: i32, supplier_test: i32) -> i32 {
     return (row.static_parameter_count == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
         (self.read_requirement_effects(source, row.first_clause, row.clause_count,
-            (supplier_test == 1) && (mutable_only == 0), mutable_only == 0) >= 0) &&
+            supplier_test == 1, (mutable_only == 0) || (supplier_test == 1)) >= 0) &&
         (self.signature_result(source, row) > 0) &&
         (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only, supplier_test == 0) == 1);
 }
@@ -546,19 +546,19 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
         }
     }
     machine operands(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
-        transition (test_declaration == 1) || ((allow_services == 1) && (self.parser.single_named_reach(row) == 0)) {
+        transition self.parser.single_named_reach(row) == 1 {
+            true -> ceiling(index, flags, self.parser.reach_operands[row.first_reach_operand].name)
+            _ -> multi_reach(index, flags)
+        }
+    }
+    machine multi_reach(index: i32, flags: i32) {
+        transition (test_declaration == 1) || (allow_services == 1) {
             true -> service_row(index, flags)
-            _ -> scalar_reach(index, flags, row)
+            _ -> -1
         }
     }
     machine service_row(index: i32, flags: i32) {
         transition true { true -> add(index, flags, 16) }
-    }
-    machine scalar_reach(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
-        transition self.parser.single_named_reach(row) == 1 {
-            true -> ceiling(index, flags, self.parser.reach_operands[row.first_reach_operand].name)
-            _ -> -1
-        }
     }
     machine ceiling(index: i32, flags: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "none") {
@@ -567,8 +567,8 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
         }
     }
     machine named_reach(index: i32, flags: i32) {
-        transition allow_services {
-            1 -> service_row(index, flags)
+        transition (test_declaration == 1) || (allow_services == 1) {
+            true -> service_row(index, flags)
             _ -> -1
         }
     }

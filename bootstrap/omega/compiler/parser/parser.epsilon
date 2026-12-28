@@ -1157,8 +1157,84 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine identifier_root(is_public: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "asm") {
-            1 -> incomplete_root()
+            1 -> asm_root()
             _ -> ordinary_identifier_root(is_public)
+        }
+    }
+    machine asm_root() {
+        transition self.skip_dependency_asm {
+            1 -> skip_asm_machine_keyword()
+            _ -> incomplete_root()
+        }
+    }
+    machine skip_asm_machine_keyword() {
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> skip_asm_token_kind()
+            _ -> incomplete_root()
+        }
+    }
+    machine skip_asm_token_kind() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Keyword -> skip_asm_keyword_kind()
+            _ -> incomplete_root()
+        }
+    }
+    machine skip_asm_keyword_kind() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::Machine -> skip_asm_header()
+            _ -> incomplete_root()
+        }
+    }
+    machine skip_asm_header() {
+        self.cursor = self.scan.next_cursor;
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> skip_asm_header_token()
+            OmegaParserScanResult::End -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBodyEnd, source.len, source.len)
+            _ -> internal_failure()
+        }
+    }
+    machine skip_asm_header_token() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> skip_asm_header_punct()
+            _ -> skip_asm_header()
+        }
+    }
+    machine skip_asm_header_punct() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> skip_asm_body_enter()
+            _ -> skip_asm_header()
+        }
+    }
+    machine skip_asm_body_enter() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> skip_asm_body(1) }
+    }
+    machine skip_asm_body(depth: i32) {
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> skip_asm_body_token(depth)
+            OmegaParserScanResult::End -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBodyEnd, source.len, source.len)
+            _ -> internal_failure()
+        }
+    }
+    machine skip_asm_body_token(depth: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> skip_asm_body_punct(depth)
+            _ -> skip_asm_body(depth)
+        }
+    }
+    machine skip_asm_body_punct(depth: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> skip_asm_body(depth + 1)
+            OmegaPunctuationKind::RightBrace -> skip_asm_body_close(depth - 1)
+            _ -> skip_asm_body(depth)
+        }
+    }
+    machine skip_asm_body_close(depth: i32) {
+        transition depth {
+            0 -> scan_semantic(0)
+            _ -> skip_asm_body(depth)
         }
     }
     machine ordinary_identifier_root(is_public: i32) {

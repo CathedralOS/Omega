@@ -204,6 +204,13 @@ machine omega_callback_fits(actual: i32, allowed: i32) -> i32 {
     return ((allowed & permissions) == permissions) && ((allowed & 4) <= (actual & 4));
 }
 
+// Supplier test-group fixtures also admit declared test service reaches (bit 16),
+// blocking (bit 8), and Abort crash permissions (bit 32) on both callback and adapter.
+machine omega_supplier_callback_fits(actual: i32, allowed: i32) -> i32 {
+    let permissions: i32 = actual & 43;
+    return ((allowed & permissions) == permissions) && ((allowed & 4) <= (actual & 4));
+}
+
 machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], owner: i32,
     row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) -> i32 {
     let item: OmegaMachineSyntax = self.parser.machine_items[owner];
@@ -480,15 +487,16 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
     machine callback(item: OmegaMachineSyntax, actual: OmegaCallableSignatureSyntax) {
         transition (actual.has_return_type == 0) && (required.parameter_count == actual.parameter_count) &&
             (self.concrete_signature(source, actual, 1, 1) == 1) {
-            true -> effects(actual, self.requirement_effects(source, required.first_clause, required.clause_count),
-                self.requirement_effects(source, actual.first_clause, actual.clause_count),
-                self.requirement_effects(source, item.first_clause, item.clause_count))
+            true -> effects(actual,
+                self.read_requirement_effects(source, required.first_clause, required.clause_count, 1, 1),
+                self.read_requirement_effects(source, actual.first_clause, actual.clause_count, 1, 1),
+                self.read_requirement_effects(source, item.first_clause, item.clause_count, 1, 1))
             _ -> 0
         }
     }
     machine effects(actual: OmegaCallableSignatureSyntax, wanted: i32, supplied: i32, allowed: i32) {
-        transition (wanted >= 0) && (supplied >= 0) && (allowed >= 0) && ((wanted & 3) == (supplied & 3)) &&
-            (omega_callback_fits(wanted, supplied) == 1) && (omega_callback_fits(supplied, allowed) == 1) {
+        transition (wanted >= 0) && (supplied >= 0) && (allowed >= 0) && ((wanted & 43) == (supplied & 43)) &&
+            (omega_supplier_callback_fits(wanted, supplied) == 1) && (omega_supplier_callback_fits(supplied, allowed) == 1) {
             true -> parameters(actual.first_parameter, 0)
             _ -> 0
         }

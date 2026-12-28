@@ -2128,6 +2128,7 @@ data OmegaParser {
     // completed top-level declaration and accumulates totals here.
     streaming: i32;
     defer_free_bodies: i32;
+    skip_dependency_asm: i32;
     deferred_expr_mark: OmegaDeferredExpressionMark;
     deferred_impl_mark: OmegaDeferredImplementationMark;
     stream_unit_count: i32;
