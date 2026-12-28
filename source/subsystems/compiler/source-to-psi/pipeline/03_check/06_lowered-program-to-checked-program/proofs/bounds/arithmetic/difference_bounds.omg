@@ -147,8 +147,29 @@ public machine branch_difference_bound(
                                 want_upper_length
                             )
                     };
-                    match by_join.proved {
+                    let by_branch_join: DifferenceBound = match by_join.proved || !can_scan {
                         true -> by_join,
+                        false ->
+                            branch_join_difference_bound(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                caller,
+                                branches,
+                                positive,
+                                negative,
+                                a_op,
+                                b_op,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length,
+                                limit
+                            )
+                    };
+                    match by_branch_join.proved {
+                        true -> by_branch_join,
                         false -> {
                             let by_bool: DifferenceBound = call_bool_guard_difference_bound(
                                 program,
@@ -1874,6 +1895,556 @@ machine merge_join_bounds(
     outcome
 }
 
+data UpperOrderProof [copy] {
+    proved: bool8;
+    strict: bool8;
+}
+
+machine is_zero_uint_val(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32
+) -> bool8 {
+    let init: u32 = |bounds|::unique_immutable_init(program, value);
+    let slot: u64 = init as u64;
+    let by_const: bool8 = slot > 0u64 && slot <= program.insts.length && |ir|::insts_at(program, slot - 1u64).op == |ir|::OP_CONST_UINT && |ir|::insts_at(
+        program,
+        slot - 1u64
+    ).imm_u64 == 0u64;
+    let val_slot: u64 = value as u64;
+    let by_range: bool8 = val_slot > 0u64 && val_slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, val_slot - 1u64) && |checks|::value_range_at(
+        verdict,
+        val_slot - 1u64
+    ).minimum == 0i128 && |checks|::value_range_at(verdict, val_slot - 1u64).maximum == 0i128;
+    by_const || by_range
+}
+
+machine param_upper_orders_target(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    carrier_ty: u32,
+    subject_local: u32,
+    subject_is_length: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> UpperOrderProof {
+    let limit: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    transition caller == 0u32 || subject_local == 0u32 || want_upper_local == 0u32 {
+        true -> UpperOrderProof { .. },
+        false ->
+            scan(
+                program,
+                (caller - 1u32) as u64,
+                carrier_ty,
+                subject_local,
+                subject_is_length,
+                want_upper_local,
+                want_upper_length,
+                0u64,
+                limit,
+                UpperOrderProof { .. }
+            )
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        carrier_ty: u32,
+        subject_local: u32,
+        subject_is_length: bool8,
+        want_upper_local: u32,
+        want_upper_length: bool8,
+        slot: u64,
+        limit: u64,
+        best: UpperOrderProof
+    ) -> UpperOrderProof
+        requires slot <= limit && limit <= program.comparisons.length
+        terminates by limit - slot
+    {
+        let outcome: UpperOrderProof = match slot == limit {
+            true -> best,
+            false -> {
+                let row: |ir|::ParameterComparison = |ir|::comparisons_at(program, slot);
+                let fwd: bool8 = row.owner == owner && row.carrier == carrier_ty && row.left_length == subject_is_length && row.left == subject_local
+                    && row.right_length == want_upper_length && row.right == want_upper_local;
+                let rev_eq: bool8 = row.owner == owner && row.carrier == carrier_ty && row.left_length == want_upper_length && row.left == want_upper_local
+                    && row.right_length == subject_is_length && row.right == subject_local && (row.relation in |ir|::ParameterRelation::Equal);
+                let next: UpperOrderProof = match {
+                    fwd && (row.relation in |ir|::ParameterRelation::Less) -> UpperOrderProof { proved: true, strict: true },
+                    fwd || rev_eq ->
+                        match best.proved && best.strict {
+                            true -> best,
+                            false -> UpperOrderProof { proved: true, strict: false }
+                        },
+                    _ -> best
+                };
+                scan(program, owner, carrier_ty, subject_local, subject_is_length, want_upper_local, want_upper_length, slot + 1u64, limit, next)
+            }
+        };
+        outcome
+    }
+}
+
+machine cmp_val_orders_target(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    op: u8,
+    left_value: u32,
+    right_value: u32,
+    yes: bool8,
+    subject_local: u32,
+    subject_is_length: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> UpperOrderProof {
+    let lhs_le_rhs: bool8 = (yes && (op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+    let lhs_lt_rhs: bool8 = (yes && op == |ir|::OP_LT) || (!yes && op == |ir|::OP_GE);
+    let rhs_le_lhs: bool8 = (yes && (op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+    let rhs_lt_lhs: bool8 = (yes && op == |ir|::OP_GT) || (!yes && op == |ir|::OP_LE);
+    let lop: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, left_value);
+    let rop: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, right_value);
+    let l_is_len: bool8 = is_length_expr(program, left_value);
+    let r_is_len: bool8 = is_length_expr(program, right_value);
+    let l_is_sub: bool8 = lop.float_kind == |bounds|::FLOAT_NONE && lop.delta == 0i128 && lop.local == subject_local && l_is_len == subject_is_length;
+    let r_is_sub: bool8 = rop.float_kind == |bounds|::FLOAT_NONE && rop.delta == 0i128 && rop.local == subject_local && r_is_len == subject_is_length;
+    let l_is_up: bool8 = lop.float_kind == |bounds|::FLOAT_NONE && lop.delta == 0i128 && lop.local == want_upper_local && (!want_upper_length || l_is_len);
+    let r_is_up: bool8 = rop.float_kind == |bounds|::FLOAT_NONE && rop.delta == 0i128 && rop.local == want_upper_local && (!want_upper_length || r_is_len);
+    let outcome: UpperOrderProof = match {
+        lhs_le_rhs && l_is_sub && r_is_up -> UpperOrderProof { proved: true, strict: lhs_lt_rhs },
+        rhs_le_lhs && r_is_sub && l_is_up -> UpperOrderProof { proved: true, strict: rhs_lt_lhs },
+        _ -> UpperOrderProof { .. }
+    };
+    outcome
+}
+
+machine branch_edge_orders_target(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    op: u8,
+    left_value: u32,
+    right_value: u32,
+    yes: bool8,
+    subject_local: u32,
+    subject_is_length: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> UpperOrderProof {
+    let outcome: UpperOrderProof = match (yes && op == |ir|::OP_LOG_AND) || (!yes && op == |ir|::OP_LOG_OR) {
+        false ->
+            cmp_val_orders_target(
+                program,
+                facts,
+                verdict,
+                op,
+                left_value,
+                right_value,
+                yes,
+                subject_local,
+                subject_is_length,
+                want_upper_local,
+                want_upper_length
+            ),
+        true -> {
+            mutable ids: [u32; 16];
+            ids[0] = left_value;
+            ids[1] = right_value;
+            drain(
+                program,
+                facts,
+                verdict,
+                @mutable ids,
+                yes,
+                2u64,
+                32u64,
+                subject_local,
+                subject_is_length,
+                want_upper_local,
+                want_upper_length,
+                UpperOrderProof { .. }
+            )
+        }
+    };
+    outcome
+
+    machine drain(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        ids: @mutable [u32; 16],
+        yes: bool8,
+        count: u64,
+        budget: u64,
+        subject_local: u32,
+        subject_is_length: bool8,
+        want_upper_local: u32,
+        want_upper_length: bool8,
+        best: UpperOrderProof
+    ) -> UpperOrderProof
+        requires count <= 16u64
+        terminates by budget
+    {
+        let outcome: UpperOrderProof = match count == 0u64 || budget == 0u64 || (best.proved && best.strict) {
+            true -> best,
+            false -> {
+                let top: u32 = ids[count - 1u64];
+                let rest: u64 = count - 1u64;
+                let init: u64 = |bounds|::unique_immutable_init(program, top) as u64;
+                match init == 0u64 || init > program.insts.length {
+                    true ->
+                        drain(
+                            program,
+                            facts,
+                            verdict,
+                            ids,
+                            yes,
+                            rest,
+                            budget - 1u64,
+                            subject_local,
+                            subject_is_length,
+                            want_upper_local,
+                            want_upper_length,
+                            best
+                        ),
+                    false -> {
+                        let inst: |ir|::LoweredInst = |ir|::insts_at(program, init - 1u64);
+                        match ((yes && inst.op == |ir|::OP_LOG_AND) || (!yes && inst.op == |ir|::OP_LOG_OR)) && rest + 2u64 <= 16u64 {
+                            true -> {
+                                ids[rest] = inst.arg_a;
+                                ids[rest + 1u64] = inst.arg_b;
+                                drain(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    ids,
+                                    yes,
+                                    rest + 2u64,
+                                    budget - 1u64,
+                                    subject_local,
+                                    subject_is_length,
+                                    want_upper_local,
+                                    want_upper_length,
+                                    best
+                                )
+                            },
+                            false -> {
+                                let cand: UpperOrderProof = cmp_val_orders_target(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    inst.op,
+                                    inst.arg_a,
+                                    inst.arg_b,
+                                    yes,
+                                    subject_local,
+                                    subject_is_length,
+                                    want_upper_local,
+                                    want_upper_length
+                                );
+                                let next: UpperOrderProof = match cand.proved && (cand.strict || !best.proved) {
+                                    true -> cand,
+                                    false -> best
+                                };
+                                drain(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    ids,
+                                    yes,
+                                    rest,
+                                    budget - 1u64,
+                                    subject_local,
+                                    subject_is_length,
+                                    want_upper_local,
+                                    want_upper_length,
+                                    next
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine pred_chain_orders_target(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    block_start: u64,
+    block_count: u64,
+    branches: @[|bounds|::Branch],
+    pred_id: u32,
+    subject_local: u32,
+    subject_is_length: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8,
+    best: UpperOrderProof,
+    depth: u64
+) -> UpperOrderProof
+    terminates by depth
+{
+    let outcome: UpperOrderProof = match depth == 0u64 || pred_id == 0u32 || (best.proved && best.strict) {
+        true -> best,
+        false -> {
+            let pred: UniqueBranchPred = find_unique_branch_pred(program, block_start, block_count, pred_id, 0u64, UniqueBranchPred { .. });
+            match pred.found && !pred.multiple && pred.branch_slot < branches.length {
+                false -> best,
+                true -> {
+                    let edge: |bounds|::Branch = branches[pred.branch_slot];
+                    let pred_local: u64 = (pred_id as u64) -| block_start;
+                    let edge_yes: bool8 = edge.positive == pred_local;
+                    let edge_no: bool8 = edge.negative == pred_local;
+                    let here: UpperOrderProof = match edge_yes != edge_no {
+                        false -> UpperOrderProof { .. },
+                        true ->
+                            branch_edge_orders_target(
+                                program,
+                                facts,
+                                verdict,
+                                edge.op,
+                                edge.left_value,
+                                edge.right_value,
+                                edge_yes,
+                                subject_local,
+                                subject_is_length,
+                                want_upper_local,
+                                want_upper_length
+                            )
+                    };
+                    let next: UpperOrderProof = match here.proved && (here.strict || !best.proved) {
+                        true -> here,
+                        false -> best
+                    };
+                    let parent_id: u64 = block_start +| pred.branch_slot +| 1u64;
+                    match (next.proved && next.strict) || parent_id > 4294967295u64 || (parent_id as u32) == pred_id {
+                        true -> next,
+                        false ->
+                            pred_chain_orders_target(
+                                program,
+                                facts,
+                                verdict,
+                                block_start,
+                                block_count,
+                                branches,
+                                parent_id as u32,
+                                subject_local,
+                                subject_is_length,
+                                want_upper_local,
+                                want_upper_length,
+                                next,
+                                depth - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine prove_subject_le_target(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier_ty: u32,
+    caller: u32,
+    block_start: u64,
+    block_count: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    pred_id: u32,
+    subject_local: u32,
+    subject_is_length: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> UpperOrderProof {
+    let outcome: UpperOrderProof = match subject_local == 0u32 || want_upper_local == 0u32 {
+        true -> UpperOrderProof { .. },
+        false ->
+            match subject_local == want_upper_local && (!want_upper_length || subject_is_length) {
+                true -> UpperOrderProof { proved: true, strict: false },
+                false -> {
+                    let by_pred: UpperOrderProof = pred_chain_orders_target(
+                        program,
+                        facts,
+                        verdict,
+                        block_start,
+                        block_count,
+                        branches,
+                        pred_id,
+                        subject_local,
+                        subject_is_length,
+                        want_upper_local,
+                        want_upper_length,
+                        UpperOrderProof { .. },
+                        4u64
+                    );
+                    match by_pred.proved && by_pred.strict {
+                        true -> by_pred,
+                        false -> {
+                            let order: |bounds|::Order = |bounds|::relative(
+                                branches,
+                                positive,
+                                negative,
+                                |bounds|::Operand { local: subject_local, .. },
+                                |bounds|::Operand { local: want_upper_local, .. }
+                            );
+                            let by_dom: UpperOrderProof = match {
+                                order.less && !order.equal && !order.greater -> UpperOrderProof { proved: true, strict: true },
+                                (order.less || order.equal) && !order.greater -> UpperOrderProof { proved: true, strict: false },
+                                _ -> UpperOrderProof { .. }
+                            };
+                            let by_param: UpperOrderProof = param_upper_orders_target(
+                                program,
+                                caller,
+                                carrier_ty,
+                                subject_local,
+                                subject_is_length,
+                                want_upper_local,
+                                want_upper_length
+                            );
+                            let best1: UpperOrderProof = match by_dom.proved && (by_dom.strict || !by_pred.proved) {
+                                true -> by_dom,
+                                false -> by_pred
+                            };
+                            match by_param.proved && (by_param.strict || !best1.proved) {
+                                true -> by_param,
+                                false -> best1
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine prove_join_arm_sub_or_zero(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    block_start: u64,
+    block_count: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    pred_id: u32,
+    incoming: u32,
+    other_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    let sub_idx: u64 = |bounds|::unwrap_exact_sub(program, facts, verdict, incoming, 4u64);
+    let by_sub: DifferenceBound = match sub_idx == 0u64 || sub_idx > program.insts.length || want_upper_local == 0u32 {
+        true -> DifferenceBound { .. },
+        false -> {
+            let sub: |ir|::LoweredInst = |ir|::insts_at(program, sub_idx - 1u64);
+            let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, sub.arg_a);
+            let x_op: Addend = addend(program, facts, verdict, sub.arg_b);
+            let u_is_len: bool8 = is_length_expr(program, sub.arg_a);
+            match |bounds|::unwrap_integer_carrier(facts, sub.type_id as u32) == carrier_ty && u_op.float_kind == |bounds|::FLOAT_NONE && x_op.value.float_kind == |bounds|::FLOAT_NONE
+                    && u_op.delta == 0i128 && u_op.local != 0u32 && same_addend(program, history, x_op, other_op) {
+                false -> DifferenceBound { .. },
+                true -> {
+                    let ord: UpperOrderProof = prove_subject_le_target(
+                        program,
+                        facts,
+                        verdict,
+                        carrier_ty,
+                        caller,
+                        block_start,
+                        block_count,
+                        branches,
+                        positive,
+                        negative,
+                        pred_id,
+                        u_op.local,
+                        u_is_len,
+                        want_upper_local,
+                        want_upper_length
+                    );
+                    match ord.proved && (!want_strict || ord.strict) {
+                        true -> DifferenceBound {
+                                proved: true,
+                                strict: ord.strict,
+                                upper_local: want_upper_local,
+                                upper_is_length: want_upper_length,
+                                ..
+                            },
+                        false -> DifferenceBound { .. }
+                    }
+                }
+            }
+        }
+    };
+    let outcome: DifferenceBound = match by_sub.proved {
+        true -> by_sub,
+        false ->
+            match is_zero_uint_val(program, verdict, incoming) && other_op.field == 0u32 && other_op.value.delta == 0i128 && other_op.value.float_kind == |bounds|::FLOAT_NONE {
+                false -> DifferenceBound { .. },
+                true ->
+                    match want_upper_local == 0u32 {
+                        true ->
+                            match !want_strict {
+                                true ->
+                                    DifferenceBound {
+                                        proved: true,
+                                        strict: false,
+                                        upper_local: other_op.value.local,
+                                        upper_is_length: other_op.collection_local != 0u32,
+                                        upper_range: other_op.value.range,
+                                        ..
+                                    },
+                                false -> DifferenceBound { .. }
+                            },
+                        false -> {
+                            let ord: UpperOrderProof = prove_subject_le_target(
+                                program,
+                                facts,
+                                verdict,
+                                carrier_ty,
+                                caller,
+                                block_start,
+                                block_count,
+                                branches,
+                                positive,
+                                negative,
+                                pred_id,
+                                other_op.value.local,
+                                other_op.collection_local != 0u32,
+                                want_upper_local,
+                                want_upper_length
+                            );
+                            match ord.proved && (!want_strict || ord.strict) {
+                                true ->
+                                    DifferenceBound {
+                                        proved: true,
+                                        strict: ord.strict,
+                                        upper_local: want_upper_local,
+                                        upper_is_length: want_upper_length,
+                                        ..
+                                    },
+                                false -> DifferenceBound { .. }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
 machine prove_join_arm(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1900,42 +2471,67 @@ machine prove_join_arm(
     let outcome: DifferenceBound = match direct.proved {
         true -> direct,
         false -> {
-            let by_call: DifferenceBound = match !want_strict {
-                true -> call_upper_difference_bound(program, facts, verdict, history, carrier_ty, incoming, other_op, want_upper_local, want_upper_length),
-                false -> DifferenceBound { .. }
-            };
-            match by_call.proved {
-                true -> by_call,
+            let by_sub_or_zero: DifferenceBound = prove_join_arm_sub_or_zero(
+                program,
+                facts,
+                verdict,
+                history,
+                carrier_ty,
+                caller,
+                block_start,
+                block_count,
+                branches,
+                positive,
+                negative,
+                pred_id,
+                incoming,
+                other_op,
+                want_strict,
+                want_upper_local,
+                want_upper_length
+            );
+            match by_sub_or_zero.proved {
+                true -> by_sub_or_zero,
                 false -> {
-                    let pred: UniqueBranchPred = find_unique_branch_pred(program, block_start, block_count, pred_id, 0u64, UniqueBranchPred { .. });
-                    match pred.found && !pred.multiple && pred.branch_slot < branches.length {
-                        false -> DifferenceBound { .. },
-                        true -> {
-                            let edge: |bounds|::Branch = branches[pred.branch_slot];
-                            let pred_local: u64 = (pred_id as u64) -| block_start;
-                            let edge_yes: bool8 = edge.positive == pred_local;
-                            let edge_no: bool8 = edge.negative == pred_local;
-                            match edge_yes != edge_no {
+                    let by_call: DifferenceBound = match !want_strict {
+                        true ->
+                            call_upper_difference_bound(program, facts, verdict, history, carrier_ty, incoming, other_op, want_upper_local, want_upper_length),
+                        false -> DifferenceBound { .. }
+                    };
+                    match by_call.proved {
+                        true -> by_call,
+                        false -> {
+                            let pred: UniqueBranchPred = find_unique_branch_pred(program, block_start, block_count, pred_id, 0u64, UniqueBranchPred { .. });
+                            match pred.found && !pred.multiple && pred.branch_slot < branches.length {
                                 false -> DifferenceBound { .. },
-                                true ->
-                                    eval_branch_edge(
-                                        program,
-                                        facts,
-                                        verdict,
-                                        history,
-                                        carrier_ty,
-                                        caller,
-                                        branches,
-                                        positive,
-                                        negative,
-                                        edge,
-                                        edge_yes,
-                                        other_op,
-                                        addend(program, facts, verdict, incoming),
-                                        want_strict,
-                                        want_upper_local,
-                                        want_upper_length
-                                    )
+                                true -> {
+                                    let edge: |bounds|::Branch = branches[pred.branch_slot];
+                                    let pred_local: u64 = (pred_id as u64) -| block_start;
+                                    let edge_yes: bool8 = edge.positive == pred_local;
+                                    let edge_no: bool8 = edge.negative == pred_local;
+                                    match edge_yes != edge_no {
+                                        false -> DifferenceBound { .. },
+                                        true ->
+                                            eval_branch_edge(
+                                                program,
+                                                facts,
+                                                verdict,
+                                                history,
+                                                carrier_ty,
+                                                caller,
+                                                branches,
+                                                positive,
+                                                negative,
+                                                edge,
+                                                edge_yes,
+                                                other_op,
+                                                addend(program, facts, verdict, incoming),
+                                                want_strict,
+                                                want_upper_local,
+                                                want_upper_length
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2178,6 +2774,523 @@ machine join_result_difference_bound(
                 want_upper_local,
                 want_upper_length
             )
+    }
+}
+
+// Compose a dominating comparison `low < join_val` (or `<=`) with a proved
+// join difference bound `other + join_val <= upper` (or `< upper`) to prove
+// `other + low < upper` (strict whenever either inequality is strict).
+// Kept outside `eval_branch_edge` so the call graph stays strictly acyclic.
+machine branch_join_difference_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8,
+    limit: u64
+) -> DifferenceBound {
+    scan(
+        program,
+        facts,
+        verdict,
+        history,
+        carrier_ty,
+        caller,
+        branches,
+        positive,
+        negative,
+        a_op,
+        b_op,
+        want_strict,
+        want_upper_local,
+        want_upper_length,
+        limit,
+        DifferenceBound { .. }
+    )
+
+    machine try_ordered_join(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        carrier_ty: u32,
+        caller: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        low_id: u32,
+        high_id: u32,
+        edge_strict: bool8,
+        a_op: Addend,
+        b_op: Addend,
+        want_strict: bool8,
+        want_upper_local: u32,
+        want_upper_length: bool8
+    ) -> DifferenceBound {
+        let join_id: u32 = |bounds|::unique_immutable_init(program, high_id);
+        let jslot: u64 = join_id as u64;
+        let outcome: DifferenceBound = match jslot == 0u64 || jslot > program.insts.length || |ir|::insts_at(program, jslot - 1u64).op != |ir|::OP_BLOCK_PARAM {
+            true -> DifferenceBound { .. },
+            false -> {
+                let low_op: Addend = addend(program, facts, verdict, low_id);
+                let m_b: AddendMatch = match_addend(program, history, caller, branches, positive, negative, low_op, b_op, edge_strict);
+                let first: DifferenceBound = match m_b.matched {
+                    false -> DifferenceBound { .. },
+                    true -> {
+                        let jb: DifferenceBound = join_upper_difference_bound(
+                            program,
+                            facts,
+                            verdict,
+                            history,
+                            carrier_ty,
+                            caller,
+                            branches,
+                            positive,
+                            negative,
+                            high_id,
+                            a_op,
+                            want_strict && !m_b.strict,
+                            want_upper_local,
+                            want_upper_length
+                        );
+                        match jb.proved && (!want_strict || m_b.strict || jb.strict) {
+                            true ->
+                                DifferenceBound {
+                                    proved: true,
+                                    strict: m_b.strict || jb.strict,
+                                    upper_local: jb.upper_local,
+                                    upper_is_length: jb.upper_is_length,
+                                    upper_range: jb.upper_range,
+                                    upper_val: jb.upper_val,
+                                    upper_field: jb.upper_field
+                                },
+                            false -> DifferenceBound { .. }
+                        }
+                    }
+                };
+                match first.proved {
+                    true -> first,
+                    false -> {
+                        let m_a: AddendMatch = match_addend(program, history, caller, branches, positive, negative, low_op, a_op, edge_strict);
+                        match m_a.matched {
+                            false -> DifferenceBound { .. },
+                            true -> {
+                                let jb: DifferenceBound = join_upper_difference_bound(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    history,
+                                    carrier_ty,
+                                    caller,
+                                    branches,
+                                    positive,
+                                    negative,
+                                    high_id,
+                                    b_op,
+                                    want_strict && !m_a.strict,
+                                    want_upper_local,
+                                    want_upper_length
+                                );
+                                match jb.proved && (!want_strict || m_a.strict || jb.strict) {
+                                    true ->
+                                        DifferenceBound {
+                                            proved: true,
+                                            strict: m_a.strict || jb.strict,
+                                            upper_local: jb.upper_local,
+                                            upper_is_length: jb.upper_is_length,
+                                            upper_range: jb.upper_range,
+                                            upper_val: jb.upper_val,
+                                            upper_field: jb.upper_field
+                                        },
+                                    false -> DifferenceBound { .. }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine eval_conj(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        carrier_ty: u32,
+        caller: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        op: u8,
+        left_value: u32,
+        right_value: u32,
+        yes: bool8,
+        a_op: Addend,
+        b_op: Addend,
+        want_strict: bool8,
+        want_upper_local: u32,
+        want_upper_length: bool8
+    ) -> DifferenceBound {
+        let outcome: DifferenceBound = match (yes && op == |ir|::OP_LOG_AND) || (!yes && op == |ir|::OP_LOG_OR) {
+            false ->
+                eval_leaf(
+                    program,
+                    facts,
+                    verdict,
+                    history,
+                    carrier_ty,
+                    caller,
+                    branches,
+                    positive,
+                    negative,
+                    op,
+                    left_value,
+                    right_value,
+                    yes,
+                    a_op,
+                    b_op,
+                    want_strict,
+                    want_upper_local,
+                    want_upper_length
+                ),
+            true -> {
+                mutable ids: [u32; 16];
+                ids[0] = left_value;
+                ids[1] = right_value;
+                drain(
+                    program,
+                    facts,
+                    verdict,
+                    history,
+                    carrier_ty,
+                    caller,
+                    branches,
+                    positive,
+                    negative,
+                    @mutable ids,
+                    yes,
+                    2u64,
+                    32u64,
+                    a_op,
+                    b_op,
+                    want_strict,
+                    want_upper_local,
+                    want_upper_length,
+                    DifferenceBound { .. }
+                )
+            }
+        };
+        outcome
+
+        machine eval_leaf(
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            verdict: @|checks|::CheckedProgramVerdict,
+            history: @|projection|::History,
+            carrier_ty: u32,
+            caller: u32,
+            branches: @[|bounds|::Branch],
+            positive: @|bounds|::BlockSet,
+            negative: @|bounds|::BlockSet,
+            op: u8,
+            left_value: u32,
+            right_value: u32,
+            yes: bool8,
+            a_op: Addend,
+            b_op: Addend,
+            want_strict: bool8,
+            want_upper_local: u32,
+            want_upper_length: bool8
+        ) -> DifferenceBound {
+            let lhs_le: bool8 = (yes && (op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+            let lhs_lt: bool8 = (yes && op == |ir|::OP_LT) || (!yes && op == |ir|::OP_GE);
+            let rhs_le: bool8 = (yes && (op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+            let rhs_lt: bool8 = (yes && op == |ir|::OP_GT) || (!yes && op == |ir|::OP_LE);
+            let first: DifferenceBound = match lhs_le {
+                true ->
+                    try_ordered_join(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        carrier_ty,
+                        caller,
+                        branches,
+                        positive,
+                        negative,
+                        left_value,
+                        right_value,
+                        lhs_lt,
+                        a_op,
+                        b_op,
+                        want_strict,
+                        want_upper_local,
+                        want_upper_length
+                    ),
+                false -> DifferenceBound { .. }
+            };
+            let outcome: DifferenceBound = match first.proved {
+                true -> first,
+                false ->
+                    match rhs_le {
+                        true ->
+                            try_ordered_join(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                caller,
+                                branches,
+                                positive,
+                                negative,
+                                right_value,
+                                left_value,
+                                rhs_lt,
+                                a_op,
+                                b_op,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length
+                            ),
+                        false -> DifferenceBound { .. }
+                    }
+            };
+            outcome
+        }
+
+        machine drain(
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            verdict: @|checks|::CheckedProgramVerdict,
+            history: @|projection|::History,
+            carrier_ty: u32,
+            caller: u32,
+            branches: @[|bounds|::Branch],
+            positive: @|bounds|::BlockSet,
+            negative: @|bounds|::BlockSet,
+            ids: @mutable [u32; 16],
+            yes: bool8,
+            count: u64,
+            budget: u64,
+            a_op: Addend,
+            b_op: Addend,
+            want_strict: bool8,
+            want_upper_local: u32,
+            want_upper_length: bool8,
+            best: DifferenceBound
+        ) -> DifferenceBound
+            requires count <= 16u64
+            terminates by budget
+        {
+            let outcome: DifferenceBound = match count == 0u64 || budget == 0u64 || (best.proved && (best.strict || !want_strict)) {
+                true -> best,
+                false -> {
+                    let top: u32 = ids[count - 1u64];
+                    let rest: u64 = count - 1u64;
+                    let init: u64 = |bounds|::unique_immutable_init(program, top) as u64;
+                    match init == 0u64 || init > program.insts.length {
+                        true ->
+                            drain(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                caller,
+                                branches,
+                                positive,
+                                negative,
+                                ids,
+                                yes,
+                                rest,
+                                budget - 1u64,
+                                a_op,
+                                b_op,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length,
+                                best
+                            ),
+                        false -> {
+                            let inst: |ir|::LoweredInst = |ir|::insts_at(program, init - 1u64);
+                            match ((yes && inst.op == |ir|::OP_LOG_AND) || (!yes && inst.op == |ir|::OP_LOG_OR)) && rest + 2u64 <= 16u64 {
+                                true -> {
+                                    ids[rest] = inst.arg_a;
+                                    ids[rest + 1u64] = inst.arg_b;
+                                    drain(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        history,
+                                        carrier_ty,
+                                        caller,
+                                        branches,
+                                        positive,
+                                        negative,
+                                        ids,
+                                        yes,
+                                        rest + 2u64,
+                                        budget - 1u64,
+                                        a_op,
+                                        b_op,
+                                        want_strict,
+                                        want_upper_local,
+                                        want_upper_length,
+                                        best
+                                    )
+                                },
+                                false -> {
+                                    let next: DifferenceBound = better_difference_bound(
+                                        best,
+                                        eval_leaf(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            history,
+                                            carrier_ty,
+                                            caller,
+                                            branches,
+                                            positive,
+                                            negative,
+                                            inst.op,
+                                            inst.arg_a,
+                                            inst.arg_b,
+                                            yes,
+                                            a_op,
+                                            b_op,
+                                            want_strict,
+                                            want_upper_local,
+                                            want_upper_length
+                                        )
+                                    );
+                                    drain(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        history,
+                                        carrier_ty,
+                                        caller,
+                                        branches,
+                                        positive,
+                                        negative,
+                                        ids,
+                                        yes,
+                                        rest,
+                                        budget - 1u64,
+                                        a_op,
+                                        b_op,
+                                        want_strict,
+                                        want_upper_local,
+                                        want_upper_length,
+                                        next
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        carrier_ty: u32,
+        caller: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        a_op: Addend,
+        b_op: Addend,
+        want_strict: bool8,
+        want_upper_local: u32,
+        want_upper_length: bool8,
+        remaining: u64,
+        best: DifferenceBound
+    ) -> DifferenceBound
+        terminates by remaining
+    {
+        let outcome: DifferenceBound = match remaining == 0u64 {
+            true -> best,
+            false -> {
+                let slot: u64 = remaining - 1u64;
+                let next: DifferenceBound = match slot < branches.length {
+                    false -> best,
+                    true -> {
+                        let yes: bool8 = |bounds|::has_block(positive, slot);
+                        let no: bool8 = |bounds|::has_block(negative, slot);
+                        match yes != no {
+                            false -> best,
+                            true -> {
+                                let edge: |bounds|::Branch = branches[slot];
+                                better_difference_bound(
+                                    best,
+                                    eval_conj(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        history,
+                                        carrier_ty,
+                                        caller,
+                                        branches,
+                                        positive,
+                                        negative,
+                                        edge.op,
+                                        edge.left_value,
+                                        edge.right_value,
+                                        yes,
+                                        a_op,
+                                        b_op,
+                                        want_strict,
+                                        want_upper_local,
+                                        want_upper_length
+                                    )
+                                )
+                            }
+                        }
+                    }
+                };
+                match next.proved && (next.strict || !want_strict) {
+                    true -> next,
+                    false ->
+                        scan(
+                            program,
+                            facts,
+                            verdict,
+                            history,
+                            carrier_ty,
+                            caller,
+                            branches,
+                            positive,
+                            negative,
+                            a_op,
+                            b_op,
+                            want_strict,
+                            want_upper_local,
+                            want_upper_length,
+                            remaining - 1u64,
+                            next
+                        )
+                }
+            }
+        };
+        outcome
     }
 }
 

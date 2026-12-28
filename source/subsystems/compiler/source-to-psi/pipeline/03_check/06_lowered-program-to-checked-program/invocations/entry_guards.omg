@@ -5049,8 +5049,26 @@ machine linear_relation_call_holds(
                 positive,
                 negative
             );
+            let by_term_diff: bool8 = !by_range && !by_branch_diff && !equal && right_const == 0u64 && !left_a.is_length && !left_b.is_length
+                && terms.first != 0u32 && terms.second != 0u32 && range_value.exact && range_value.base.local != 0u32 && range_value.offset == 0i128
+                && |difference|::branch_difference_bound(
+                program,
+                facts,
+                verdict,
+                history,
+                |types|::TYPE_U64,
+                caller_machine_idx,
+                branches,
+                positive,
+                negative,
+                terms.first,
+                terms.second,
+                false,
+                range_value.base.local,
+                range_value.base.is_length
+            ).proved;
             match {
-                by_range || by_branch_diff -> true,
+                by_range || by_branch_diff || by_term_diff -> true,
                 !left.exact || !right_value.exact || !range_value.exact || !offsets_safe -> false,
                 _ -> {
                     let lhs_c: i128 = left.offset +% right_value.offset;

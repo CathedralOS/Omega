@@ -1523,7 +1523,36 @@ machine comparison_holds_direct(
                 @incoming_dominators.positive,
                 @incoming_dominators.negative
             );
-            let direct_diff: |difference|::DifferenceBound = match !by_guard && right_local != |lpir|::LOCAL_NONE {
+            let pred_sum_diff: bool8 = match !by_guard && !want_strict && predecessor != 0u32 && right_local != |lpir|::LOCAL_NONE {
+                false -> false,
+                true -> {
+                    let pred_init: u64 = |branch_bounds|::unique_immutable_init(program, predecessor) as u64;
+                    match pred_init > 0u64 && pred_init <= program.insts.length && (pred_init - 1u64) < |cverdict|::exact_arithmetic_proved_len(verdict)
+                            && |cverdict|::exact_arithmetic_proved_at(verdict, pred_init - 1u64) {
+                        false -> false,
+                        true -> {
+                            let pred_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, pred_init - 1u64);
+                            pred_inst.op == |lpir|::OP_ADD && pred_inst.imm_u64 == 0u64 && pred_inst.type_id == carrier && |difference|::branch_difference_bound(
+                                program,
+                                facts,
+                                verdict,
+                                @workspace.history,
+                                carrier,
+                                caller_machine_idx,
+                                |check_workspace|::branches_slice(workspace),
+                                @incoming_dominators.positive,
+                                @incoming_dominators.negative,
+                                pred_inst.arg_a,
+                                pred_inst.arg_b,
+                                true,
+                                right_local,
+                                eff_right_length
+                            ).proved
+                        }
+                    }
+                }
+            };
+            let direct_diff: |difference|::DifferenceBound = match !by_guard && !pred_sum_diff && right_local != |lpir|::LOCAL_NONE {
                 true ->
                     |difference|::branch_difference_bound(
                         program,
@@ -1583,7 +1612,7 @@ machine comparison_holds_direct(
                 inh_right_length
             );
             let any_diff_range: bool8 = any_diff.proved && any_diff.upper_range.known && right_bound.known && any_diff.upper_range.maximum <= right_bound.minimum;
-            by_guard || direct_diff.proved || any_diff_inherited || any_diff_range
+            by_guard || pred_sum_diff || direct_diff.proved || any_diff_inherited || any_diff_range
         }
     };
     let sub_le_right: bool8 = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
