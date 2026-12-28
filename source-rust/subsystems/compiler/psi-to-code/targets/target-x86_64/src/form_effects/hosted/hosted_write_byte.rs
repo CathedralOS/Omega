@@ -2,18 +2,9 @@
 // single-byte stdout write sequence.
 
 use register_model::RegisterConstraintKey;
-use selected_instructions::MachineAlternativeFamily;
-use selected_instructions::MachineBarrier;
-use selected_instructions::MachineEffectDeclaration;
-use selected_instructions::MachineEncodedControlEffect;
-use selected_instructions::MachineEncodedEffects;
-use selected_instructions::MachineEncodedMemoryEffect;
-use selected_instructions::MachineEncodedStackEffect;
-use selected_instructions::MachineEncodedTrapBehavior;
-use selected_instructions::MachineMemoryEffect;
-use selected_instructions::MachineSemanticKind;
-use selected_instructions::MachineSizeKnowledge;
-use selected_instructions::MachineTrapBehavior;
+use selected_instructions::{
+    MachineEffectDeclaration, MachineEncodedEffects, MachineSizeKnowledge,
+};
 use target::NativeTarget;
 
 // Darwin reports syscall failure via CF (42 bytes including the carry check),
@@ -30,33 +21,19 @@ pub fn leaf_bytes(target: NativeTarget) -> u16 {
 
 pub fn effects() -> MachineEncodedEffects {
     let cached = super::cached_units();
-    MachineEncodedEffects {
-        external_operand_reads: vec![0],
-        external_operand_writes: Vec::new(),
-        implicit_state: selected_instructions::ImplicitMachineState::None,
-        implicit_unit_uses: cached.slice(cached.rsp_rip).to_vec(),
-        implicit_unit_defs: Vec::new(),
-        implicit_unit_clobbers: cached.slice(cached.hosted_io_clobbers).to_vec(),
-        memory: MachineEncodedMemoryEffect::HostedWriteByteV1 {
-            stack_pointer: cached.rsp_view,
-        },
-        stack: MachineEncodedStackEffect::UnchangedV1,
-        trap: MachineEncodedTrapBehavior::HostedWriteFailureV1,
-        control: MachineEncodedControlEffect::HostedWriteReturnOrTrapV1,
-    }
+    MachineEncodedEffects::hosted_write_byte_v1(
+        cached.rsp_view,
+        cached.slice(cached.rsp_rip).to_vec(),
+        cached.slice(cached.hosted_io_clobbers).to_vec(),
+    )
 }
 
 pub fn declaration(
     target: NativeTarget,
     constraint: RegisterConstraintKey,
 ) -> MachineEffectDeclaration {
-    MachineEffectDeclaration::single(
-        MachineSemanticKind::HostedWriteByteI32,
+    MachineEffectDeclaration::hosted_write_byte(
         constraint,
-        MachineMemoryEffect::HostedWriteByteV1,
-        MachineTrapBehavior::HostedWriteFailureV1,
-        MachineBarrier::ExternalEffect,
-        MachineAlternativeFamily::HostedWriteByteI32,
         MachineSizeKnowledge::ExactBytes(leaf_bytes(target)),
         effects(),
     )

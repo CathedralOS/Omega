@@ -11,7 +11,7 @@ use super::request_validation::{
     canonical_gpr64_code as lookup_gpr64_code, canonical_view_tables,
     canonical_xmm128_code as lookup_xmm128_code,
 };
-use register_model::{RegisterConstraintKey, RegisterViewId};
+use register_model::{RegisterConstraintKey, RegisterUnitId, RegisterViewId};
 use selected_instructions::{
     ImplicitMachineState, MachineEncodedControlEffect, MachineEncodedEffects,
     MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineEncodedTrapBehavior,
@@ -141,12 +141,14 @@ pub fn canonical_batch_effects(template: BatchEffectsTemplate) -> &'static Machi
         let catalog = catalog_cow.as_ref();
         let views = canonical_view_tables();
         let rsp = views.rsp_view;
+        let fault = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        let never = MachineEncodedTrapBehavior::NeverV1;
 
-        let make_scalar = |reads: &[u16],
-                           writes: &[u16],
-                           defs: &[register_model::RegisterUnitId],
-                           clobbers: &[register_model::RegisterUnitId]| {
-            MachineEncodedEffects {
+        let make_scalar =
+            |reads: &[u16],
+             writes: &[u16],
+             defs: &[RegisterUnitId],
+             clobbers: &[RegisterUnitId]| MachineEncodedEffects {
                 external_operand_reads: reads.to_vec(),
                 external_operand_writes: writes.to_vec(),
                 implicit_state: ImplicitMachineState::None,
@@ -155,12 +157,49 @@ pub fn canonical_batch_effects(template: BatchEffectsTemplate) -> &'static Machi
                 implicit_unit_clobbers: clobbers.to_vec(),
                 memory: MachineEncodedMemoryEffect::NoneV1,
                 stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::NeverV1,
+                trap: never,
                 control: MachineEncodedControlEffect::FallThroughV1,
-            }
+            };
+        let frame_read = |key, writes: &[u16], byte_count| {
+            build_constraint_effects(
+                catalog,
+                key,
+                &[],
+                writes,
+                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                    stack_pointer: rsp,
+                    byte_count,
+                },
+                fault,
+            )
         };
-
-        let make_copy_bytes = |clobbers: &[register_model::RegisterUnitId]| MachineEncodedEffects {
+        let frame_write = |key, byte_count| {
+            build_constraint_effects(
+                catalog,
+                key,
+                &[0],
+                &[1],
+                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                    stack_pointer: rsp,
+                    byte_count,
+                },
+                fault,
+            )
+        };
+        let ptr_read = |key, byte_count| {
+            build_constraint_effects(
+                catalog,
+                key,
+                &[0],
+                &[1],
+                MachineEncodedMemoryEffect::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+                fault,
+            )
+        };
+        let make_copy_bytes = |clobbers: &[RegisterUnitId]| MachineEncodedEffects {
             external_operand_reads: vec![0, 1, 2],
             external_operand_writes: vec![3, 4],
             implicit_state: ImplicitMachineState::None,
@@ -173,26 +212,18 @@ pub fn canonical_batch_effects(template: BatchEffectsTemplate) -> &'static Machi
                 count_operand: 2,
             },
             stack: MachineEncodedStackEffect::UnchangedV1,
-            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            trap: fault,
             control: MachineEncodedControlEffect::FallThroughV1,
         };
 
         let entries = [
-            // CopyI64
             make_scalar(&[0], &[1], &[], &[]),
-            // MaterializeI64Imm
             make_scalar(&[], &[0], &[], &[]),
-            // MaterializeI64Zero
             make_scalar(&[], &[0], &[], &views.condition_flags_units),
-            // CompareI64Zero
             make_scalar(&[0], &[], &views.condition_flags_units, &[]),
-            // CompareI64
             make_scalar(&[0, 1], &[], &views.condition_flags_units, &[]),
-            // CompareI64Immediate
             make_scalar(&[0], &[], &views.condition_flags_units, &[]),
-            // ImageAddress
             make_scalar(&[], &[0], &[], &[]),
-            // Return
             MachineEncodedEffects {
                 external_operand_reads: Vec::new(),
                 external_operand_writes: Vec::new(),
@@ -208,207 +239,48 @@ pub fn canonical_batch_effects(template: BatchEffectsTemplate) -> &'static Machi
                     stack_pointer: rsp,
                     byte_count: 8,
                 },
-                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+                trap: fault,
                 control: MachineEncodedControlEffect::ReturnFromActivationStackV1,
             },
-            // FrameAddress
             build_constraint_effects(
                 catalog,
                 crate::X86_64_FRAME_ADDRESS,
                 &[],
                 &[0],
                 MachineEncodedMemoryEffect::NoneV1,
-                MachineEncodedTrapBehavior::NeverV1,
+                never,
             ),
-            // Load64Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD64_FRAME,
-                &[],
-                &[0],
-                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 8,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load32Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD32_FRAME,
-                &[],
-                &[0],
-                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 4,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load16Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD16_FRAME,
-                &[],
-                &[0],
-                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 2,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load8Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD8_FRAME,
-                &[],
-                &[0],
-                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 1,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Store64
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_STORE64,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 8,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Store32Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_STORE32_FRAME,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 4,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Store16Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_STORE16_FRAME,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 2,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Store8Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_STORE8_FRAME,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 1,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // PackedLoad128Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_PACKED_LOAD_128_FRAME,
-                &[],
-                &[0, 1],
-                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 16,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // PackedStore128Frame
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_PACKED_STORE_128_FRAME,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                    stack_pointer: rsp,
-                    byte_count: 16,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load64
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD64,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::ReadPointerV1 {
-                    pointer_operand: 0,
-                    byte_count: 8,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load32
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD32,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::ReadPointerV1 {
-                    pointer_operand: 0,
-                    byte_count: 4,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load16
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD16,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::ReadPointerV1 {
-                    pointer_operand: 0,
-                    byte_count: 2,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Load8
-            build_constraint_effects(
-                catalog,
-                crate::X86_64_LOAD8,
-                &[0],
-                &[1],
-                MachineEncodedMemoryEffect::ReadPointerV1 {
-                    pointer_operand: 0,
-                    byte_count: 1,
-                },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            ),
-            // Store
+            frame_read(crate::X86_64_LOAD64_FRAME, &[0], 8),
+            frame_read(crate::X86_64_LOAD32_FRAME, &[0], 4),
+            frame_read(crate::X86_64_LOAD16_FRAME, &[0], 2),
+            frame_read(crate::X86_64_LOAD8_FRAME, &[0], 1),
+            frame_write(crate::X86_64_STORE64, 8),
+            frame_write(crate::X86_64_STORE32_FRAME, 4),
+            frame_write(crate::X86_64_STORE16_FRAME, 2),
+            frame_write(crate::X86_64_STORE8_FRAME, 1),
+            frame_read(crate::X86_64_PACKED_LOAD_128_FRAME, &[0, 1], 16),
+            frame_write(crate::X86_64_PACKED_STORE_128_FRAME, 16),
+            ptr_read(crate::X86_64_LOAD64, 8),
+            ptr_read(crate::X86_64_LOAD32, 4),
+            ptr_read(crate::X86_64_LOAD16, 2),
+            ptr_read(crate::X86_64_LOAD8, 1),
             build_constraint_effects(
                 catalog,
                 crate::X86_64_STORE,
                 &[0, 1],
                 &[],
                 MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
-                MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+                fault,
             ),
-            // AddressOffset
             build_constraint_effects(
                 catalog,
                 crate::X86_64_ADDRESS_OFFSET,
                 &[0],
                 &[1],
                 MachineEncodedMemoryEffect::NoneV1,
-                MachineEncodedTrapBehavior::NeverV1,
+                never,
             ),
-            // CopyBytes
             make_copy_bytes(&views.condition_flags_units),
-            // VectorCopyBytes
             make_copy_bytes(&views.ymm0_and_flags_units),
         ];
         CanonicalBatchEffectsTable { entries }
@@ -447,7 +319,43 @@ fn detect_x86_tier() -> X86SimdTier {
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 compile_error!("isa_x86_64::simd_batch requires x86_64 (AVX-512/AVX2/SSE2) or aarch64 (NEON) SIMD");
 
-// --- 16-wide SIMD declared-size validation ---
+macro_rules! dispatch_tiered_kernel {
+    ($avx512:ident, $avx2:ident, $sse2:ident, $neon:ident, $($arg:expr),+ $(,)?) => {{
+        #[cfg(target_arch = "x86_64")]
+        {
+            match detect_x86_tier() {
+                // SAFETY: AVX-512 F/BW/VL verified by `detect_x86_tier`.
+                X86SimdTier::Avx512 => unsafe { x86_64_kernels::$avx512($($arg),+) },
+                // SAFETY: AVX2 verified by `detect_x86_tier`.
+                X86SimdTier::Avx2 => unsafe { x86_64_kernels::$avx2($($arg),+) },
+                // SAFETY: SSE2 is mandatory on x86-64.
+                X86SimdTier::Sse2 => unsafe { x86_64_kernels::$sse2($($arg),+) },
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: NEON is mandatory on AArch64.
+            unsafe { aarch64_kernels::$neon($($arg),+) }
+        }
+    }};
+}
+
+macro_rules! dispatch_baseline_kernel {
+    ($sse2:ident, $neon:ident, $($arg:expr),+ $(,)?) => {{
+        #[cfg(target_arch = "x86_64")]
+        {
+            // SAFETY: SSE2 is mandatory on x86-64.
+            unsafe { x86_64_kernels::$sse2($($arg),+) }
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: NEON is mandatory on AArch64.
+            unsafe { aarch64_kernels::$neon($($arg),+) }
+        }
+    }};
+}
+
+// --- 16-wide SIMD declared-size validation & instruction-field kernels ---
 
 /// Validates `min_sizes[lane] <= actual_sizes[lane] <= max_sizes[lane]` across
 /// all entries using 16-wide SIMD comparisons, returning the first failing
@@ -463,35 +371,17 @@ pub fn validate_declared_sizes_batch(
     if total == 0 {
         return None;
     }
-
-    #[cfg(target_arch = "x86_64")]
-    {
-        match detect_x86_tier() {
-            X86SimdTier::Avx512 => {
-                // SAFETY: AVX-512 F/BW/VL verified by `detect_x86_tier`.
-                unsafe { x86_64_kernels::validate_sizes_avx512(actual_sizes, min_sizes, max_sizes) }
-            }
-            X86SimdTier::Avx2 => {
-                // SAFETY: AVX2 verified by `detect_x86_tier`.
-                unsafe { x86_64_kernels::validate_sizes_avx2(actual_sizes, min_sizes, max_sizes) }
-            }
-            X86SimdTier::Sse2 => {
-                // SAFETY: SSE2 is mandatory on x86-64.
-                unsafe { x86_64_kernels::validate_sizes_sse2(actual_sizes, min_sizes, max_sizes) }
-            }
-        }
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe { aarch64_kernels::validate_sizes_neon(actual_sizes, min_sizes, max_sizes) }
-    }
+    dispatch_tiered_kernel!(
+        validate_sizes_avx512,
+        validate_sizes_avx2,
+        validate_sizes_sse2,
+        validate_sizes_neon,
+        actual_sizes,
+        min_sizes,
+        max_sizes
+    )
 }
 
-// --- 16-wide SIMD instruction-field kernels ---
-
-/// Computes 16-lane `CopyI64` REX, ModRM, and byte-length vectors in SIMD.
 #[inline(always)]
 fn compute_copy_i64_chunk16(
     source_block: &[u8; 16],
@@ -500,36 +390,17 @@ fn compute_copy_i64_chunk16(
     out_modrm: &mut [u8; 16],
     out_lengths: &mut [u8; 16],
 ) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        // SAFETY: SSE2 is mandatory on x86-64 (16 bytes fits in one 128-bit XMM register).
-        unsafe {
-            x86_64_kernels::copy_i64_chunk16_sse2(
-                source_block,
-                destination_block,
-                out_rex,
-                out_modrm,
-                out_lengths,
-            );
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe {
-            aarch64_kernels::copy_i64_chunk16_neon(
-                source_block,
-                destination_block,
-                out_rex,
-                out_modrm,
-                out_lengths,
-            );
-        }
-    }
+    dispatch_baseline_kernel!(
+        copy_i64_chunk16_sse2,
+        copy_i64_chunk16_neon,
+        source_block,
+        destination_block,
+        out_rex,
+        out_modrm,
+        out_lengths
+    );
 }
 
-/// Computes 16-lane 64-bit `rr64` REX (`0x48 | ((reg>>3)<<2) | (rm>>3)`) and
-/// ModRM (`0xC0 | ((reg&7)<<3) | (rm&7)`) in SIMD.
 #[inline(always)]
 fn compute_rr64_chunk16(
     reg_block: &[u8; 16],
@@ -537,77 +408,33 @@ fn compute_rr64_chunk16(
     out_rex: &mut [u8; 16],
     out_modrm: &mut [u8; 16],
 ) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        // SAFETY: SSE2 is mandatory on x86-64.
-        unsafe {
-            x86_64_kernels::rr64_chunk16_sse2(reg_block, rm_block, out_rex, out_modrm);
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe {
-            aarch64_kernels::rr64_chunk16_neon(reg_block, rm_block, out_rex, out_modrm);
-        }
-    }
+    dispatch_baseline_kernel!(
+        rr64_chunk16_sse2,
+        rr64_chunk16_neon,
+        reg_block,
+        rm_block,
+        out_rex,
+        out_modrm
+    );
 }
 
-/// Classifies 16 `i32` displacements (`base` = RSP/4, always SIB) into ModRM
-/// `mode` (`0`, `1`, or `2`) and displacement byte count (`0`, `1`, or `4`) in SIMD.
 #[inline(always)]
 fn classify_frame_displacements16(
     disp_block: &[i32; 16],
     out_modes: &mut [u8; 16],
     out_disp_lengths: &mut [u8; 16],
 ) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        match detect_x86_tier() {
-            X86SimdTier::Avx512 => {
-                // SAFETY: AVX-512 F/BW/VL verified by `detect_x86_tier`.
-                unsafe {
-                    x86_64_kernels::classify_frame_disp16_avx512(
-                        disp_block,
-                        out_modes,
-                        out_disp_lengths,
-                    );
-                }
-            }
-            X86SimdTier::Avx2 => {
-                // SAFETY: AVX2 verified by `detect_x86_tier`.
-                unsafe {
-                    x86_64_kernels::classify_frame_disp16_avx2(
-                        disp_block,
-                        out_modes,
-                        out_disp_lengths,
-                    );
-                }
-            }
-            X86SimdTier::Sse2 => {
-                // SAFETY: SSE2 is mandatory on x86-64.
-                unsafe {
-                    x86_64_kernels::classify_frame_disp16_sse2(
-                        disp_block,
-                        out_modes,
-                        out_disp_lengths,
-                    );
-                }
-            }
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe {
-            aarch64_kernels::classify_frame_disp16_neon(disp_block, out_modes, out_disp_lengths);
-        }
-    }
+    dispatch_tiered_kernel!(
+        classify_frame_disp16_avx512,
+        classify_frame_disp16_avx2,
+        classify_frame_disp16_sse2,
+        classify_frame_disp16_neon,
+        disp_block,
+        out_modes,
+        out_disp_lengths
+    );
 }
 
-/// Classifies 16 `(base_code, disp)` pairs for ordinary pointer memory into
-/// ModRM `mode` (`0`, `1`, or `2`), displacement byte count (`0`, `1`, or `4`),
-/// and `has_sib` (`0` or `1`, true iff `base & 7 == 4`) in SIMD.
 #[inline(always)]
 fn classify_pointer_displacements16(
     base_block: &[u8; 16],
@@ -616,64 +443,19 @@ fn classify_pointer_displacements16(
     out_disp_lengths: &mut [u8; 16],
     out_has_sib: &mut [u8; 16],
 ) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        match detect_x86_tier() {
-            X86SimdTier::Avx512 => {
-                // SAFETY: AVX-512 F/BW/VL verified by `detect_x86_tier`.
-                unsafe {
-                    x86_64_kernels::classify_ptr_disp16_avx512(
-                        base_block,
-                        disp_block,
-                        out_modes,
-                        out_disp_lengths,
-                        out_has_sib,
-                    );
-                }
-            }
-            X86SimdTier::Avx2 => {
-                // SAFETY: AVX2 verified by `detect_x86_tier`.
-                unsafe {
-                    x86_64_kernels::classify_ptr_disp16_avx2(
-                        base_block,
-                        disp_block,
-                        out_modes,
-                        out_disp_lengths,
-                        out_has_sib,
-                    );
-                }
-            }
-            X86SimdTier::Sse2 => {
-                // SAFETY: SSE2 is mandatory on x86-64.
-                unsafe {
-                    x86_64_kernels::classify_ptr_disp16_sse2(
-                        base_block,
-                        disp_block,
-                        out_modes,
-                        out_disp_lengths,
-                        out_has_sib,
-                    );
-                }
-            }
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe {
-            aarch64_kernels::classify_ptr_disp16_neon(
-                base_block,
-                disp_block,
-                out_modes,
-                out_disp_lengths,
-                out_has_sib,
-            );
-        }
-    }
+    dispatch_tiered_kernel!(
+        classify_ptr_disp16_avx512,
+        classify_ptr_disp16_avx2,
+        classify_ptr_disp16_sse2,
+        classify_ptr_disp16_neon,
+        base_block,
+        disp_block,
+        out_modes,
+        out_disp_lengths,
+        out_has_sib
+    );
 }
 
-/// Computes 16-lane packed 4-byte headers `[rex, opcode, modrm, 0x24]` and
-/// instruction lengths (`4`, `5`, or `8`) for 64-bit frame operations in SIMD.
 #[inline(always)]
 fn pack_frame64_chunk16(
     opcode: u8,
@@ -682,88 +464,216 @@ fn pack_frame64_chunk16(
     out_headers: &mut [u32; 16],
     out_lengths: &mut [u8; 16],
 ) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        match detect_x86_tier() {
-            X86SimdTier::Avx512 => {
-                // SAFETY: AVX-512 F/BW/VL verified by `detect_x86_tier`.
-                unsafe {
-                    x86_64_kernels::pack_frame64_chunk16_avx512(
-                        opcode,
-                        register_block,
-                        disp_block,
-                        out_headers,
-                        out_lengths,
-                    );
-                }
-            }
-            X86SimdTier::Avx2 => {
-                // SAFETY: AVX2 verified by `detect_x86_tier`.
-                unsafe {
-                    x86_64_kernels::pack_frame64_chunk16_avx2(
-                        opcode,
-                        register_block,
-                        disp_block,
-                        out_headers,
-                        out_lengths,
-                    );
-                }
-            }
-            X86SimdTier::Sse2 => {
-                // SAFETY: SSE2 is mandatory on x86-64.
-                unsafe {
-                    x86_64_kernels::pack_frame64_chunk16_sse2(
-                        opcode,
-                        register_block,
-                        disp_block,
-                        out_headers,
-                        out_lengths,
-                    );
-                }
-            }
-        }
+    dispatch_tiered_kernel!(
+        pack_frame64_chunk16_avx512,
+        pack_frame64_chunk16_avx2,
+        pack_frame64_chunk16_sse2,
+        pack_frame64_chunk16_neon,
+        opcode,
+        register_block,
+        disp_block,
+        out_headers,
+        out_lengths
+    );
+}
+
+#[inline(always)]
+fn classify_imm64_chunk16(imm_block: &[u64; 16], out_classes: &mut [u8; 16]) {
+    dispatch_tiered_kernel!(
+        classify_imm64_chunk16_avx512,
+        classify_imm64_chunk16_avx2,
+        classify_imm64_chunk16_sse2,
+        classify_imm64_chunk16_neon,
+        imm_block,
+        out_classes
+    );
+}
+
+// --- Shared chunk-emission scaffolding ---
+
+#[inline(always)]
+fn load_chunk16<T: Copy + Default>(
+    slice: &[T],
+    chunk_start: usize,
+    active_lanes: usize,
+) -> [T; 16] {
+    let mut block = [T::default(); 16];
+    block[..active_lanes].copy_from_slice(&slice[chunk_start..chunk_start + active_lanes]);
+    block
+}
+
+/// Reserves `total * max_stride + tail_padding`, drives `emit_chunk` over every
+/// 16-lane chunk, and sets the final initialized length to the ending cursor.
+///
+/// SAFETY contract for callers: each chunk callback may write up to
+/// `max_stride + tail_padding` bytes beyond `*cursor` per lane and must advance
+/// `*cursor` only over initialized bytes.
+#[inline(always)]
+fn run_batch_chunks(
+    total: usize,
+    max_stride: usize,
+    tail_padding: usize,
+    out_bytes: &mut Vec<u8>,
+    out_offsets: &mut [u32],
+    out_lengths: &mut [u16],
+    mut emit_chunk: impl FnMut(usize, usize, *mut u8, &mut usize, &mut [u32], &mut [u16]),
+) {
+    debug_assert_eq!(out_offsets.len(), total);
+    debug_assert_eq!(out_lengths.len(), total);
+    if total == 0 {
+        return;
     }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe {
-            aarch64_kernels::pack_frame64_chunk16_neon(
-                opcode,
-                register_block,
-                disp_block,
-                out_headers,
-                out_lengths,
-            );
+    out_bytes.reserve(total * max_stride + tail_padding);
+    let mut cursor = out_bytes.len();
+    let out_ptr = out_bytes.as_mut_ptr();
+    let mut chunk_start = 0usize;
+    while chunk_start < total {
+        let active_lanes = (total - chunk_start).min(16);
+        emit_chunk(
+            chunk_start,
+            active_lanes,
+            out_ptr,
+            &mut cursor,
+            out_offsets,
+            out_lengths,
+        );
+        chunk_start += active_lanes;
+    }
+    // SAFETY: Every byte in `0..cursor` was written by advancing non-overlapping lane stores.
+    unsafe {
+        out_bytes.set_len(cursor);
+    }
+}
+
+#[inline(always)]
+unsafe fn write_lane_u32(
+    out_ptr: *mut u8,
+    cursor: &mut usize,
+    out_offsets: &mut [u32],
+    out_lengths: &mut [u16],
+    row_slot: usize,
+    packed: u32,
+    byte_count: usize,
+) {
+    out_offsets[row_slot] = *cursor as u32;
+    out_lengths[row_slot] = byte_count as u16;
+    // SAFETY: Caller reserved at least 4 bytes at `*cursor`.
+    unsafe {
+        std::ptr::write_unaligned(out_ptr.add(*cursor).cast::<u32>(), packed.to_le());
+    }
+    *cursor += byte_count;
+}
+
+#[inline(always)]
+unsafe fn write_lane_u64(
+    out_ptr: *mut u8,
+    cursor: &mut usize,
+    out_offsets: &mut [u32],
+    out_lengths: &mut [u16],
+    row_slot: usize,
+    word: u64,
+    byte_count: usize,
+) {
+    out_offsets[row_slot] = *cursor as u32;
+    out_lengths[row_slot] = byte_count as u16;
+    // SAFETY: Caller reserved at least 8 bytes at `*cursor`.
+    unsafe {
+        std::ptr::write_unaligned(out_ptr.add(*cursor).cast::<u64>(), word.to_le());
+    }
+    *cursor += byte_count;
+}
+
+#[derive(Clone, Copy)]
+enum NarrowKind {
+    Load32,
+    Load16,
+    Load8,
+    Store32,
+    Store16,
+    Store8,
+}
+
+impl From<FrameNarrowForm> for NarrowKind {
+    #[inline(always)]
+    fn from(form: FrameNarrowForm) -> Self {
+        match form {
+            FrameNarrowForm::Load32 => Self::Load32,
+            FrameNarrowForm::Load16 => Self::Load16,
+            FrameNarrowForm::Load8 => Self::Load8,
+            FrameNarrowForm::Store32 => Self::Store32,
+            FrameNarrowForm::Store16 => Self::Store16,
+            FrameNarrowForm::Store8 => Self::Store8,
         }
     }
 }
 
-/// Classifies 16 `u64` immediates into `MaterializeI64` sub-encoding tags:
-/// `0` = zero-extended `u32`, `1` = sign-extended negative `i32`, `2` = full `u64`.
-#[inline(always)]
-fn classify_imm64_chunk16(imm_block: &[u64; 16], out_classes: &mut [u8; 16]) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        match detect_x86_tier() {
-            X86SimdTier::Avx512 => {
-                // SAFETY: AVX-512 F/BW/VL verified by `detect_x86_tier`.
-                unsafe { x86_64_kernels::classify_imm64_chunk16_avx512(imm_block, out_classes) }
-            }
-            X86SimdTier::Avx2 => {
-                // SAFETY: AVX2 verified by `detect_x86_tier`.
-                unsafe { x86_64_kernels::classify_imm64_chunk16_avx2(imm_block, out_classes) }
-            }
-            X86SimdTier::Sse2 => {
-                // SAFETY: SSE2 is mandatory on x86-64.
-                unsafe { x86_64_kernels::classify_imm64_chunk16_sse2(imm_block, out_classes) }
-            }
+impl From<OrdinaryMemNarrowForm> for NarrowKind {
+    #[inline(always)]
+    fn from(form: OrdinaryMemNarrowForm) -> Self {
+        match form {
+            OrdinaryMemNarrowForm::Load32 => Self::Load32,
+            OrdinaryMemNarrowForm::Load16 => Self::Load16,
+            OrdinaryMemNarrowForm::Load8 => Self::Load8,
+            OrdinaryMemNarrowForm::Store32 => Self::Store32,
+            OrdinaryMemNarrowForm::Store16 => Self::Store16,
+            OrdinaryMemNarrowForm::Store8 => Self::Store8,
         }
     }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // SAFETY: NEON is mandatory on AArch64.
-        unsafe { aarch64_kernels::classify_imm64_chunk16_neon(imm_block, out_classes) }
+}
+
+#[inline(always)]
+fn build_narrow_memory_instruction(
+    kind: NarrowKind,
+    register_code: u8,
+    base_code: u8,
+    mode: u8,
+    has_sib: bool,
+    displacement: i32,
+    disp_length: u8,
+) -> ([u8; 16], usize) {
+    let mut instruction_buf = [0u8; 16];
+    let mut position = 0usize;
+    if matches!(kind, NarrowKind::Store16) {
+        instruction_buf[position] = 0x66;
+        position += 1;
     }
+    let rex_byte = 0x40u8 | ((register_code >> 3) << 2) | (base_code >> 3);
+    if rex_byte != 0x40 || (matches!(kind, NarrowKind::Store8) && register_code >= 4) {
+        instruction_buf[position] = rex_byte;
+        position += 1;
+    }
+    match kind {
+        NarrowKind::Load8 => {
+            instruction_buf[position] = 0x0f;
+            instruction_buf[position + 1] = 0xb6;
+            position += 2;
+        }
+        NarrowKind::Load16 => {
+            instruction_buf[position] = 0x0f;
+            instruction_buf[position + 1] = 0xb7;
+            position += 2;
+        }
+        NarrowKind::Load32 => {
+            instruction_buf[position] = 0x8b;
+            position += 1;
+        }
+        NarrowKind::Store8 => {
+            instruction_buf[position] = 0x88;
+            position += 1;
+        }
+        NarrowKind::Store16 | NarrowKind::Store32 => {
+            instruction_buf[position] = 0x89;
+            position += 1;
+        }
+    }
+    instruction_buf[position] = (mode << 6) | ((register_code & 7) << 3) | (base_code & 7);
+    position += 1;
+    if has_sib {
+        instruction_buf[position] = 0x24;
+        position += 1;
+    }
+    instruction_buf[position..position + 4].copy_from_slice(&displacement.to_le_bytes());
+    (instruction_buf, position + usize::from(disp_length))
 }
 
 // --- Public 16-wide batch instruction encoders ---
@@ -778,53 +688,45 @@ pub fn encode_copy_i64_batch(
 ) {
     let total = source_codes.len();
     debug_assert_eq!(destination_codes.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 3 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut rex_block = [0u8; 16];
     let mut modrm_block = [0u8; 16];
     let mut length_block = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut src_block = [0u8; 16];
-        let mut dst_block = [0u8; 16];
-        src_block[..active_lanes]
-            .copy_from_slice(&source_codes[chunk_start..chunk_start + active_lanes]);
-        dst_block[..active_lanes]
-            .copy_from_slice(&destination_codes[chunk_start..chunk_start + active_lanes]);
-        compute_copy_i64_chunk16(
-            &src_block,
-            &dst_block,
-            &mut rex_block,
-            &mut modrm_block,
-            &mut length_block,
-        );
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let byte_count = length_block[lane] as usize;
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            let packed =
-                u32::from(rex_block[lane]) | (0x89u32 << 8) | (u32::from(modrm_block[lane]) << 16);
-            // SAFETY: `out_bytes` has at least `cursor + 4 <= total * 3 + 8` bytes reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u32>(), packed.to_le());
+    run_batch_chunks(
+        total,
+        3,
+        8,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let src_block = load_chunk16(source_codes, chunk_start, active_lanes);
+            let dst_block = load_chunk16(destination_codes, chunk_start, active_lanes);
+            compute_copy_i64_chunk16(
+                &src_block,
+                &dst_block,
+                &mut rex_block,
+                &mut modrm_block,
+                &mut length_block,
+            );
+            for lane in 0..active_lanes {
+                let packed = u32::from(rex_block[lane])
+                    | (0x89u32 << 8)
+                    | (u32::from(modrm_block[lane]) << 16);
+                // SAFETY: `total * 3 + 8` bytes reserved.
+                unsafe {
+                    write_lane_u32(
+                        out_ptr,
+                        cursor,
+                        offsets,
+                        lengths,
+                        chunk_start + lane,
+                        packed,
+                        usize::from(length_block[lane]),
+                    );
+                }
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: All bytes in `0..cursor` were initialized by the non-overlapping advancing writes.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes 64-bit RSP-relative frame operations (`FrameAddress` = `0x8d`,
@@ -839,45 +741,42 @@ pub fn encode_frame64_batch(
 ) {
     let total = register_codes.len();
     debug_assert_eq!(displacements.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 8 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut headers = [0u32; 16];
-    let mut lengths = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut reg_block = [0u8; 16];
-        let mut disp_block = [0i32; 16];
-        reg_block[..active_lanes]
-            .copy_from_slice(&register_codes[chunk_start..chunk_start + active_lanes]);
-        disp_block[..active_lanes]
-            .copy_from_slice(&displacements[chunk_start..chunk_start + active_lanes]);
-        pack_frame64_chunk16(opcode, &reg_block, &disp_block, &mut headers, &mut lengths);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let byte_count = lengths[lane] as usize;
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            let word = u64::from(headers[lane]) | (u64::from(disp_block[lane] as u32) << 32);
-            // SAFETY: `out_bytes` has at least `cursor + 8 <= start + total * 8 + 8` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u64>(), word.to_le());
+    let mut length_block = [0u8; 16];
+    run_batch_chunks(
+        total,
+        8,
+        8,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let reg_block = load_chunk16(register_codes, chunk_start, active_lanes);
+            let disp_block = load_chunk16(displacements, chunk_start, active_lanes);
+            pack_frame64_chunk16(
+                opcode,
+                &reg_block,
+                &disp_block,
+                &mut headers,
+                &mut length_block,
+            );
+            for lane in 0..active_lanes {
+                let word = u64::from(headers[lane]) | (u64::from(disp_block[lane] as u32) << 32);
+                // SAFETY: `total * 8 + 8` bytes reserved.
+                unsafe {
+                    write_lane_u64(
+                        out_ptr,
+                        cursor,
+                        offsets,
+                        lengths,
+                        chunk_start + lane,
+                        word,
+                        usize::from(length_block[lane]),
+                    );
+                }
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes `PackedLoad128Frame` (`is_load = true`, `movups xmm, [rsp+d]`)
@@ -893,53 +792,156 @@ pub fn encode_frame_packed128_batch(
 ) {
     let total = xmm_codes.len();
     debug_assert_eq!(displacements.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
     let opcode = if is_load { 0x10u32 } else { 0x11u32 };
-    out_bytes.reserve(total * 9 + 16);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut modes = [0u8; 16];
     let mut disp_lengths = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut disp_block = [0i32; 16];
-        disp_block[..active_lanes]
-            .copy_from_slice(&displacements[chunk_start..chunk_start + active_lanes]);
-        classify_frame_displacements16(&disp_block, &mut modes, &mut disp_lengths);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let xmm_code = xmm_codes[row_slot];
-            let has_rex = (xmm_code >> 3) & 1;
-            let modrm = (modes[lane] << 6) | ((xmm_code & 7) << 3) | 4;
-            let body_header = 0x0fu32 | (opcode << 8) | (u32::from(modrm) << 16) | (0x24u32 << 24);
-            let body = u64::from(body_header) | (u64::from(disp_block[lane] as u32) << 32);
-            let (low_word, high_byte) = if has_rex != 0 {
-                (0x44u64 | (body << 8), (body >> 56) as u8)
-            } else {
-                (body, 0u8)
-            };
-            let byte_count = 4usize + usize::from(has_rex) + usize::from(disp_lengths[lane]);
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 9 <= start + total * 9 + 16` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u64>(), low_word.to_le());
-                *out_ptr.add(cursor + 8) = high_byte;
+    run_batch_chunks(
+        total,
+        9,
+        16,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let disp_block = load_chunk16(displacements, chunk_start, active_lanes);
+            classify_frame_displacements16(&disp_block, &mut modes, &mut disp_lengths);
+            for lane in 0..active_lanes {
+                let row_slot = chunk_start + lane;
+                let xmm_code = xmm_codes[row_slot];
+                let has_rex = (xmm_code >> 3) & 1;
+                let modrm = (modes[lane] << 6) | ((xmm_code & 7) << 3) | 4;
+                let body_header =
+                    0x0fu32 | (opcode << 8) | (u32::from(modrm) << 16) | (0x24u32 << 24);
+                let body = u64::from(body_header) | (u64::from(disp_block[lane] as u32) << 32);
+                let (low_word, high_byte) = if has_rex != 0 {
+                    (0x44u64 | (body << 8), (body >> 56) as u8)
+                } else {
+                    (body, 0u8)
+                };
+                let byte_count = 4usize + usize::from(has_rex) + usize::from(disp_lengths[lane]);
+                offsets[row_slot] = *cursor as u32;
+                lengths[row_slot] = byte_count as u16;
+                // SAFETY: `total * 9 + 16` bytes reserved.
+                unsafe {
+                    std::ptr::write_unaligned(out_ptr.add(*cursor).cast::<u64>(), low_word.to_le());
+                    *out_ptr.add(*cursor + 8) = high_byte;
+                }
+                *cursor += byte_count;
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
+        },
+    );
+}
+
+fn encode_narrow_memory_batch(
+    kind: NarrowKind,
+    base_codes: Option<&[u8]>,
+    register_codes: &[u8],
+    displacements: &[i32],
+    out_bytes: &mut Vec<u8>,
+    out_offsets: &mut [u32],
+    out_lengths: &mut [u16],
+) {
+    let total = register_codes.len();
+    debug_assert_eq!(displacements.len(), total);
+    if let Some(bases) = base_codes {
+        debug_assert_eq!(bases.len(), total);
     }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+    let mut modes = [0u8; 16];
+    let mut disp_lengths = [0u8; 16];
+    let mut has_sib = [1u8; 16];
+    run_batch_chunks(
+        total,
+        9,
+        16,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let disp_block = load_chunk16(displacements, chunk_start, active_lanes);
+            let base_block = if let Some(bases) = base_codes {
+                let loaded = load_chunk16(bases, chunk_start, active_lanes);
+                classify_pointer_displacements16(
+                    &loaded,
+                    &disp_block,
+                    &mut modes,
+                    &mut disp_lengths,
+                    &mut has_sib,
+                );
+                loaded
+            } else {
+                classify_frame_displacements16(&disp_block, &mut modes, &mut disp_lengths);
+                [4u8; 16]
+            };
+            for lane in 0..active_lanes {
+                let row_slot = chunk_start + lane;
+                let (instruction_buf, byte_count) = build_narrow_memory_instruction(
+                    kind,
+                    register_codes[row_slot],
+                    base_block[lane],
+                    modes[lane],
+                    has_sib[lane] != 0,
+                    disp_block[lane],
+                    disp_lengths[lane],
+                );
+                offsets[row_slot] = *cursor as u32;
+                lengths[row_slot] = byte_count as u16;
+                // SAFETY: `total * 9 + 16` bytes reserved.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        instruction_buf.as_ptr(),
+                        out_ptr.add(*cursor),
+                        16,
+                    );
+                }
+                *cursor += byte_count;
+            }
+        },
+    );
+}
+
+fn encode_rr64_fixed3_batch(
+    opcode: u8,
+    reg_codes: &[u8],
+    rm_codes: &[u8],
+    out_bytes: &mut Vec<u8>,
+    out_offsets: &mut [u32],
+    out_lengths: &mut [u16],
+) {
+    let total = reg_codes.len();
+    debug_assert_eq!(rm_codes.len(), total);
+    let opcode_shifted = u32::from(opcode) << 8;
+    let mut rex_block = [0u8; 16];
+    let mut modrm_block = [0u8; 16];
+    run_batch_chunks(
+        total,
+        3,
+        8,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let reg_block = load_chunk16(reg_codes, chunk_start, active_lanes);
+            let rm_block = load_chunk16(rm_codes, chunk_start, active_lanes);
+            compute_rr64_chunk16(&reg_block, &rm_block, &mut rex_block, &mut modrm_block);
+            for lane in 0..active_lanes {
+                let packed = u32::from(rex_block[lane])
+                    | opcode_shifted
+                    | (u32::from(modrm_block[lane]) << 16);
+                // SAFETY: `total * 3 + 8` bytes reserved.
+                unsafe {
+                    write_lane_u32(
+                        out_ptr,
+                        cursor,
+                        offsets,
+                        lengths,
+                        chunk_start + lane,
+                        packed,
+                        3,
+                    );
+                }
+            }
+        },
+    );
 }
 
 /// Batch-encodes narrow RSP-relative frame loads and stores (`alignment == 1`).
@@ -951,86 +953,15 @@ pub fn encode_frame_narrow_batch(
     out_offsets: &mut [u32],
     out_lengths: &mut [u16],
 ) {
-    let total = register_codes.len();
-    debug_assert_eq!(displacements.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 9 + 16);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
-    let mut modes = [0u8; 16];
-    let mut disp_lengths = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut disp_block = [0i32; 16];
-        disp_block[..active_lanes]
-            .copy_from_slice(&displacements[chunk_start..chunk_start + active_lanes]);
-        classify_frame_displacements16(&disp_block, &mut modes, &mut disp_lengths);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let reg = register_codes[row_slot];
-            let modrm = (modes[lane] << 6) | ((reg & 7) << 3) | 4;
-            let disp_len = usize::from(disp_lengths[lane]);
-            let disp_bytes = disp_block[lane].to_le_bytes();
-            let mut instruction_buf = [0u8; 16];
-            let mut pos = 0usize;
-            if matches!(form, FrameNarrowForm::Store16) {
-                instruction_buf[pos] = 0x66;
-                pos += 1;
-            }
-            let rex_byte = 0x40 | ((reg >> 3) << 2);
-            if rex_byte != 0x40 || (matches!(form, FrameNarrowForm::Store8) && reg >= 4) {
-                instruction_buf[pos] = rex_byte;
-                pos += 1;
-            }
-            match form {
-                FrameNarrowForm::Load8 => {
-                    instruction_buf[pos] = 0x0f;
-                    instruction_buf[pos + 1] = 0xb6;
-                    pos += 2;
-                }
-                FrameNarrowForm::Load16 => {
-                    instruction_buf[pos] = 0x0f;
-                    instruction_buf[pos + 1] = 0xb7;
-                    pos += 2;
-                }
-                FrameNarrowForm::Load32 => {
-                    instruction_buf[pos] = 0x8b;
-                    pos += 1;
-                }
-                FrameNarrowForm::Store8 => {
-                    instruction_buf[pos] = 0x88;
-                    pos += 1;
-                }
-                FrameNarrowForm::Store16 | FrameNarrowForm::Store32 => {
-                    instruction_buf[pos] = 0x89;
-                    pos += 1;
-                }
-            }
-            instruction_buf[pos] = modrm;
-            instruction_buf[pos + 1] = 0x24;
-            pos += 2;
-            instruction_buf[pos..pos + 4].copy_from_slice(&disp_bytes);
-            let byte_count = pos + disp_len;
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 16 <= start + total * 9 + 16` reserved.
-            unsafe {
-                std::ptr::copy_nonoverlapping(instruction_buf.as_ptr(), out_ptr.add(cursor), 16);
-            }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+    encode_narrow_memory_batch(
+        NarrowKind::from(form),
+        None,
+        register_codes,
+        displacements,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+    );
 }
 
 /// Batch-encodes `MaterializeI64` (`alternative.variant == 1`: `xor r32, r32`).
@@ -1040,48 +971,40 @@ pub fn encode_materialize_i64_zero_batch(
     out_offsets: &mut [u32],
     out_lengths: &mut [u16],
 ) {
-    let total = register_codes.len();
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 3 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut rex_block = [0u8; 16];
     let mut modrm_block = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut reg_block = [0u8; 16];
-        reg_block[..active_lanes]
-            .copy_from_slice(&register_codes[chunk_start..chunk_start + active_lanes]);
-        compute_rr64_chunk16(&reg_block, &reg_block, &mut rex_block, &mut modrm_block);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let reg = reg_block[lane];
-            let modrm = modrm_block[lane];
-            let (packed, byte_count) = if reg >= 8 {
-                (0x45u32 | (0x31u32 << 8) | (u32::from(modrm) << 16), 3usize)
-            } else {
-                (0x31u32 | (u32::from(modrm) << 8), 2usize)
-            };
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 4 <= start + total * 3 + 8` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u32>(), packed.to_le());
+    run_batch_chunks(
+        register_codes.len(),
+        3,
+        8,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let reg_block = load_chunk16(register_codes, chunk_start, active_lanes);
+            compute_rr64_chunk16(&reg_block, &reg_block, &mut rex_block, &mut modrm_block);
+            for lane in 0..active_lanes {
+                let modrm = modrm_block[lane];
+                let (packed, byte_count) = if reg_block[lane] >= 8 {
+                    (0x45u32 | (0x31u32 << 8) | (u32::from(modrm) << 16), 3usize)
+                } else {
+                    (0x31u32 | (u32::from(modrm) << 8), 2usize)
+                };
+                // SAFETY: `total * 3 + 8` bytes reserved.
+                unsafe {
+                    write_lane_u32(
+                        out_ptr,
+                        cursor,
+                        offsets,
+                        lengths,
+                        chunk_start + lane,
+                        packed,
+                        byte_count,
+                    );
+                }
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes `MaterializeI64` (`alternative.variant == 0`).
@@ -1094,71 +1017,70 @@ pub fn encode_materialize_i64_imm_batch(
 ) {
     let total = register_codes.len();
     debug_assert_eq!(immediates.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 10 + 16);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut classes = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut imm_block = [0u64; 16];
-        imm_block[..active_lanes]
-            .copy_from_slice(&immediates[chunk_start..chunk_start + active_lanes]);
-        classify_imm64_chunk16(&imm_block, &mut classes);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let reg = register_codes[row_slot];
-            let bits = imm_block[lane];
-            let (low_word, high_word, byte_count): (u64, u16, usize) = match classes[lane] {
-                0 => {
-                    let low32 = bits as u32;
-                    if reg >= 8 {
-                        let word = 0x41u64
-                            | (u64::from(0xb8u8 | (reg & 7)) << 8)
-                            | (u64::from(low32) << 16);
-                        (word, 0, 6)
-                    } else {
-                        let word = u64::from(0xb8u8 | (reg & 7)) | (u64::from(low32) << 8);
-                        (word, 0, 5)
+    run_batch_chunks(
+        total,
+        10,
+        16,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let imm_block = load_chunk16(immediates, chunk_start, active_lanes);
+            classify_imm64_chunk16(&imm_block, &mut classes);
+            for lane in 0..active_lanes {
+                let row_slot = chunk_start + lane;
+                let register_code = register_codes[row_slot];
+                let bits = imm_block[lane];
+                let (low_word, high_word, byte_count): (u64, u16, usize) = match classes[lane] {
+                    0 => {
+                        let low32 = bits as u32;
+                        if register_code >= 8 {
+                            (
+                                0x41u64
+                                    | (u64::from(0xb8u8 | (register_code & 7)) << 8)
+                                    | (u64::from(low32) << 16),
+                                0,
+                                6,
+                            )
+                        } else {
+                            (
+                                u64::from(0xb8u8 | (register_code & 7)) | (u64::from(low32) << 8),
+                                0,
+                                5,
+                            )
+                        }
                     }
+                    1 => (
+                        u64::from(0x48u8 | (register_code >> 3))
+                            | (0xc7u64 << 8)
+                            | (u64::from(0xc0u8 | (register_code & 7)) << 16)
+                            | (u64::from(bits as u32) << 24),
+                        0,
+                        7,
+                    ),
+                    _ => (
+                        u64::from(0x48u8 | (register_code >> 3))
+                            | (u64::from(0xb8u8 | (register_code & 7)) << 8)
+                            | (bits << 16),
+                        (bits >> 48) as u16,
+                        10,
+                    ),
+                };
+                offsets[row_slot] = *cursor as u32;
+                lengths[row_slot] = byte_count as u16;
+                // SAFETY: `total * 10 + 16` bytes reserved.
+                unsafe {
+                    std::ptr::write_unaligned(out_ptr.add(*cursor).cast::<u64>(), low_word.to_le());
+                    std::ptr::write_unaligned(
+                        out_ptr.add(*cursor + 8).cast::<u16>(),
+                        high_word.to_le(),
+                    );
                 }
-                1 => {
-                    let low32 = bits as u32;
-                    let word = u64::from(0x48u8 | (reg >> 3))
-                        | (0xc7u64 << 8)
-                        | (u64::from(0xc0u8 | (reg & 7)) << 16)
-                        | (u64::from(low32) << 24);
-                    (word, 0, 7)
-                }
-                _ => {
-                    let word = u64::from(0x48u8 | (reg >> 3))
-                        | (u64::from(0xb8u8 | (reg & 7)) << 8)
-                        | (bits << 16);
-                    let tail = (bits >> 48) as u16;
-                    (word, tail, 10)
-                }
-            };
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 10 <= start + total * 10 + 16` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u64>(), low_word.to_le());
-                std::ptr::write_unaligned(out_ptr.add(cursor + 8).cast::<u16>(), high_word.to_le());
+                *cursor += byte_count;
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes 64-bit ordinary pointer memory operations (`Load64` = `0x8b`,
@@ -1175,69 +1097,51 @@ pub fn encode_ordinary_mem64_batch(
     let total = base_codes.len();
     debug_assert_eq!(reg_codes.len(), total);
     debug_assert_eq!(displacements.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 8 + 16);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut modes = [0u8; 16];
     let mut disp_lengths = [0u8; 16];
     let mut has_sib = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut base_block = [0u8; 16];
-        let mut disp_block = [0i32; 16];
-        base_block[..active_lanes]
-            .copy_from_slice(&base_codes[chunk_start..chunk_start + active_lanes]);
-        disp_block[..active_lanes]
-            .copy_from_slice(&displacements[chunk_start..chunk_start + active_lanes]);
-        classify_pointer_displacements16(
-            &base_block,
-            &disp_block,
-            &mut modes,
-            &mut disp_lengths,
-            &mut has_sib,
-        );
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let base = base_block[lane];
-            let reg = reg_codes[row_slot];
-            let rex_byte = 0x48u8 | ((reg >> 3) << 2) | (base >> 3);
-            let modrm = (modes[lane] << 6) | ((reg & 7) << 3) | (base & 7);
-            let sib = has_sib[lane];
-            let disp_u32 = disp_block[lane] as u32;
-            let word = if sib != 0 {
-                u64::from(rex_byte)
-                    | (u64::from(opcode) << 8)
-                    | (u64::from(modrm) << 16)
-                    | (0x24u64 << 24)
-                    | (u64::from(disp_u32) << 32)
-            } else {
-                u64::from(rex_byte)
-                    | (u64::from(opcode) << 8)
-                    | (u64::from(modrm) << 16)
-                    | (u64::from(disp_u32) << 24)
-            };
-            let byte_count = 3usize + usize::from(sib) + usize::from(disp_lengths[lane]);
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 8 <= start + total * 8 + 16` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u64>(), word.to_le());
+    run_batch_chunks(
+        total,
+        8,
+        16,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let base_block = load_chunk16(base_codes, chunk_start, active_lanes);
+            let disp_block = load_chunk16(displacements, chunk_start, active_lanes);
+            classify_pointer_displacements16(
+                &base_block,
+                &disp_block,
+                &mut modes,
+                &mut disp_lengths,
+                &mut has_sib,
+            );
+            for lane in 0..active_lanes {
+                let row_slot = chunk_start + lane;
+                let base = base_block[lane];
+                let register_code = reg_codes[row_slot];
+                let rex_byte = 0x48u8 | ((register_code >> 3) << 2) | (base >> 3);
+                let modrm = (modes[lane] << 6) | ((register_code & 7) << 3) | (base & 7);
+                let sib = has_sib[lane];
+                let disp_u32 = disp_block[lane] as u32;
+                let prefix =
+                    u64::from(rex_byte) | (u64::from(opcode) << 8) | (u64::from(modrm) << 16);
+                let word = if sib != 0 {
+                    prefix | (0x24u64 << 24) | (u64::from(disp_u32) << 32)
+                } else {
+                    prefix | (u64::from(disp_u32) << 24)
+                };
+                let byte_count = 3usize + usize::from(sib) + usize::from(disp_lengths[lane]);
+                // SAFETY: `total * 8 + 16` bytes reserved.
+                unsafe {
+                    write_lane_u64(
+                        out_ptr, cursor, offsets, lengths, row_slot, word, byte_count,
+                    );
+                }
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes narrow ordinary pointer memory operations (`Load32`, `Load16`,
@@ -1251,101 +1155,15 @@ pub fn encode_ordinary_mem_narrow_batch(
     out_offsets: &mut [u32],
     out_lengths: &mut [u16],
 ) {
-    let total = base_codes.len();
-    debug_assert_eq!(reg_codes.len(), total);
-    debug_assert_eq!(displacements.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 9 + 16);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
-    let mut modes = [0u8; 16];
-    let mut disp_lengths = [0u8; 16];
-    let mut has_sib = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut base_block = [0u8; 16];
-        let mut disp_block = [0i32; 16];
-        base_block[..active_lanes]
-            .copy_from_slice(&base_codes[chunk_start..chunk_start + active_lanes]);
-        disp_block[..active_lanes]
-            .copy_from_slice(&displacements[chunk_start..chunk_start + active_lanes]);
-        classify_pointer_displacements16(
-            &base_block,
-            &disp_block,
-            &mut modes,
-            &mut disp_lengths,
-            &mut has_sib,
-        );
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let base = base_block[lane];
-            let reg = reg_codes[row_slot];
-            let modrm = (modes[lane] << 6) | ((reg & 7) << 3) | (base & 7);
-            let disp_len = usize::from(disp_lengths[lane]);
-            let disp_bytes = disp_block[lane].to_le_bytes();
-            let mut instruction_buf = [0u8; 16];
-            let mut pos = 0usize;
-            if matches!(form, OrdinaryMemNarrowForm::Store16) {
-                instruction_buf[pos] = 0x66;
-                pos += 1;
-            }
-            let rex_byte = 0x40u8 | ((reg >> 3) << 2) | (base >> 3);
-            if rex_byte != 0x40 || (matches!(form, OrdinaryMemNarrowForm::Store8) && reg >= 4) {
-                instruction_buf[pos] = rex_byte;
-                pos += 1;
-            }
-            match form {
-                OrdinaryMemNarrowForm::Load8 => {
-                    instruction_buf[pos] = 0x0f;
-                    instruction_buf[pos + 1] = 0xb6;
-                    pos += 2;
-                }
-                OrdinaryMemNarrowForm::Load16 => {
-                    instruction_buf[pos] = 0x0f;
-                    instruction_buf[pos + 1] = 0xb7;
-                    pos += 2;
-                }
-                OrdinaryMemNarrowForm::Load32 => {
-                    instruction_buf[pos] = 0x8b;
-                    pos += 1;
-                }
-                OrdinaryMemNarrowForm::Store8 => {
-                    instruction_buf[pos] = 0x88;
-                    pos += 1;
-                }
-                OrdinaryMemNarrowForm::Store16 | OrdinaryMemNarrowForm::Store32 => {
-                    instruction_buf[pos] = 0x89;
-                    pos += 1;
-                }
-            }
-            instruction_buf[pos] = modrm;
-            pos += 1;
-            if has_sib[lane] != 0 {
-                instruction_buf[pos] = 0x24;
-                pos += 1;
-            }
-            instruction_buf[pos..pos + 4].copy_from_slice(&disp_bytes);
-            let byte_count = pos + disp_len;
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 16 <= start + total * 9 + 16` reserved.
-            unsafe {
-                std::ptr::copy_nonoverlapping(instruction_buf.as_ptr(), out_ptr.add(cursor), 16);
-            }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+    encode_narrow_memory_batch(
+        NarrowKind::from(form),
+        Some(base_codes),
+        reg_codes,
+        displacements,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+    );
 }
 
 /// Batch-encodes `CompareI64Zero` (`test reg, reg`, 3 bytes each).
@@ -1355,43 +1173,14 @@ pub fn encode_compare_zero_batch(
     out_offsets: &mut [u32],
     out_lengths: &mut [u16],
 ) {
-    let total = register_codes.len();
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 3 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
-    let mut rex_block = [0u8; 16];
-    let mut modrm_block = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut reg_block = [0u8; 16];
-        reg_block[..active_lanes]
-            .copy_from_slice(&register_codes[chunk_start..chunk_start + active_lanes]);
-        compute_rr64_chunk16(&reg_block, &reg_block, &mut rex_block, &mut modrm_block);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let packed =
-                u32::from(rex_block[lane]) | (0x85u32 << 8) | (u32::from(modrm_block[lane]) << 16);
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = 3;
-            // SAFETY: `out_bytes` has at least `cursor + 4 <= start + total * 3 + 8` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u32>(), packed.to_le());
-            }
-            cursor += 3;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+    encode_rr64_fixed3_batch(
+        0x85,
+        register_codes,
+        register_codes,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+    );
 }
 
 /// Batch-encodes `CompareI64` (`cmp left, right` = `39 /r` with `reg = right, rm = left`, 3 bytes each).
@@ -1402,47 +1191,14 @@ pub fn encode_compare_reg_batch(
     out_offsets: &mut [u32],
     out_lengths: &mut [u16],
 ) {
-    let total = left_codes.len();
-    debug_assert_eq!(right_codes.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 3 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
-    let mut rex_block = [0u8; 16];
-    let mut modrm_block = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut left_block = [0u8; 16];
-        let mut right_block = [0u8; 16];
-        left_block[..active_lanes]
-            .copy_from_slice(&left_codes[chunk_start..chunk_start + active_lanes]);
-        right_block[..active_lanes]
-            .copy_from_slice(&right_codes[chunk_start..chunk_start + active_lanes]);
-        compute_rr64_chunk16(&right_block, &left_block, &mut rex_block, &mut modrm_block);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let packed =
-                u32::from(rex_block[lane]) | (0x39u32 << 8) | (u32::from(modrm_block[lane]) << 16);
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = 3;
-            // SAFETY: `out_bytes` has at least `cursor + 4 <= start + total * 3 + 8` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u32>(), packed.to_le());
-            }
-            cursor += 3;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+    encode_rr64_fixed3_batch(
+        0x39,
+        right_codes,
+        left_codes,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+    );
 }
 
 /// Batch-encodes `CompareI64Immediate` (`test r, r` for `0`, `cmp r, imm8`, or `cmp r, imm32`).
@@ -1455,75 +1211,56 @@ pub fn encode_compare_imm_batch(
 ) {
     let total = register_codes.len();
     debug_assert_eq!(immediates.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 7 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut modes = [0u8; 16];
     let mut disp_lengths = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut imm_block = [0i32; 16];
-        imm_block[..active_lanes]
-            .copy_from_slice(&immediates[chunk_start..chunk_start + active_lanes]);
-        // Reuses the 16-wide SIMD classifier: mode 0 == zero, mode 1 == fits i8, mode 2 == i32.
-        classify_frame_displacements16(&imm_block, &mut modes, &mut disp_lengths);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let reg = register_codes[row_slot];
-            let imm = imm_block[lane];
-            let (word, byte_count): (u64, usize) = match modes[lane] {
-                0 => {
-                    let rex_byte = 0x48u8 | ((reg >> 3) << 2) | (reg >> 3);
-                    let modrm = 0xc0u8 | ((reg & 7) << 3) | (reg & 7);
-                    (
-                        u64::from(rex_byte) | (0x85u64 << 8) | (u64::from(modrm) << 16),
-                        3,
-                    )
-                }
-                1 => {
-                    let rex_byte = 0x48u8 | (reg >> 3);
-                    let modrm = 0xf8u8 | (reg & 7);
-                    (
-                        u64::from(rex_byte)
+    run_batch_chunks(
+        total,
+        7,
+        8,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let imm_block = load_chunk16(immediates, chunk_start, active_lanes);
+            // Reuses the 16-wide SIMD classifier: mode 0 == zero, mode 1 == fits i8, mode 2 == i32.
+            classify_frame_displacements16(&imm_block, &mut modes, &mut disp_lengths);
+            for lane in 0..active_lanes {
+                let row_slot = chunk_start + lane;
+                let register_code = register_codes[row_slot];
+                let immediate = imm_block[lane];
+                let (word, byte_count): (u64, usize) = match modes[lane] {
+                    0 => {
+                        let rex_byte = 0x48u8 | ((register_code >> 3) << 2) | (register_code >> 3);
+                        let modrm = 0xc0u8 | ((register_code & 7) << 3) | (register_code & 7);
+                        (
+                            u64::from(rex_byte) | (0x85u64 << 8) | (u64::from(modrm) << 16),
+                            3,
+                        )
+                    }
+                    1 => (
+                        u64::from(0x48u8 | (register_code >> 3))
                             | (0x83u64 << 8)
-                            | (u64::from(modrm) << 16)
-                            | (u64::from((imm as i8) as u8) << 24),
+                            | (u64::from(0xf8u8 | (register_code & 7)) << 16)
+                            | (u64::from((immediate as i8) as u8) << 24),
                         4,
-                    )
-                }
-                _ => {
-                    let rex_byte = 0x48u8 | (reg >> 3);
-                    let modrm = 0xf8u8 | (reg & 7);
-                    (
-                        u64::from(rex_byte)
+                    ),
+                    _ => (
+                        u64::from(0x48u8 | (register_code >> 3))
                             | (0x81u64 << 8)
-                            | (u64::from(modrm) << 16)
-                            | (u64::from(imm as u32) << 24),
+                            | (u64::from(0xf8u8 | (register_code & 7)) << 16)
+                            | (u64::from(immediate as u32) << 24),
                         7,
-                    )
+                    ),
+                };
+                // SAFETY: `total * 7 + 8` bytes reserved.
+                unsafe {
+                    write_lane_u64(
+                        out_ptr, cursor, offsets, lengths, row_slot, word, byte_count,
+                    );
                 }
-            };
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = byte_count as u16;
-            // SAFETY: `out_bytes` has at least `cursor + 8 <= start + total * 7 + 8` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u64>(), word.to_le());
             }
-            cursor += byte_count;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes `ImageAddress` (`lea reg, [rip + 0]`, 7 bytes each).
@@ -1533,45 +1270,37 @@ pub fn encode_image_address_batch(
     out_offsets: &mut [u32],
     out_lengths: &mut [u16],
 ) {
-    let total = register_codes.len();
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
-    out_bytes.reserve(total * 7 + 8);
-    let mut cursor = out_bytes.len();
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut rex_block = [0u8; 16];
     let mut modrm_block = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut reg_block = [0u8; 16];
-        let zero_block = [0u8; 16];
-        reg_block[..active_lanes]
-            .copy_from_slice(&register_codes[chunk_start..chunk_start + active_lanes]);
-        compute_rr64_chunk16(&reg_block, &zero_block, &mut rex_block, &mut modrm_block);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let rex_byte = rex_block[lane];
-            let modrm = (modrm_block[lane] & 0x38) | 0x05;
-            let word = u64::from(rex_byte) | (0x8du64 << 8) | (u64::from(modrm) << 16);
-            out_offsets[row_slot] = cursor as u32;
-            out_lengths[row_slot] = 7;
-            // SAFETY: `out_bytes` has at least `cursor + 8 <= start + total * 7 + 8` reserved.
-            unsafe {
-                std::ptr::write_unaligned(out_ptr.add(cursor).cast::<u64>(), word.to_le());
+    let zero_block = [0u8; 16];
+    run_batch_chunks(
+        register_codes.len(),
+        7,
+        8,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let reg_block = load_chunk16(register_codes, chunk_start, active_lanes);
+            compute_rr64_chunk16(&reg_block, &zero_block, &mut rex_block, &mut modrm_block);
+            for lane in 0..active_lanes {
+                let modrm = (modrm_block[lane] & 0x38) | 0x05;
+                let word = u64::from(rex_block[lane]) | (0x8du64 << 8) | (u64::from(modrm) << 16);
+                // SAFETY: `total * 7 + 8` bytes reserved.
+                unsafe {
+                    write_lane_u64(
+                        out_ptr,
+                        cursor,
+                        offsets,
+                        lengths,
+                        chunk_start + lane,
+                        word,
+                        7,
+                    );
+                }
             }
-            cursor += 7;
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: Bytes `0..cursor` are fully initialized.
-    unsafe {
-        out_bytes.set_len(cursor);
-    }
+        },
+    );
 }
 
 /// Batch-encodes ordinary returns (`ret`, 1 byte `0xc3` each).
@@ -1594,30 +1323,32 @@ pub fn encode_return_batch(
     }
 }
 
-// Pre-baked constant 60-byte `CopyBytes` template; variable register bytes are
-// stamped directly per lane from SIMD-computed arrays with zero heap allocation.
-const COPY_BYTES_TEMPLATE: [u8; 60] = [
+// Shared 49-byte word + byte tail for both `CopyBytes` (starting at byte 11) and
+// `VectorCopyBytes` (starting at byte 45).
+const COPY_TAIL_TEMPLATE: [u8; 49] = [
+    0x48, 0x8b, 0x44, 0x00, 0xf8, // mov scratch, [source + cursor - 8] (0..5)
+    0x48, 0x89, 0x44, 0x00, 0xf8, // mov [destination + cursor - 8], scratch (5..10)
+    0x48, 0x83, 0xc0, 8, // add cursor, 8 (10..14)
+    0x72, 5, // jc word_done (14..16)
+    0x48, 0x39, 0xc0, // cmp cursor, count (16..19)
+    0x76, 0xeb, // jbe word_loop (19..21)
+    0x48, 0x83, 0xe8, 8, // sub cursor, 8 (21..25)
+    0x48, 0x39, 0xc0, // cmp cursor, count (25..28)
+    0x73, 19, // jae done (28..30)
+    0x48, 0x0f, 0xb6, 0x44, 0x00, 0, // movzx scratch, [source + cursor + 0] (30..36)
+    0x40, 0x88, 0x44, 0x00, 0, // mov [destination + cursor + 0], scratch_b (36..41)
+    0x48, 0xff, 0xc0, // inc cursor (41..44)
+    0x48, 0x39, 0xc0, // cmp cursor, count (44..47)
+    0x72, 0xed, // jb byte_loop (47..49)
+];
+
+const COPY_SCALAR_HEAD_TEMPLATE: [u8; 11] = [
     0x40, 0xb8, 8, 0, 0, 0, // mov cursor32, 8 (0..6)
     0x48, 0x39, 0xc0, // cmp cursor, count (6..9)
     0x77, 21, // ja word_done (9..11)
-    0x48, 0x8b, 0x44, 0x00, 0xf8, // mov scratch, [source + cursor - 8] (11..16)
-    0x48, 0x89, 0x44, 0x00, 0xf8, // mov [destination + cursor - 8], scratch (16..21)
-    0x48, 0x83, 0xc0, 8, // add cursor, 8 (21..25)
-    0x72, 5, // jc word_done (25..27)
-    0x48, 0x39, 0xc0, // cmp cursor, count (27..30)
-    0x76, 0xeb, // jbe word_loop (30..32)
-    0x48, 0x83, 0xe8, 8, // sub cursor, 8 (32..36)
-    0x48, 0x39, 0xc0, // cmp cursor, count (36..39)
-    0x73, 19, // jae done (39..41)
-    0x48, 0x0f, 0xb6, 0x44, 0x00, 0, // movzx scratch, [source + cursor + 0] (41..47)
-    0x40, 0x88, 0x44, 0x00, 0, // mov [destination + cursor + 0], scratch_b (47..52)
-    0x48, 0xff, 0xc0, // inc cursor (52..55)
-    0x48, 0x39, 0xc0, // cmp cursor, count (55..58)
-    0x72, 0xed, // jb byte_loop (58..60)
 ];
 
-// Pre-baked constant 94-byte `VectorCopyBytes` template.
-const VECTOR_COPY_BYTES_TEMPLATE: [u8; 94] = [
+const COPY_VECTOR_HEAD_TEMPLATE: [u8; 45] = [
     0x40, 0xb8, 32, 0, 0, 0, // mov cursor32, 32 (0..6)
     0x48, 0x39, 0xc0, // cmp cursor, count (6..9)
     0x77, 25, // ja vec_done (9..11)
@@ -1631,21 +1362,49 @@ const VECTOR_COPY_BYTES_TEMPLATE: [u8; 94] = [
     0x48, 0x83, 0xe8, 24, // sub cursor, 24 (36..40)
     0x48, 0x39, 0xc0, // cmp cursor, count (40..43)
     0x77, 21, // ja word_done (43..45)
-    0x48, 0x8b, 0x44, 0x00, 0xf8, // mov scratch, [source + cursor - 8] (45..50)
-    0x48, 0x89, 0x44, 0x00, 0xf8, // mov [destination + cursor - 8], scratch (50..55)
-    0x48, 0x83, 0xc0, 8, // add cursor, 8 (55..59)
-    0x72, 5, // jc word_done (59..61)
-    0x48, 0x39, 0xc0, // cmp cursor, count (61..64)
-    0x76, 0xeb, // jbe word_loop (64..66)
-    0x48, 0x83, 0xe8, 8, // sub cursor, 8 (66..70)
-    0x48, 0x39, 0xc0, // cmp cursor, count (70..73)
-    0x73, 19, // jae done (73..75)
-    0x48, 0x0f, 0xb6, 0x44, 0x00, 0, // movzx scratch, [source + cursor + 0] (75..81)
-    0x40, 0x88, 0x44, 0x00, 0, // mov [destination + cursor + 0], scratch_b (81..86)
-    0x48, 0xff, 0xc0, // inc cursor (86..89)
-    0x48, 0x39, 0xc0, // cmp cursor, count (89..92)
-    0x72, 0xed, // jb byte_loop (92..94)
 ];
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn patch_copy_tail(
+    tail: &mut [u8],
+    rex_src: u8,
+    rex_dst: u8,
+    rex_dst_byte: u8,
+    rex_cursor64: u8,
+    modrm_scratch_sib: u8,
+    modrm_cursor_add: u8,
+    modrm_cursor_sub: u8,
+    src_sib: u8,
+    dst_sib: u8,
+    cmp_rex: u8,
+    cmp_modrm: u8,
+) {
+    tail[0] = rex_src;
+    tail[2] = modrm_scratch_sib;
+    tail[3] = src_sib;
+    tail[5] = rex_dst;
+    tail[7] = modrm_scratch_sib;
+    tail[8] = dst_sib;
+    tail[10] = rex_cursor64;
+    tail[12] = modrm_cursor_add;
+    tail[16] = cmp_rex;
+    tail[18] = cmp_modrm;
+    tail[21] = rex_cursor64;
+    tail[23] = modrm_cursor_sub;
+    tail[25] = cmp_rex;
+    tail[27] = cmp_modrm;
+    tail[30] = rex_src;
+    tail[33] = modrm_scratch_sib;
+    tail[34] = src_sib;
+    tail[36] = rex_dst_byte;
+    tail[38] = modrm_scratch_sib;
+    tail[39] = dst_sib;
+    tail[41] = rex_cursor64;
+    tail[43] = modrm_cursor_add;
+    tail[44] = cmp_rex;
+    tail[46] = cmp_modrm;
+}
 
 /// Batch-encodes `CopyBytes` (60B) or `VectorCopyBytes` (94B) straight into
 /// `out_bytes` using SIMD-computed register patch bytes and constant templates.
@@ -1666,151 +1425,197 @@ pub fn encode_copy_bytes_batch(
     debug_assert_eq!(count_codes.len(), total);
     debug_assert_eq!(cursor_codes.len(), total);
     debug_assert_eq!(scratch_codes.len(), total);
-    debug_assert_eq!(out_offsets.len(), total);
-    debug_assert_eq!(out_lengths.len(), total);
-    if total == 0 {
-        return;
-    }
     let stride = if is_vector { 94usize } else { 60usize };
-    let base = out_bytes.len();
-    out_bytes.reserve(total * stride);
-    let out_ptr = out_bytes.as_mut_ptr();
-    let mut chunk_start = 0usize;
     let mut cmp_rex = [0u8; 16];
     let mut cmp_modrm = [0u8; 16];
-
-    while chunk_start < total {
-        let active_lanes = (total - chunk_start).min(16);
-        let mut count_block = [0u8; 16];
-        let mut cursor_block = [0u8; 16];
-        count_block[..active_lanes]
-            .copy_from_slice(&count_codes[chunk_start..chunk_start + active_lanes]);
-        cursor_block[..active_lanes]
-            .copy_from_slice(&cursor_codes[chunk_start..chunk_start + active_lanes]);
-        compute_rr64_chunk16(&count_block, &cursor_block, &mut cmp_rex, &mut cmp_modrm);
-        for lane in 0..active_lanes {
-            let row_slot = chunk_start + lane;
-            let source = source_codes[row_slot];
-            let destination = destination_codes[row_slot];
-            let cursor_reg = cursor_block[lane];
-            let scratch = scratch_codes[row_slot];
-            let cursor_hi = cursor_reg >> 3;
-            let cursor_lo = cursor_reg & 7;
-            let scratch_hi = scratch >> 3;
-            let scratch_lo = scratch & 7;
-            let src_sib = (cursor_lo << 3) | (source & 7);
-            let dst_sib = (cursor_lo << 3) | (destination & 7);
-            let rex_cursor64 = 0x48 | cursor_hi;
-            let rex_cursor32 = 0x40 | cursor_hi;
-            let rex_src = 0x48 | (scratch_hi << 2) | (cursor_hi << 1) | (source >> 3);
-            let rex_dst = 0x48 | (scratch_hi << 2) | (cursor_hi << 1) | (destination >> 3);
-            let rex_dst_byte = 0x40 | (scratch_hi << 2) | (cursor_hi << 1) | (destination >> 3);
-            let modrm_scratch_sib = 0x44 | (scratch_lo << 3);
-            let modrm_cursor_add = 0xc0 | cursor_lo;
-            let modrm_cursor_sub = 0xe8 | cursor_lo;
-            let c_rex = cmp_rex[lane];
-            let c_modrm = cmp_modrm[lane];
-            let offset = base + row_slot * stride;
-            out_offsets[row_slot] = offset as u32;
-            out_lengths[row_slot] = stride as u16;
-            if is_vector {
-                let mut block = VECTOR_COPY_BYTES_TEMPLATE;
-                let src_vex1 = 0x81 | (u8::from(cursor_hi == 0) << 6) | (u8::from(source < 8) << 5);
-                let dst_vex1 =
-                    0x81 | (u8::from(cursor_hi == 0) << 6) | (u8::from(destination < 8) << 5);
-                block[0] = rex_cursor32;
+    run_batch_chunks(
+        total,
+        stride,
+        0,
+        out_bytes,
+        out_offsets,
+        out_lengths,
+        |chunk_start, active_lanes, out_ptr, cursor, offsets, lengths| {
+            let count_block = load_chunk16(count_codes, chunk_start, active_lanes);
+            let cursor_block = load_chunk16(cursor_codes, chunk_start, active_lanes);
+            compute_rr64_chunk16(&count_block, &cursor_block, &mut cmp_rex, &mut cmp_modrm);
+            for lane in 0..active_lanes {
+                let row_slot = chunk_start + lane;
+                let source = source_codes[row_slot];
+                let destination = destination_codes[row_slot];
+                let cursor_reg = cursor_block[lane];
+                let scratch = scratch_codes[row_slot];
+                let cursor_hi = cursor_reg >> 3;
+                let cursor_lo = cursor_reg & 7;
+                let scratch_hi = scratch >> 3;
+                let src_sib = (cursor_lo << 3) | (source & 7);
+                let dst_sib = (cursor_lo << 3) | (destination & 7);
+                let rex_cursor64 = 0x48 | cursor_hi;
+                let rex_src = 0x48 | (scratch_hi << 2) | (cursor_hi << 1) | (source >> 3);
+                let rex_dst = 0x48 | (scratch_hi << 2) | (cursor_hi << 1) | (destination >> 3);
+                let rex_dst_byte = 0x40 | (scratch_hi << 2) | (cursor_hi << 1) | (destination >> 3);
+                let modrm_scratch_sib = 0x44 | ((scratch & 7) << 3);
+                let modrm_cursor_add = 0xc0 | cursor_lo;
+                let modrm_cursor_sub = 0xe8 | cursor_lo;
+                let c_rex = cmp_rex[lane];
+                let c_modrm = cmp_modrm[lane];
+                let mut block = [0u8; 94];
+                let tail_start = if is_vector {
+                    block[..45].copy_from_slice(&COPY_VECTOR_HEAD_TEMPLATE);
+                    block[12] =
+                        0x81 | (u8::from(cursor_hi == 0) << 6) | (u8::from(source < 8) << 5);
+                    block[16] = src_sib;
+                    block[19] =
+                        0x81 | (u8::from(cursor_hi == 0) << 6) | (u8::from(destination < 8) << 5);
+                    block[23] = dst_sib;
+                    block[25] = rex_cursor64;
+                    block[27] = modrm_cursor_add;
+                    block[31] = c_rex;
+                    block[33] = c_modrm;
+                    block[36] = rex_cursor64;
+                    block[38] = modrm_cursor_sub;
+                    block[40] = c_rex;
+                    block[42] = c_modrm;
+                    45
+                } else {
+                    block[..11].copy_from_slice(&COPY_SCALAR_HEAD_TEMPLATE);
+                    11
+                };
+                block[0] = 0x40 | cursor_hi;
                 block[1] = 0xb8 | cursor_lo;
                 block[6] = c_rex;
                 block[8] = c_modrm;
-                block[12] = src_vex1;
-                block[16] = src_sib;
-                block[19] = dst_vex1;
-                block[23] = dst_sib;
-                block[25] = rex_cursor64;
-                block[27] = modrm_cursor_add;
-                block[31] = c_rex;
-                block[33] = c_modrm;
-                block[36] = rex_cursor64;
-                block[38] = modrm_cursor_sub;
-                block[40] = c_rex;
-                block[42] = c_modrm;
-                block[45] = rex_src;
-                block[47] = modrm_scratch_sib;
-                block[48] = src_sib;
-                block[50] = rex_dst;
-                block[52] = modrm_scratch_sib;
-                block[53] = dst_sib;
-                block[55] = rex_cursor64;
-                block[57] = modrm_cursor_add;
-                block[61] = c_rex;
-                block[63] = c_modrm;
-                block[66] = rex_cursor64;
-                block[68] = modrm_cursor_sub;
-                block[70] = c_rex;
-                block[72] = c_modrm;
-                block[75] = rex_src;
-                block[78] = modrm_scratch_sib;
-                block[79] = src_sib;
-                block[81] = rex_dst_byte;
-                block[83] = modrm_scratch_sib;
-                block[84] = dst_sib;
-                block[86] = rex_cursor64;
-                block[88] = modrm_cursor_add;
-                block[89] = c_rex;
-                block[91] = c_modrm;
-                // SAFETY: `out_bytes` has `base + total * 94` capacity reserved.
+                block[tail_start..tail_start + 49].copy_from_slice(&COPY_TAIL_TEMPLATE);
+                patch_copy_tail(
+                    &mut block[tail_start..tail_start + 49],
+                    rex_src,
+                    rex_dst,
+                    rex_dst_byte,
+                    rex_cursor64,
+                    modrm_scratch_sib,
+                    modrm_cursor_add,
+                    modrm_cursor_sub,
+                    src_sib,
+                    dst_sib,
+                    c_rex,
+                    c_modrm,
+                );
+                offsets[row_slot] = *cursor as u32;
+                lengths[row_slot] = stride as u16;
+                // SAFETY: `total * stride` bytes reserved.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(block.as_ptr(), out_ptr.add(offset), 94);
+                    std::ptr::copy_nonoverlapping(block.as_ptr(), out_ptr.add(*cursor), stride);
                 }
-            } else {
-                let mut block = COPY_BYTES_TEMPLATE;
-                block[0] = rex_cursor32;
-                block[1] = 0xb8 | cursor_lo;
-                block[6] = c_rex;
-                block[8] = c_modrm;
-                block[11] = rex_src;
-                block[13] = modrm_scratch_sib;
-                block[14] = src_sib;
-                block[16] = rex_dst;
-                block[18] = modrm_scratch_sib;
-                block[19] = dst_sib;
-                block[21] = rex_cursor64;
-                block[23] = modrm_cursor_add;
-                block[27] = c_rex;
-                block[29] = c_modrm;
-                block[32] = rex_cursor64;
-                block[34] = modrm_cursor_sub;
-                block[36] = c_rex;
-                block[38] = c_modrm;
-                block[41] = rex_src;
-                block[44] = modrm_scratch_sib;
-                block[45] = src_sib;
-                block[47] = rex_dst_byte;
-                block[49] = modrm_scratch_sib;
-                block[50] = dst_sib;
-                block[52] = rex_cursor64;
-                block[54] = modrm_cursor_add;
-                block[55] = c_rex;
-                block[57] = c_modrm;
-                // SAFETY: `out_bytes` has `base + total * 60` capacity reserved.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(block.as_ptr(), out_ptr.add(offset), 60);
-                }
+                *cursor += stride;
             }
-        }
-        chunk_start += active_lanes;
-    }
-    // SAFETY: All `total * stride` bytes were written starting at `base`.
-    unsafe {
-        out_bytes.set_len(base + total * stride);
-    }
+        },
+    );
 }
 
 // --- x86-64 SIMD implementations (AVX-512 / AVX2 / SSE2) ---
 
+macro_rules! load_padded_u16_triple {
+    ($load:ident, $width:expr, $actual:expr, $min:expr, $max:expr, $index:expr, $active:expr) => {{
+        if $active == $width {
+            unsafe {
+                (
+                    $load($actual.as_ptr().add($index).cast()),
+                    $load($min.as_ptr().add($index).cast()),
+                    $load($max.as_ptr().add($index).cast()),
+                )
+            }
+        } else {
+            let mut act_pad = [0u16; $width];
+            let mut min_pad = [0u16; $width];
+            let mut max_pad = [0u16; $width];
+            act_pad[..$active].copy_from_slice(&$actual[$index..$index + $active]);
+            min_pad[..$active].copy_from_slice(&$min[$index..$index + $active]);
+            max_pad[..$active].copy_from_slice(&$max[$index..$index + $active]);
+            unsafe {
+                (
+                    $load(act_pad.as_ptr().cast()),
+                    $load(min_pad.as_ptr().cast()),
+                    $load(max_pad.as_ptr().cast()),
+                )
+            }
+        }
+    }};
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86_64_kernels {
     use std::arch::x86_64::*;
+
+    #[inline(always)]
+    fn write_imm64_mask_classes(
+        out_classes: &mut [u8; 16],
+        offset: usize,
+        lanes: usize,
+        is_u32: u8,
+        is_sext32: u8,
+    ) {
+        for lane in 0..lanes {
+            let bit = 1u8 << lane;
+            out_classes[offset + lane] = if (is_u32 & bit) != 0 {
+                0
+            } else if (is_sext32 & bit) != 0 {
+                1
+            } else {
+                2
+            };
+        }
+    }
+
+    macro_rules! define_validate_sizes_biased {
+        (
+            $name:ident,
+            feature = $feature:literal,
+            width = $width:expr,
+            set1 = $set1:ident,
+            load = $load:ident,
+            xor = $xor:ident,
+            cmpgt = $cmpgt:ident,
+            or = $or:ident,
+            movemask = $movemask:ident
+        ) => {
+            #[target_feature(enable = $feature)]
+            pub(super) unsafe fn $name(actual: &[u16], min: &[u16], max: &[u16]) -> Option<usize> {
+                let total = actual.len();
+                let bias = $set1(i16::MIN);
+                let mut index = 0usize;
+                while index < total {
+                    let active = (total - index).min($width);
+                    let (actual_vec, min_vec, max_vec) =
+                        load_padded_u16_triple!($load, $width, actual, min, max, index, active);
+                    let act_signed = $xor(actual_vec, bias);
+                    let mismatch = $or(
+                        $cmpgt($xor(min_vec, bias), act_signed),
+                        $cmpgt(act_signed, $xor(max_vec, bias)),
+                    );
+                    let byte_mask = $movemask(mismatch) as u32;
+                    if byte_mask != 0 {
+                        return Some(index + (byte_mask.trailing_zeros() as usize) / 2);
+                    }
+                    index += active;
+                }
+                None
+            }
+        };
+    }
+
+    macro_rules! store_i32_lanes_as_u8 {
+        ($store:ident, $width:expr, $offset:expr, $(($vec:expr, $out:expr)),+ $(,)?) => {{
+            $(
+                let mut lane_values = [0i32; $width];
+                unsafe {
+                    $store(lane_values.as_mut_ptr().cast(), $vec);
+                }
+                for lane in 0..$width {
+                    $out[$offset + lane] = lane_values[lane] as u8;
+                }
+            )+
+        }};
+    }
 
     #[target_feature(enable = "avx512f,avx512bw,avx512vl")]
     pub(super) unsafe fn validate_sizes_avx512(
@@ -1822,32 +1627,10 @@ mod x86_64_kernels {
         let mut index = 0usize;
         while index < total {
             let active = (total - index).min(16);
-            let (actual_vec, min_vec, max_vec) = if active == 16 {
-                unsafe {
-                    (
-                        _mm256_loadu_si256(actual.as_ptr().add(index).cast()),
-                        _mm256_loadu_si256(min.as_ptr().add(index).cast()),
-                        _mm256_loadu_si256(max.as_ptr().add(index).cast()),
-                    )
-                }
-            } else {
-                let mut act_pad = [0u16; 16];
-                let mut min_pad = [0u16; 16];
-                let mut max_pad = [0u16; 16];
-                act_pad[..active].copy_from_slice(&actual[index..index + active]);
-                min_pad[..active].copy_from_slice(&min[index..index + active]);
-                max_pad[..active].copy_from_slice(&max[index..index + active]);
-                unsafe {
-                    (
-                        _mm256_loadu_si256(act_pad.as_ptr().cast()),
-                        _mm256_loadu_si256(min_pad.as_ptr().cast()),
-                        _mm256_loadu_si256(max_pad.as_ptr().cast()),
-                    )
-                }
-            };
-            let too_small = _mm256_cmpgt_epu16_mask(min_vec, actual_vec);
-            let too_large = _mm256_cmpgt_epu16_mask(actual_vec, max_vec);
-            let mismatch = too_small | too_large;
+            let (actual_vec, min_vec, max_vec) =
+                load_padded_u16_triple!(_mm256_loadu_si256, 16, actual, min, max, index, active);
+            let mismatch = _mm256_cmpgt_epu16_mask(min_vec, actual_vec)
+                | _mm256_cmpgt_epu16_mask(actual_vec, max_vec);
             if mismatch != 0 {
                 return Some(index + mismatch.trailing_zeros() as usize);
             }
@@ -1856,104 +1639,48 @@ mod x86_64_kernels {
         None
     }
 
-    #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn validate_sizes_avx2(
-        actual: &[u16],
-        min: &[u16],
-        max: &[u16],
-    ) -> Option<usize> {
-        let total = actual.len();
-        let bias = _mm256_set1_epi16(i16::MIN);
-        let mut index = 0usize;
-        while index < total {
-            let active = (total - index).min(16);
-            let (actual_vec, min_vec, max_vec) = if active == 16 {
-                unsafe {
-                    (
-                        _mm256_loadu_si256(actual.as_ptr().add(index).cast()),
-                        _mm256_loadu_si256(min.as_ptr().add(index).cast()),
-                        _mm256_loadu_si256(max.as_ptr().add(index).cast()),
-                    )
-                }
-            } else {
-                let mut act_pad = [0u16; 16];
-                let mut min_pad = [0u16; 16];
-                let mut max_pad = [0u16; 16];
-                act_pad[..active].copy_from_slice(&actual[index..index + active]);
-                min_pad[..active].copy_from_slice(&min[index..index + active]);
-                max_pad[..active].copy_from_slice(&max[index..index + active]);
-                unsafe {
-                    (
-                        _mm256_loadu_si256(act_pad.as_ptr().cast()),
-                        _mm256_loadu_si256(min_pad.as_ptr().cast()),
-                        _mm256_loadu_si256(max_pad.as_ptr().cast()),
-                    )
-                }
-            };
-            let act_signed = _mm256_xor_si256(actual_vec, bias);
-            let min_signed = _mm256_xor_si256(min_vec, bias);
-            let max_signed = _mm256_xor_si256(max_vec, bias);
-            let mismatch = _mm256_or_si256(
-                _mm256_cmpgt_epi16(min_signed, act_signed),
-                _mm256_cmpgt_epi16(act_signed, max_signed),
-            );
-            let byte_mask = _mm256_movemask_epi8(mismatch) as u32;
-            if byte_mask != 0 {
-                return Some(index + (byte_mask.trailing_zeros() as usize) / 2);
-            }
-            index += active;
-        }
-        None
-    }
+    define_validate_sizes_biased!(
+        validate_sizes_avx2,
+        feature = "avx2",
+        width = 16,
+        set1 = _mm256_set1_epi16,
+        load = _mm256_loadu_si256,
+        xor = _mm256_xor_si256,
+        cmpgt = _mm256_cmpgt_epi16,
+        or = _mm256_or_si256,
+        movemask = _mm256_movemask_epi8
+    );
+
+    define_validate_sizes_biased!(
+        validate_sizes_sse2,
+        feature = "sse2",
+        width = 8,
+        set1 = _mm_set1_epi16,
+        load = _mm_loadu_si128,
+        xor = _mm_xor_si128,
+        cmpgt = _mm_cmpgt_epi16,
+        or = _mm_or_si128,
+        movemask = _mm_movemask_epi8
+    );
 
     #[target_feature(enable = "sse2")]
-    pub(super) unsafe fn validate_sizes_sse2(
-        actual: &[u16],
-        min: &[u16],
-        max: &[u16],
-    ) -> Option<usize> {
-        let total = actual.len();
-        let bias = _mm_set1_epi16(i16::MIN);
-        let mut index = 0usize;
-        while index < total {
-            let active = (total - index).min(8);
-            let (actual_vec, min_vec, max_vec) = if active == 8 {
-                unsafe {
-                    (
-                        _mm_loadu_si128(actual.as_ptr().add(index).cast()),
-                        _mm_loadu_si128(min.as_ptr().add(index).cast()),
-                        _mm_loadu_si128(max.as_ptr().add(index).cast()),
-                    )
-                }
-            } else {
-                let mut act_pad = [0u16; 8];
-                let mut min_pad = [0u16; 8];
-                let mut max_pad = [0u16; 8];
-                act_pad[..active].copy_from_slice(&actual[index..index + active]);
-                min_pad[..active].copy_from_slice(&min[index..index + active]);
-                max_pad[..active].copy_from_slice(&max[index..index + active]);
-                unsafe {
-                    (
-                        _mm_loadu_si128(act_pad.as_ptr().cast()),
-                        _mm_loadu_si128(min_pad.as_ptr().cast()),
-                        _mm_loadu_si128(max_pad.as_ptr().cast()),
-                    )
-                }
-            };
-            let act_signed = _mm_xor_si128(actual_vec, bias);
-            let min_signed = _mm_xor_si128(min_vec, bias);
-            let max_signed = _mm_xor_si128(max_vec, bias);
-            let mismatch = _mm_or_si128(
-                _mm_cmpgt_epi16(min_signed, act_signed),
-                _mm_cmpgt_epi16(act_signed, max_signed),
-            );
-            let byte_mask = _mm_movemask_epi8(mismatch) as u32;
-            if byte_mask != 0 {
-                return Some(index + (byte_mask.trailing_zeros() as usize) / 2);
-            }
-            index += active;
-        }
-        None
+    unsafe fn rr64_vecs_sse2(reg: __m128i, rm: __m128i) -> (__m128i, __m128i) {
+        let mask_low3 = _mm_set1_epi8(7);
+        let mask_hi1 = _mm_set1_epi8(1);
+        let reg_hi = _mm_and_si128(_mm_srli_epi16::<3>(reg), mask_hi1);
+        let rm_hi = _mm_and_si128(_mm_srli_epi16::<3>(rm), mask_hi1);
+        let rex = _mm_or_si128(
+            _mm_set1_epi8(0x48),
+            _mm_or_si128(_mm_slli_epi16::<2>(reg_hi), rm_hi),
+        );
+        let modrm = _mm_or_si128(
+            _mm_set1_epi8(0xc0u8 as i8),
+            _mm_or_si128(
+                _mm_slli_epi16::<3>(_mm_and_si128(reg, mask_low3)),
+                _mm_and_si128(rm, mask_low3),
+            ),
+        );
+        (rex, modrm)
     }
 
     #[target_feature(enable = "sse2")]
@@ -1966,22 +1693,8 @@ mod x86_64_kernels {
     ) {
         let src = unsafe { _mm_loadu_si128(source_block.as_ptr().cast()) };
         let dst = unsafe { _mm_loadu_si128(destination_block.as_ptr().cast()) };
-        let mask_low3 = _mm_set1_epi8(7);
-        let mask_hi1 = _mm_set1_epi8(1);
-        let src_hi = _mm_and_si128(_mm_srli_epi16::<3>(src), mask_hi1);
-        let dst_hi = _mm_and_si128(_mm_srli_epi16::<3>(dst), mask_hi1);
-        let rex = _mm_or_si128(
-            _mm_set1_epi8(0x48),
-            _mm_or_si128(_mm_slli_epi16::<2>(src_hi), dst_hi),
-        );
-        let src_lo = _mm_and_si128(src, mask_low3);
-        let dst_lo = _mm_and_si128(dst, mask_low3);
-        let modrm = _mm_or_si128(
-            _mm_set1_epi8(0xc0u8 as i8),
-            _mm_or_si128(_mm_slli_epi16::<3>(src_lo), dst_lo),
-        );
-        let same = _mm_cmpeq_epi8(src, dst);
-        let lengths = _mm_andnot_si128(same, _mm_set1_epi8(3));
+        let (rex, modrm) = unsafe { rr64_vecs_sse2(src, dst) };
+        let lengths = _mm_andnot_si128(_mm_cmpeq_epi8(src, dst), _mm_set1_epi8(3));
         unsafe {
             _mm_storeu_si128(out_rex.as_mut_ptr().cast(), rex);
             _mm_storeu_si128(out_modrm.as_mut_ptr().cast(), modrm);
@@ -1998,20 +1711,7 @@ mod x86_64_kernels {
     ) {
         let reg = unsafe { _mm_loadu_si128(reg_block.as_ptr().cast()) };
         let rm = unsafe { _mm_loadu_si128(rm_block.as_ptr().cast()) };
-        let mask_low3 = _mm_set1_epi8(7);
-        let mask_hi1 = _mm_set1_epi8(1);
-        let reg_hi = _mm_and_si128(_mm_srli_epi16::<3>(reg), mask_hi1);
-        let rm_hi = _mm_and_si128(_mm_srli_epi16::<3>(rm), mask_hi1);
-        let rex = _mm_or_si128(
-            _mm_set1_epi8(0x48),
-            _mm_or_si128(_mm_slli_epi16::<2>(reg_hi), rm_hi),
-        );
-        let reg_lo = _mm_and_si128(reg, mask_low3);
-        let rm_lo = _mm_and_si128(rm, mask_low3);
-        let modrm = _mm_or_si128(
-            _mm_set1_epi8(0xc0u8 as i8),
-            _mm_or_si128(_mm_slli_epi16::<3>(reg_lo), rm_lo),
-        );
+        let (rex, modrm) = unsafe { rr64_vecs_sse2(reg, rm) };
         unsafe {
             _mm_storeu_si128(out_rex.as_mut_ptr().cast(), rex);
             _mm_storeu_si128(out_modrm.as_mut_ptr().cast(), modrm);
@@ -2027,24 +1727,25 @@ mod x86_64_kernels {
         out_lengths: &mut [u8; 16],
     ) {
         let disp = unsafe { _mm512_loadu_si512(disp_block.as_ptr().cast()) };
-        let reg_bytes = unsafe { _mm_loadu_si128(register_block.as_ptr().cast()) };
-        let reg = _mm512_cvtepu8_epi32(reg_bytes);
-
+        let reg = _mm512_cvtepu8_epi32(unsafe { _mm_loadu_si128(register_block.as_ptr().cast()) });
         let zero = _mm512_setzero_si512();
         let is_zero = _mm512_cmpeq_epi32_mask(disp, zero);
         let sext8 = _mm512_srai_epi32::<24>(_mm512_slli_epi32::<24>(disp));
         let is_disp8 = _mm512_cmpeq_epi32_mask(disp, sext8) & !is_zero;
-
-        let mode_after_zero =
-            _mm512_mask_mov_epi32(_mm512_set1_epi32(2), is_disp8, _mm512_set1_epi32(1));
-        let mode = _mm512_mask_mov_epi32(mode_after_zero, is_zero, zero);
-
-        let len_after_zero =
-            _mm512_mask_mov_epi32(_mm512_set1_epi32(8), is_disp8, _mm512_set1_epi32(5));
-        let len32 = _mm512_mask_mov_epi32(len_after_zero, is_zero, _mm512_set1_epi32(4));
-
-        let rex_r = _mm512_slli_epi32::<2>(_mm512_srli_epi32::<3>(reg));
-        let rex = _mm512_or_si512(_mm512_set1_epi32(0x48), rex_r);
+        let mode = _mm512_mask_mov_epi32(
+            _mm512_mask_mov_epi32(_mm512_set1_epi32(2), is_disp8, _mm512_set1_epi32(1)),
+            is_zero,
+            zero,
+        );
+        let len32 = _mm512_mask_mov_epi32(
+            _mm512_mask_mov_epi32(_mm512_set1_epi32(8), is_disp8, _mm512_set1_epi32(5)),
+            is_zero,
+            _mm512_set1_epi32(4),
+        );
+        let rex = _mm512_or_si512(
+            _mm512_set1_epi32(0x48),
+            _mm512_slli_epi32::<2>(_mm512_srli_epi32::<3>(reg)),
+        );
         let reg_low = _mm512_and_si512(reg, _mm512_set1_epi32(7));
         let modrm = _mm512_or_si512(
             _mm512_or_si512(
@@ -2058,7 +1759,6 @@ mod x86_64_kernels {
             _mm512_or_si512(rex, fixed_op_sib),
             _mm512_slli_epi32::<16>(modrm),
         );
-
         unsafe {
             _mm512_storeu_si512(out_headers.as_mut_ptr().cast(), header);
             _mm_storeu_si128(out_lengths.as_mut_ptr().cast(), _mm512_cvtepi32_epi8(len32));
@@ -2076,23 +1776,23 @@ mod x86_64_kernels {
         let zero = _mm256_setzero_si256();
         let fixed_op_sib = _mm256_set1_epi32(((opcode as u32) << 8 | (0x24u32 << 24)) as i32);
         let rex_base = _mm256_set1_epi32(0x48);
-        let seven = _mm256_set1_epi32(7);
-        let four = _mm256_set1_epi32(4);
-        let one = _mm256_set1_epi32(1);
-        let two = _mm256_set1_epi32(2);
-        let five = _mm256_set1_epi32(5);
-        let eight = _mm256_set1_epi32(8);
-
+        let (seven, four, one, two, five, eight) = (
+            _mm256_set1_epi32(7),
+            _mm256_set1_epi32(4),
+            _mm256_set1_epi32(1),
+            _mm256_set1_epi32(2),
+            _mm256_set1_epi32(5),
+            _mm256_set1_epi32(8),
+        );
         for half in 0..2 {
             let offset = half * 8;
             let disp = unsafe { _mm256_loadu_si256(disp_block.as_ptr().add(offset).cast()) };
-            let reg_low8 = unsafe { _mm_loadl_epi64(register_block.as_ptr().add(offset).cast()) };
-            let reg = _mm256_cvtepu8_epi32(reg_low8);
-
+            let reg = _mm256_cvtepu8_epi32(unsafe {
+                _mm_loadl_epi64(register_block.as_ptr().add(offset).cast())
+            });
             let is_zero = _mm256_cmpeq_epi32(disp, zero);
             let sext8 = _mm256_srai_epi32::<24>(_mm256_slli_epi32::<24>(disp));
             let is_disp8 = _mm256_andnot_si256(is_zero, _mm256_cmpeq_epi32(disp, sext8));
-
             let mode = _mm256_blendv_epi8(_mm256_blendv_epi8(two, one, is_disp8), zero, is_zero);
             let len32 =
                 _mm256_blendv_epi8(_mm256_blendv_epi8(eight, five, is_disp8), four, is_zero);
@@ -2109,14 +1809,10 @@ mod x86_64_kernels {
                 _mm256_or_si256(rex, fixed_op_sib),
                 _mm256_slli_epi32::<16>(modrm),
             );
-            let mut len_lanes = [0i32; 8];
             unsafe {
                 _mm256_storeu_si256(out_headers.as_mut_ptr().add(offset).cast(), header);
-                _mm256_storeu_si256(len_lanes.as_mut_ptr().cast(), len32);
             }
-            for lane in 0..8 {
-                out_lengths[offset + lane] = len_lanes[lane] as u8;
-            }
+            store_i32_lanes_as_u8!(_mm256_storeu_si256, 8, offset, (len32, out_lengths));
         }
     }
 
@@ -2131,13 +1827,14 @@ mod x86_64_kernels {
         let zero = _mm_setzero_si128();
         let fixed_op_sib = _mm_set1_epi32(((opcode as u32) << 8 | (0x24u32 << 24)) as i32);
         let rex_base = _mm_set1_epi32(0x48);
-        let seven = _mm_set1_epi32(7);
-        let four = _mm_set1_epi32(4);
-        let one = _mm_set1_epi32(1);
-        let two = _mm_set1_epi32(2);
-        let five = _mm_set1_epi32(5);
-        let eight = _mm_set1_epi32(8);
-
+        let (seven, four, one, two, five, eight) = (
+            _mm_set1_epi32(7),
+            _mm_set1_epi32(4),
+            _mm_set1_epi32(1),
+            _mm_set1_epi32(2),
+            _mm_set1_epi32(5),
+            _mm_set1_epi32(8),
+        );
         for quarter in 0..4 {
             let offset = quarter * 4;
             let disp = unsafe { _mm_loadu_si128(disp_block.as_ptr().add(offset).cast()) };
@@ -2151,7 +1848,6 @@ mod x86_64_kernels {
             let sext8 = _mm_srai_epi32::<24>(_mm_slli_epi32::<24>(disp));
             let is_disp8 = _mm_andnot_si128(is_zero, _mm_cmpeq_epi32(disp, sext8));
             let is_disp32 = _mm_andnot_si128(_mm_or_si128(is_zero, is_disp8), _mm_set1_epi32(-1));
-
             let mode = _mm_or_si128(_mm_and_si128(is_disp8, one), _mm_and_si128(is_disp32, two));
             let len32 = _mm_or_si128(
                 _mm_or_si128(_mm_and_si128(is_zero, four), _mm_and_si128(is_disp8, five)),
@@ -2164,14 +1860,10 @@ mod x86_64_kernels {
                 four,
             );
             let header = _mm_or_si128(_mm_or_si128(rex, fixed_op_sib), _mm_slli_epi32::<16>(modrm));
-            let mut len_lanes = [0i32; 4];
             unsafe {
                 _mm_storeu_si128(out_headers.as_mut_ptr().add(offset).cast(), header);
-                _mm_storeu_si128(len_lanes.as_mut_ptr().cast(), len32);
             }
-            for lane in 0..4 {
-                out_lengths[offset + lane] = len_lanes[lane] as u8;
-            }
+            store_i32_lanes_as_u8!(_mm_storeu_si128, 4, offset, (len32, out_lengths));
         }
     }
 
@@ -2186,7 +1878,6 @@ mod x86_64_kernels {
         let is_zero = _mm512_cmpeq_epi32_mask(disp, zero);
         let sext8 = _mm512_srai_epi32::<24>(_mm512_slli_epi32::<24>(disp));
         let is_disp8 = _mm512_cmpeq_epi32_mask(disp, sext8) & !is_zero;
-
         let mode = _mm512_mask_mov_epi32(
             _mm512_mask_mov_epi32(_mm512_set1_epi32(2), is_disp8, _mm512_set1_epi32(1)),
             is_zero,
@@ -2212,10 +1903,12 @@ mod x86_64_kernels {
         out_modes: &mut [u8; 16],
         out_disp_lengths: &mut [u8; 16],
     ) {
-        let zero = _mm256_setzero_si256();
-        let one = _mm256_set1_epi32(1);
-        let two = _mm256_set1_epi32(2);
-        let four = _mm256_set1_epi32(4);
+        let (zero, one, two, four) = (
+            _mm256_setzero_si256(),
+            _mm256_set1_epi32(1),
+            _mm256_set1_epi32(2),
+            _mm256_set1_epi32(4),
+        );
         for half in 0..2 {
             let offset = half * 8;
             let disp = unsafe { _mm256_loadu_si256(disp_block.as_ptr().add(offset).cast()) };
@@ -2225,16 +1918,13 @@ mod x86_64_kernels {
             let mode = _mm256_blendv_epi8(_mm256_blendv_epi8(two, one, is_disp8), zero, is_zero);
             let disp_len =
                 _mm256_blendv_epi8(_mm256_blendv_epi8(four, one, is_disp8), zero, is_zero);
-            let mut mode_lanes = [0i32; 8];
-            let mut len_lanes = [0i32; 8];
-            unsafe {
-                _mm256_storeu_si256(mode_lanes.as_mut_ptr().cast(), mode);
-                _mm256_storeu_si256(len_lanes.as_mut_ptr().cast(), disp_len);
-            }
-            for lane in 0..8 {
-                out_modes[offset + lane] = mode_lanes[lane] as u8;
-                out_disp_lengths[offset + lane] = len_lanes[lane] as u8;
-            }
+            store_i32_lanes_as_u8!(
+                _mm256_storeu_si256,
+                8,
+                offset,
+                (mode, out_modes),
+                (disp_len, out_disp_lengths)
+            );
         }
     }
 
@@ -2244,11 +1934,13 @@ mod x86_64_kernels {
         out_modes: &mut [u8; 16],
         out_disp_lengths: &mut [u8; 16],
     ) {
-        let zero = _mm_setzero_si128();
-        let one = _mm_set1_epi32(1);
-        let two = _mm_set1_epi32(2);
-        let four = _mm_set1_epi32(4);
-        let all_ones = _mm_set1_epi32(-1);
+        let (zero, one, two, four, all_ones) = (
+            _mm_setzero_si128(),
+            _mm_set1_epi32(1),
+            _mm_set1_epi32(2),
+            _mm_set1_epi32(4),
+            _mm_set1_epi32(-1),
+        );
         for quarter in 0..4 {
             let offset = quarter * 4;
             let disp = unsafe { _mm_loadu_si128(disp_block.as_ptr().add(offset).cast()) };
@@ -2259,16 +1951,13 @@ mod x86_64_kernels {
             let mode = _mm_or_si128(_mm_and_si128(is_disp8, one), _mm_and_si128(is_disp32, two));
             let disp_len =
                 _mm_or_si128(_mm_and_si128(is_disp8, one), _mm_and_si128(is_disp32, four));
-            let mut mode_lanes = [0i32; 4];
-            let mut len_lanes = [0i32; 4];
-            unsafe {
-                _mm_storeu_si128(mode_lanes.as_mut_ptr().cast(), mode);
-                _mm_storeu_si128(len_lanes.as_mut_ptr().cast(), disp_len);
-            }
-            for lane in 0..4 {
-                out_modes[offset + lane] = mode_lanes[lane] as u8;
-                out_disp_lengths[offset + lane] = len_lanes[lane] as u8;
-            }
+            store_i32_lanes_as_u8!(
+                _mm_storeu_si128,
+                4,
+                offset,
+                (mode, out_modes),
+                (disp_len, out_disp_lengths)
+            );
         }
     }
 
@@ -2281,15 +1970,16 @@ mod x86_64_kernels {
         out_has_sib: &mut [u8; 16],
     ) {
         let disp = unsafe { _mm512_loadu_si512(disp_block.as_ptr().cast()) };
-        let base_bytes = unsafe { _mm_loadu_si128(base_block.as_ptr().cast()) };
-        let base_low = _mm512_and_si512(_mm512_cvtepu8_epi32(base_bytes), _mm512_set1_epi32(7));
+        let base_low = _mm512_and_si512(
+            _mm512_cvtepu8_epi32(unsafe { _mm_loadu_si128(base_block.as_ptr().cast()) }),
+            _mm512_set1_epi32(7),
+        );
         let zero = _mm512_setzero_si512();
         let base_is_5 = _mm512_cmpeq_epi32_mask(base_low, _mm512_set1_epi32(5));
         let base_is_4 = _mm512_cmpeq_epi32_mask(base_low, _mm512_set1_epi32(4));
         let is_mode0 = _mm512_cmpeq_epi32_mask(disp, zero) & !base_is_5;
         let sext8 = _mm512_srai_epi32::<24>(_mm512_slli_epi32::<24>(disp));
         let is_disp8 = _mm512_cmpeq_epi32_mask(disp, sext8) & !is_mode0;
-
         let mode = _mm512_mask_mov_epi32(
             _mm512_mask_mov_epi32(_mm512_set1_epi32(2), is_disp8, _mm512_set1_epi32(1)),
             is_mode0,
@@ -2319,40 +2009,40 @@ mod x86_64_kernels {
         out_disp_lengths: &mut [u8; 16],
         out_has_sib: &mut [u8; 16],
     ) {
-        let zero = _mm256_setzero_si256();
-        let one = _mm256_set1_epi32(1);
-        let two = _mm256_set1_epi32(2);
-        let four = _mm256_set1_epi32(4);
-        let five = _mm256_set1_epi32(5);
-        let seven = _mm256_set1_epi32(7);
+        let (zero, one, two, four, five, seven) = (
+            _mm256_setzero_si256(),
+            _mm256_set1_epi32(1),
+            _mm256_set1_epi32(2),
+            _mm256_set1_epi32(4),
+            _mm256_set1_epi32(5),
+            _mm256_set1_epi32(7),
+        );
         for half in 0..2 {
             let offset = half * 8;
             let disp = unsafe { _mm256_loadu_si256(disp_block.as_ptr().add(offset).cast()) };
-            let base_low8 = unsafe { _mm_loadl_epi64(base_block.as_ptr().add(offset).cast()) };
-            let base_low = _mm256_and_si256(_mm256_cvtepu8_epi32(base_low8), seven);
+            let base_low = _mm256_and_si256(
+                _mm256_cvtepu8_epi32(unsafe {
+                    _mm_loadl_epi64(base_block.as_ptr().add(offset).cast())
+                }),
+                seven,
+            );
             let base_is_5 = _mm256_cmpeq_epi32(base_low, five);
             let base_is_4 = _mm256_cmpeq_epi32(base_low, four);
             let is_mode0 = _mm256_andnot_si256(base_is_5, _mm256_cmpeq_epi32(disp, zero));
             let sext8 = _mm256_srai_epi32::<24>(_mm256_slli_epi32::<24>(disp));
             let is_disp8 = _mm256_andnot_si256(is_mode0, _mm256_cmpeq_epi32(disp, sext8));
-
             let mode = _mm256_blendv_epi8(_mm256_blendv_epi8(two, one, is_disp8), zero, is_mode0);
             let disp_len =
                 _mm256_blendv_epi8(_mm256_blendv_epi8(four, one, is_disp8), zero, is_mode0);
             let sib = _mm256_and_si256(base_is_4, one);
-            let mut mode_lanes = [0i32; 8];
-            let mut len_lanes = [0i32; 8];
-            let mut sib_lanes = [0i32; 8];
-            unsafe {
-                _mm256_storeu_si256(mode_lanes.as_mut_ptr().cast(), mode);
-                _mm256_storeu_si256(len_lanes.as_mut_ptr().cast(), disp_len);
-                _mm256_storeu_si256(sib_lanes.as_mut_ptr().cast(), sib);
-            }
-            for lane in 0..8 {
-                out_modes[offset + lane] = mode_lanes[lane] as u8;
-                out_disp_lengths[offset + lane] = len_lanes[lane] as u8;
-                out_has_sib[offset + lane] = sib_lanes[lane] as u8;
-            }
+            store_i32_lanes_as_u8!(
+                _mm256_storeu_si256,
+                8,
+                offset,
+                (mode, out_modes),
+                (disp_len, out_disp_lengths),
+                (sib, out_has_sib)
+            );
         }
     }
 
@@ -2364,12 +2054,14 @@ mod x86_64_kernels {
         out_disp_lengths: &mut [u8; 16],
         out_has_sib: &mut [u8; 16],
     ) {
-        let zero = _mm_setzero_si128();
-        let one = _mm_set1_epi32(1);
-        let two = _mm_set1_epi32(2);
-        let four = _mm_set1_epi32(4);
-        let five = _mm_set1_epi32(5);
-        let all_ones = _mm_set1_epi32(-1);
+        let (zero, one, two, four, five, all_ones) = (
+            _mm_setzero_si128(),
+            _mm_set1_epi32(1),
+            _mm_set1_epi32(2),
+            _mm_set1_epi32(4),
+            _mm_set1_epi32(5),
+            _mm_set1_epi32(-1),
+        );
         for quarter in 0..4 {
             let offset = quarter * 4;
             let disp = unsafe { _mm_loadu_si128(disp_block.as_ptr().add(offset).cast()) };
@@ -2385,24 +2077,18 @@ mod x86_64_kernels {
             let sext8 = _mm_srai_epi32::<24>(_mm_slli_epi32::<24>(disp));
             let is_disp8 = _mm_andnot_si128(is_mode0, _mm_cmpeq_epi32(disp, sext8));
             let is_disp32 = _mm_andnot_si128(_mm_or_si128(is_mode0, is_disp8), all_ones);
-
             let mode = _mm_or_si128(_mm_and_si128(is_disp8, one), _mm_and_si128(is_disp32, two));
             let disp_len =
                 _mm_or_si128(_mm_and_si128(is_disp8, one), _mm_and_si128(is_disp32, four));
             let sib = _mm_and_si128(base_is_4, one);
-            let mut mode_lanes = [0i32; 4];
-            let mut len_lanes = [0i32; 4];
-            let mut sib_lanes = [0i32; 4];
-            unsafe {
-                _mm_storeu_si128(mode_lanes.as_mut_ptr().cast(), mode);
-                _mm_storeu_si128(len_lanes.as_mut_ptr().cast(), disp_len);
-                _mm_storeu_si128(sib_lanes.as_mut_ptr().cast(), sib);
-            }
-            for lane in 0..4 {
-                out_modes[offset + lane] = mode_lanes[lane] as u8;
-                out_disp_lengths[offset + lane] = len_lanes[lane] as u8;
-                out_has_sib[offset + lane] = sib_lanes[lane] as u8;
-            }
+            store_i32_lanes_as_u8!(
+                _mm_storeu_si128,
+                4,
+                offset,
+                (mode, out_modes),
+                (disp_len, out_disp_lengths),
+                (sib, out_has_sib)
+            );
         }
     }
 
@@ -2416,22 +2102,10 @@ mod x86_64_kernels {
         for half in 0..2 {
             let offset = half * 8;
             let values = unsafe { _mm512_loadu_si512(imm_block.as_ptr().add(offset).cast()) };
-            let hi32 = _mm512_srli_epi64::<32>(values);
-            let hi33 = _mm512_srli_epi64::<31>(values);
-            let is_u32 = _mm512_cmpeq_epi64_mask(hi32, zero);
-            let is_sext32 = _mm512_cmpeq_epi64_mask(hi33, neg32_top) & !is_u32;
-            let mut lane_index = 0usize;
-            while lane_index < 8 {
-                let bit = 1u8 << lane_index;
-                out_classes[offset + lane_index] = if (is_u32 & bit) != 0 {
-                    0
-                } else if (is_sext32 & bit) != 0 {
-                    1
-                } else {
-                    2
-                };
-                lane_index += 1;
-            }
+            let is_u32 = _mm512_cmpeq_epi64_mask(_mm512_srli_epi64::<32>(values), zero);
+            let is_sext32 =
+                _mm512_cmpeq_epi64_mask(_mm512_srli_epi64::<31>(values), neg32_top) & !is_u32;
+            write_imm64_mask_classes(out_classes, offset, 8, is_u32, is_sext32);
         }
     }
 
@@ -2445,23 +2119,16 @@ mod x86_64_kernels {
         for quarter in 0..4 {
             let offset = quarter * 4;
             let values = unsafe { _mm256_loadu_si256(imm_block.as_ptr().add(offset).cast()) };
-            let hi32 = _mm256_srli_epi64::<32>(values);
-            let hi33 = _mm256_srli_epi64::<31>(values);
-            let is_u32 =
-                _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(hi32, zero))) as u8;
-            let is_sext32 =
-                _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(hi33, neg32_top))) as u8
-                    & !is_u32;
-            for lane in 0..4 {
-                let bit = 1u8 << lane;
-                out_classes[offset + lane] = if (is_u32 & bit) != 0 {
-                    0
-                } else if (is_sext32 & bit) != 0 {
-                    1
-                } else {
-                    2
-                };
-            }
+            let is_u32 = _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(
+                _mm256_srli_epi64::<32>(values),
+                zero,
+            ))) as u8;
+            let is_sext32 = _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(
+                _mm256_srli_epi64::<31>(values),
+                neg32_top,
+            ))) as u8
+                & !is_u32;
+            write_imm64_mask_classes(out_classes, offset, 4, is_u32, is_sext32);
         }
     }
 
@@ -2475,25 +2142,14 @@ mod x86_64_kernels {
         for pair in 0..8 {
             let offset = pair * 2;
             let values = unsafe { _mm_loadu_si128(imm_block.as_ptr().add(offset).cast()) };
-            let hi32 = _mm_srli_epi64::<32>(values);
-            let hi33 = _mm_srli_epi64::<31>(values);
             // SSE2 lacks `_mm_cmpeq_epi64`; compare 32-bit halves and AND adjacent pairs.
-            let eq_u32_32 = _mm_cmpeq_epi32(hi32, zero);
+            let eq_u32_32 = _mm_cmpeq_epi32(_mm_srli_epi64::<32>(values), zero);
             let eq_u32 = _mm_and_si128(eq_u32_32, _mm_shuffle_epi32::<0xb1>(eq_u32_32));
-            let eq_sext_32 = _mm_cmpeq_epi32(hi33, neg32_top);
+            let eq_sext_32 = _mm_cmpeq_epi32(_mm_srli_epi64::<31>(values), neg32_top);
             let eq_sext = _mm_and_si128(eq_sext_32, _mm_shuffle_epi32::<0xb1>(eq_sext_32));
             let is_u32 = _mm_movemask_pd(_mm_castsi128_pd(eq_u32)) as u8;
             let is_sext32 = _mm_movemask_pd(_mm_castsi128_pd(eq_sext)) as u8 & !is_u32;
-            for lane in 0..2 {
-                let bit = 1u8 << lane;
-                out_classes[offset + lane] = if (is_u32 & bit) != 0 {
-                    0
-                } else if (is_sext32 & bit) != 0 {
-                    1
-                } else {
-                    2
-                };
-            }
+            write_imm64_mask_classes(out_classes, offset, 2, is_u32, is_sext32);
         }
     }
 }
@@ -2514,29 +2170,8 @@ mod aarch64_kernels {
         let mut index = 0usize;
         while index < total {
             let active = (total - index).min(8);
-            let (actual_vec, min_vec, max_vec) = if active == 8 {
-                unsafe {
-                    (
-                        vld1q_u16(actual.as_ptr().add(index)),
-                        vld1q_u16(min.as_ptr().add(index)),
-                        vld1q_u16(max.as_ptr().add(index)),
-                    )
-                }
-            } else {
-                let mut act_pad = [0u16; 8];
-                let mut min_pad = [0u16; 8];
-                let mut max_pad = [0u16; 8];
-                act_pad[..active].copy_from_slice(&actual[index..index + active]);
-                min_pad[..active].copy_from_slice(&min[index..index + active]);
-                max_pad[..active].copy_from_slice(&max[index..index + active]);
-                unsafe {
-                    (
-                        vld1q_u16(act_pad.as_ptr()),
-                        vld1q_u16(min_pad.as_ptr()),
-                        vld1q_u16(max_pad.as_ptr()),
-                    )
-                }
-            };
+            let (actual_vec, min_vec, max_vec) =
+                load_padded_u16_triple!(vld1q_u16, 8, actual, min, max, index, active);
             let bad = vorrq_u16(
                 vcgtq_u16(min_vec, actual_vec),
                 vcgtq_u16(actual_vec, max_vec),
@@ -2546,15 +2181,30 @@ mod aarch64_kernels {
                 unsafe {
                     vst1q_u16(bad_lanes.as_mut_ptr(), bad);
                 }
-                for (lane, &flag) in bad_lanes.iter().enumerate() {
-                    if flag != 0 {
-                        return Some(index + lane);
-                    }
+                if let Some(lane) = bad_lanes.iter().position(|&flag| flag != 0) {
+                    return Some(index + lane);
                 }
             }
             index += active;
         }
         None
+    }
+
+    #[target_feature(enable = "neon")]
+    unsafe fn rr64_vecs_neon(reg: uint8x16_t, rm: uint8x16_t) -> (uint8x16_t, uint8x16_t) {
+        let mask_low3 = vdupq_n_u8(7);
+        let rex = vorrq_u8(
+            vdupq_n_u8(0x48),
+            vorrq_u8(vshlq_n_u8::<2>(vshrq_n_u8::<3>(reg)), vshrq_n_u8::<3>(rm)),
+        );
+        let modrm = vorrq_u8(
+            vdupq_n_u8(0xc0),
+            vorrq_u8(
+                vshlq_n_u8::<3>(vandq_u8(reg, mask_low3)),
+                vandq_u8(rm, mask_low3),
+            ),
+        );
+        (rex, modrm)
     }
 
     #[target_feature(enable = "neon")]
@@ -2567,20 +2217,8 @@ mod aarch64_kernels {
     ) {
         let src = unsafe { vld1q_u8(source_block.as_ptr()) };
         let dst = unsafe { vld1q_u8(destination_block.as_ptr()) };
-        let mask_low3 = vdupq_n_u8(7);
-        let rex = vorrq_u8(
-            vdupq_n_u8(0x48),
-            vorrq_u8(vshlq_n_u8::<2>(vshrq_n_u8::<3>(src)), vshrq_n_u8::<3>(dst)),
-        );
-        let modrm = vorrq_u8(
-            vdupq_n_u8(0xc0),
-            vorrq_u8(
-                vshlq_n_u8::<3>(vandq_u8(src, mask_low3)),
-                vandq_u8(dst, mask_low3),
-            ),
-        );
-        let same = vceqq_u8(src, dst);
-        let lengths = vbicq_u8(vdupq_n_u8(3), same);
+        let (rex, modrm) = unsafe { rr64_vecs_neon(src, dst) };
+        let lengths = vbicq_u8(vdupq_n_u8(3), vceqq_u8(src, dst));
         unsafe {
             vst1q_u8(out_rex.as_mut_ptr(), rex);
             vst1q_u8(out_modrm.as_mut_ptr(), modrm);
@@ -2597,18 +2235,7 @@ mod aarch64_kernels {
     ) {
         let reg = unsafe { vld1q_u8(reg_block.as_ptr()) };
         let rm = unsafe { vld1q_u8(rm_block.as_ptr()) };
-        let mask_low3 = vdupq_n_u8(7);
-        let rex = vorrq_u8(
-            vdupq_n_u8(0x48),
-            vorrq_u8(vshlq_n_u8::<2>(vshrq_n_u8::<3>(reg)), vshrq_n_u8::<3>(rm)),
-        );
-        let modrm = vorrq_u8(
-            vdupq_n_u8(0xc0),
-            vorrq_u8(
-                vshlq_n_u8::<3>(vandq_u8(reg, mask_low3)),
-                vandq_u8(rm, mask_low3),
-            ),
-        );
+        let (rex, modrm) = unsafe { rr64_vecs_neon(reg, rm) };
         unsafe {
             vst1q_u8(out_rex.as_mut_ptr(), rex);
             vst1q_u8(out_modrm.as_mut_ptr(), modrm);
@@ -2689,8 +2316,7 @@ mod aarch64_kernels {
                 vdupq_n_u32(0),
                 vbslq_u32(is_disp8, vdupq_n_u32(1), vdupq_n_u32(4)),
             );
-            let mut mode_lanes = [0u32; 4];
-            let mut len_lanes = [0u32; 4];
+            let (mut mode_lanes, mut len_lanes) = ([0u32; 4], [0u32; 4]);
             unsafe {
                 vst1q_u32(mode_lanes.as_mut_ptr(), mode);
                 vst1q_u32(len_lanes.as_mut_ptr(), disp_len);
@@ -2737,9 +2363,7 @@ mod aarch64_kernels {
                 vbslq_u32(is_disp8, vdupq_n_u32(1), vdupq_n_u32(4)),
             );
             let sib = vandq_u32(base_is_4, vdupq_n_u32(1));
-            let mut mode_lanes = [0u32; 4];
-            let mut len_lanes = [0u32; 4];
-            let mut sib_lanes = [0u32; 4];
+            let (mut mode_lanes, mut len_lanes, mut sib_lanes) = ([0u32; 4], [0u32; 4], [0u32; 4]);
             unsafe {
                 vst1q_u32(mode_lanes.as_mut_ptr(), mode);
                 vst1q_u32(len_lanes.as_mut_ptr(), disp_len);
@@ -2763,12 +2387,9 @@ mod aarch64_kernels {
         for pair in 0..8 {
             let offset = pair * 2;
             let values = unsafe { vld1q_u64(imm_block.as_ptr().add(offset)) };
-            let hi32 = vshrq_n_u64::<32>(values);
-            let hi33 = vshrq_n_u64::<31>(values);
-            let is_u32 = vceqq_u64(hi32, zero);
-            let is_sext32 = vbicq_u64(vceqq_u64(hi33, neg32_top), is_u32);
-            let mut u32_lanes = [0u64; 2];
-            let mut sext_lanes = [0u64; 2];
+            let is_u32 = vceqq_u64(vshrq_n_u64::<32>(values), zero);
+            let is_sext32 = vbicq_u64(vceqq_u64(vshrq_n_u64::<31>(values), neg32_top), is_u32);
+            let (mut u32_lanes, mut sext_lanes) = ([0u64; 2], [0u64; 2]);
             unsafe {
                 vst1q_u64(u32_lanes.as_mut_ptr(), is_u32);
                 vst1q_u64(sext_lanes.as_mut_ptr(), is_sext32);
@@ -2790,8 +2411,8 @@ mod aarch64_kernels {
 mod tests {
     use super::*;
     use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, MachineAlternativeFamily, MachineAlternativeKey,
-        SelectedImageAddressReference, SelectedInstructionKind,
+        FrameStorageSlotId, LocalStorageSlotId, MachineAlternativeFamily as Family,
+        MachineAlternativeKey, SelectedImageAddressReference, SelectedInstructionKind as Kind,
     };
     use semantic_vocabulary::{IntegerValue, OperationId, PlaceId};
 
@@ -2819,8 +2440,7 @@ mod tests {
             .iter()
             .map(|name| {
                 let id = physical.model().view_named(name).unwrap().id;
-                let code = canonical_gpr64_code(id).unwrap();
-                (id, code)
+                (id, canonical_gpr64_code(id).unwrap())
             })
             .collect()
     }
@@ -2829,8 +2449,11 @@ mod tests {
         let physical = crate::validated_x86_64_physical_register_model();
         (0..16u8)
             .map(|number| {
-                let name = format!("xmm{number}");
-                let id = physical.model().view_named(&name).unwrap().id;
+                let id = physical
+                    .model()
+                    .view_named(&format!("xmm{number}"))
+                    .unwrap()
+                    .id;
                 let code = canonical_xmm128_code(id).unwrap();
                 assert_eq!(code, number);
                 (id, code)
@@ -2838,256 +2461,254 @@ mod tests {
             .collect()
     }
 
+    fn scalar_bytes(
+        kind: Kind,
+        family: Family,
+        variant: u32,
+        operands: &[RegisterViewId],
+        template: BatchEffectsTemplate,
+    ) -> Vec<u8> {
+        let encoded = crate::encode_x86_64_selected_form(
+            crate::validated_x86_64_physical_register_model(),
+            kind,
+            MachineAlternativeKey { family, variant },
+            operands,
+        )
+        .unwrap();
+        assert_eq!(
+            &encoded.footprint().encoded,
+            canonical_batch_effects(template)
+        );
+        encoded.bytes().to_vec()
+    }
+
+    fn frame_scalar_bytes(
+        kind: Kind,
+        family: Family,
+        operands: &[RegisterViewId],
+        displacement: i32,
+        template: BatchEffectsTemplate,
+    ) -> Vec<u8> {
+        let encoded = crate::encode_x86_64_selected_frame_form(
+            crate::validated_x86_64_physical_register_model(),
+            kind,
+            MachineAlternativeKey { family, variant: 0 },
+            operands,
+            i64::from(displacement),
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            &encoded.footprint().encoded,
+            canonical_batch_effects(template)
+        );
+        encoded.bytes().to_vec()
+    }
+
+    fn mem_scalar_bytes(
+        kind: Kind,
+        family: Family,
+        operands: &[RegisterViewId],
+        offset: u32,
+        template: BatchEffectsTemplate,
+    ) -> Vec<u8> {
+        let encoded = crate::encode_x86_64_selected_memory_form(
+            crate::validated_x86_64_physical_register_model(),
+            kind,
+            MachineAlternativeKey { family, variant: 0 },
+            operands,
+            i64::from(offset),
+        )
+        .unwrap();
+        assert_eq!(
+            &encoded.footprint().encoded,
+            canonical_batch_effects(template)
+        );
+        encoded.bytes().to_vec()
+    }
+
+    #[track_caller]
+    fn assert_batch(expected: &[Vec<u8>], run: impl FnOnce(&mut Vec<u8>, &mut [u32], &mut [u16])) {
+        let mut bytes = Vec::new();
+        let mut offsets = vec![0u32; expected.len()];
+        let mut lengths = vec![0u16; expected.len()];
+        run(&mut bytes, &mut offsets, &mut lengths);
+        for (slot, expected_row) in expected.iter().enumerate() {
+            let start = offsets[slot] as usize;
+            let end = start + usize::from(lengths[slot]);
+            assert_eq!(&bytes[start..end], expected_row.as_slice());
+        }
+    }
+
     #[test]
     fn copy_i64_batch_matches_scalar_all_pairs_and_odd_lengths() {
-        let physical = crate::validated_x86_64_physical_register_model();
         let views = gpr_views();
-        let mut sources = Vec::new();
-        let mut destinations = Vec::new();
-        let mut expected = Vec::new();
+        let (mut sources, mut destinations, mut expected) = (Vec::new(), Vec::new(), Vec::new());
         for &(src_id, src_code) in &views {
             for &(dst_id, dst_code) in &views {
                 sources.push(src_code);
                 destinations.push(dst_code);
-                let scalar = crate::encode_x86_64_selected_form(
-                    physical,
-                    SelectedInstructionKind::CopyI64,
-                    MachineAlternativeKey {
-                        family: MachineAlternativeFamily::CopyI64,
-                        variant: 0,
-                    },
+                expected.push(scalar_bytes(
+                    Kind::CopyI64,
+                    Family::CopyI64,
+                    0,
                     &[src_id, dst_id],
-                )
-                .unwrap();
-                assert_eq!(
-                    &scalar.footprint().encoded,
-                    canonical_batch_effects(BatchEffectsTemplate::CopyI64)
-                );
-                expected.push(scalar.bytes().to_vec());
+                    BatchEffectsTemplate::CopyI64,
+                ));
             }
         }
         for slice_len in [1usize, 7, 15, 16, 17, 33, sources.len()] {
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; slice_len];
-            let mut lengths = vec![0u16; slice_len];
-            encode_copy_i64_batch(
-                &sources[..slice_len],
-                &destinations[..slice_len],
-                &mut bytes,
-                &mut offsets,
-                &mut lengths,
-            );
-            for slot in 0..slice_len {
-                let start = offsets[slot] as usize;
-                let end = start + usize::from(lengths[slot]);
-                assert_eq!(&bytes[start..end], expected[slot].as_slice());
-            }
+            assert_batch(&expected[..slice_len], |bytes, offsets, lengths| {
+                encode_copy_i64_batch(
+                    &sources[..slice_len],
+                    &destinations[..slice_len],
+                    bytes,
+                    offsets,
+                    lengths,
+                );
+            });
         }
     }
 
     #[test]
     fn frame64_and_narrow_batches_match_scalar_all_registers_and_displacements() {
-        let physical = crate::validated_x86_64_physical_register_model();
         let views = gpr_views();
         let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
             register: selected_instructions::VirtualRegisterId(1),
         });
-        let scratch_id = views[0].0;
-        let alt_scratch_id = views[1].0;
+        let (scratch_id, alt_scratch_id) = (views[0].0, views[1].0);
+        let collect_frame = |kind, family, template, is_store| {
+            let (mut regs, mut disps, mut expected) = (Vec::new(), Vec::new(), Vec::new());
+            for &(reg_id, reg_code) in &views {
+                for &disp in &EDGE_DISPLACEMENTS {
+                    regs.push(reg_code);
+                    disps.push(disp);
+                    let operands: Vec<RegisterViewId> = if is_store {
+                        vec![
+                            reg_id,
+                            if reg_id == scratch_id {
+                                alt_scratch_id
+                            } else {
+                                scratch_id
+                            },
+                        ]
+                    } else {
+                        vec![reg_id]
+                    };
+                    expected.push(frame_scalar_bytes(kind, family, &operands, disp, template));
+                }
+            }
+            (regs, disps, expected)
+        };
 
         for (opcode, kind, family, template, is_store) in [
             (
                 0x8du8,
-                SelectedInstructionKind::FrameAddress {
+                Kind::FrameAddress {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::FrameAddress,
+                Family::FrameAddress,
                 BatchEffectsTemplate::FrameAddress,
                 false,
             ),
             (
                 0x8bu8,
-                SelectedInstructionKind::Load64Frame {
+                Kind::Load64Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Load64Frame,
+                Family::Load64Frame,
                 BatchEffectsTemplate::Load64Frame,
                 false,
             ),
             (
                 0x89u8,
-                SelectedInstructionKind::Store64 {
+                Kind::Store64 {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Store64,
+                Family::Store64,
                 BatchEffectsTemplate::Store64,
                 true,
             ),
         ] {
-            let mut regs = Vec::new();
-            let mut disps = Vec::new();
-            let mut expected = Vec::new();
-            for &(reg_id, reg_code) in &views {
-                for &disp in &EDGE_DISPLACEMENTS {
-                    regs.push(reg_code);
-                    disps.push(disp);
-                    let operands: Vec<RegisterViewId> = if is_store {
-                        let scratch = if reg_id == scratch_id {
-                            alt_scratch_id
-                        } else {
-                            scratch_id
-                        };
-                        vec![reg_id, scratch]
-                    } else {
-                        vec![reg_id]
-                    };
-                    let scalar = crate::encode_x86_64_selected_frame_form(
-                        physical,
-                        kind,
-                        MachineAlternativeKey { family, variant: 0 },
-                        &operands,
-                        i64::from(disp),
-                        1,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        &scalar.footprint().encoded,
-                        canonical_batch_effects(template)
-                    );
-                    expected.push(scalar.bytes().to_vec());
-                }
-            }
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; regs.len()];
-            let mut lengths = vec![0u16; regs.len()];
-            encode_frame64_batch(
-                opcode,
-                &regs,
-                &disps,
-                &mut bytes,
-                &mut offsets,
-                &mut lengths,
-            );
-            for slot_index in 0..regs.len() {
-                let start = offsets[slot_index] as usize;
-                let end = start + usize::from(lengths[slot_index]);
-                assert_eq!(&bytes[start..end], expected[slot_index].as_slice());
-            }
+            let (regs, disps, expected) = collect_frame(kind, family, template, is_store);
+            assert_batch(&expected, |bytes, offsets, lengths| {
+                encode_frame64_batch(opcode, &regs, &disps, bytes, offsets, lengths);
+            });
         }
-
         for (form, kind, family, template, is_store) in [
             (
                 FrameNarrowForm::Load32,
-                SelectedInstructionKind::Load32Frame {
+                Kind::Load32Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Load32Frame,
+                Family::Load32Frame,
                 BatchEffectsTemplate::Load32Frame,
                 false,
             ),
             (
                 FrameNarrowForm::Load16,
-                SelectedInstructionKind::Load16Frame {
+                Kind::Load16Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Load16Frame,
+                Family::Load16Frame,
                 BatchEffectsTemplate::Load16Frame,
                 false,
             ),
             (
                 FrameNarrowForm::Load8,
-                SelectedInstructionKind::Load8Frame {
+                Kind::Load8Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Load8Frame,
+                Family::Load8Frame,
                 BatchEffectsTemplate::Load8Frame,
                 false,
             ),
             (
                 FrameNarrowForm::Store32,
-                SelectedInstructionKind::Store32Frame {
+                Kind::Store32Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Store32Frame,
+                Family::Store32Frame,
                 BatchEffectsTemplate::Store32Frame,
                 true,
             ),
             (
                 FrameNarrowForm::Store16,
-                SelectedInstructionKind::Store16Frame {
+                Kind::Store16Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Store16Frame,
+                Family::Store16Frame,
                 BatchEffectsTemplate::Store16Frame,
                 true,
             ),
             (
                 FrameNarrowForm::Store8,
-                SelectedInstructionKind::Store8Frame {
+                Kind::Store8Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::Store8Frame,
+                Family::Store8Frame,
                 BatchEffectsTemplate::Store8Frame,
                 true,
             ),
         ] {
-            let mut regs = Vec::new();
-            let mut disps = Vec::new();
-            let mut expected = Vec::new();
-            for &(reg_id, reg_code) in &views {
-                for &disp in &EDGE_DISPLACEMENTS {
-                    regs.push(reg_code);
-                    disps.push(disp);
-                    let operands: Vec<RegisterViewId> = if is_store {
-                        let scratch = if reg_id == scratch_id {
-                            alt_scratch_id
-                        } else {
-                            scratch_id
-                        };
-                        vec![reg_id, scratch]
-                    } else {
-                        vec![reg_id]
-                    };
-                    let scalar = crate::encode_x86_64_selected_frame_form(
-                        physical,
-                        kind,
-                        MachineAlternativeKey { family, variant: 0 },
-                        &operands,
-                        i64::from(disp),
-                        1,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        &scalar.footprint().encoded,
-                        canonical_batch_effects(template)
-                    );
-                    expected.push(scalar.bytes().to_vec());
-                }
-            }
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; regs.len()];
-            let mut lengths = vec![0u16; regs.len()];
-            encode_frame_narrow_batch(form, &regs, &disps, &mut bytes, &mut offsets, &mut lengths);
-            for slot_index in 0..regs.len() {
-                let start = offsets[slot_index] as usize;
-                let end = start + usize::from(lengths[slot_index]);
-                assert_eq!(&bytes[start..end], expected[slot_index].as_slice());
-            }
+            let (regs, disps, expected) = collect_frame(kind, family, template, is_store);
+            assert_batch(&expected, |bytes, offsets, lengths| {
+                encode_frame_narrow_batch(form, &regs, &disps, bytes, offsets, lengths);
+            });
         }
     }
 
     #[test]
     fn packed128_frame_batch_matches_scalar_all_xmms_and_displacements() {
-        let physical = crate::validated_x86_64_physical_register_model();
         let xmms = xmm_views();
         let scratch_id = gpr_views()[0].0;
         let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
@@ -3096,68 +2717,45 @@ mod tests {
         for (is_load, kind, family, template) in [
             (
                 true,
-                SelectedInstructionKind::PackedLoad128Frame {
+                Kind::PackedLoad128Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::PackedLoad128Frame,
+                Family::PackedLoad128Frame,
                 BatchEffectsTemplate::PackedLoad128Frame,
             ),
             (
                 false,
-                SelectedInstructionKind::PackedStore128Frame {
+                Kind::PackedStore128Frame {
                     slot,
                     byte_offset: 0,
                 },
-                MachineAlternativeFamily::PackedStore128Frame,
+                Family::PackedStore128Frame,
                 BatchEffectsTemplate::PackedStore128Frame,
             ),
         ] {
-            let mut codes = Vec::new();
-            let mut disps = Vec::new();
-            let mut expected = Vec::new();
+            let (mut codes, mut disps, mut expected) = (Vec::new(), Vec::new(), Vec::new());
             for &(xmm_id, xmm_code) in &xmms {
                 for &disp in &EDGE_DISPLACEMENTS {
                     codes.push(xmm_code);
                     disps.push(disp);
-                    let scalar = crate::encode_x86_64_selected_frame_form(
-                        physical,
+                    expected.push(frame_scalar_bytes(
                         kind,
-                        MachineAlternativeKey { family, variant: 0 },
+                        family,
                         &[xmm_id, scratch_id],
-                        i64::from(disp),
-                        1,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        &scalar.footprint().encoded,
-                        canonical_batch_effects(template)
-                    );
-                    expected.push(scalar.bytes().to_vec());
+                        disp,
+                        template,
+                    ));
                 }
             }
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; codes.len()];
-            let mut lengths = vec![0u16; codes.len()];
-            encode_frame_packed128_batch(
-                is_load,
-                &codes,
-                &disps,
-                &mut bytes,
-                &mut offsets,
-                &mut lengths,
-            );
-            for slot_index in 0..codes.len() {
-                let start = offsets[slot_index] as usize;
-                let end = start + usize::from(lengths[slot_index]);
-                assert_eq!(&bytes[start..end], expected[slot_index].as_slice());
-            }
+            assert_batch(&expected, |bytes, offsets, lengths| {
+                encode_frame_packed128_batch(is_load, &codes, &disps, bytes, offsets, lengths);
+            });
         }
     }
 
     #[test]
     fn materialize_and_compare_and_address_batches_match_scalar() {
-        let physical = crate::validated_x86_64_physical_register_model();
         let views = gpr_views();
         let imm64_cases: [u64; 10] = [
             0,
@@ -3171,420 +2769,293 @@ mod tests {
             i64::MAX as u64,
             0x1122_3344_5566_7788,
         ];
-        let mut mat_regs = Vec::new();
-        let mut mat_imms = Vec::new();
-        let mut mat_expected = Vec::new();
+        let (mut mat_regs, mut mat_imms, mut mat_expected) = (Vec::new(), Vec::new(), Vec::new());
         for &(reg_id, reg_code) in &views {
             for &bits in &imm64_cases {
                 mat_regs.push(reg_code);
                 mat_imms.push(bits);
-                let scalar = crate::encode_x86_64_selected_form(
-                    physical,
-                    SelectedInstructionKind::MaterializeI64 {
+                mat_expected.push(scalar_bytes(
+                    Kind::MaterializeI64 {
                         value: IntegerValue::Unsigned(u128::from(bits)),
                     },
-                    MachineAlternativeKey {
-                        family: MachineAlternativeFamily::MaterializeI64,
-                        variant: 0,
-                    },
+                    Family::MaterializeI64,
+                    0,
                     &[reg_id],
-                )
-                .unwrap();
-                assert_eq!(
-                    &scalar.footprint().encoded,
-                    canonical_batch_effects(BatchEffectsTemplate::MaterializeI64Imm)
-                );
-                mat_expected.push(scalar.bytes().to_vec());
+                    BatchEffectsTemplate::MaterializeI64Imm,
+                ));
             }
         }
-        let mut bytes = Vec::new();
-        let mut offsets = vec![0u32; mat_regs.len()];
-        let mut lengths = vec![0u16; mat_regs.len()];
-        encode_materialize_i64_imm_batch(
-            &mat_regs,
-            &mat_imms,
-            &mut bytes,
-            &mut offsets,
-            &mut lengths,
-        );
-        for slot_index in 0..mat_regs.len() {
-            let start = offsets[slot_index] as usize;
-            let end = start + usize::from(lengths[slot_index]);
-            assert_eq!(&bytes[start..end], mat_expected[slot_index].as_slice());
-        }
+        assert_batch(&mat_expected, |bytes, offsets, lengths| {
+            encode_materialize_i64_imm_batch(&mat_regs, &mat_imms, bytes, offsets, lengths);
+        });
 
-        // MaterializeI64 variant 1 (zero self-clear)
         let zero_regs: Vec<u8> = views.iter().map(|&(_, code)| code).collect();
-        bytes.clear();
-        offsets.resize(zero_regs.len(), 0);
-        lengths.resize(zero_regs.len(), 0);
-        encode_materialize_i64_zero_batch(&zero_regs, &mut bytes, &mut offsets, &mut lengths);
-        for (slot_index, &(reg_id, _)) in views.iter().enumerate() {
-            let scalar = crate::encode_x86_64_selected_form(
-                physical,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
-                },
-                MachineAlternativeKey {
-                    family: MachineAlternativeFamily::MaterializeI64,
-                    variant: 1,
-                },
-                &[reg_id],
-            )
-            .unwrap();
-            assert_eq!(
-                &scalar.footprint().encoded,
-                canonical_batch_effects(BatchEffectsTemplate::MaterializeI64Zero)
-            );
-            let start = offsets[slot_index] as usize;
-            let end = start + usize::from(lengths[slot_index]);
-            assert_eq!(&bytes[start..end], scalar.bytes());
-        }
+        let zero_expected: Vec<Vec<u8>> = views
+            .iter()
+            .map(|&(reg_id, _)| {
+                scalar_bytes(
+                    Kind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    Family::MaterializeI64,
+                    1,
+                    &[reg_id],
+                    BatchEffectsTemplate::MaterializeI64Zero,
+                )
+            })
+            .collect();
+        assert_batch(&zero_expected, |bytes, offsets, lengths| {
+            encode_materialize_i64_zero_batch(&zero_regs, bytes, offsets, lengths);
+        });
 
-        // CompareI64Zero, CompareI64, CompareI64Immediate, ImageAddress
-        let mut cmp_imm_regs = Vec::new();
-        let mut cmp_imm_vals = Vec::new();
-        let mut cmp_imm_expected = Vec::new();
+        let (mut cmp_regs, mut cmp_vals, mut cmp_expected) = (Vec::new(), Vec::new(), Vec::new());
         for &(reg_id, reg_code) in &views {
             for &imm in &EDGE_DISPLACEMENTS {
-                cmp_imm_regs.push(reg_code);
-                cmp_imm_vals.push(imm);
-                let scalar = crate::encode_x86_64_selected_form(
-                    physical,
-                    SelectedInstructionKind::CompareI64Immediate {
+                cmp_regs.push(reg_code);
+                cmp_vals.push(imm);
+                cmp_expected.push(scalar_bytes(
+                    Kind::CompareI64Immediate {
                         immediate: IntegerValue::Signed(i128::from(imm)),
                     },
-                    MachineAlternativeKey {
-                        family: MachineAlternativeFamily::CompareI64Immediate,
-                        variant: 0,
-                    },
+                    Family::CompareI64Immediate,
+                    0,
                     &[reg_id],
-                )
-                .unwrap();
-                assert_eq!(
-                    &scalar.footprint().encoded,
-                    canonical_batch_effects(BatchEffectsTemplate::CompareI64Immediate)
-                );
-                cmp_imm_expected.push(scalar.bytes().to_vec());
+                    BatchEffectsTemplate::CompareI64Immediate,
+                ));
             }
         }
-        bytes.clear();
-        offsets.resize(cmp_imm_regs.len(), 0);
-        lengths.resize(cmp_imm_regs.len(), 0);
-        encode_compare_imm_batch(
-            &cmp_imm_regs,
-            &cmp_imm_vals,
-            &mut bytes,
-            &mut offsets,
-            &mut lengths,
-        );
-        for slot_index in 0..cmp_imm_regs.len() {
-            let start = offsets[slot_index] as usize;
-            let end = start + usize::from(lengths[slot_index]);
-            assert_eq!(&bytes[start..end], cmp_imm_expected[slot_index].as_slice());
-        }
+        assert_batch(&cmp_expected, |bytes, offsets, lengths| {
+            encode_compare_imm_batch(&cmp_regs, &cmp_vals, bytes, offsets, lengths);
+        });
 
-        bytes.clear();
-        offsets.resize(views.len(), 0);
-        lengths.resize(views.len(), 0);
-        encode_compare_zero_batch(&zero_regs, &mut bytes, &mut offsets, &mut lengths);
-        for (slot_index, &(reg_id, _)) in views.iter().enumerate() {
-            let scalar = crate::encode_x86_64_selected_form(
-                physical,
-                SelectedInstructionKind::CompareI64Zero,
-                MachineAlternativeKey {
-                    family: MachineAlternativeFamily::CompareI64Zero,
-                    variant: 0,
-                },
-                &[reg_id],
-            )
-            .unwrap();
-            assert_eq!(
-                &scalar.footprint().encoded,
-                canonical_batch_effects(BatchEffectsTemplate::CompareI64Zero)
-            );
-            let start = offsets[slot_index] as usize;
-            let end = start + usize::from(lengths[slot_index]);
-            assert_eq!(&bytes[start..end], scalar.bytes());
-        }
+        let cmp_zero_expected: Vec<Vec<u8>> = views
+            .iter()
+            .map(|&(reg_id, _)| {
+                scalar_bytes(
+                    Kind::CompareI64Zero,
+                    Family::CompareI64Zero,
+                    0,
+                    &[reg_id],
+                    BatchEffectsTemplate::CompareI64Zero,
+                )
+            })
+            .collect();
+        assert_batch(&cmp_zero_expected, |bytes, offsets, lengths| {
+            encode_compare_zero_batch(&zero_regs, bytes, offsets, lengths);
+        });
 
-        bytes.clear();
-        offsets.resize(views.len(), 0);
-        lengths.resize(views.len(), 0);
-        encode_image_address_batch(&zero_regs, &mut bytes, &mut offsets, &mut lengths);
-        let lit_ref = SelectedImageAddressReference::ByteLiteral {
+        let literal_reference = SelectedImageAddressReference::ByteLiteral {
             operation: OperationId::new(1).unwrap(),
             place: PlaceId::new(1).unwrap(),
         };
-        for (slot_index, &(reg_id, _)) in views.iter().enumerate() {
-            let scalar = crate::encode_x86_64_selected_form(
-                physical,
-                SelectedInstructionKind::ImageAddress { reference: lit_ref },
-                MachineAlternativeKey {
-                    family: MachineAlternativeFamily::ImageAddress,
-                    variant: 0,
-                },
-                &[reg_id],
-            )
-            .unwrap();
-            assert_eq!(
-                &scalar.footprint().encoded,
-                canonical_batch_effects(BatchEffectsTemplate::ImageAddress)
-            );
-            let start = offsets[slot_index] as usize;
-            let end = start + usize::from(lengths[slot_index]);
-            assert_eq!(&bytes[start..end], scalar.bytes());
-        }
+        let image_expected: Vec<Vec<u8>> = views
+            .iter()
+            .map(|&(reg_id, _)| {
+                scalar_bytes(
+                    Kind::ImageAddress {
+                        reference: literal_reference,
+                    },
+                    Family::ImageAddress,
+                    0,
+                    &[reg_id],
+                    BatchEffectsTemplate::ImageAddress,
+                )
+            })
+            .collect();
+        assert_batch(&image_expected, |bytes, offsets, lengths| {
+            encode_image_address_batch(&zero_regs, bytes, offsets, lengths);
+        });
     }
 
     #[test]
     fn ordinary_memory_and_copy_bytes_batches_match_scalar() {
-        let physical = crate::validated_x86_64_physical_register_model();
         let views = gpr_views();
         let positive_disps: [u32; 6] = [0, 1, 127, 128, 4096, i32::MAX as u32];
+        let collect_mem = |base_views: &[(RegisterViewId, u8)],
+                           reg_views: &[(RegisterViewId, u8)],
+                           offsets: &[u32],
+                           make_kind: fn(u32) -> Kind,
+                           family: Family,
+                           template: BatchEffectsTemplate| {
+            let (mut bases, mut regs, mut disps, mut expected) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for &(base_id, base_code) in base_views {
+                for &(reg_id, reg_code) in reg_views {
+                    for &offset in offsets {
+                        bases.push(base_code);
+                        regs.push(reg_code);
+                        disps.push(offset as i32);
+                        expected.push(mem_scalar_bytes(
+                            make_kind(offset),
+                            family,
+                            &[base_id, reg_id],
+                            offset,
+                            template,
+                        ));
+                    }
+                }
+            }
+            (bases, regs, disps, expected)
+        };
 
-        // Load64, Store(8), AddressOffset across representative bases (including rbp=5, r12=12, r13=13)
+        let sample_regs = [views[0], views[4], views[6], views[11], views[14]];
         for (opcode, make_kind, family, template) in [
             (
                 0x8bu8,
-                (|offset| SelectedInstructionKind::Load64 {
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Load64,
+                (|byte_offset| Kind::Load64 { byte_offset }) as fn(u32) -> Kind,
+                Family::Load64,
                 BatchEffectsTemplate::Load64,
             ),
             (
                 0x89u8,
-                (|offset| SelectedInstructionKind::Store {
+                (|byte_offset| Kind::Store {
                     byte_size: 8,
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Store,
+                    byte_offset,
+                }) as fn(u32) -> Kind,
+                Family::Store,
                 BatchEffectsTemplate::Store,
             ),
             (
                 0x8du8,
-                (|offset| SelectedInstructionKind::AddressOffset {
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::AddressOffset,
+                (|byte_offset| Kind::AddressOffset { byte_offset }) as fn(u32) -> Kind,
+                Family::AddressOffset,
                 BatchEffectsTemplate::AddressOffset,
             ),
         ] {
-            let mut bases = Vec::new();
-            let mut regs = Vec::new();
-            let mut disps = Vec::new();
-            let mut expected = Vec::new();
-            for &(base_id, base_code) in &views {
-                for &(reg_id, reg_code) in &[views[0], views[4], views[6], views[11], views[14]] {
-                    for &offset in &positive_disps {
-                        bases.push(base_code);
-                        regs.push(reg_code);
-                        disps.push(offset as i32);
-                        let scalar = crate::encode_x86_64_selected_memory_form(
-                            physical,
-                            make_kind(offset),
-                            MachineAlternativeKey { family, variant: 0 },
-                            &[base_id, reg_id],
-                            i64::from(offset),
-                        )
-                        .unwrap();
-                        assert_eq!(
-                            &scalar.footprint().encoded,
-                            canonical_batch_effects(template)
-                        );
-                        expected.push(scalar.bytes().to_vec());
-                    }
-                }
-            }
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; bases.len()];
-            let mut lengths = vec![0u16; bases.len()];
-            encode_ordinary_mem64_batch(
-                opcode,
-                &bases,
-                &regs,
-                &disps,
-                &mut bytes,
-                &mut offsets,
-                &mut lengths,
+            let (bases, regs, disps, expected) = collect_mem(
+                &views,
+                &sample_regs,
+                &positive_disps,
+                make_kind,
+                family,
+                template,
             );
-            for slot_index in 0..bases.len() {
-                let start = offsets[slot_index] as usize;
-                let end = start + usize::from(lengths[slot_index]);
-                assert_eq!(&bytes[start..end], expected[slot_index].as_slice());
-            }
+            assert_batch(&expected, |bytes, offsets, lengths| {
+                encode_ordinary_mem64_batch(opcode, &bases, &regs, &disps, bytes, offsets, lengths);
+            });
         }
 
-        // Narrow ordinary memory forms (Load32/16/8, Store 4/2/1)
+        let sample_bases = [views[0], views[4], views[7], views[11], views[12]];
         for (form, make_kind, family, template) in [
             (
                 OrdinaryMemNarrowForm::Load32,
-                (|offset| SelectedInstructionKind::Load32 {
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Load32,
+                (|byte_offset| Kind::Load32 { byte_offset }) as fn(u32) -> Kind,
+                Family::Load32,
                 BatchEffectsTemplate::Load32,
             ),
             (
                 OrdinaryMemNarrowForm::Load16,
-                (|offset| SelectedInstructionKind::Load16 {
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Load16,
+                (|byte_offset| Kind::Load16 { byte_offset }) as fn(u32) -> Kind,
+                Family::Load16,
                 BatchEffectsTemplate::Load16,
             ),
             (
                 OrdinaryMemNarrowForm::Load8,
-                (|offset| SelectedInstructionKind::Load8 {
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Load8,
+                (|byte_offset| Kind::Load8 { byte_offset }) as fn(u32) -> Kind,
+                Family::Load8,
                 BatchEffectsTemplate::Load8,
             ),
             (
                 OrdinaryMemNarrowForm::Store32,
-                (|offset| SelectedInstructionKind::Store {
+                (|byte_offset| Kind::Store {
                     byte_size: 4,
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Store,
+                    byte_offset,
+                }) as fn(u32) -> Kind,
+                Family::Store,
                 BatchEffectsTemplate::Store,
             ),
             (
                 OrdinaryMemNarrowForm::Store16,
-                (|offset| SelectedInstructionKind::Store {
+                (|byte_offset| Kind::Store {
                     byte_size: 2,
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Store,
+                    byte_offset,
+                }) as fn(u32) -> Kind,
+                Family::Store,
                 BatchEffectsTemplate::Store,
             ),
             (
                 OrdinaryMemNarrowForm::Store8,
-                (|offset| SelectedInstructionKind::Store {
+                (|byte_offset| Kind::Store {
                     byte_size: 1,
-                    byte_offset: offset,
-                }) as fn(u32) -> SelectedInstructionKind,
-                MachineAlternativeFamily::Store,
+                    byte_offset,
+                }) as fn(u32) -> Kind,
+                Family::Store,
                 BatchEffectsTemplate::Store,
             ),
         ] {
-            let mut bases = Vec::new();
-            let mut regs = Vec::new();
-            let mut disps = Vec::new();
-            let mut expected = Vec::new();
-            for &(base_id, base_code) in &[views[0], views[4], views[7], views[11], views[12]] {
-                for &(reg_id, reg_code) in &views {
-                    for &offset in &[0u32, 1, 127, 128] {
-                        bases.push(base_code);
-                        regs.push(reg_code);
-                        disps.push(offset as i32);
-                        let scalar = crate::encode_x86_64_selected_memory_form(
-                            physical,
-                            make_kind(offset),
-                            MachineAlternativeKey { family, variant: 0 },
-                            &[base_id, reg_id],
-                            i64::from(offset),
-                        )
-                        .unwrap();
-                        assert_eq!(
-                            &scalar.footprint().encoded,
-                            canonical_batch_effects(template)
-                        );
-                        expected.push(scalar.bytes().to_vec());
-                    }
-                }
-            }
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; bases.len()];
-            let mut lengths = vec![0u16; bases.len()];
-            encode_ordinary_mem_narrow_batch(
-                form,
-                &bases,
-                &regs,
-                &disps,
-                &mut bytes,
-                &mut offsets,
-                &mut lengths,
+            let (bases, regs, disps, expected) = collect_mem(
+                &sample_bases,
+                &views,
+                &[0, 1, 127, 128],
+                make_kind,
+                family,
+                template,
             );
-            for slot_index in 0..bases.len() {
-                let start = offsets[slot_index] as usize;
-                let end = start + usize::from(lengths[slot_index]);
-                assert_eq!(&bytes[start..end], expected[slot_index].as_slice());
-            }
+            assert_batch(&expected, |bytes, offsets, lengths| {
+                encode_ordinary_mem_narrow_batch(
+                    form, &bases, &regs, &disps, bytes, offsets, lengths,
+                );
+            });
         }
 
-        // CopyBytes & VectorCopyBytes across 19 register quintuples (including high regs r8..r15)
         for (is_vector, kind, family, template) in [
             (
                 false,
-                SelectedInstructionKind::CopyBytes,
-                MachineAlternativeFamily::CopyBytes,
+                Kind::CopyBytes,
+                Family::CopyBytes,
                 BatchEffectsTemplate::CopyBytes,
             ),
             (
                 true,
-                SelectedInstructionKind::VectorCopyBytes,
-                MachineAlternativeFamily::VectorCopyBytes,
+                Kind::VectorCopyBytes,
+                Family::VectorCopyBytes,
                 BatchEffectsTemplate::VectorCopyBytes,
             ),
         ] {
-            let mut sources = Vec::new();
-            let mut destinations = Vec::new();
-            let mut counts = Vec::new();
-            let mut cursors = Vec::new();
-            let mut scratches = Vec::new();
-            let mut expected = Vec::new();
-            for start_index in 0..19usize {
-                let i0 = start_index % views.len();
-                let i1 = (start_index + 3) % views.len();
-                let i2 = (start_index + 5) % views.len();
-                let i3 = (start_index + 7) % views.len();
-                let i4 = (start_index + 11) % views.len();
-                sources.push(views[i0].1);
-                destinations.push(views[i1].1);
-                counts.push(views[i2].1);
-                cursors.push(views[i3].1);
-                scratches.push(views[i4].1);
-                let scalar = crate::encode_x86_64_selected_form(
-                    physical,
-                    kind,
-                    MachineAlternativeKey { family, variant: 0 },
-                    &[
-                        views[i0].0,
-                        views[i1].0,
-                        views[i2].0,
-                        views[i3].0,
-                        views[i4].0,
-                    ],
-                )
-                .unwrap();
-                assert_eq!(
-                    &scalar.footprint().encoded,
-                    canonical_batch_effects(template)
-                );
-                expected.push(scalar.bytes().to_vec());
-            }
-            let mut bytes = Vec::new();
-            let mut offsets = vec![0u32; sources.len()];
-            let mut lengths = vec![0u16; sources.len()];
-            encode_copy_bytes_batch(
-                is_vector,
-                &sources,
-                &destinations,
-                &counts,
-                &cursors,
-                &scratches,
-                &mut bytes,
-                &mut offsets,
-                &mut lengths,
+            let (
+                mut sources,
+                mut destinations,
+                mut counts,
+                mut cursors,
+                mut scratches,
+                mut expected,
+            ) = (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
             );
-            for slot_index in 0..sources.len() {
-                let start = offsets[slot_index] as usize;
-                let end = start + usize::from(lengths[slot_index]);
-                assert_eq!(&bytes[start..end], expected[slot_index].as_slice());
+            for start_index in 0..19usize {
+                let quintuple =
+                    [0, 3, 5, 7, 11].map(|step| views[(start_index + step) % views.len()]);
+                sources.push(quintuple[0].1);
+                destinations.push(quintuple[1].1);
+                counts.push(quintuple[2].1);
+                cursors.push(quintuple[3].1);
+                scratches.push(quintuple[4].1);
+                expected.push(scalar_bytes(
+                    kind,
+                    family,
+                    0,
+                    &quintuple.map(|entry| entry.0),
+                    template,
+                ));
             }
+            assert_batch(&expected, |bytes, offsets, lengths| {
+                encode_copy_bytes_batch(
+                    is_vector,
+                    &sources,
+                    &destinations,
+                    &counts,
+                    &cursors,
+                    &scratches,
+                    bytes,
+                    offsets,
+                    lengths,
+                );
+            });
         }
     }
 
@@ -3596,29 +3067,21 @@ mod tests {
             let max = vec![8u16; length];
             assert_eq!(validate_declared_sizes_batch(&actual, &min, &max), None);
             for bad_index in 0..length {
-                let mut bad_actual = actual.clone();
-                bad_actual[bad_index] = 2;
-                assert_eq!(
-                    validate_declared_sizes_batch(&bad_actual, &min, &max),
-                    Some(bad_index)
-                );
-                bad_actual[bad_index] = 9;
-                assert_eq!(
-                    validate_declared_sizes_batch(&bad_actual, &min, &max),
-                    Some(bad_index)
-                );
+                for bad_value in [2u16, 9u16] {
+                    let mut bad_actual = actual.clone();
+                    bad_actual[bad_index] = bad_value;
+                    assert_eq!(
+                        validate_declared_sizes_batch(&bad_actual, &min, &max),
+                        Some(bad_index)
+                    );
+                }
             }
         }
-        // High unsigned values above i16::MAX (0x8000..=u16::MAX) must compare unsigned.
         let actual = [u16::MAX, 0x8000, 0x7fff, 0];
         let min = [0x8000, 0x8000, 0, 0];
-        let max = [u16::MAX, u16::MAX, 0x7fff, 0];
+        let mut max = [u16::MAX, u16::MAX, 0x7fff, 0];
         assert_eq!(validate_declared_sizes_batch(&actual, &min, &max), None);
-        let mut bad_max = max;
-        bad_max[0] = 0xfffe;
-        assert_eq!(
-            validate_declared_sizes_batch(&actual, &min, &bad_max),
-            Some(0)
-        );
+        max[0] = 0xfffe;
+        assert_eq!(validate_declared_sizes_batch(&actual, &min, &max), Some(0));
     }
 }

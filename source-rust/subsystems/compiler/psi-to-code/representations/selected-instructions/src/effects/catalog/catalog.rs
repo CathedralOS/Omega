@@ -315,6 +315,186 @@ impl MachineEncodedEffects {
         }
         effects
     }
+
+    pub fn floating_control_v1(
+        restore: bool,
+        stack_pointer: RegisterViewId,
+        byte_count: u16,
+        implicit_unit_uses: Vec<register_model::RegisterUnitId>,
+        implicit_unit_defs: Vec<register_model::RegisterUnitId>,
+        implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+    ) -> Self {
+        Self {
+            implicit_unit_uses,
+            implicit_unit_defs,
+            implicit_unit_clobbers,
+            memory: if restore {
+                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                    stack_pointer,
+                    byte_count,
+                }
+            } else {
+                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                    stack_pointer,
+                    byte_count,
+                }
+            },
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            ..Self::fallthrough_v1(Vec::new(), Vec::new())
+        }
+    }
+
+    pub fn hosted_write_byte_v1(
+        stack_pointer: RegisterViewId,
+        implicit_unit_uses: Vec<register_model::RegisterUnitId>,
+        implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+    ) -> Self {
+        Self {
+            implicit_unit_uses,
+            implicit_unit_clobbers,
+            memory: MachineEncodedMemoryEffect::HostedWriteByteV1 { stack_pointer },
+            trap: MachineEncodedTrapBehavior::HostedWriteFailureV1,
+            control: MachineEncodedControlEffect::HostedWriteReturnOrTrapV1,
+            ..Self::fallthrough_v1(vec![0], Vec::new())
+        }
+    }
+
+    pub fn hosted_exit_process_v1(
+        implicit_unit_uses: Vec<register_model::RegisterUnitId>,
+        implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+    ) -> Self {
+        Self {
+            implicit_unit_uses,
+            implicit_unit_clobbers,
+            trap: MachineEncodedTrapBehavior::HostedExitReturnedV1,
+            control: MachineEncodedControlEffect::HostedExitOrTrapV1,
+            ..Self::fallthrough_v1(vec![0], Vec::new())
+        }
+    }
+
+    pub fn atomic_access_v1(
+        form: crate::AtomicForm,
+        retry: bool,
+        implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+    ) -> Self {
+        let mut effects = Self {
+            memory: MachineEncodedMemoryEffect::AtomicPointerV1 {
+                pointer_operand: 0,
+                form,
+            },
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            implicit_unit_clobbers,
+            ..Self::fallthrough_v1(
+                (0..form.input_count()).collect(),
+                form.output_operands().collect(),
+            )
+        };
+        if retry {
+            effects.control = MachineEncodedControlEffect::AtomicRetryUntilCommitV1;
+        }
+        effects
+    }
+
+    pub fn trapping_integer_v1(
+        external_operand_reads: Vec<u16>,
+        external_operand_writes: Vec<u16>,
+        implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+    ) -> Self {
+        Self {
+            implicit_unit_clobbers,
+            trap: MachineEncodedTrapBehavior::TrappingIntegerV1,
+            control: MachineEncodedControlEffect::FallThroughOrTrapV1,
+            ..Self::fallthrough_v1(external_operand_reads, external_operand_writes)
+        }
+    }
+
+    pub fn ieee_float_v1(
+        form: crate::IeeeFloatArithmeticForm,
+        implicit_unit_uses: Vec<register_model::RegisterUnitId>,
+        implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+        directed_temp_stack: Option<(RegisterViewId, u16)>,
+    ) -> Self {
+        let inputs = form.operand_count() as u16;
+        let mut encoded = Self {
+            implicit_unit_uses,
+            implicit_unit_clobbers,
+            ..Self::fallthrough_v1((0..inputs).collect(), vec![inputs])
+        };
+        if let Some((stack_pointer, byte_count)) = directed_temp_stack {
+            encoded.memory = MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
+                stack_pointer,
+                byte_count,
+            };
+            encoded.stack = MachineEncodedStackEffect::TemporaryBytesV1 {
+                stack_pointer,
+                byte_count,
+            };
+            encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        }
+        if crate::ieee_float_arithmetic_is_trapping(form) {
+            encoded.trap = MachineEncodedTrapBehavior::TrappingIntegerV1;
+            encoded.control = MachineEncodedControlEffect::FallThroughOrTrapV1;
+        }
+        encoded
+    }
+
+    pub fn direct_call_v1(
+        row: &register_model::RegisterInstructionConstraint,
+        stack_return_address: Option<(RegisterViewId, u16)>,
+        is_tail_call: bool,
+    ) -> Self {
+        let (memory, stack) = match stack_return_address {
+            Some((stack_pointer, byte_count)) if !is_tail_call => (
+                MachineEncodedMemoryEffect::WriteReturnAddressBelowStackPointerV1 {
+                    stack_pointer,
+                    byte_count,
+                },
+                MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                    stack_pointer,
+                    return_address_byte_count: byte_count,
+                },
+            ),
+            Some(_) | None => (
+                MachineEncodedMemoryEffect::NoneV1,
+                MachineEncodedStackEffect::UnchangedV1,
+            ),
+        };
+        Self {
+            external_operand_reads: row.operand_reads(),
+            external_operand_writes: row.operand_writes(),
+            implicit_state: ImplicitMachineState::None,
+            implicit_unit_uses: row.implicit_uses.clone(),
+            implicit_unit_defs: row.implicit_defs.clone(),
+            implicit_unit_clobbers: row.clobbers.clone(),
+            memory,
+            stack,
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: if is_tail_call {
+                MachineEncodedControlEffect::DirectRelativeTailCallV1
+            } else {
+                MachineEncodedControlEffect::DirectRelativeCallV1
+            },
+        }
+    }
+
+    pub fn branch_v1(
+        external_operand_reads: Vec<u16>,
+        implicit_unit_uses: Vec<register_model::RegisterUnitId>,
+        implicit_unit_defs: Vec<register_model::RegisterUnitId>,
+        unconditional: bool,
+    ) -> Self {
+        Self {
+            implicit_unit_uses,
+            implicit_unit_defs,
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: if unconditional {
+                MachineEncodedControlEffect::UnconditionalRelativeBranchV1
+            } else {
+                MachineEncodedControlEffect::ConditionalRelativeBranchV1
+            },
+            ..Self::fallthrough_v1(external_operand_reads, Vec::new())
+        }
+    }
 }
 
 pub use super::memory::MachineEncodedMemoryEffect;
@@ -530,6 +710,266 @@ impl MachineEffectDeclaration {
                 encoded,
             })]),
         }
+    }
+
+    pub fn floating_control(
+        semantic: MachineSemanticKind,
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        let restore = semantic == MachineSemanticKind::RestoreFloatingControl;
+        Self::single(
+            semantic,
+            constraint,
+            if restore {
+                MachineMemoryEffect::ReadFrameStorageV1
+            } else {
+                MachineMemoryEffect::WriteFrameStorageV1
+            },
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            MachineBarrier::ExternalEffect,
+            semantic.into(),
+            size,
+            encoded,
+        )
+    }
+
+    pub fn hosted_write_byte(
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        Self::single(
+            MachineSemanticKind::HostedWriteByteI32,
+            constraint,
+            MachineMemoryEffect::HostedWriteByteV1,
+            MachineTrapBehavior::HostedWriteFailureV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::HostedWriteByteI32,
+            size,
+            encoded,
+        )
+    }
+
+    pub fn hosted_exit_process(
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        Self::single(
+            MachineSemanticKind::HostedExitProcessI32,
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::HostedExitReturnedV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::HostedExitProcessI32,
+            size,
+            encoded,
+        )
+    }
+
+    pub fn float_result_policy(
+        form: crate::FloatResultPolicyForm,
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        let trapping = form.can_trap();
+        Self::single(
+            MachineSemanticKind::FloatResultPolicy(form),
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            if trapping {
+                MachineTrapBehavior::TrappingIntegerV1
+            } else {
+                MachineTrapBehavior::NeverV1
+            },
+            if trapping {
+                MachineBarrier::ExternalEffect
+            } else {
+                MachineBarrier::None
+            },
+            MachineAlternativeFamily::FloatResultPolicy(form),
+            size,
+            encoded,
+        )
+    }
+
+    pub fn ieee_float_arithmetic(
+        form: crate::IeeeFloatArithmeticForm,
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+        directed_uses_temp_stack: bool,
+    ) -> Self {
+        let trapping = crate::ieee_float_arithmetic_is_trapping(form);
+        Self::single(
+            MachineSemanticKind::NearestIeeeFloatArithmetic(form),
+            constraint,
+            if directed_uses_temp_stack {
+                MachineMemoryEffect::TemporaryStackStorageV1
+            } else {
+                MachineMemoryEffect::NoneV1
+            },
+            if directed_uses_temp_stack {
+                MachineTrapBehavior::MayArchitecturalFaultV1
+            } else if trapping {
+                MachineTrapBehavior::TrappingIntegerV1
+            } else {
+                MachineTrapBehavior::NeverV1
+            },
+            if trapping {
+                MachineBarrier::ExternalEffect
+            } else {
+                MachineBarrier::None
+            },
+            MachineAlternativeFamily::NearestIeeeFloatArithmetic(form),
+            size,
+            encoded,
+        )
+    }
+
+    pub fn atomic_fence(constraint: RegisterConstraintKey, byte_count: u16) -> Self {
+        Self::single(
+            MachineSemanticKind::AtomicFence,
+            constraint,
+            MachineMemoryEffect::AtomicFenceV1,
+            MachineTrapBehavior::NeverV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::AtomicFence,
+            MachineSizeKnowledge::ExactBytes(byte_count),
+            MachineEncodedEffects::atomic_fence_v1(),
+        )
+    }
+
+    pub fn memory_fence(constraint: RegisterConstraintKey, byte_count: u16) -> Self {
+        Self::single(
+            MachineSemanticKind::MemoryFence,
+            constraint,
+            MachineMemoryEffect::CatalogFenceV1,
+            MachineTrapBehavior::NeverV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::MemoryFence,
+            MachineSizeKnowledge::ExactBytes(byte_count),
+            MachineEncodedEffects::catalog_fence_v1(),
+        )
+    }
+
+    pub fn crash(
+        constraint: &register_model::RegisterInstructionConstraint,
+        byte_count: u16,
+    ) -> Self {
+        Self::single(
+            MachineSemanticKind::Crash,
+            constraint.key,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::ExplicitCrashV1,
+            MachineBarrier::ControlFlow,
+            MachineAlternativeFamily::Crash,
+            MachineSizeKnowledge::ExactBytes(byte_count),
+            MachineEncodedEffects::crash_v1(&constraint.implicit_uses),
+        )
+    }
+
+    pub fn atomic_access(
+        form: crate::AtomicForm,
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        Self::single(
+            MachineSemanticKind::AtomicAccess(form),
+            constraint,
+            MachineMemoryEffect::AtomicPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::AtomicAccess(form),
+            size,
+            encoded,
+        )
+    }
+
+    pub fn trapping_integer(
+        form: crate::TrappingForm,
+        constraint: RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        Self::single(
+            MachineSemanticKind::TrappingInteger(form),
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::TrappingIntegerV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::TrappingInteger(form),
+            size,
+            encoded,
+        )
+    }
+
+    pub fn normalized_foreign_call(
+        record: &crate::SelectedNormalizedForeignCall,
+        constraint: RegisterConstraintKey,
+        mut encoded: MachineEncodedEffects,
+        byte_count: u16,
+        variant: u32,
+        table_byte_offset: Option<u32>,
+        has_memory_callback: bool,
+    ) -> Option<Self> {
+        let supervisor = record.call.binding.system_call().is_some();
+        if has_memory_callback {
+            encoded.memory = MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1;
+        }
+        if supervisor {
+            encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+            encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+            encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
+        }
+        if let Some(byte_offset) = table_byte_offset {
+            let pointer_operand =
+                crate::calls::constraints::table_pointer_register_operand(&record.call)?;
+            encoded.memory = MachineEncodedMemoryEffect::ReadTableFieldV1 {
+                pointer_operand,
+                byte_offset,
+            };
+            encoded.control = MachineEncodedControlEffect::IndirectExternalCallV1;
+        }
+        Some(Self {
+            semantic: MachineSemanticKind::NormalizedForeignCall,
+            constraint,
+            memory: if has_memory_callback {
+                MachineMemoryEffect::PrivateCallbackMaterializationV1
+            } else if table_byte_offset.is_some() {
+                MachineMemoryEffect::ReadPointerV1
+            } else {
+                MachineMemoryEffect::NoneV1
+            },
+            trap: if has_memory_callback || table_byte_offset.is_some() {
+                MachineTrapBehavior::MayArchitecturalFaultV1
+            } else {
+                MachineTrapBehavior::NeverV1
+            },
+            barrier: MachineBarrier::Call,
+            call: if supervisor {
+                MachineCallEffect::SupervisorNormalReturnV1
+            } else {
+                MachineCallEffect::ExternalNormalReturnV1 {
+                    pre_call_stack_alignment: 16,
+                }
+            },
+            cleanup: MachineCleanupEffect::NoneV1,
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
+                key: MachineAlternativeKey {
+                    family: MachineAlternativeFamily::NormalizedForeignCall,
+                    variant,
+                },
+                applicability: MachineAlternativeApplicability::Always,
+                size: MachineSizeKnowledge::ExactBytes(byte_count),
+                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+                encoded,
+            })]),
+        })
     }
 }
 

@@ -1,9 +1,7 @@
-use calling_conventions::MachineRegister;
-
 use super::super::{
     Error, Family, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey, PackedSpec,
-    RegisterViewId, ValidatedPhysicalRegisterModel, check_alt, float_minmax_num_insns, pure_spec,
-    resolve_gpr, resolve_xmm,
+    RegisterViewId, ValidatedPhysicalRegisterModel, XMM0_TO_3, check_alt, float_minmax_num_insns,
+    pure_spec, resolve_gpr, resolve_xmm, resolve_xmms,
 };
 
 pub(super) fn try_spec(
@@ -107,14 +105,7 @@ pub(super) fn try_spec(
                                 source_xmm: 0,
                             },
                         ]);
-                        let mut spec = pure_spec(instructions, operands, 1);
-                        spec.clobbers = &[
-                            MachineRegister::X86Xmm(0),
-                            MachineRegister::X86Xmm(1),
-                            MachineRegister::X86Xmm(2),
-                            MachineRegister::X86Xmm(3),
-                        ];
-                        return Ok(spec);
+                        return Ok(pure_spec(instructions, operands, 1).with_regs(XMM0_TO_3));
                     }
                     ReduceOp::WidenAddU16x8 => return Err(Error::EncodedFormMismatch),
                 };
@@ -184,83 +175,63 @@ pub(super) fn try_spec(
                     destination_gpr: destination,
                     source_xmm: 0,
                 });
-                let mut spec = pure_spec(instructions, operands, 1);
-                spec.clobbers = &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                    MachineRegister::X86Xmm(3),
-                ];
-                Ok(spec)
+                Ok(pure_spec(instructions, operands, 1).with_regs(XMM0_TO_3))
             }
             Kind::PackedReduceFloatReg { op: reduce_op } => {
-                use selected_instructions::PackedFloatReduceOp as R;
+                use selected_instructions::PackedFloatReduceOp as ReduceOp;
                 check_alt(physical, alternative, Family::PackedReduceFloatReg)?;
-                let &[src_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (source, destination) = (
-                    resolve_xmm(physical, src_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
+                let [source, destination] = resolve_xmms::<2>(physical, operands)?;
                 let body_len = match reduce_op {
-                    R::SumF32x4 => 4,
-                    R::MinF32x4 | R::MaxF32x4 => 2 * (1 + MINMAX_LEN),
-                    R::SumF64x2 => 2,
-                    R::MinF64x2 | R::MaxF64x2 => 1 + MINMAX_LEN,
+                    ReduceOp::SumF32x4 => 4,
+                    ReduceOp::MinF32x4 | ReduceOp::MaxF32x4 => 2 * (1 + MINMAX_LEN),
+                    ReduceOp::SumF64x2 => 2,
+                    ReduceOp::MinF64x2 | ReduceOp::MaxF64x2 => 1 + MINMAX_LEN,
                 };
-                let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
+                let mut instructions = Vec::with_capacity(usize::from(source != 0) + body_len);
                 if source != 0 {
-                    insns.push(xmm2!(VmovapsReg, 0, source));
+                    instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
                 match reduce_op {
-                    R::SumF32x4 => {
-                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0xB1));
-                        insns.push(xmm3!(Vaddps, 0, 0, 1));
-                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
-                        insns.push(xmm3!(Vaddps, destination, 0, 1));
+                    ReduceOp::SumF32x4 => {
+                        instructions.extend([
+                            xmm2!(Vpshufd, 1, 0, control = 0xB1),
+                            xmm3!(Vaddps, 0, 0, 1),
+                            xmm2!(Vpshufd, 1, 0, control = 0x4E),
+                            xmm3!(Vaddps, destination, 0, 1),
+                        ]);
                     }
-                    R::MinF32x4 | R::MaxF32x4 => {
-                        let is_max = matches!(reduce_op, R::MaxF32x4);
-                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0xB1));
-                        insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x4, 0));
-                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
-                        insns.extend(float_minmax_num_insns(
+                    ReduceOp::MinF32x4 | ReduceOp::MaxF32x4 => {
+                        let is_max = matches!(reduce_op, ReduceOp::MaxF32x4);
+                        instructions.push(xmm2!(Vpshufd, 1, 0, control = 0xB1));
+                        instructions.extend(float_minmax_num_insns(is_max, FloatLanes::F32x4, 0));
+                        instructions.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
+                        instructions.extend(float_minmax_num_insns(
                             is_max,
                             FloatLanes::F32x4,
                             destination,
                         ));
                     }
-                    R::SumF64x2 => {
-                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
-                        insns.push(xmm3!(Vaddpd, destination, 0, 1));
+                    ReduceOp::SumF64x2 => {
+                        instructions.extend([
+                            xmm2!(Vpshufd, 1, 0, control = 0x4E),
+                            xmm3!(Vaddpd, destination, 0, 1),
+                        ]);
                     }
-                    R::MinF64x2 | R::MaxF64x2 => {
-                        let is_max = matches!(reduce_op, R::MaxF64x2);
-                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
-                        insns.extend(float_minmax_num_insns(
+                    ReduceOp::MinF64x2 | ReduceOp::MaxF64x2 => {
+                        let is_max = matches!(reduce_op, ReduceOp::MaxF64x2);
+                        instructions.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
+                        instructions.extend(float_minmax_num_insns(
                             is_max,
                             FloatLanes::F64x2,
                             destination,
                         ));
                     }
                 }
-                let mut spec = pure_spec(insns, operands, 1);
-                spec.clobbers = &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                    MachineRegister::X86Xmm(3),
-                ];
-                Ok(spec)
+                Ok(pure_spec(instructions, operands, 1).with_regs(XMM0_TO_3))
             }
             Kind::PackedCopy128Reg => {
                 check_alt(physical, alternative, Family::PackedCopy128Reg)?;
-                let &[source, destination] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let source_xmm = resolve_xmm(physical, source)?;
-                let destination_xmm = resolve_xmm(physical, destination)?;
+                let [source_xmm, destination_xmm] = resolve_xmms::<2>(physical, operands)?;
                 let instructions = if destination_xmm == source_xmm {
                     Vec::new()
                 } else {

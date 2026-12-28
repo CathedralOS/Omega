@@ -14,18 +14,17 @@ mod reductions;
 mod sse_and_shifts;
 mod widen_and_shuffles;
 
-pub(super) fn spec(
+pub(super) fn try_spec(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Result<PackedSpec, Error> {
+) -> Option<Result<PackedSpec, Error>> {
     widen_and_shuffles::try_spec(physical, kind, alternative, operands)
         .or_else(|| gpr_and_arithmetic::try_spec(physical, kind, alternative, operands))
         .or_else(|| float_and_compare::try_spec(physical, kind, alternative, operands))
         .or_else(|| sse_and_shifts::try_spec(physical, kind, alternative, operands))
         .or_else(|| reductions::try_spec(physical, kind, alternative, operands))
-        .unwrap_or(Err(Error::EncodedFormMismatch))
 }
 
 fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> Insn {

@@ -216,16 +216,8 @@ pub(super) fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::VmovqLoad {
-                        destination_xmm: 0,
-                        base: left,
-                        disp: 0,
-                    },
-                    Insn::VmovqLoad {
-                        destination_xmm: 1,
-                        base: right,
-                        disp: 0,
-                    },
+                    vmovq_load(0, left, 0),
+                    vmovq_load(1, right, 0),
                     xmm3!(Vpunpcklqdq, 0, 0, 1),
                     vmovdqu_store(destination, 0, 0),
                 ],
@@ -264,20 +256,14 @@ pub(super) fn spec(
                 alternative,
                 Family::PackedDeinterleave3U8x16MemToRegs,
             )?;
-            let &[
-                base_id,
-                channel_0_operand,
-                channel_1_operand,
-                channel_2_operand,
-            ] = operands
-            else {
+            let &[base_id, channel_0, channel_1, channel_2] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let base = resolve_gpr(physical, base_id)?;
             let channel_outputs = [
-                resolve_xmm(physical, channel_0_operand)?,
-                resolve_xmm(physical, channel_1_operand)?,
-                resolve_xmm(physical, channel_2_operand)?,
+                resolve_xmm(physical, channel_0)?,
+                resolve_xmm(physical, channel_1)?,
+                resolve_xmm(physical, channel_2)?,
             ];
             if channel_outputs[0] == channel_outputs[1]
                 || channel_outputs[0] == channel_outputs[2]
@@ -285,13 +271,13 @@ pub(super) fn spec(
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut scratches =
-                (0_u8..8).filter(|vector_register| !channel_outputs.contains(vector_register));
-            let shuffle_mask_xmm = scratches.next().expect("eight minus three leaves five");
-            let first_chunk_xmm = scratches.next().expect("five scratches");
-            let middle_chunk_xmm = scratches.next().expect("five scratches");
-            let last_chunk_xmm = scratches.next().expect("five scratches");
-            let scratch_xmm = scratches.next().expect("five scratches");
+            let [
+                shuffle_mask_xmm,
+                first_chunk_xmm,
+                middle_chunk_xmm,
+                last_chunk_xmm,
+                scratch_xmm,
+            ] = pick_xmm_scratches::<5>(8, &channel_outputs);
             let mut instructions = Vec::with_capacity(34);
             // Load from `base` before loading the shuffle constant through `rax`,
             // because the allocator may place `base` in `rax`.
@@ -318,17 +304,13 @@ pub(super) fn spec(
                 scratch_xmm,
             );
             Ok(PackedSpec {
-                instructions,
-                reads: vec![base_id],
-                writes: vec![channel_0_operand, channel_1_operand, channel_2_operand],
-                ext_reads: vec![0],
-                ext_writes: vec![1, 2, 3],
-                clobbers: RAX_XMM0_TO_7,
+                clobbers: Clobbers::Static(RAX_XMM0_TO_7),
                 memory: MemEff::PackedVectorLoadBytesV1 {
                     pointer_operand: 0,
                     byte_count: 48,
                 },
                 trap: Trap::MayArchitecturalFaultV1,
+                ..pure_spec(instructions, operands, 1)
             })
         }
         Kind::PackedDeinterleave3U8x16 => {
@@ -386,11 +368,8 @@ pub(super) fn spec(
                 resolve_xmm(physical, green_operand)?,
                 resolve_xmm(physical, blue_operand)?,
             ];
-            let mut scratches =
-                (0_u8..6).filter(|vector_register| ![red, green, blue].contains(vector_register));
-            let interleave_mask_xmm = scratches.next().expect("six minus three leaves three");
-            let accumulator_xmm = scratches.next().expect("three scratches");
-            let scratch_xmm = scratches.next().expect("three scratches");
+            let [interleave_mask_xmm, accumulator_xmm, scratch_xmm] =
+                pick_xmm_scratches::<3>(6, &[red, green, blue]);
             let scratch_gpr = if base == 0 { 10 } else { 0 };
             let mut instructions = Vec::with_capacity(22);
             load_xmm_const_via_gpr(
@@ -400,46 +379,30 @@ pub(super) fn spec(
                 INTERLEAVE3_UNSHUF_LO,
                 INTERLEAVE3_UNSHUF_HI,
             );
-            interleave3_chunk(
-                &mut instructions,
-                [red, green, blue],
-                [0, 0, 0],
-                interleave_mask_xmm,
-                accumulator_xmm,
-                scratch_xmm,
-            );
-            instructions.push(vmovdqu_store(base, 0, accumulator_xmm));
-            interleave3_chunk(
-                &mut instructions,
-                [green, blue, red],
-                [5, 5, 6],
-                interleave_mask_xmm,
-                accumulator_xmm,
-                scratch_xmm,
-            );
-            instructions.push(vmovdqu_store(base, 16, accumulator_xmm));
-            interleave3_chunk(
-                &mut instructions,
-                [blue, red, green],
-                [10, 11, 11],
-                interleave_mask_xmm,
-                accumulator_xmm,
-                scratch_xmm,
-            );
-            instructions.push(vmovdqu_store(base, 32, accumulator_xmm));
-            Ok(PackedSpec {
+            for (channels, starts, offset) in [
+                ([red, green, blue], [0, 0, 0], 0),
+                ([green, blue, red], [5, 5, 6], 16),
+                ([blue, red, green], [10, 11, 11], 32),
+            ] {
+                interleave3_chunk(
+                    &mut instructions,
+                    channels,
+                    starts,
+                    interleave_mask_xmm,
+                    accumulator_xmm,
+                    scratch_xmm,
+                );
+                instructions.push(vmovdqu_store(base, offset, accumulator_xmm));
+            }
+            Ok(mem_spec(
                 instructions,
-                reads: operands.to_vec(),
-                writes: Vec::new(),
-                ext_reads: vec![0, 1, 2, 3],
-                ext_writes: Vec::new(),
-                clobbers: RAX_R10_XMM0_TO_5,
-                memory: MemEff::PackedVectorStoreBytesV1 {
+                operands,
+                RAX_R10_XMM0_TO_5,
+                MemEff::PackedVectorStoreBytesV1 {
                     pointer_operand: 0,
                     byte_count: 48,
                 },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
+            ))
         }
         Kind::PackedInterleave3U8x16 => {
             let [source, destination] = byte_loop_registers::<2>(
@@ -484,37 +447,22 @@ pub(super) fn spec(
                 alternative,
                 Family::PackedDeinterleave4U8x16MemToRegs,
             )?;
-            let &[
-                base_id,
-                channel_0_operand,
-                channel_1_operand,
-                channel_2_operand,
-                channel_3_operand,
-            ] = operands
-            else {
+            let &[base_id, channel_0, channel_1, channel_2, channel_3] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let base = resolve_gpr(physical, base_id)?;
             let channel_outputs = [
-                resolve_xmm(physical, channel_0_operand)?,
-                resolve_xmm(physical, channel_1_operand)?,
-                resolve_xmm(physical, channel_2_operand)?,
-                resolve_xmm(physical, channel_3_operand)?,
+                resolve_xmm(physical, channel_0)?,
+                resolve_xmm(physical, channel_1)?,
+                resolve_xmm(physical, channel_2)?,
+                resolve_xmm(physical, channel_3)?,
             ];
             let [channel_0_xmm, channel_1_xmm, channel_2_xmm, channel_3_xmm] = channel_outputs;
-            if channel_0_xmm == channel_1_xmm
-                || channel_0_xmm == channel_2_xmm
-                || channel_0_xmm == channel_3_xmm
-                || channel_1_xmm == channel_2_xmm
-                || channel_1_xmm == channel_3_xmm
-                || channel_2_xmm == channel_3_xmm
-            {
+            if (0..4).any(|first| channel_outputs[first + 1..].contains(&channel_outputs[first])) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut scratches =
-                (0_u8..6).filter(|vector_register| !channel_outputs.contains(vector_register));
-            let first_scratch_xmm = scratches.next().expect("six minus four leaves two");
-            let second_scratch_xmm = scratches.next().expect("two scratches");
+            let [first_scratch_xmm, second_scratch_xmm] =
+                pick_xmm_scratches::<2>(6, &channel_outputs);
             let channel_instructions = deinterleave4_channels(
                 base,
                 channel_outputs,
@@ -544,22 +492,13 @@ pub(super) fn spec(
                 ],
             );
             Ok(PackedSpec {
-                instructions: channel_instructions,
-                reads: vec![base_id],
-                writes: vec![
-                    channel_0_operand,
-                    channel_1_operand,
-                    channel_2_operand,
-                    channel_3_operand,
-                ],
-                ext_reads: vec![0],
-                ext_writes: vec![1, 2, 3, 4],
-                clobbers: XMM0_TO_5,
+                clobbers: Clobbers::Static(XMM0_TO_5),
                 memory: MemEff::PackedVectorLoadBytesV1 {
                     pointer_operand: 0,
                     byte_count: 64,
                 },
                 trap: Trap::MayArchitecturalFaultV1,
+                ..pure_spec(channel_instructions, operands, 1)
             })
         }
         Kind::PackedDeinterleave4U8x16 => {
@@ -594,35 +533,28 @@ pub(super) fn spec(
         }
         Kind::PackedInterleave4U8x16RegsToMem | Kind::PackedInterleave4U8x8RegsToMem => {
             let is_u8x8 = matches!(kind, Kind::PackedInterleave4U8x8RegsToMem);
-            let family = if is_u8x8 {
-                Family::PackedInterleave4U8x8RegsToMem
-            } else {
-                Family::PackedInterleave4U8x16RegsToMem
-            };
-            check_alt(physical, alternative, family)?;
-            let &[
-                base_id,
-                red_operand,
-                green_operand,
-                blue_operand,
-                alpha_operand,
-            ] = operands
-            else {
+            check_alt(
+                physical,
+                alternative,
+                if is_u8x8 {
+                    Family::PackedInterleave4U8x8RegsToMem
+                } else {
+                    Family::PackedInterleave4U8x16RegsToMem
+                },
+            )?;
+            let &[base_id, red_op, green_op, blue_op, alpha_op] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let base = resolve_gpr(physical, base_id)?;
             let channel_inputs = [
-                resolve_xmm(physical, red_operand)?,
-                resolve_xmm(physical, green_operand)?,
-                resolve_xmm(physical, blue_operand)?,
-                resolve_xmm(physical, alpha_operand)?,
+                resolve_xmm(physical, red_op)?,
+                resolve_xmm(physical, green_op)?,
+                resolve_xmm(physical, blue_op)?,
+                resolve_xmm(physical, alpha_op)?,
             ];
             let [red, green, blue, alpha] = channel_inputs;
-            let mut scratches =
-                (0_u8..7).filter(|vector_register| !channel_inputs.contains(vector_register));
-            let red_blue_xmm = scratches.next().expect("seven minus four leaves three");
-            let green_alpha_xmm = scratches.next().expect("three scratches");
-            let interleaved_xmm = scratches.next().expect("three scratches");
+            let [red_blue_xmm, green_alpha_xmm, interleaved_xmm] =
+                pick_xmm_scratches::<3>(7, &channel_inputs);
             let mut instructions = Vec::with_capacity(if is_u8x8 { 6 } else { 12 });
             instructions.extend([
                 unpack_low_bytes(red_blue_xmm, red, blue),
@@ -642,19 +574,15 @@ pub(super) fn spec(
                     vmovdqu_store(base, 48, interleaved_xmm),
                 ]);
             }
-            Ok(PackedSpec {
+            Ok(mem_spec(
                 instructions,
-                reads: operands.to_vec(),
-                writes: Vec::new(),
-                ext_reads: vec![0, 1, 2, 3, 4],
-                ext_writes: Vec::new(),
-                clobbers: XMM0_TO_6,
-                memory: MemEff::PackedVectorStoreBytesV1 {
+                operands,
+                XMM0_TO_6,
+                MemEff::PackedVectorStoreBytesV1 {
                     pointer_operand: 0,
                     byte_count: if is_u8x8 { 32 } else { 64 },
                 },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
+            ))
         }
         Kind::PackedInterleave4U8x16 => {
             let [source, destination] = byte_loop_registers::<2>(
@@ -693,26 +621,10 @@ pub(super) fn spec(
                 2,
             )?;
             let instructions = vec![
-                Insn::VmovqLoad {
-                    destination_xmm: 0,
-                    base: source,
-                    disp: 0,
-                },
-                Insn::VmovqLoad {
-                    destination_xmm: 1,
-                    base: source,
-                    disp: 8,
-                },
-                Insn::VmovqLoad {
-                    destination_xmm: 2,
-                    base: source,
-                    disp: 16,
-                },
-                Insn::VmovqLoad {
-                    destination_xmm: 3,
-                    base: source,
-                    disp: 24,
-                },
+                vmovq_load(0, source, 0),
+                vmovq_load(1, source, 8),
+                vmovq_load(2, source, 16),
+                vmovq_load(3, source, 24),
                 unpack_low_bytes(4, 0, 2),
                 unpack_low_bytes(5, 1, 3),
                 unpack_low_bytes(0, 4, 5),
@@ -739,11 +651,7 @@ fn widen_add_u8_to_i16x8_spec(
     let mut instructions = Vec::with_capacity(if extract_high { 8 } else { 6 });
     for (destination_xmm, base) in [(0, left), (1, right)] {
         instructions.push(if load_quad {
-            Insn::VmovqLoad {
-                destination_xmm,
-                base,
-                disp: 0,
-            }
+            vmovq_load(destination_xmm, base, 0)
         } else {
             vmovdqu_load(destination_xmm, base, 0)
         });

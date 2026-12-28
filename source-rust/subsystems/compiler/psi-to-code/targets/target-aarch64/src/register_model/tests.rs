@@ -29,9 +29,75 @@ use register_model::{
 };
 use target::NativeTarget;
 
+fn physical_model() -> &'static register_model::ValidatedPhysicalRegisterModel {
+    crate::validated_aarch64_physical_register_model()
+}
+
+fn view_id(
+    model: &register_model::ValidatedPhysicalRegisterModel,
+    name: &str,
+) -> register_model::RegisterViewId {
+    model.model().view_named(name).unwrap().id
+}
+
+fn view_units<'a>(
+    model: &'a register_model::ValidatedPhysicalRegisterModel,
+    name: &str,
+) -> &'a [RegisterUnitId] {
+    &model.model().view_named(name).unwrap().units
+}
+
+fn assert_has_units(
+    model: &register_model::ValidatedPhysicalRegisterModel,
+    unit_set: &[RegisterUnitId],
+    register_names: &[&str],
+) {
+    for &register_name in register_names {
+        assert!(
+            view_units(model, register_name)
+                .iter()
+                .all(|unit| unit_set.contains(unit)),
+            "missing units for {register_name}"
+        );
+    }
+}
+
+fn assert_target_semantics_mismatch(
+    model: &register_model::ValidatedPhysicalRegisterModel,
+    catalog: &register_model::RegisterConstraintCatalog,
+    key: register_model::RegisterConstraintKey,
+    mutate: impl FnOnce(&mut register_model::RegisterInstructionConstraint),
+) {
+    let mut mutated = catalog.clone();
+    mutate(row_mut(&mut mutated, key));
+    assert_eq!(
+        validate_aarch64_register_constraint_catalog(mutated, model),
+        Err(Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(key))
+    );
+}
+
+fn assert_unconstrained_gpr64_row(
+    constraint: &register_model::RegisterInstructionConstraint,
+    key: register_model::RegisterConstraintKey,
+    expected_accesses: &[RegisterOperandAccess],
+) {
+    assert_eq!(constraint.key, key);
+    assert_eq!(constraint.operands.len(), expected_accesses.len());
+    for (operand, &access) in constraint.operands.iter().zip(expected_accesses) {
+        assert_eq!(operand.access, access);
+        assert_eq!(operand.class, GPR64);
+        assert!(operand.fixed_view.is_none());
+        assert!(operand.tied_to.is_none());
+        assert!(!operand.early_clobber);
+    }
+    assert!(constraint.implicit_uses.is_empty());
+    assert!(constraint.implicit_defs.is_empty());
+    assert!(constraint.clobbers.is_empty());
+}
+
 #[test]
 fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
-    let model = crate::validated_aarch64_physical_register_model();
+    let model = physical_model();
     let catalog = aarch64_register_constraint_catalog(model);
     assert_aggregate_fragments_are_definitions(
         model,
@@ -55,8 +121,7 @@ fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
 
 #[test]
 fn one_word_aggregate_results_use_the_scalar_register_contract() {
-    let model = crate::validated_aarch64_physical_register_model();
-    let catalog = aarch64_register_constraint_catalog(model);
+    let catalog = aarch64_register_constraint_catalog(physical_model());
     for darwin in [false, true] {
         let scalar_keys = if darwin {
             crate::aarch64_darwin_register_call_keys()
@@ -75,8 +140,8 @@ fn one_word_aggregate_results_use_the_scalar_register_contract() {
         // The nine two-word rows sit between ordinary and private one-word rows.
         let one_word = aggregate_keys[..9].iter().chain(&aggregate_keys[18..]);
         for (arity, &key) in one_word.enumerate() {
-            let actual = catalog.constraint(key).unwrap();
-            let scalar = catalog.constraint(scalar_keys[arity]).unwrap();
+            let actual = row(&catalog, key);
+            let scalar = row(&catalog, scalar_keys[arity]);
             assert_eq!(actual.operands, scalar.operands);
             assert_eq!(actual.clobbers, scalar.clobbers);
             assert_eq!(actual.implicit_uses, scalar.implicit_uses);
@@ -87,10 +152,10 @@ fn one_word_aggregate_results_use_the_scalar_register_contract() {
 
 #[test]
 fn fixed_machine_register_views_are_target_owned() {
-    let model = crate::validated_aarch64_physical_register_model();
+    let model = physical_model();
     assert_eq!(
         aarch64_fixed_register_view(model, MachineRegister::Aarch64X(0)),
-        model.model().view_named("x0").map(|view| view.id)
+        Some(view_id(model, "x0"))
     );
     assert_eq!(
         aarch64_fixed_register_view(model, MachineRegister::X86Rdi),
@@ -100,28 +165,19 @@ fn fixed_machine_register_views_are_target_owned() {
 
 #[test]
 fn preservation_convention_is_selected_by_exact_target_policy() {
-    let model = crate::validated_aarch64_physical_register_model();
-    assert_eq!(
-        &*aarch64_preservation_convention_for_target(model, NativeTarget::linux_arm64())
-            .unwrap()
-            .name,
-        "aapcs64"
-    );
-    assert_eq!(
-        &*aarch64_preservation_convention_for_target(model, NativeTarget::macos_arm64())
-            .unwrap()
-            .name,
-        "darwin-aapcs64"
-    );
-    assert_eq!(
-        &*aarch64_preservation_convention_for_target(model, NativeTarget::windows_arm64())
-            .unwrap()
-            .name,
-        "darwin-aapcs64"
-    );
-    assert!(
-        aarch64_preservation_convention_for_target(model, NativeTarget::windows_x64()).is_none()
-    );
+    let model = physical_model();
+    for (target, expected_name) in [
+        (NativeTarget::linux_arm64(), Some("aapcs64")),
+        (NativeTarget::macos_arm64(), Some("darwin-aapcs64")),
+        (NativeTarget::windows_arm64(), Some("darwin-aapcs64")),
+        (NativeTarget::windows_x64(), None),
+    ] {
+        assert_eq!(
+            aarch64_preservation_convention_for_target(model, target)
+                .map(|convention| convention.name.as_ref()),
+            expected_name
+        );
+    }
 }
 
 // Windows ARM64 holds the TEB pointer in x18, so it reserves x18 like Apple.
@@ -134,8 +190,7 @@ fn platform_register_overlay_reserves_x18_on_apple_and_windows_only() {
         .iter()
         .find(|overlay| &*overlay.name == AARCH64_PLATFORM_RESERVATION_OVERLAY)
         .unwrap();
-    let x18 = &model.view_named("x18").unwrap().units;
-    assert_eq!(&overlay.units, x18);
+    assert_eq!(overlay.units, model.view_named("x18").unwrap().units);
     for (target, reserves) in [
         (NativeTarget::linux_arm64(), false),
         (NativeTarget::macos_arm64(), true),
@@ -148,24 +203,21 @@ fn platform_register_overlay_reserves_x18_on_apple_and_windows_only() {
 
 #[test]
 fn model_validates_without_collapsing_stack_and_zero_registers() {
-    let validated = crate::validated_aarch64_physical_register_model();
+    let validated = physical_model();
     let model = validated.model();
-    let view = |name| model.view_named(name).unwrap().id;
-    assert!(model.aliases(view("x0"), view("w0")));
-    assert!(model.aliases(view("q0"), view("d0")));
-    assert!(!model.aliases(view("sp"), view("xzr")));
+    assert!(model.aliases(view_id(validated, "x0"), view_id(validated, "w0")));
+    assert!(model.aliases(view_id(validated, "q0"), view_id(validated, "d0")));
+    assert!(!model.aliases(view_id(validated, "sp"), view_id(validated, "xzr")));
     let aapcs = model.convention_named("aapcs64").unwrap();
-    let d8 = model.view_named("d8").unwrap();
-    let q8 = model.view_named("q8").unwrap();
-    assert!(aapcs.callee_saved.contains(&d8.units[0]));
-    assert!(!aapcs.callee_saved.contains(&q8.units[1]));
+    assert!(aapcs.callee_saved.contains(&view_units(validated, "d8")[0]));
+    assert!(!aapcs.callee_saved.contains(&view_units(validated, "q8")[1]));
     assert!(!model.view_named("sp").unwrap().allocatable);
     assert!(!model.view_named("xzr").unwrap().allocatable);
 }
 
 #[test]
 fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
-    let model = crate::validated_aarch64_physical_register_model();
+    let model = physical_model();
     let validated = validate_aarch64_register_constraint_catalog(
         aarch64_register_constraint_catalog(model),
         model,
@@ -214,73 +266,31 @@ fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
     assert_eq!(call.key, AARCH64_AAPCS64_CALL);
     assert_eq!(call.operands.len(), 9);
     assert_eq!(call.operands[8].access, RegisterOperandAccess::Def);
-    for state in ["x30", "pc"] {
-        assert!(
-            model
-                .model()
-                .view_named(state)
-                .unwrap()
-                .units
-                .iter()
-                .all(|unit| call.implicit_defs.contains(unit))
-        );
-    }
+    assert_has_units(model, &call.implicit_defs, &["x30", "pc"]);
 
     let scalar_call = row(catalog, crate::aarch64_aapcs64_register_call_keys()[2]);
     assert_eq!(
         scalar_call.key,
         crate::aarch64_aapcs64_register_call_keys()[2]
     );
-    assert_eq!(scalar_call.operands.len(), 3);
     assert_eq!(
-        scalar_call.operands[0].fixed_view,
-        Some(model.model().view_named("x0").unwrap().id)
-    );
-    assert_eq!(
-        scalar_call.operands[1].fixed_view,
-        Some(model.model().view_named("x1").unwrap().id)
-    );
-    assert_eq!(
-        scalar_call.operands[2].fixed_view,
-        Some(model.model().view_named("x0").unwrap().id)
+        scalar_call
+            .operands
+            .iter()
+            .map(|operand| operand.fixed_view)
+            .collect::<Vec<_>>(),
+        ["x0", "x1", "x0"].map(|name| Some(view_id(model, name)))
     );
 
     let returned = row(catalog, AARCH64_AAPCS64_RETURN);
-    assert!(
-        model
-            .model()
-            .view_named("x30")
-            .unwrap()
-            .units
-            .iter()
-            .all(|unit| returned.implicit_uses.contains(unit))
-    );
-    assert!(
-        model
-            .model()
-            .view_named("pc")
-            .unwrap()
-            .units
-            .iter()
-            .all(|unit| returned.implicit_defs.contains(unit))
-    );
+    assert_has_units(model, &returned.implicit_uses, &["x30"]);
+    assert_has_units(model, &returned.implicit_defs, &["pc"]);
 
     let syscall = row(catalog, AARCH64_LINUX_SYSTEM_CALL);
     assert_eq!(syscall.key, AARCH64_LINUX_SYSTEM_CALL);
     assert_eq!(syscall.operands[1].access, RegisterOperandAccess::UseDef);
-    assert_eq!(
-        syscall.operands[0].fixed_view,
-        Some(model.model().view_named("x8").unwrap().id)
-    );
-    assert!(
-        model
-            .model()
-            .view_named("nzcv")
-            .unwrap()
-            .units
-            .iter()
-            .all(|unit| syscall.clobbers.contains(unit))
-    );
+    assert_eq!(syscall.operands[0].fixed_view, Some(view_id(model, "x8")));
+    assert_has_units(model, &syscall.clobbers, &["nzcv"]);
 
     let materialize = row(catalog, AARCH64_MATERIALIZE_I64);
     assert_eq!(materialize.key, AARCH64_MATERIALIZE_I64);
@@ -302,88 +312,37 @@ fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
     let compare = row(catalog, AARCH64_COMPARE_I64_ZERO);
     assert_eq!(compare.key, AARCH64_COMPARE_I64_ZERO);
     assert_eq!(compare.operands[0].class, GPR64);
-    assert_eq!(
-        compare.implicit_defs,
-        model.model().view_named("nzcv").unwrap().units
-    );
+    assert_eq!(compare.implicit_defs, view_units(model, "nzcv"));
 
     let branch = row(catalog, AARCH64_CONDITIONAL_BRANCH);
     assert_eq!(branch.key, AARCH64_CONDITIONAL_BRANCH);
-    for state in ["nzcv", "pc"] {
-        assert!(
-            model
-                .model()
-                .view_named(state)
-                .unwrap()
-                .units
-                .iter()
-                .all(|unit| branch.implicit_uses.contains(unit))
-        );
-    }
+    assert_has_units(model, &branch.implicit_uses, &["nzcv", "pc"]);
+    assert_eq!(branch.implicit_defs, view_units(model, "pc"));
 
-    let add = row(catalog, AARCH64_ADD_I64);
-    assert_eq!(add.key, AARCH64_ADD_I64);
-    assert_eq!(add.operands.len(), 3);
-    assert_eq!(add.operands[0].access, RegisterOperandAccess::Use);
-    assert_eq!(add.operands[1].access, RegisterOperandAccess::Use);
-    assert_eq!(add.operands[2].access, RegisterOperandAccess::Def);
-    assert!(add.operands.iter().all(|operand| operand.class == GPR64));
-    assert!(add.operands.iter().all(|operand| operand.tied_to.is_none()));
-    assert!(add.implicit_uses.is_empty());
-    assert!(add.implicit_defs.is_empty());
-    assert!(add.clobbers.is_empty());
-
-    let add_immediate = row(catalog, AARCH64_ADD_I64_IMMEDIATE);
-    assert_eq!(add_immediate.key, AARCH64_ADD_I64_IMMEDIATE);
-    assert_eq!(add_immediate.operands.len(), 2);
-    assert_eq!(add_immediate.operands[0].access, RegisterOperandAccess::Use);
-    assert_eq!(add_immediate.operands[1].access, RegisterOperandAccess::Def);
-    assert!(
-        add_immediate
-            .operands
-            .iter()
-            .all(|operand| operand.class == GPR64
-                && operand.fixed_view.is_none()
-                && operand.tied_to.is_none()
-                && !operand.early_clobber)
+    use RegisterOperandAccess::{Def, Use};
+    assert_unconstrained_gpr64_row(
+        row(catalog, AARCH64_ADD_I64),
+        AARCH64_ADD_I64,
+        &[Use, Use, Def],
     );
-    assert!(add_immediate.implicit_uses.is_empty());
-    assert!(add_immediate.implicit_defs.is_empty());
-    assert!(add_immediate.clobbers.is_empty());
-
-    let subtract = row(catalog, AARCH64_SUBTRACT_I64);
-    assert_eq!(subtract.key, AARCH64_SUBTRACT_I64);
-    assert_eq!(subtract.operands.len(), 3);
-    assert_eq!(subtract.operands[0].access, RegisterOperandAccess::Use);
-    assert_eq!(subtract.operands[1].access, RegisterOperandAccess::Use);
-    assert_eq!(subtract.operands[2].access, RegisterOperandAccess::Def);
-    assert!(
-        subtract
-            .operands
-            .iter()
-            .all(|operand| operand.class == GPR64
-                && operand.fixed_view.is_none()
-                && operand.tied_to.is_none()
-                && !operand.early_clobber)
+    assert_unconstrained_gpr64_row(
+        row(catalog, AARCH64_ADD_I64_IMMEDIATE),
+        AARCH64_ADD_I64_IMMEDIATE,
+        &[Use, Def],
     );
-    assert!(subtract.implicit_uses.is_empty());
-    assert!(subtract.implicit_defs.is_empty());
-    assert!(subtract.clobbers.is_empty());
-    assert_eq!(
-        branch.implicit_defs,
-        model.model().view_named("pc").unwrap().units
+    assert_unconstrained_gpr64_row(
+        row(catalog, AARCH64_SUBTRACT_I64),
+        AARCH64_SUBTRACT_I64,
+        &[Use, Use, Def],
     );
 }
 
 #[test]
 fn every_missing_required_aarch64_constraint_rejects() {
-    let model = crate::validated_aarch64_physical_register_model();
-    for (position, expected) in aarch64_register_constraint_catalog(model)
-        .required
-        .into_iter()
-        .enumerate()
-    {
-        let mut catalog = aarch64_register_constraint_catalog(model);
+    let model = physical_model();
+    let base = aarch64_register_constraint_catalog(model);
+    for (position, expected) in base.required.iter().copied().enumerate() {
+        let mut catalog = base.clone();
         catalog.constraints.remove(position);
         for (id, constraint) in catalog.constraints.iter_mut().enumerate() {
             constraint.id = RegisterConstraintId(u16::try_from(id).unwrap());
@@ -399,105 +358,50 @@ fn every_missing_required_aarch64_constraint_rejects() {
 
 #[test]
 fn aarch64_target_semantics_reject_class_compatible_corruption() {
-    let model = crate::validated_aarch64_physical_register_model();
-    let mut wrong_syscall_register = aarch64_register_constraint_catalog(model);
-    row_mut(&mut wrong_syscall_register, AARCH64_LINUX_SYSTEM_CALL).operands[5].fixed_view =
-        Some(model.model().view_named("x3").unwrap().id);
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(wrong_syscall_register, model),
-        Err(
-            Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(
-                AARCH64_LINUX_SYSTEM_CALL
-            )
-        )
-    );
-
-    let mut missing_nzcv = aarch64_register_constraint_catalog(model);
-    row_mut(&mut missing_nzcv, AARCH64_LINUX_SYSTEM_CALL)
-        .clobbers
-        .clear();
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(missing_nzcv, model),
-        Err(
-            Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(
-                AARCH64_LINUX_SYSTEM_CALL
-            )
-        )
-    );
-
-    let mut missing_link_state = aarch64_register_constraint_catalog(model);
-    let x30 = model.model().view_named("x30").unwrap().units[0];
-    row_mut(&mut missing_link_state, AARCH64_AAPCS64_CALL)
-        .implicit_defs
-        .retain(|unit| *unit != x30);
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(missing_link_state, model),
-        Err(Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(AARCH64_AAPCS64_CALL))
-    );
+    let model = physical_model();
+    let catalog = aarch64_register_constraint_catalog(model);
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_LINUX_SYSTEM_CALL, |row| {
+        row.operands[5].fixed_view = Some(view_id(model, "x3"));
+    });
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_LINUX_SYSTEM_CALL, |row| {
+        row.clobbers.clear();
+    });
+    let x30 = view_units(model, "x30")[0];
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_AAPCS64_CALL, |row| {
+        row.implicit_defs.retain(|unit| *unit != x30);
+    });
 }
 
 #[test]
 fn aarch64_compare_rejects_one_field_missing_flags_definition() {
-    let model = crate::validated_aarch64_physical_register_model();
-    let mut catalog = aarch64_register_constraint_catalog(model);
-    row_mut(&mut catalog, AARCH64_COMPARE_I64_ZERO)
-        .implicit_defs
-        .clear();
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(catalog, model),
-        Err(
-            Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(
-                AARCH64_COMPARE_I64_ZERO,
-            )
-        )
-    );
-
-    let mut immediate = aarch64_register_constraint_catalog(model);
-    row_mut(&mut immediate, AARCH64_ADD_I64_IMMEDIATE).operands[0].access =
-        RegisterOperandAccess::Def;
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(immediate, model),
-        Err(
-            Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(
-                AARCH64_ADD_I64_IMMEDIATE,
-            )
-        )
-    );
+    let model = physical_model();
+    let catalog = aarch64_register_constraint_catalog(model);
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_COMPARE_I64_ZERO, |row| {
+        row.implicit_defs.clear();
+    });
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_ADD_I64_IMMEDIATE, |row| {
+        row.operands[0].access = RegisterOperandAccess::Def;
+    });
 }
 
 #[test]
 fn aarch64_add_rejects_one_field_operand_role_change() {
-    let model = crate::validated_aarch64_physical_register_model();
-    let mut catalog = aarch64_register_constraint_catalog(model);
-    row_mut(&mut catalog, AARCH64_ADD_I64).operands[1].access = RegisterOperandAccess::Def;
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(catalog, model),
-        Err(Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(AARCH64_ADD_I64,))
-    );
-
-    let mut subtract = aarch64_register_constraint_catalog(model);
-    row_mut(&mut subtract, AARCH64_SUBTRACT_I64).operands[1].access = RegisterOperandAccess::Def;
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(subtract, model),
-        Err(
-            Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(AARCH64_SUBTRACT_I64,)
-        )
-    );
-
-    let mut flag_clobber = aarch64_register_constraint_catalog(model);
-    row_mut(&mut flag_clobber, AARCH64_SUBTRACT_I64).clobbers =
-        model.model().view_named("nzcv").unwrap().units.clone();
-    assert_eq!(
-        validate_aarch64_register_constraint_catalog(flag_clobber, model),
-        Err(
-            Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(AARCH64_SUBTRACT_I64,)
-        )
-    );
+    let model = physical_model();
+    let catalog = aarch64_register_constraint_catalog(model);
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_ADD_I64, |row| {
+        row.operands[1].access = RegisterOperandAccess::Def;
+    });
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_SUBTRACT_I64, |row| {
+        row.operands[1].access = RegisterOperandAccess::Def;
+    });
+    assert_target_semantics_mismatch(model, &catalog, AARCH64_SUBTRACT_I64, |row| {
+        row.clobbers = view_units(model, "nzcv").to_vec();
+    });
 }
 
 #[test]
 fn aarch64_catalog_validation_rejects_same_architecture_forged_physical_model() {
-    let canonical = crate::validated_aarch64_physical_register_model();
+    let canonical = physical_model();
     let catalog = aarch64_register_constraint_catalog(canonical);
     let mut forged = aarch64_physical_register_model();
     forged.views[0].name = "d00".into();
@@ -574,14 +478,13 @@ fn aarch64_foreign_template_roster() -> ForeignTemplateRoster {
 
 #[test]
 fn normalized_foreign_templates_retain_complete_target_call_effects() {
-    let model = crate::validated_aarch64_physical_register_model();
-    let catalog = aarch64_register_constraint_catalog(model);
+    let catalog = aarch64_register_constraint_catalog(physical_model());
     assert_templates_retain_call_effects(&catalog, &aarch64_foreign_template_roster());
 }
 
 #[test]
 fn normalized_foreign_templates_reject_signature_rows_and_changed_effects() {
-    let model = crate::validated_aarch64_physical_register_model();
+    let model = physical_model();
     let catalog = aarch64_register_constraint_catalog(model);
     assert_templates_reject_changed_effects(
         model,

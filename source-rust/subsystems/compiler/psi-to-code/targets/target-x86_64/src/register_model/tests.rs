@@ -33,18 +33,76 @@ use register_model::{
 };
 use target::NativeTarget;
 
-macro_rules! mismatch {
-    ($catalog:expr, $model:expr, $key:expr) => {
-        assert_eq!(
-            validate_x86_64_register_constraint_catalog($catalog, $model),
-            Err(X86_64RegisterConstraintCatalogValidationError::TargetSemanticMismatch($key))
+fn physical_model() -> &'static register_model::ValidatedPhysicalRegisterModel {
+    crate::validated_x86_64_physical_register_model()
+}
+
+fn view_id(
+    model: &register_model::ValidatedPhysicalRegisterModel,
+    name: &str,
+) -> register_model::RegisterViewId {
+    model.model().view_named(name).unwrap().id
+}
+
+fn view_units<'a>(
+    model: &'a register_model::ValidatedPhysicalRegisterModel,
+    name: &str,
+) -> &'a [RegisterUnitId] {
+    &model.model().view_named(name).unwrap().units
+}
+
+fn assert_has_units(
+    model: &register_model::ValidatedPhysicalRegisterModel,
+    unit_set: &[RegisterUnitId],
+    register_names: &[&str],
+) {
+    for &register_name in register_names {
+        assert!(
+            view_units(model, register_name)
+                .iter()
+                .all(|unit| unit_set.contains(unit)),
+            "missing units for {register_name}"
         );
-    };
+    }
+}
+
+fn assert_target_mismatch(
+    model: &register_model::ValidatedPhysicalRegisterModel,
+    catalog: &register_model::RegisterConstraintCatalog,
+    key: register_model::RegisterConstraintKey,
+    mutate: impl FnOnce(&mut register_model::RegisterInstructionConstraint),
+) {
+    let mut mutated = catalog.clone();
+    mutate(row_mut(&mut mutated, key));
+    assert_eq!(
+        validate_x86_64_register_constraint_catalog(mutated, model),
+        Err(X86_64RegisterConstraintCatalogValidationError::TargetSemanticMismatch(key))
+    );
+}
+
+fn assert_unconstrained_gpr64_row(
+    constraint: &register_model::RegisterInstructionConstraint,
+    key: register_model::RegisterConstraintKey,
+    expected_accesses: &[RegisterOperandAccess],
+    expected_clobbers: &[RegisterUnitId],
+) {
+    assert_eq!(constraint.key, key);
+    assert_eq!(constraint.operands.len(), expected_accesses.len());
+    for (operand, &access) in constraint.operands.iter().zip(expected_accesses) {
+        assert_eq!(operand.access, access);
+        assert_eq!(operand.class, GPR64);
+        assert!(operand.fixed_view.is_none());
+        assert!(operand.tied_to.is_none());
+        assert!(!operand.early_clobber);
+    }
+    assert!(constraint.implicit_uses.is_empty());
+    assert!(constraint.implicit_defs.is_empty());
+    assert_eq!(constraint.clobbers, expected_clobbers);
 }
 
 #[test]
 fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
     assert_aggregate_fragments_are_definitions(
         model,
@@ -61,10 +119,10 @@ fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
 
 #[test]
 fn fixed_machine_register_views_are_target_owned() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     assert_eq!(
         x86_64_fixed_register_view(model, MachineRegister::X86Rdi),
-        model.model().view_named("rdi").map(|view| view.id)
+        Some(view_id(model, "rdi"))
     );
     assert_eq!(
         x86_64_fixed_register_view(model, MachineRegister::Aarch64X(0)),
@@ -74,7 +132,7 @@ fn fixed_machine_register_views_are_target_owned() {
 
 #[test]
 fn microsoft_direct_aggregate_rows_preserve_positional_arguments_and_volatile_units() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
     let rax = model.model().view_named("rax").unwrap();
     let rdx = model.model().view_named("rdx").unwrap();
@@ -84,12 +142,12 @@ fn microsoft_direct_aggregate_rows_preserve_positional_arguments_and_volatile_un
         .enumerate()
     {
         let call = row(&catalog, key);
-        let expected = ["rcx", "rdx", "r8", "r9"]
+        let expected: Vec<_> = ["rcx", "rdx", "r8", "r9"]
             .into_iter()
             .take(arity)
             .chain(["rax"])
-            .map(|name| model.model().view_named(name).unwrap().id)
-            .collect::<Vec<_>>();
+            .map(|name| view_id(model, name))
+            .collect();
         assert_eq!(
             call.operands
                 .iter()
@@ -135,7 +193,7 @@ fn microsoft_direct_aggregate_rows_preserve_positional_arguments_and_volatile_un
 
 #[test]
 fn vector_aliases_track_abi_saves_and_vzeroupper() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
     let call = row(&catalog, x86_64_microsoft_aggregate_call_keys()[0]);
     let clear = row(&catalog, crate::X86_64_VZEROUPPER);
@@ -169,14 +227,14 @@ fn vector_aliases_track_abi_saves_and_vzeroupper() {
 
 #[test]
 fn preservation_convention_is_selected_by_exact_target_policy() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let system_v =
         x86_64_preservation_convention_for_target(model, NativeTarget::linux_x64()).unwrap();
     let microsoft =
         x86_64_preservation_convention_for_target(model, NativeTarget::windows_x64()).unwrap();
     assert_eq!(&*system_v.name, "system-v-amd64");
     assert_eq!(&*microsoft.name, "microsoft-x64");
-    let rsi = model.model().view_named("rsi").unwrap().units[0];
+    let rsi = view_units(model, "rsi")[0];
     assert!(!system_v.callee_saved.contains(&rsi));
     assert!(microsoft.callee_saved.contains(&rsi));
     assert!(
@@ -186,16 +244,15 @@ fn preservation_convention_is_selected_by_exact_target_policy() {
 
 #[test]
 fn model_validates_and_partial_register_aliases_are_exact() {
-    let validated = crate::validated_x86_64_physical_register_model();
+    let validated = physical_model();
     let model = validated.model();
-    let view = |name| model.view_named(name).unwrap().id;
-    assert!(model.aliases(view("rax"), view("eax")));
-    assert!(model.aliases(view("rax"), view("ah")));
-    assert!(!model.aliases(view("al"), view("ah")));
-    assert!(!model.aliases(view("rax"), view("xmm0")));
+    assert!(model.aliases(view_id(validated, "rax"), view_id(validated, "eax")));
+    assert!(model.aliases(view_id(validated, "rax"), view_id(validated, "ah")));
+    assert!(!model.aliases(view_id(validated, "al"), view_id(validated, "ah")));
+    assert!(!model.aliases(view_id(validated, "rax"), view_id(validated, "xmm0")));
     assert_eq!(
         model.view_named("eax").unwrap().write_units,
-        model.view_named("rax").unwrap().units
+        view_units(validated, "rax")
     );
     assert!(!model.view_named("ah").unwrap().allocatable);
     assert!(!model.view_named("rsp").unwrap().allocatable);
@@ -203,8 +260,7 @@ fn model_validates_and_partial_register_aliases_are_exact() {
 
 #[test]
 fn register_call_families_cover_each_arity_in_order() {
-    let catalog =
-        x86_64_register_constraint_catalog(crate::validated_x86_64_physical_register_model());
+    let catalog = x86_64_register_constraint_catalog(physical_model());
     for (scalar, unit, aggregate, arities) in [
         (
             x86_64_system_v_register_call_keys(),
@@ -244,7 +300,7 @@ fn register_call_families_cover_each_arity_in_order() {
 
 #[test]
 fn register_constraint_catalog_closes_the_required_x86_64_inventory() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let validated = validate_x86_64_register_constraint_catalog(
         x86_64_register_constraint_catalog(model),
         model,
@@ -291,88 +347,44 @@ fn register_constraint_catalog_closes_the_required_x86_64_inventory() {
     assert_eq!(sysv_call.operands[6].access, RegisterOperandAccess::Def);
     assert_eq!(
         sysv_call.operands[6].fixed_view,
-        Some(model.model().view_named("rax").unwrap().id)
+        Some(view_id(model, "rax"))
     );
-    assert!(
-        model
-            .model()
-            .view_named("rsp")
-            .unwrap()
-            .units
-            .iter()
-            .all(|unit| sysv_call.implicit_uses.contains(unit)
-                && sysv_call.implicit_defs.contains(unit))
-    );
+    assert_has_units(model, &sysv_call.implicit_uses, &["rsp"]);
+    assert_has_units(model, &sysv_call.implicit_defs, &["rsp"]);
 
     let unit_call = row(catalog, x86_64_microsoft_register_unit_call_keys()[2]);
     assert_eq!(unit_call.key, x86_64_microsoft_register_unit_call_keys()[2]);
     assert_eq!(unit_call.operands.len(), 2);
     for (operand, name) in unit_call.operands.iter().zip(["rcx", "rdx"]) {
         assert_eq!(operand.access, RegisterOperandAccess::Use);
-        assert_eq!(
-            operand.fixed_view,
-            Some(model.model().view_named(name).unwrap().id)
-        );
+        assert_eq!(operand.fixed_view, Some(view_id(model, name)));
     }
-    for used in ["rsp", "rip"] {
-        assert!(
-            model
-                .model()
-                .view_named(used)
-                .unwrap()
-                .units
-                .iter()
-                .all(|unit| unit_call.implicit_uses.contains(unit))
-        );
-    }
-    for clobbered in [
-        "rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4",
-        "xmm5", "rflags",
-    ] {
-        assert!(
-            model
-                .model()
-                .view_named(clobbered)
-                .unwrap()
-                .units
-                .iter()
-                .all(|unit| unit_call.clobbers.contains(unit))
-        );
-    }
+    assert_has_units(model, &unit_call.implicit_uses, &["rsp", "rip"]);
+    assert_has_units(
+        model,
+        &unit_call.clobbers,
+        &[
+            "rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4",
+            "xmm5", "rflags",
+        ],
+    );
+
     let scalar_call = row(catalog, x86_64_system_v_register_call_keys()[2]);
     assert_eq!(scalar_call.key, x86_64_system_v_register_call_keys()[2]);
-    assert_eq!(scalar_call.operands.len(), 3);
     assert_eq!(
-        scalar_call.operands[0].fixed_view,
-        Some(model.model().view_named("rdi").unwrap().id)
-    );
-    assert_eq!(
-        scalar_call.operands[1].fixed_view,
-        Some(model.model().view_named("rsi").unwrap().id)
-    );
-    assert_eq!(
-        scalar_call.operands[2].fixed_view,
-        Some(model.model().view_named("rax").unwrap().id)
+        scalar_call
+            .operands
+            .iter()
+            .map(|operand| operand.fixed_view)
+            .collect::<Vec<_>>(),
+        ["rdi", "rsi", "rax"].map(|name| Some(view_id(model, name)))
     );
 
     let syscall = row(catalog, X86_64_LINUX_SYSTEM_CALL);
     assert_eq!(syscall.key, X86_64_LINUX_SYSTEM_CALL);
     assert_eq!(syscall.operands[0].access, RegisterOperandAccess::UseDef);
-    assert_eq!(
-        syscall.operands[0].fixed_view,
-        Some(model.model().view_named("rax").unwrap().id)
-    );
-    for clobbered in ["rcx", "r11", "rflags"] {
-        assert!(
-            model
-                .model()
-                .view_named(clobbered)
-                .unwrap()
-                .units
-                .iter()
-                .all(|unit| syscall.clobbers.contains(unit))
-        );
-    }
+    assert_eq!(syscall.operands[0].fixed_view, Some(view_id(model, "rax")));
+    assert_has_units(model, &syscall.clobbers, &["rcx", "r11", "rflags"]);
 
     let materialize = row(catalog, X86_64_MATERIALIZE_I64);
     assert_eq!(materialize.key, X86_64_MATERIALIZE_I64);
@@ -385,164 +397,101 @@ fn register_constraint_catalog_closes_the_required_x86_64_inventory() {
     assert_eq!(copy.operands[0].access, RegisterOperandAccess::Use);
     assert_eq!(copy.operands[1].access, RegisterOperandAccess::Def);
 
+    let condition_flags = view_units(model, "condition_flags");
     let extension = row(catalog, crate::X86_64_EXTEND_INTEGER_WORD);
     assert_eq!(extension.operands, copy.operands);
     assert!(extension.implicit_uses.is_empty());
     assert!(extension.implicit_defs.is_empty());
-    assert_eq!(
-        extension.clobbers,
-        model.model().view_named("condition_flags").unwrap().units
-    );
+    assert_eq!(extension.clobbers, condition_flags);
 
     let compare = row(catalog, X86_64_COMPARE_I64_ZERO);
     assert_eq!(compare.key, X86_64_COMPARE_I64_ZERO);
     assert_eq!(compare.operands[0].class, GPR64);
-    assert_eq!(
-        compare.implicit_defs,
-        model.model().view_named("condition_flags").unwrap().units
-    );
+    assert_eq!(compare.implicit_defs, condition_flags);
 
     let branch = row(catalog, X86_64_CONDITIONAL_BRANCH);
     assert_eq!(branch.key, X86_64_CONDITIONAL_BRANCH);
-    for state in ["condition_flags", "rip"] {
-        assert!(
-            model
-                .model()
-                .view_named(state)
-                .unwrap()
-                .units
-                .iter()
-                .all(|unit| branch.implicit_uses.contains(unit))
-        );
-    }
+    assert_has_units(model, &branch.implicit_uses, &["condition_flags", "rip"]);
+    assert_eq!(branch.implicit_defs, view_units(model, "rip"));
 
-    let add = row(catalog, X86_64_ADD_I64);
-    assert_eq!(add.key, X86_64_ADD_I64);
-    assert_eq!(add.operands.len(), 3);
-    assert_eq!(add.operands[0].access, RegisterOperandAccess::Use);
-    assert_eq!(add.operands[1].access, RegisterOperandAccess::Use);
-    assert_eq!(add.operands[2].access, RegisterOperandAccess::Def);
-    assert!(add.operands.iter().all(|operand| operand.class == GPR64));
-    assert!(add.operands.iter().all(|operand| operand.tied_to.is_none()));
-    assert!(add.implicit_uses.is_empty());
-    assert!(add.implicit_defs.is_empty());
-    assert!(add.clobbers.is_empty());
-
-    let add_immediate = row(catalog, X86_64_ADD_I64_IMMEDIATE);
-    assert_eq!(add_immediate.key, X86_64_ADD_I64_IMMEDIATE);
-    assert_eq!(add_immediate.operands.len(), 2);
-    assert_eq!(add_immediate.operands[0].access, RegisterOperandAccess::Use);
-    assert_eq!(add_immediate.operands[1].access, RegisterOperandAccess::Def);
-    assert!(
-        add_immediate
-            .operands
-            .iter()
-            .all(|operand| operand.class == GPR64
-                && operand.fixed_view.is_none()
-                && operand.tied_to.is_none()
-                && !operand.early_clobber)
+    use RegisterOperandAccess::{Def, Use};
+    assert_unconstrained_gpr64_row(
+        row(catalog, X86_64_ADD_I64),
+        X86_64_ADD_I64,
+        &[Use, Use, Def],
+        &[],
     );
-    assert!(add_immediate.implicit_uses.is_empty());
-    assert!(add_immediate.implicit_defs.is_empty());
-    assert!(add_immediate.clobbers.is_empty());
-
-    let subtract = row(catalog, X86_64_SUBTRACT_I64);
-    assert_eq!(subtract.key, X86_64_SUBTRACT_I64);
-    assert_eq!(subtract.operands.len(), 3);
-    assert_eq!(subtract.operands[0].access, RegisterOperandAccess::Use);
-    assert_eq!(subtract.operands[1].access, RegisterOperandAccess::Use);
-    assert_eq!(subtract.operands[2].access, RegisterOperandAccess::Def);
-    assert!(
-        subtract
-            .operands
-            .iter()
-            .all(|operand| operand.class == GPR64
-                && operand.fixed_view.is_none()
-                && operand.tied_to.is_none()
-                && !operand.early_clobber)
+    assert_unconstrained_gpr64_row(
+        row(catalog, X86_64_ADD_I64_IMMEDIATE),
+        X86_64_ADD_I64_IMMEDIATE,
+        &[Use, Def],
+        &[],
     );
-    assert!(subtract.implicit_uses.is_empty());
-    assert!(subtract.implicit_defs.is_empty());
-    assert_eq!(
-        subtract.clobbers,
-        model.model().view_named("condition_flags").unwrap().units
-    );
-    assert_eq!(
-        branch.implicit_defs,
-        model.model().view_named("rip").unwrap().units
+    assert_unconstrained_gpr64_row(
+        row(catalog, X86_64_SUBTRACT_I64),
+        X86_64_SUBTRACT_I64,
+        &[Use, Use, Def],
+        condition_flags,
     );
 }
 
 #[test]
 fn variable_shift_reads_cl_after_the_destination_copy_and_clobbers_flags() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
     let key = super::X86_64_SHIFT_I64;
     let shift = row(&catalog, key);
-    let rcx = model.model().view_named("rcx").unwrap().id;
-    assert_eq!(shift.operands[1].fixed_view, Some(rcx));
+    assert_eq!(shift.operands[1].fixed_view, Some(view_id(model, "rcx")));
     assert_eq!(shift.operands[1].access, RegisterOperandAccess::Use);
     assert!(shift.operands[2].early_clobber);
     assert_eq!(shift.operands[2].access, RegisterOperandAccess::Def);
-    assert_eq!(
-        shift.clobbers,
-        model.model().view_named("condition_flags").unwrap().units
-    );
-    let mut changed = catalog.clone();
-    row_mut(&mut changed, key).operands[1].fixed_view = None;
-    mismatch!(changed, model, key);
-    let mut changed = catalog;
-    row_mut(&mut changed, key).operands[2].early_clobber = false;
-    mismatch!(changed, model, key);
+    assert_eq!(shift.clobbers, view_units(model, "condition_flags"));
+    assert_target_mismatch(model, &catalog, key, |row| {
+        row.operands[1].fixed_view = None
+    });
+    assert_target_mismatch(model, &catalog, key, |row| {
+        row.operands[2].early_clobber = false
+    });
 }
 
 #[test]
 fn signed_remainder_row_keeps_the_divisor_out_of_rdx() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
-    let rax = model.model().view_named("rax").unwrap().id;
-    let rcx = model.model().view_named("rcx").unwrap().id;
-    let rdx = model.model().view_named("rdx").unwrap();
     let remainder = row(&catalog, X86_64_REMAINDER_I64);
     assert_eq!(remainder.key, X86_64_REMAINDER_I64);
     assert_eq!(remainder.operands.len(), 4);
-    for (operand, access, fixed) in [
-        (0, RegisterOperandAccess::Use, Some(rax)),
-        (1, RegisterOperandAccess::Use, Some(rcx)),
-        (2, RegisterOperandAccess::Def, Some(rax)),
-        (3, RegisterOperandAccess::Def, Some(rdx.id)),
+    for (operand_index, access, register_name) in [
+        (0, RegisterOperandAccess::Use, "rax"),
+        (1, RegisterOperandAccess::Use, "rcx"),
+        (2, RegisterOperandAccess::Def, "rax"),
+        (3, RegisterOperandAccess::Def, "rdx"),
     ] {
-        assert_eq!(remainder.operands[operand].operand, operand as u16);
-        assert_eq!(remainder.operands[operand].access, access);
-        assert_eq!(remainder.operands[operand].fixed_view, fixed);
+        let operand = &remainder.operands[operand_index];
+        assert_eq!(operand.operand, operand_index as u16);
+        assert_eq!(operand.access, access);
+        assert_eq!(operand.fixed_view, Some(view_id(model, register_name)));
         assert!(
-            !remainder.operands[operand].early_clobber,
-            "operand {operand} must not be early-clobber"
+            !operand.early_clobber,
+            "operand {operand_index} must not be early-clobber"
         );
-        assert_eq!(remainder.operands[operand].class, GPR64);
+        assert_eq!(operand.class, GPR64);
     }
     assert!(remainder.implicit_uses.is_empty());
     assert!(remainder.implicit_defs.is_empty());
-    assert_eq!(
-        remainder.clobbers,
-        model.model().view_named("condition_flags").unwrap().units
-    );
+    assert_eq!(remainder.clobbers, view_units(model, "condition_flags"));
 
-    let mut changed = x86_64_register_constraint_catalog(model);
-    let operand = &mut row_mut(&mut changed, X86_64_REMAINDER_I64).operands[3];
-    operand.early_clobber = true;
-    mismatch!(changed, &model, X86_64_REMAINDER_I64);
-
-    let mut changed = x86_64_register_constraint_catalog(model);
-    let operand = &mut row_mut(&mut changed, X86_64_REMAINDER_I64).operands[1];
-    operand.fixed_view = None;
-    mismatch!(changed, &model, X86_64_REMAINDER_I64);
+    assert_target_mismatch(model, &catalog, X86_64_REMAINDER_I64, |row| {
+        row.operands[3].early_clobber = true;
+    });
+    assert_target_mismatch(model, &catalog, X86_64_REMAINDER_I64, |row| {
+        row.operands[1].fixed_view = None;
+    });
 }
 
 #[test]
 fn no_fixed_view_operand_is_early_clobber() {
-    let model = crate::validated_x86_64_physical_register_model();
-    let catalog = x86_64_register_constraint_catalog(model);
+    let catalog = x86_64_register_constraint_catalog(physical_model());
     for constraint in &catalog.constraints {
         for operand in &constraint.operands {
             assert!(
@@ -558,7 +507,7 @@ fn no_fixed_view_operand_is_early_clobber() {
 
 #[test]
 fn missing_required_x86_64_constraint_rejects() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let mut catalog = x86_64_register_constraint_catalog(model);
     catalog
         .constraints
@@ -578,7 +527,7 @@ fn missing_required_x86_64_constraint_rejects() {
 
 #[test]
 fn target_inventory_cannot_erase_a_required_key_and_its_row_together() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let mut catalog = x86_64_register_constraint_catalog(model);
     catalog
         .required
@@ -589,14 +538,23 @@ fn target_inventory_cannot_erase_a_required_key_and_its_row_together() {
     for (id, constraint) in catalog.constraints.iter_mut().enumerate() {
         constraint.id = RegisterConstraintId(u16::try_from(id).unwrap());
     }
-    mismatch!(catalog, &model, X86_64_MICROSOFT_RETURN);
+    assert_eq!(
+        validate_x86_64_register_constraint_catalog(catalog, model),
+        Err(
+            X86_64RegisterConstraintCatalogValidationError::TargetSemanticMismatch(
+                X86_64_MICROSOFT_RETURN
+            )
+        )
+    );
 }
 
 #[test]
 fn x86_64_constraint_semantic_corruption_rejects() {
-    let model = crate::validated_x86_64_physical_register_model();
-    let mut wrong_class = x86_64_register_constraint_catalog(model);
-    let call_id = row(&wrong_class, X86_64_SYSTEM_V_CALL).id;
+    let model = physical_model();
+    let base = x86_64_register_constraint_catalog(model);
+    let call_id = row(&base, X86_64_SYSTEM_V_CALL).id;
+
+    let mut wrong_class = base.clone();
     row_mut(&mut wrong_class, X86_64_SYSTEM_V_CALL).operands[6].class = VECTOR128;
     assert_eq!(
         validate_x86_64_register_constraint_catalog(wrong_class, model),
@@ -608,14 +566,11 @@ fn x86_64_constraint_semantic_corruption_rejects() {
         )),
     );
 
-    let mut contradictory_post_state = x86_64_register_constraint_catalog(model);
-    let unit = row_mut(&mut contradictory_post_state, X86_64_SYSTEM_V_CALL).implicit_defs[0];
-    row_mut(&mut contradictory_post_state, X86_64_SYSTEM_V_CALL)
-        .clobbers
-        .push(unit);
-    row_mut(&mut contradictory_post_state, X86_64_SYSTEM_V_CALL)
-        .clobbers
-        .sort_unstable();
+    let mut contradictory_post_state = base;
+    let call = row_mut(&mut contradictory_post_state, X86_64_SYSTEM_V_CALL);
+    let unit = call.implicit_defs[0];
+    call.clobbers.push(unit);
+    call.clobbers.sort_unstable();
     assert_eq!(
         validate_x86_64_register_constraint_catalog(contradictory_post_state, model),
         Err(X86_64RegisterConstraintCatalogValidationError::Structural(
@@ -629,64 +584,44 @@ fn x86_64_constraint_semantic_corruption_rejects() {
 
 #[test]
 fn x86_64_target_semantics_reject_compatible_substitution_and_missing_clobbers() {
-    let model = crate::validated_x86_64_physical_register_model();
-    let mut wrong_syscall_register = x86_64_register_constraint_catalog(model);
-    row_mut(&mut wrong_syscall_register, X86_64_LINUX_SYSTEM_CALL).operands[4].fixed_view =
-        Some(model.model().view_named("r11").unwrap().id);
-    mismatch!(wrong_syscall_register, &model, X86_64_LINUX_SYSTEM_CALL);
-
+    let model = physical_model();
+    let catalog = x86_64_register_constraint_catalog(model);
+    assert_target_mismatch(model, &catalog, X86_64_LINUX_SYSTEM_CALL, |row| {
+        row.operands[4].fixed_view = Some(view_id(model, "r11"));
+    });
     for clobber in ["rcx", "r11", "rflags"] {
-        let mut missing_clobber = x86_64_register_constraint_catalog(model);
-        let omitted = model.model().view_named(clobber).unwrap().units[0];
-        row_mut(&mut missing_clobber, X86_64_LINUX_SYSTEM_CALL)
-            .clobbers
-            .retain(|unit| *unit != omitted);
-        assert_eq!(
-            validate_x86_64_register_constraint_catalog(missing_clobber, model),
-            Err(
-                X86_64RegisterConstraintCatalogValidationError::TargetSemanticMismatch(
-                    X86_64_LINUX_SYSTEM_CALL,
-                )
-            ),
-            "omitting {clobber} state must reject",
-        );
+        let omitted = view_units(model, clobber)[0];
+        assert_target_mismatch(model, &catalog, X86_64_LINUX_SYSTEM_CALL, |row| {
+            row.clobbers.retain(|unit| *unit != omitted);
+        });
     }
-
-    let mut wrong_add_role = x86_64_register_constraint_catalog(model);
-    row_mut(&mut wrong_add_role, X86_64_ADD_I64).operands[1].access = RegisterOperandAccess::Def;
-    mismatch!(wrong_add_role, &model, X86_64_ADD_I64);
-
-    let mut wrong_immediate_role = x86_64_register_constraint_catalog(model);
-    row_mut(&mut wrong_immediate_role, X86_64_ADD_I64_IMMEDIATE).operands[0].access =
-        RegisterOperandAccess::Def;
-    mismatch!(wrong_immediate_role, &model, X86_64_ADD_I64_IMMEDIATE);
-
-    let mut wrong_subtract_role = x86_64_register_constraint_catalog(model);
-    row_mut(&mut wrong_subtract_role, X86_64_SUBTRACT_I64).operands[1].access =
-        RegisterOperandAccess::Def;
-    mismatch!(wrong_subtract_role, &model, X86_64_SUBTRACT_I64);
-
-    let mut missing_subtract_flags = x86_64_register_constraint_catalog(model);
-    row_mut(&mut missing_subtract_flags, X86_64_SUBTRACT_I64)
-        .clobbers
-        .clear();
-    mismatch!(missing_subtract_flags, &model, X86_64_SUBTRACT_I64);
+    assert_target_mismatch(model, &catalog, X86_64_ADD_I64, |row| {
+        row.operands[1].access = RegisterOperandAccess::Def;
+    });
+    assert_target_mismatch(model, &catalog, X86_64_ADD_I64_IMMEDIATE, |row| {
+        row.operands[0].access = RegisterOperandAccess::Def;
+    });
+    assert_target_mismatch(model, &catalog, X86_64_SUBTRACT_I64, |row| {
+        row.operands[1].access = RegisterOperandAccess::Def;
+    });
+    assert_target_mismatch(model, &catalog, X86_64_SUBTRACT_I64, |row| {
+        row.clobbers.clear();
+    });
 }
 
 #[test]
 fn x86_64_branch_rejects_one_field_missing_flags_use() {
-    let model = crate::validated_x86_64_physical_register_model();
-    let mut catalog = x86_64_register_constraint_catalog(model);
-    let flags = model.model().view_named("condition_flags").unwrap().units[0];
-    row_mut(&mut catalog, X86_64_CONDITIONAL_BRANCH)
-        .implicit_uses
-        .retain(|unit| *unit != flags);
-    mismatch!(catalog, &model, X86_64_CONDITIONAL_BRANCH);
+    let model = physical_model();
+    let catalog = x86_64_register_constraint_catalog(model);
+    let flags = view_units(model, "condition_flags")[0];
+    assert_target_mismatch(model, &catalog, X86_64_CONDITIONAL_BRANCH, |row| {
+        row.implicit_uses.retain(|unit| *unit != flags);
+    });
 }
 
 #[test]
 fn x86_64_catalog_validation_rejects_same_architecture_forged_physical_model() {
-    let canonical = crate::validated_x86_64_physical_register_model();
+    let canonical = physical_model();
     let catalog = x86_64_register_constraint_catalog(canonical);
     let mut forged = x86_64_physical_register_model();
     forged.views[0].name = "xmm00".into();
@@ -707,7 +642,7 @@ fn x86_64_catalog_validation_rejects_same_architecture_forged_physical_model() {
         super::physical_model::canonical_view_id_named("xmm00"),
         None
     );
-    let upper = canonical.model().view_named("zmm16").unwrap().id;
+    let upper = view_id(canonical, "zmm16");
     assert_eq!(X86VectorBank::Zmm.encoding(canonical, upper), Some(16));
     assert_eq!(X86VectorBank::Ymm.encoding(canonical, upper), None);
     assert_eq!(
@@ -766,14 +701,13 @@ fn x86_64_foreign_template_roster() -> ForeignTemplateRoster {
 
 #[test]
 fn normalized_foreign_templates_retain_complete_target_call_effects() {
-    let model = crate::validated_x86_64_physical_register_model();
-    let catalog = x86_64_register_constraint_catalog(model);
+    let catalog = x86_64_register_constraint_catalog(physical_model());
     assert_templates_retain_call_effects(&catalog, &x86_64_foreign_template_roster());
 }
 
 #[test]
 fn normalized_foreign_templates_reject_signature_rows_and_changed_effects() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
     assert_templates_reject_changed_effects(
         model,
@@ -785,17 +719,17 @@ fn normalized_foreign_templates_reject_signature_rows_and_changed_effects() {
 
 #[test]
 fn frame_spills_preserve_control_flags_but_interfere_with_live_conditions() {
-    let model = crate::validated_x86_64_physical_register_model();
+    let model = physical_model();
     let catalog = x86_64_register_constraint_catalog(model);
-    let units = |name| &model.model().view_named(name).unwrap().units;
-    let conditions = units("condition_flags");
-    let controls = units("control_flags");
+    let conditions = view_units(model, "condition_flags");
+    let controls = view_units(model, "control_flags");
     assert!(conditions.iter().all(|unit| !controls.contains(unit)));
-    let mut whole = conditions.clone();
-    whole.extend(controls);
+    let mut whole = conditions.to_vec();
+    whole.extend_from_slice(controls);
     whole.sort_unstable();
-    assert_eq!(&whole, units("rflags"));
+    assert_eq!(whole, view_units(model, "rflags"));
 
+    let branch = row(&catalog, X86_64_CONDITIONAL_BRANCH);
     for key in [
         crate::X86_64_FRAME_ADDRESS,
         crate::X86_64_STORE64,
@@ -812,22 +746,21 @@ fn frame_spills_preserve_control_flags_but_interfere_with_live_conditions() {
         crate::X86_64_STORE_FLOAT64_FRAME,
     ] {
         let spill = row(&catalog, key);
-        assert_eq!(&spill.clobbers, conditions);
-        let branch = row(&catalog, X86_64_CONDITIONAL_BRANCH);
+        assert_eq!(spill.clobbers, conditions);
         assert!(
             spill
                 .clobbers
                 .iter()
                 .all(|unit| branch.implicit_uses.contains(unit))
         );
-        for check in [
+        for check_key in [
             crate::X86_64_INSTALLED_INTERRUPT_CPU_CHECK,
             crate::X86_64_INSTALLED_INTERRUPT_TASK_COMMIT,
             crate::X86_64_TASK_REGISTER_ACTIVATE,
             crate::X86_64_CODE_SEGMENT_RELOAD,
             crate::X86_64_DATA_SEGMENT_RELOAD,
         ] {
-            let check = row(&catalog, check);
+            let check = row(&catalog, check_key);
             assert!(
                 controls
                     .iter()
@@ -842,8 +775,8 @@ fn frame_spills_preserve_control_flags_but_interfere_with_live_conditions() {
         }
     }
     let interrupts = row(&catalog, crate::X86_64_INTERRUPT_CONTROL);
-    assert_eq!(&interrupts.implicit_uses, controls);
-    assert_eq!(&interrupts.implicit_defs, controls);
+    assert_eq!(interrupts.implicit_uses, controls);
+    assert_eq!(interrupts.implicit_defs, controls);
     let snapshot = row(&catalog, crate::X86_64_FLAGS_SNAPSHOT);
     assert!(
         whole

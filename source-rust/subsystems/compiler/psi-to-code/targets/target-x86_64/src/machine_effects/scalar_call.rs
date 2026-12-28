@@ -2,52 +2,21 @@
 
 use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
 use selected_instructions::{
-    MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
-    MachineCallEffect, MachineCleanupEffect, MachineEffectDeclaration, MachineEncodedControlEffect,
-    MachineEncodedEffects, MachineEncodedMemoryEffect, MachineEncodedStackEffect,
-    MachineEncodedTrapBehavior, MachineLatencyKnowledge, MachineMemoryEffect, MachineSemanticKind,
-    MachineSizeKnowledge, MachineTrapBehavior,
+    MachineBarrier, MachineCallEffect, MachineEffectDeclaration, MachineEncodedEffects,
+    MachineMemoryEffect, MachineSemanticKind, MachineTrapBehavior,
 };
 
 pub fn user_direct_call_effects(
     row: &register_model::RegisterInstructionConstraint,
     stack_pointer: register_model::RegisterViewId,
 ) -> MachineEncodedEffects {
-    MachineEncodedEffects {
-        external_operand_reads: row.operand_reads(),
-        external_operand_writes: row.operand_writes(),
-        implicit_state: selected_instructions::ImplicitMachineState::None,
-        implicit_unit_uses: row.implicit_uses.clone(),
-        implicit_unit_defs: row.implicit_defs.clone(),
-        implicit_unit_clobbers: row.clobbers.clone(),
-        memory: MachineEncodedMemoryEffect::WriteReturnAddressBelowStackPointerV1 {
-            stack_pointer,
-            byte_count: 8,
-        },
-        stack: MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
-            stack_pointer,
-            return_address_byte_count: 8,
-        },
-        trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        control: MachineEncodedControlEffect::DirectRelativeCallV1,
-    }
+    MachineEncodedEffects::direct_call_v1(row, Some((stack_pointer, 8)), false)
 }
 
 pub fn user_direct_tail_call_effects(
     row: &register_model::RegisterInstructionConstraint,
 ) -> MachineEncodedEffects {
-    MachineEncodedEffects {
-        external_operand_reads: row.operand_reads(),
-        external_operand_writes: row.operand_writes(),
-        implicit_state: selected_instructions::ImplicitMachineState::None,
-        implicit_unit_uses: row.implicit_uses.clone(),
-        implicit_unit_defs: row.implicit_defs.clone(),
-        implicit_unit_clobbers: row.clobbers.clone(),
-        memory: MachineEncodedMemoryEffect::NoneV1,
-        stack: MachineEncodedStackEffect::UnchangedV1,
-        trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        control: MachineEncodedControlEffect::DirectRelativeTailCallV1,
-    }
+    MachineEncodedEffects::direct_call_v1(row, None, true)
 }
 
 pub(super) fn declaration(
@@ -100,8 +69,8 @@ pub fn x86_64_normalized_foreign_call_declaration(
         return None;
     }
     let supervisor = record.call.binding.system_call().is_some();
-    let table = if record.call.binding.table_dispatch().is_some() {
-        Some(crate::form_effects::table_call::table_address(record)?)
+    let table_offset = if record.call.binding.table_dispatch().is_some() {
+        Some(crate::form_effects::table_call::table_address(record)?.1)
     } else {
         None
     };
@@ -169,68 +138,22 @@ pub fn x86_64_normalized_foreign_call_declaration(
             number if u32::try_from(number).is_ok() => 7,
             _ => 12,
         }
-    } else if table.is_some() {
+    } else if table_offset.is_some() {
         // `mov r11, [reg + disp32]` (7) + `call r11` (3).
         10
     } else {
         // 5-byte `call rel32` plus any callback materialization prologue.
         5_u16.checked_add(callback_byte_count)?
     };
-    Some(MachineEffectDeclaration {
-        semantic: MachineSemanticKind::NormalizedForeignCall,
-        constraint: row.key,
-        memory: if field_destinations != 0 || stack_destinations != 0 {
-            MachineMemoryEffect::PrivateCallbackMaterializationV1
-        } else if table.is_some() {
-            MachineMemoryEffect::ReadPointerV1
-        } else {
-            MachineMemoryEffect::NoneV1
-        },
-        trap: if field_destinations != 0 || stack_destinations != 0 || table.is_some() {
-            MachineTrapBehavior::MayArchitecturalFaultV1
-        } else {
-            MachineTrapBehavior::NeverV1
-        },
-        barrier: MachineBarrier::Call,
-        call: if supervisor {
-            MachineCallEffect::SupervisorNormalReturnV1
-        } else {
-            MachineCallEffect::ExternalNormalReturnV1 {
-                pre_call_stack_alignment: 16,
-            }
-        },
-        cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
-            key: MachineAlternativeKey {
-                family: selected_instructions::MachineAlternativeFamily::NormalizedForeignCall,
-                variant,
-            },
-            applicability: MachineAlternativeApplicability::Always,
-            size: MachineSizeKnowledge::ExactBytes(byte_count),
-            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
-            encoded: {
-                let mut encoded = user_direct_call_effects(row, stack_pointer);
-                if field_destinations != 0 || stack_destinations != 0 {
-                    encoded.memory = MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1;
-                }
-                if supervisor {
-                    encoded.memory = MachineEncodedMemoryEffect::NoneV1;
-                    encoded.stack = MachineEncodedStackEffect::UnchangedV1;
-                    encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
-                }
-                if let Some((_, byte_offset)) = table {
-                    use selected_instructions::calls::constraints::table_pointer_register_operand;
-                    let pointer_operand = table_pointer_register_operand(&record.call)?;
-                    encoded.memory = MachineEncodedMemoryEffect::ReadTableFieldV1 {
-                        pointer_operand,
-                        byte_offset,
-                    };
-                    encoded.control = MachineEncodedControlEffect::IndirectExternalCallV1;
-                }
-                encoded
-            },
-        })]),
-    })
+    MachineEffectDeclaration::normalized_foreign_call(
+        record,
+        row.key,
+        user_direct_call_effects(row, stack_pointer),
+        byte_count,
+        variant,
+        table_offset,
+        field_destinations != 0 || stack_destinations != 0,
+    )
 }
 
 pub fn normalized_foreign_constraint(

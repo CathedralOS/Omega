@@ -3,7 +3,7 @@
 use super::{aarch64_mixed_unit_call_keys, aarch64_register_unit_call_keys};
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
-    RegisterOperandConstraint, ValidatedPhysicalRegisterModel,
+    RegisterOperandConstraint, ValidatedPhysicalRegisterModel, find_constraint_index_cursor,
 };
 // 81 keys per ABI cover the 9 general-only shapes (0..=8 x-regs) plus 72 mixed-bank shapes.
 pub fn aarch64_indirect_aggregate_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
@@ -25,28 +25,17 @@ pub(super) fn append_constraints(
     for darwin in [false, true] {
         let register_input_keys = aarch64_register_unit_call_keys(darwin);
         let mixed_input_keys = aarch64_mixed_unit_call_keys(darwin);
-        let mut search_start_index = 0usize;
+        let mut cursor = 0usize;
         for (input_key, key) in register_input_keys
             .into_iter()
             .chain(mixed_input_keys)
             .zip(aarch64_indirect_aggregate_call_keys(darwin))
         {
-            // Input keys appear in catalog order, so resuming from `search_start_index`
-            // keeps the lookup linear while still falling back to the prefix if reordered.
-            let constraint_index = if let Some(match_offset) = constraints[search_start_index..]
-                .iter()
-                .position(|row| row.key == input_key)
-            {
-                search_start_index + match_offset
-            } else if let Some(match_offset) = constraints[..search_start_index]
-                .iter()
-                .position(|row| row.key == input_key)
-            {
-                match_offset
-            } else {
+            let Some(constraint_index) =
+                find_constraint_index_cursor(constraints, &mut cursor, input_key)
+            else {
                 return;
             };
-            search_start_index = constraint_index + 1;
             let mut row = constraints[constraint_index].clone();
             row.key = key;
             row.operands.push(RegisterOperandConstraint::fixed(

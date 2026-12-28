@@ -5,9 +5,7 @@ use super::super::{
     ValidatedAarch64SelectedFormEncoding as Encoded,
 };
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
-use selected_instructions::{
-    LocalStorageSlotId, MachineAlternativeKey, MachineSemanticKind, SelectedInstructionKind as Kind,
-};
+use selected_instructions::{MachineAlternativeKey, SelectedInstructionKind as Kind};
 pub(crate) use target_aarch64::form_effects::floating_control::effects;
 
 pub fn encode_aarch64_selected_floating_control_form(
@@ -17,32 +15,16 @@ pub fn encode_aarch64_selected_floating_control_form(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<Encoded, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let semantic = match kind {
-        Kind::SaveFloatingControl {
-            slot: LocalStorageSlotId::Boundary { .. },
-        } => MachineSemanticKind::SaveFloatingControl,
-        Kind::RestoreFloatingControl {
-            slot: LocalStorageSlotId::Boundary { .. },
-        } => MachineSemanticKind::RestoreFloatingControl,
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    let Ok(offset) = u32::try_from(displacement) else {
-        return Err(Error::EncodedFormMismatch);
-    };
-    if physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
-        || !operands.is_empty()
-        || alternative
-            != (MachineAlternativeKey {
-                family: semantic.into(),
-                variant: 0,
-            })
-        || !offset.is_multiple_of(8)
-    {
-        return Err(Error::EncodedFormMismatch);
-    }
-    let restore = semantic == MachineSemanticKind::RestoreFloatingControl;
+    let (restore, offset) = normalized_foreign_call_plan::floating_control_request(
+        physical,
+        crate::canonical_aarch64_physical_register_model_identity(),
+        kind,
+        alternative,
+        operands,
+        displacement,
+        i64::from(u32::MAX),
+    )
+    .ok_or(Error::EncodedFormMismatch)?;
     let bytes = if restore {
         crate::encode_restore_fpcr_from_sp_displacement(offset)
     } else {

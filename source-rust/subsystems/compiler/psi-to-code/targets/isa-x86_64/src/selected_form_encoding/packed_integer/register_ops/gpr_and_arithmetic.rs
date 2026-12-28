@@ -1,6 +1,7 @@
 use super::super::{
-    Error, Family, Insn, Kind, MachineAlternativeKey, MemEff, PackedSpec, RegisterViewId, Trap,
-    ValidatedPhysicalRegisterModel, check_alt, pure_spec, resolve_gpr, resolve_xmm,
+    Error, Family, Insn, Kind, MachineAlternativeKey, PackedSpec, RegisterViewId,
+    ValidatedPhysicalRegisterModel, check_alt, pure_spec, resolve_gpr, resolve_xmm, resolve_xmms,
+    vector_mem_spec, vmovd_load, vmovd_store, vmovq_load, vmovq_store,
 };
 
 pub(super) fn try_spec(
@@ -38,58 +39,21 @@ pub(super) fn try_spec(
                 let xmm = resolve_xmm(physical, vec_id)?;
                 let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
                 let instruction = match (is_load, byte_count) {
-                    (true, 8) => Insn::VmovqLoad {
-                        destination_xmm: xmm,
-                        base,
-                        disp,
-                    },
-                    (true, 4) => Insn::VmovdLoad {
-                        destination_xmm: xmm,
-                        base,
-                        disp,
-                    },
-                    (false, 8) => Insn::VmovqStore {
-                        base,
-                        disp,
-                        source_xmm: xmm,
-                    },
-                    _ => Insn::VmovdStore {
-                        base,
-                        disp,
-                        source_xmm: xmm,
-                    },
+                    (true, 8) => vmovq_load(xmm, base, disp),
+                    (true, 4) => vmovd_load(xmm, base, disp),
+                    (false, 8) => vmovq_store(base, disp, xmm),
+                    _ => vmovd_store(base, disp, xmm),
                 };
-                Ok(PackedSpec {
-                    instructions: vec![instruction],
-                    reads: if is_load {
-                        vec![base_id]
-                    } else {
-                        vec![base_id, vec_id]
-                    },
-                    writes: if is_load { vec![vec_id] } else { Vec::new() },
-                    ext_reads: if is_load { vec![0] } else { vec![0, 1] },
-                    ext_writes: if is_load { vec![1] } else { Vec::new() },
-                    clobbers: &[],
-                    memory: if is_load {
-                        MemEff::PackedVectorLoadBytesV1 {
-                            pointer_operand: 0,
-                            byte_count,
-                        }
-                    } else {
-                        MemEff::PackedVectorStoreBytesV1 {
-                            pointer_operand: 0,
-                            byte_count,
-                        }
-                    },
-                    trap: Trap::MayArchitecturalFaultV1,
-                })
+                Ok(vector_mem_spec(
+                    vec![instruction],
+                    operands,
+                    is_load,
+                    byte_count,
+                ))
             }
             Kind::PackedMaterializeZero => {
                 check_alt(physical, alternative, Family::PackedMaterializeZero)?;
-                let &[dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let destination = resolve_xmm(physical, dst_id)?;
+                let [destination] = resolve_xmms::<1>(physical, operands)?;
                 Ok(pure_spec(
                     vec![xmm3!(Vpxor, destination, destination, destination)],
                     operands,
@@ -274,15 +238,13 @@ fn finish_binary_xmm_reg(
     make_instruction: impl FnOnce(u8, u8, u8) -> Insn,
 ) -> Result<PackedSpec, Error> {
     check_alt(physical, alternative, family)?;
-    let &[left_id, right_id, destination_id] = operands else {
+    if operands.len() != 3 {
         return Err(Error::OperandCountMismatch);
-    };
+    }
     if reject_immediate {
         return Err(Error::EncodedFormMismatch);
     }
-    let left_xmm = resolve_xmm(physical, left_id)?;
-    let right_xmm = resolve_xmm(physical, right_id)?;
-    let destination_xmm = resolve_xmm(physical, destination_id)?;
+    let [left_xmm, right_xmm, destination_xmm] = resolve_xmms::<3>(physical, operands)?;
     Ok(pure_spec(
         vec![make_instruction(destination_xmm, left_xmm, right_xmm)],
         operands,
@@ -433,6 +395,10 @@ fn try_binary_xmm_reg_op(
             PackedDivF64x2Reg => Vdivpd,
             PackedAddU32x4Reg => Vpaddd,
             PackedConcatU8x8Reg => Vpunpcklqdq,
+            PackedTblU8x16RawReg => Vpshufb,
+            PackedMulHighRoundScaleI16x8RawReg => Vpmulhrsw,
+            PackedPackI32x4PairToI16x8SaturatingReg => Vpackssdw,
+            PackedNarrowPairI16x8ToU8x16SaturatingReg => Vpackuswb,
         }
         cmp_f32: {
             PackedCmpEqF32x4Reg => 0,

@@ -303,6 +303,38 @@ pub fn validate_preservation_storage_catalog(
     Ok(ValidatedPreservationStorageCatalog::new(catalog, identity))
 }
 
+/// Builds and validates a target preservation-storage catalog from `(expected_name, view_id, size_and_alignment_bytes)` specs.
+pub fn build_preservation_storage_catalog(
+    model: &ValidatedPhysicalRegisterModel,
+    convention: &crate::PreservationConvention,
+    group_specs: &[(&str, RegisterViewId, u64)],
+) -> Result<ValidatedPreservationStorageCatalog, PreservationStorageCatalogValidationError> {
+    let views = &model.model().views;
+    let mut groups = Vec::with_capacity(group_specs.len());
+    for (index, &(expected_name, view_id, byte_width)) in group_specs.iter().enumerate() {
+        let view = &views[usize::from(view_id.0)];
+        debug_assert_eq!(view.name.as_ref(), expected_name);
+        groups.push(PreservationStorageGroup {
+            id: PreservationStorageGroupId(
+                u16::try_from(index).expect("preservation group id fits u16"),
+            ),
+            name: Arc::clone(&view.name),
+            storage_view: view.id,
+            preserved_units: view.units.clone(),
+            size_bytes: byte_width,
+            alignment_bytes: byte_width,
+        });
+    }
+    validate_preservation_storage_catalog(
+        PreservationStorageCatalog {
+            physical_register_model: model.identity(),
+            convention: convention.name.clone(),
+            groups,
+        },
+        model,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

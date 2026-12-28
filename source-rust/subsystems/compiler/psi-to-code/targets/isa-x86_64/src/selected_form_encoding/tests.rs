@@ -15,84 +15,268 @@ use selected_instructions::{
 use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, PlaceId, ServiceId};
 use target::NativeTarget;
 
-fn phys() -> &'static ValidatedPhysicalRegisterModel {
+fn physical_register_model() -> &'static ValidatedPhysicalRegisterModel {
     crate::validated_x86_64_physical_register_model()
 }
 
-fn views(
-    validated_physical_register_model: &ValidatedPhysicalRegisterModel,
-    names: &[&str],
+fn register_view_ids(
+    register_model: &ValidatedPhysicalRegisterModel,
+    register_names: &[&str],
 ) -> Vec<RegisterViewId> {
-    names
+    register_names
         .iter()
-        .map(|n| {
-            validated_physical_register_model
-                .model()
-                .view_named(n)
-                .unwrap()
-                .id
-        })
+        .map(|register_name| register_model.model().view_named(register_name).unwrap().id)
         .collect()
 }
 
-const fn k(family: Family) -> Key {
+const fn machine_alternative_key(family: Family) -> Key {
     Key { family, variant: 0 }
 }
 
-fn enc_ok(
-    validated_physical_register_model: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    family: Family,
-    names: &[&str],
-) -> ValidatedX86_64SelectedFormEncoding {
-    let key = k(family);
-    let ops = views(validated_physical_register_model, names);
-    let enc =
-        encode_x86_64_selected_form(validated_physical_register_model, kind, key, &ops).unwrap();
-    assert_eq!(
-        validate_x86_64_selected_form_encoding(
-            validated_physical_register_model,
-            kind,
-            key,
-            &ops,
-            enc.bytes()
-        )
-        .unwrap(),
-        enc
-    );
-    enc
-}
-
-fn enc_mem_ok(
-    validated_physical_register_model: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    family: Family,
-    names: &[&str],
-    disp: i64,
-) -> ValidatedX86_64SelectedFormEncoding {
-    let key = k(family);
-    let ops = views(validated_physical_register_model, names);
-    let enc = encode_x86_64_selected_memory_form(
-        validated_physical_register_model,
-        kind,
-        key,
-        &ops,
-        disp,
+fn linux_machine_effect_catalog() -> selected_instructions::MachineEffectCatalog {
+    let register_model = physical_register_model();
+    let constraints = crate::validate_x86_64_register_constraint_catalog(
+        crate::x86_64_register_constraint_catalog(register_model),
+        register_model,
     )
     .unwrap();
-    assert_eq!(
-        validate_x86_64_selected_memory_form(
-            validated_physical_register_model,
-            kind,
-            key,
-            &ops,
-            disp,
-            enc.bytes()
+    crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap()
+}
+
+#[derive(Clone, Copy)]
+struct Form(Kind, Family);
+
+macro_rules! form {
+    ($name:ident $({ $($fields:tt)* })?) => {
+        Form(Kind::$name $({ $($fields)* })?, Family::$name)
+    };
+}
+
+impl Form {
+    fn encode_variant(
+        self,
+        variant: u32,
+        register_names: &[&str],
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        let register_model = physical_register_model();
+        let operands = register_view_ids(register_model, register_names);
+        encode_x86_64_selected_form(
+            register_model,
+            self.0,
+            Key {
+                family: self.1,
+                variant,
+            },
+            &operands,
         )
-        .unwrap(),
-        enc
-    );
-    enc
+    }
+
+    fn encode(
+        self,
+        register_names: &[&str],
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        self.encode_variant(0, register_names)
+    }
+
+    fn validate_variant(
+        self,
+        variant: u32,
+        register_names: &[&str],
+        bytes: &[u8],
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        let register_model = physical_register_model();
+        let operands = register_view_ids(register_model, register_names);
+        validate_x86_64_selected_form_encoding(
+            register_model,
+            self.0,
+            Key {
+                family: self.1,
+                variant,
+            },
+            &operands,
+            bytes,
+        )
+    }
+
+    fn validate(
+        self,
+        register_names: &[&str],
+        bytes: &[u8],
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        self.validate_variant(0, register_names, bytes)
+    }
+
+    fn check_roundtrip(self, register_names: &[&str]) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self.encode(register_names).unwrap();
+        assert_eq!(
+            self.validate(register_names, encoded.bytes()).unwrap(),
+            encoded
+        );
+        encoded
+    }
+
+    fn check_bytes(
+        self,
+        register_names: &[&str],
+        expected: &[u8],
+    ) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self.check_roundtrip(register_names);
+        assert_eq!(encoded.bytes(), expected, "{:?} {register_names:?}", self.0);
+        encoded
+    }
+
+    fn check_bits(
+        self,
+        register_names: &[&str],
+        expected: &[u8],
+    ) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self.check_bytes(register_names, expected);
+        assert_every_bit_flip_rejected(expected, |mutated| {
+            self.validate(register_names, mutated).is_err()
+        });
+        encoded
+    }
+
+    fn encode_mem(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        let register_model = physical_register_model();
+        let operands = register_view_ids(register_model, register_names);
+        encode_x86_64_selected_memory_form(
+            register_model,
+            self.0,
+            machine_alternative_key(self.1),
+            &operands,
+            displacement,
+        )
+    }
+
+    fn validate_mem(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+        bytes: &[u8],
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        let register_model = physical_register_model();
+        let operands = register_view_ids(register_model, register_names);
+        validate_x86_64_selected_memory_form(
+            register_model,
+            self.0,
+            machine_alternative_key(self.1),
+            &operands,
+            displacement,
+            bytes,
+        )
+    }
+
+    fn check_mem_roundtrip(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+    ) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self.encode_mem(register_names, displacement).unwrap();
+        assert_eq!(
+            self.validate_mem(register_names, displacement, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+        encoded
+    }
+
+    fn check_mem_bytes(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+        expected: &[u8],
+    ) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self.check_mem_roundtrip(register_names, displacement);
+        assert_eq!(
+            encoded.bytes(),
+            expected,
+            "{:?} {register_names:?} disp={displacement}",
+            self.0
+        );
+        encoded
+    }
+
+    fn encode_frame(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+        alignment_bytes: u16,
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        let register_model = physical_register_model();
+        let operands = register_view_ids(register_model, register_names);
+        encode_x86_64_selected_frame_form(
+            register_model,
+            self.0,
+            machine_alternative_key(self.1),
+            &operands,
+            displacement,
+            alignment_bytes,
+        )
+    }
+
+    fn validate_frame(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+        alignment_bytes: u16,
+        bytes: &[u8],
+    ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
+        let register_model = physical_register_model();
+        let operands = register_view_ids(register_model, register_names);
+        validate_x86_64_selected_frame_form(
+            register_model,
+            self.0,
+            machine_alternative_key(self.1),
+            &operands,
+            displacement,
+            alignment_bytes,
+            bytes,
+        )
+    }
+
+    fn check_frame_roundtrip(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+        alignment_bytes: u16,
+    ) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self
+            .encode_frame(register_names, displacement, alignment_bytes)
+            .unwrap();
+        assert_eq!(
+            self.validate_frame(
+                register_names,
+                displacement,
+                alignment_bytes,
+                encoded.bytes()
+            )
+            .unwrap(),
+            encoded
+        );
+        encoded
+    }
+
+    fn check_frame_bytes(
+        self,
+        register_names: &[&str],
+        displacement: i64,
+        alignment_bytes: u16,
+        expected: &[u8],
+    ) -> ValidatedX86_64SelectedFormEncoding {
+        let encoded = self.check_frame_roundtrip(register_names, displacement, alignment_bytes);
+        assert_eq!(
+            encoded.bytes(),
+            expected,
+            "{:?} {register_names:?} disp={displacement} align={alignment_bytes}",
+            self.0
+        );
+        encoded
+    }
 }
 
 #[test]
@@ -101,14 +285,11 @@ fn sign_extended_moves_match_assembler_and_preserve_all_immediate_bits() {
     // for MOV RAX, value and MOV R8, value, one row per distinct catalog gap.
     let corpus =
         include_str!("../../tests/fixtures/materialize_i64/positive/sign_extended/mov.txt");
-    let physical = phys();
-    let key = k(Family::MaterializeI64);
     assert_eq!(corpus.lines().count(), 53);
     for line in corpus.lines() {
         let mut fields = line.split_ascii_whitespace();
         let signed: i64 = fields.next().unwrap().parse().unwrap();
         for register in ["rax", "r8"] {
-            let operands = views(physical, &[register]);
             let expected: [u8; 7] =
                 std::array::from_fn(|_| u8::from_str_radix(fields.next().unwrap(), 16).unwrap());
             let immediate = i32::from_le_bytes(expected[3..].try_into().unwrap());
@@ -117,13 +298,7 @@ fn sign_extended_moves_match_assembler_and_preserve_all_immediate_bits() {
                 IntegerValue::Signed(i128::from(signed)),
                 IntegerValue::Unsigned(u128::from(signed as u64)),
             ] {
-                let kind = Kind::MaterializeI64 { value };
-                let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-                assert_eq!(encoding.bytes(), expected, "{kind:?} {register}");
-                assert_every_bit_flip_rejected(&expected, |mutated| {
-                    validate_x86_64_selected_form_encoding(physical, kind, key, &operands, mutated)
-                        .is_err()
-                });
+                form!(MaterializeI64 { value }).check_bits(&[register], &expected);
             }
         }
         assert!(fields.next().is_none());
@@ -132,31 +307,41 @@ fn sign_extended_moves_match_assembler_and_preserve_all_immediate_bits() {
 
 #[test]
 fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement() {
-    let physical = phys();
-    let ld8 = |o| Kind::Load8 { byte_offset: o };
-    let ld16 = |o| Kind::Load16 { byte_offset: o };
-    let ld32 = |o| Kind::Load32 { byte_offset: o };
-    let ld64 = |o| Kind::Load64 { byte_offset: o };
-    let ao = |o| Kind::AddressOffset { byte_offset: o };
-    let st = |o, byte_size| Kind::Store {
-        byte_offset: o,
-        byte_size,
-    };
-    for (kind, family, base, disp, expected) in [
-        (ld8(0), Family::Load8, "rsi", 0, &[0x0f, 0xb6, 0x06][..]),
-        (ld16(0), Family::Load16, "rbp", 0, &[0x0f, 0xb7, 0x45, 0]),
-        (ld32(0), Family::Load32, "r13", 0, &[0x41, 0x8b, 0x45, 0]),
-        (ld64(0), Family::Load64, "r12", 0, &[0x49, 0x8b, 0x04, 0x24]),
+    for (form, base, displacement, expected) in [
         (
-            ao(128),
-            Family::AddressOffset,
+            form!(Load8 { byte_offset: 0 }),
+            "rsi",
+            0,
+            &[0x0f, 0xb6, 0x06][..],
+        ),
+        (
+            form!(Load16 { byte_offset: 0 }),
+            "rbp",
+            0,
+            &[0x0f, 0xb7, 0x45, 0],
+        ),
+        (
+            form!(Load32 { byte_offset: 0 }),
+            "r13",
+            0,
+            &[0x41, 0x8b, 0x45, 0],
+        ),
+        (
+            form!(Load64 { byte_offset: 0 }),
+            "r12",
+            0,
+            &[0x49, 0x8b, 0x04, 0x24],
+        ),
+        (
+            form!(AddressOffset { byte_offset: 128 }),
             "r12",
             128,
             &[0x49, 0x8d, 0x84, 0x24, 0x80, 0, 0, 0],
         ),
         (
-            ao(1 << 31),
-            Family::AddressOffset,
+            form!(AddressOffset {
+                byte_offset: 1 << 31
+            }),
             "r12",
             1 << 31,
             &[
@@ -164,8 +349,9 @@ fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement(
             ],
         ),
         (
-            ao(u32::MAX),
-            Family::AddressOffset,
+            form!(AddressOffset {
+                byte_offset: u32::MAX
+            }),
             "rax",
             i64::from(u32::MAX),
             &[
@@ -173,75 +359,74 @@ fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement(
                 0x48, 0x8d, 0x40, 1,
             ],
         ),
-        (st(0, 1), Family::Store, "rsi", 0, &[0x88, 0x06]),
         (
-            st(127, 2),
-            Family::Store,
+            form!(Store {
+                byte_offset: 0,
+                byte_size: 1
+            }),
+            "rsi",
+            0,
+            &[0x88, 0x06],
+        ),
+        (
+            form!(Store {
+                byte_offset: 127,
+                byte_size: 2
+            }),
             "r12",
             127,
             &[0x66, 0x41, 0x89, 0x44, 0x24, 0x7f],
         ),
-        (st(1, 4), Family::Store, "r13", 1, &[0x41, 0x89, 0x45, 1]),
         (
-            st(128, 8),
-            Family::Store,
+            form!(Store {
+                byte_offset: 1,
+                byte_size: 4
+            }),
+            "r13",
+            1,
+            &[0x41, 0x89, 0x45, 1],
+        ),
+        (
+            form!(Store {
+                byte_offset: 128,
+                byte_size: 8
+            }),
             "rbp",
             128,
             &[0x48, 0x89, 0x85, 0x80, 0, 0, 0],
         ),
     ] {
-        let operands = views(physical, &[base, "rax"]);
-        let encoded = enc_mem_ok(physical, kind, family, &[base, "rax"], disp);
-        assert_eq!(encoded.bytes(), expected);
-        let mut changed = expected.to_vec();
-        *changed.last_mut().unwrap() ^= 1;
-        assert!(
-            validate_x86_64_selected_memory_form(
-                physical,
-                kind,
-                k(family),
-                &operands,
-                disp,
-                &changed
-            )
-            .is_err()
-        );
+        let names = [base, "rax"];
+        form.check_mem_bytes(&names, displacement, expected);
+        let mut mutated = expected.to_vec();
+        *mutated.last_mut().unwrap() ^= 1;
+        assert!(form.validate_mem(&names, displacement, &mutated).is_err());
     }
 }
 
 #[test]
 fn wide_address_steps_require_an_exact_projection_and_cannot_rewrite_a_load_or_store() {
-    let physical = phys();
-    let operands = views(physical, &["rsi", "rax"]);
     let byte_offset = 1 << 31;
     let wide = i64::from(byte_offset);
-    for (kind, family, displacement) in [
+    for (form, displacement) in [
+        (form!(AddressOffset { byte_offset }), wide + 1),
+        (form!(Load64 { byte_offset }), wide),
         (
-            Kind::AddressOffset { byte_offset },
-            Family::AddressOffset,
-            wide + 1,
-        ),
-        (Kind::Load64 { byte_offset }, Family::Load64, wide),
-        (
-            Kind::Store {
+            form!(Store {
                 byte_offset,
-                byte_size: 8,
-            },
-            Family::Store,
+                byte_size: 8
+            }),
             wide,
         ),
     ] {
-        assert!(
-            encode_x86_64_selected_memory_form(physical, kind, k(family), &operands, displacement)
-                .is_err()
-        );
+        assert!(form.encode_mem(&["rsi", "rax"], displacement).is_err());
     }
 }
 
 #[test]
 fn base_displacement_handles_stack_and_signed_byte_boundaries() {
     // RSP is reserved for the frame and cannot be passed as an ordinary virtual operand.
-    for (base, disp, expected) in [
+    for (base, displacement, expected) in [
         (4, 0, &[0x04, 0x24][..]),
         (4, -128, &[0x44, 0x24, 0x80]),
         (4, -129, &[0x84, 0x24, 0x7f, 0xff, 0xff, 0xff]),
@@ -251,7 +436,7 @@ fn base_displacement_handles_stack_and_signed_byte_boundaries() {
         (12, 128, &[0x84, 0x24, 0x80, 0, 0, 0]),
     ] {
         let mut bytes = Vec::new();
-        super::emit::append_base_displacement(&mut bytes, 0, base, disp);
+        super::emit::append_base_displacement(&mut bytes, 0, base, displacement);
         assert_eq!(bytes, expected);
     }
 }
@@ -260,127 +445,129 @@ fn base_displacement_handles_stack_and_signed_byte_boundaries() {
 fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
     use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
     use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
-    let p = phys();
-    let op = OperationId::new(1).unwrap();
+    let register_model = physical_register_model();
+    let operation_id = OperationId::new(1).unwrap();
     let place = PlaceId::new(2).unwrap();
-    let ob = ObligationId::new(1).unwrap();
-    let fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
-    let svc = ServiceId::new(1).unwrap();
-    let ext13 = |sign| {
+    let obligation = ObligationId::new(1).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let service = ServiceId::new(1).unwrap();
+    let extend_13 = |sign| {
         let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
-        Kind::ExtendIntegerWord(
-            selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+        Form(
+            Kind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            ),
+            Family::ExtendIntegerWord,
         )
     };
-    macro_rules! v {
-        ($id:ident, [$($r:expr),*] => [$($b:expr),*]) => {
-            (Kind::$id, Family::$id, 0, &[$($r),*][..], &[$($b),*][..])
+    macro_rules! vector {
+        ($id:ident, [$($reg:expr),*] => [$($byte:expr),*]) => {
+            (form!($id), 0, &[$($reg),*][..], &[$($byte),*][..])
         };
-        ($id:ident, $var:expr, [$($r:expr),*] => [$($b:expr),*]) => {
-            (Kind::$id, Family::$id, $var, &[$($r),*][..], &[$($b),*][..])
+        ($id:ident, $variant:expr, [$($reg:expr),*] => [$($byte:expr),*]) => {
+            (form!($id), $variant, &[$($reg),*][..], &[$($byte),*][..])
         };
-        ($k:expr, $f:ident, [$($r:expr),*] => [$($b:expr),*]) => {
-            ($k, Family::$f, 0, &[$($r),*][..], &[$($b),*][..])
+        ($form:expr, [$($reg:expr),*] => [$($byte:expr),*]) => {
+            ($form, 0, &[$($reg),*][..], &[$($byte),*][..])
         };
-        ($k:expr, $f:ident, $var:expr, [$($r:expr),*] => [$($b:expr),*]) => {
-            ($k, Family::$f, $var, &[$($r),*][..], &[$($b),*][..])
+        ($form:expr, $variant:expr, [$($reg:expr),*] => [$($byte:expr),*]) => {
+            ($form, $variant, &[$($reg),*][..], &[$($byte),*][..])
         };
     }
-    let cases: &[(Kind, Family, u32, &[&str], &[u8])] = &[
-        v!(AtomicFence, [] => [0x0f, 0xae, 0xf0]),
-        v!(Crash, [] => [0x0f, 0x0b]),
-        v!(PrivilegedCrash, [] => [0xfa, 0xf4, 0xeb, 0xfd]),
-        v!(ReturnUnit, [] => [0xc3]),
-        v!(ReturnScalar, ["rax"] => [0xc3]),
-        v!(ReturnScalar, ["xmm0"] => [0xc3]),
-        v!(Kind::ReturnAggregate { fragment_count: 2 }, ReturnAggregate, ["rax", "rdx"] => [0xc3]),
-        v!(Kind::PortWrite { service: svc, port: 0x20, value: 0x20 }, PortWrite, [] => [0x49, 0xba, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd2, 0x49, 0xbb, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd8, 0xee]),
-        v!(Kind::MaterializeI64 { value: IntegerValue::Signed(0) }, MaterializeI64, 1, ["rax"] => [0x31, 0xc0]),
-        v!(Kind::MaterializeI64 { value: IntegerValue::Signed(-1) }, MaterializeI64, 0, ["r12"] => [0x49, 0xc7, 0xc4, 0xff, 0xff, 0xff, 0xff]),
-        v!(Kind::MaterializeI64 { value: IntegerValue::Signed(-2_147_483_649) }, MaterializeI64, 0, ["r12"] => [0x49, 0xbc, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff]),
-        v!(Kind::MaterializeI64 { value: IntegerValue::Unsigned(0x8000_0000) }, MaterializeI64, 0, ["r12"] => [0x41, 0xbc, 0, 0, 0, 0x80]),
-        v!(Kind::ImageAddress { reference: SelectedImageAddressReference::ByteLiteral { operation: op, place } }, ImageAddress, ["r9"] => [0x4c, 0x8d, 0x0d, 0, 0, 0, 0]),
-        v!(MaterializeBooleanEqual, ["rax"] => [0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0]),
-        v!(MaterializeBooleanNotEqual, ["rax"] => [0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0]),
-        v!(MaterializeBooleanEqual, ["rsi"] => [0x40, 0x0f, 0x94, 0xc6, 0x40, 0x0f, 0xb6, 0xf6]),
-        v!(ZeroExtendU8, ["rax", "rcx"] => [0x0f, 0xb6, 0xc8]),
-        v!(ZeroExtendU8, ["rsi", "rcx"] => [0x40, 0x0f, 0xb6, 0xce]),
-        v!(ZeroExtendU16, ["r8", "r15"] => [0x45, 0x0f, 0xb7, 0xf8]),
-        v!(ZeroExtendU32, ["rax", "rcx"] => [0x89, 0xc1]),
-        v!(ext13(Unsigned), ExtendIntegerWord, ["rax", "rcx"] => [0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51]),
-        v!(ext13(Signed), ExtendIntegerWord, ["r8", "r8"] => [0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51]),
-        v!(SignExtendI8, ["rax", "rcx"] => [0x48, 0x0f, 0xbe, 0xc8]),
-        v!(SignExtendI16, ["rax", "rcx"] => [0x48, 0x0f, 0xbf, 0xc8]),
-        v!(SignExtendI32, ["rax", "rcx"] => [0x48, 0x63, 0xc8]),
-        v!(CopyI64, ["r8", "r15"] => [0x4d, 0x89, 0xc7]),
-        v!(CompareI64Zero, ["r12"] => [0x4d, 0x85, 0xe4]),
-        v!(CompareI64, ["rax", "rcx"] => [0x48, 0x39, 0xc8]),
-        v!(Kind::CompareI64Immediate { immediate: IntegerValue::Unsigned(4095) }, CompareI64Immediate, ["rax"] => [0x48, 0x81, 0xf8, 0xff, 0x0f, 0, 0]),
-        v!(WrappingAddI64, ["rbp", "r13", "r12"] => [0x4e, 0x8d, 0x64, 0x2d, 0]),
-        v!(Kind::ExactAddI64Immediate { immediate: IntegerValue::Unsigned(128), obligation: ob, accepted_fact: fact }, ExactAddI64Immediate, ["r12", "r15"] => [0x4d, 0x8d, 0xbc, 0x24, 0x80, 0, 0, 0]),
-        v!(Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(128), obligation: ob, accepted_fact: fact }, ExactSubtractI64Immediate, ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
-        v!(Kind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(128) }, WrappingSubtractI64Immediate, ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
-        v!(WrappingSubtractI64, 0, ["rax", "rax", "rax"] => [0x31, 0xc0]),
-        v!(WrappingSubtractI64, 1, ["r8", "r9", "r8"] => [0x4d, 0x29, 0xc8]),
-        v!(WrappingSubtractI64, 2, ["r8", "r9", "r9"] => [0x49, 0xf7, 0xd9, 0x4d, 0x01, 0xc1]),
-        v!(WrappingSubtractI64, 3, ["r8", "r9", "r10"] => [0x4d, 0x89, 0xc2, 0x4d, 0x29, 0xca]),
-        v!(WrappingMultiplyI64, 3, ["r8", "r9", "r10"] => [0x4d, 0x89, 0xc2, 0x4d, 0x0f, 0xaf, 0xd1]),
-        v!(WrappingShiftLeftI64, ["rax", "rcx", "r9"] => [0x49, 0x89, 0xc1, 0x49, 0xd3, 0xe1]),
-        v!(WrappingShiftRightU64, ["r10", "rcx", "r12"] => [0x4d, 0x89, 0xd4, 0x49, 0xd3, 0xec]),
-        v!(WrappingShiftRightI64, ["rdx", "rcx", "rdi"] => [0x48, 0x89, 0xd7, 0x48, 0xd3, 0xff]),
-        v!(Kind::ExactShiftLeftI64 { obligation: ob, accepted_fact: fact }, ExactShiftLeftI64, ["rcx", "rcx", "r14"] => [0x49, 0x89, 0xce, 0x49, 0xd3, 0xe6]),
-        v!(Kind::ExactShiftRightU64 { obligation: ob, accepted_fact: fact }, ExactShiftRightU64, ["r8", "rcx", "rax"] => [0x4c, 0x89, 0xc0, 0x48, 0xd3, 0xe8]),
-        v!(Kind::ExactShiftRightI64 { obligation: ob, accepted_fact: fact }, ExactShiftRightI64, ["r15", "rcx", "r11"] => [0x4d, 0x89, 0xfb, 0x49, 0xd3, 0xfb]),
-        v!(Bmi1AndnI64, ["r10", "r11", "r9"] => [0xc4, 0x42, 0xa8, 0xf2, 0xcb]),
-        v!(Bmi1BlsrI64, ["r14", "r14"] => [0xc4, 0xc2, 0x88, 0xf3, 0xce]),
-        v!(Bmi1BlsrI64, ["rcx", "rax"] => [0xc4, 0xe2, 0xf8, 0xf3, 0xc9]),
-        v!(Bmi2BzhiU64, ["r10", "r11", "r9"] => [0xc4, 0x42, 0xa0, 0xf5, 0xca]),
-        v!(Kind::Bmi2WrappingShiftI64 { direction: Dir::Left }, Bmi2WrappingShiftI64, ["rax", "rdx", "r9"] => [0xc4, 0x62, 0xe9, 0xf7, 0xc8]),
-        v!(Kind::Bmi2WrappingShiftI64 { direction: Dir::RightLogical }, Bmi2WrappingShiftI64, ["r9", "r10", "r9"] => [0xc4, 0x42, 0xab, 0xf7, 0xc9]),
-        v!(Kind::Bmi2ExactShiftI64 { direction: Dir::RightArithmetic, obligation: ob, accepted_fact: fact }, Bmi2ExactShiftI64, ["rdi", "rsi", "rax"] => [0xc4, 0xe2, 0xca, 0xf7, 0xc7]),
-        v!(BitwiseAndI64, ["r12", "r15", "r12"] => [0x4d, 0x21, 0xfc]),
-        v!(BitwiseNotI64, ["r12", "r12"] => [0x49, 0xf7, 0xd4]),
-        v!(Bmi1TrailingZerosU64, ["r12", "r10"] => [0xf3, 0x4d, 0x0f, 0xbc, 0xd4]),
-        v!(Bmi1TrailingZerosU32, ["rsi", "rax"] => [0xf3, 0x0f, 0xbc, 0xc6]),
-        v!(Bmi1TrailingZerosU32, ["r9", "r9"] => [0xf3, 0x45, 0x0f, 0xbc, 0xc9]),
-        v!(LzcntU64, ["r12", "r10"] => [0xf3, 0x4d, 0x0f, 0xbd, 0xd4]),
-        v!(LzcntU32, ["rsi", "rax"] => [0xf3, 0x0f, 0xbd, 0xc6]),
-        v!(LzcntU32, ["r9", "r9"] => [0xf3, 0x45, 0x0f, 0xbd, 0xc9]),
-        v!(TrailingZerosNonZeroU64, ["r12", "r10"] => [0x4d, 0x0f, 0xbc, 0xd4]),
-        v!(TrailingZerosNonZeroU32, ["rsi", "rax"] => [0x0f, 0xbc, 0xc6]),
-        v!(LeadingZerosNonZeroU64, ["r12", "r10"] => [0x4d, 0x0f, 0xbd, 0xd4, 0x41, 0x83, 0xf2, 0x3f]),
-        v!(LeadingZerosNonZeroU32, ["rsi", "rax"] => [0x0f, 0xbd, 0xc6, 0x83, 0xf0, 0x1f]),
-        v!(TrailingZerosU64, ["rsi", "rax"] => [0x48, 0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x40, 0x00, 0x00, 0x00]),
-        v!(TrailingZerosU32, ["rsi", "rax"] => [0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x20, 0x00, 0x00, 0x00]),
-        v!(LeadingZerosU64, ["rsi", "rax"] => [0x48, 0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x7f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x3f]),
-        v!(LeadingZerosU32, ["rsi", "rax"] => [0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x3f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x1f]),
-        v!(SwapBytesU64, ["rax", "rax"] => [0x48, 0x0f, 0xc8]),
-        v!(SwapBytesU32, ["rax", "rax"] => [0x0f, 0xc8]),
-        v!(ZeroBytes, ["rdi", "rcx", "rax"] => [0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x14, 0x48, 0xc7, 0x44, 0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xec, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6, 0x44, 0x07, 0x00, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2]),
-        v!(VectorZeroBytes, ["rdi", "rcx", "rax"] => [0xc5, 0xf9, 0xef, 0xc0, 0x40, 0xb8, 0x20, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x12, 0xc4, 0xe1, 0x7e, 0x7f, 0x44, 0x07, 0xe0, 0x48, 0x83, 0xc0, 0x20, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xee, 0x48, 0x83, 0xe8, 0x18, 0x48, 0x39, 0xc8, 0x77, 0x14, 0x48, 0xc7, 0x44, 0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xec, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6, 0x44, 0x07, 0x00, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2]),
-        v!(CopyBytes, ["rsi", "rdi", "rcx", "rax", "rdx"] => [0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x15, 0x48, 0x8b, 0x54, 0x06, 0xf8, 0x48, 0x89, 0x54, 0x07, 0xf8, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xeb, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x13, 0x48, 0x0f, 0xb6, 0x54, 0x06, 0x00, 0x40, 0x88, 0x54, 0x07, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xed]),
-        v!(VectorCopyBytes, ["rsi", "rdi", "rcx", "rax", "rdx"] => [0x40, 0xb8, 0x20, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x19, 0xc4, 0xe1, 0x7e, 0x6f, 0x44, 0x06, 0xe0, 0xc4, 0xe1, 0x7e, 0x7f, 0x44, 0x07, 0xe0, 0x48, 0x83, 0xc0, 0x20, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xe7, 0x48, 0x83, 0xe8, 0x18, 0x48, 0x39, 0xc8, 0x77, 0x15, 0x48, 0x8b, 0x54, 0x06, 0xf8, 0x48, 0x89, 0x54, 0x07, 0xf8, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xeb, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x13, 0x48, 0x0f, 0xb6, 0x54, 0x06, 0x00, 0x40, 0x88, 0x54, 0x07, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xed]),
-        v!(Float32ToBits, ["xmm0", "rax"] => [0x66, 0x0f, 0x7e, 0xc0]),
-        v!(BitsToFloat32, ["r9", "xmm2"] => [0x66, 0x41, 0x0f, 0x6e, 0xd1]),
-        v!(Float64ToBits, ["xmm8", "rax"] => [0x66, 0x4c, 0x0f, 0x7e, 0xc0]),
-        v!(BitsToFloat64, ["r15", "xmm15"] => [0x66, 0x4d, 0x0f, 0x6e, 0xff]),
+    let cases: &[(Form, u32, &[&str], &[u8])] = &[
+        vector!(AtomicFence, [] => [0x0f, 0xae, 0xf0]),
+        vector!(Crash, [] => [0x0f, 0x0b]),
+        vector!(PrivilegedCrash, [] => [0xfa, 0xf4, 0xeb, 0xfd]),
+        vector!(ReturnUnit, [] => [0xc3]),
+        vector!(ReturnScalar, ["rax"] => [0xc3]),
+        vector!(ReturnScalar, ["xmm0"] => [0xc3]),
+        vector!(form!(ReturnAggregate { fragment_count: 2 }), ["rax", "rdx"] => [0xc3]),
+        vector!(form!(PortWrite { service, port: 0x20, value: 0x20 }), [] => [0x49, 0xba, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd2, 0x49, 0xbb, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd8, 0xee]),
+        vector!(form!(MaterializeI64 { value: IntegerValue::Signed(0) }), 1, ["rax"] => [0x31, 0xc0]),
+        vector!(form!(MaterializeI64 { value: IntegerValue::Signed(-1) }), 0, ["r12"] => [0x49, 0xc7, 0xc4, 0xff, 0xff, 0xff, 0xff]),
+        vector!(form!(MaterializeI64 { value: IntegerValue::Signed(-2_147_483_649) }), 0, ["r12"] => [0x49, 0xbc, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff]),
+        vector!(form!(MaterializeI64 { value: IntegerValue::Unsigned(0x8000_0000) }), 0, ["r12"] => [0x41, 0xbc, 0, 0, 0, 0x80]),
+        vector!(form!(ImageAddress { reference: SelectedImageAddressReference::ByteLiteral { operation: operation_id, place } }), ["r9"] => [0x4c, 0x8d, 0x0d, 0, 0, 0, 0]),
+        vector!(MaterializeBooleanEqual, ["rax"] => [0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0]),
+        vector!(MaterializeBooleanNotEqual, ["rax"] => [0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0]),
+        vector!(MaterializeBooleanEqual, ["rsi"] => [0x40, 0x0f, 0x94, 0xc6, 0x40, 0x0f, 0xb6, 0xf6]),
+        vector!(ZeroExtendU8, ["rax", "rcx"] => [0x0f, 0xb6, 0xc8]),
+        vector!(ZeroExtendU8, ["rsi", "rcx"] => [0x40, 0x0f, 0xb6, 0xce]),
+        vector!(ZeroExtendU16, ["r8", "r15"] => [0x45, 0x0f, 0xb7, 0xf8]),
+        vector!(ZeroExtendU32, ["rax", "rcx"] => [0x89, 0xc1]),
+        vector!(extend_13(Unsigned), ["rax", "rcx"] => [0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51]),
+        vector!(extend_13(Signed), ["r8", "r8"] => [0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51]),
+        vector!(SignExtendI8, ["rax", "rcx"] => [0x48, 0x0f, 0xbe, 0xc8]),
+        vector!(SignExtendI16, ["rax", "rcx"] => [0x48, 0x0f, 0xbf, 0xc8]),
+        vector!(SignExtendI32, ["rax", "rcx"] => [0x48, 0x63, 0xc8]),
+        vector!(CopyI64, ["r8", "r15"] => [0x4d, 0x89, 0xc7]),
+        vector!(CompareI64Zero, ["r12"] => [0x4d, 0x85, 0xe4]),
+        vector!(CompareI64, ["rax", "rcx"] => [0x48, 0x39, 0xc8]),
+        vector!(form!(CompareI64Immediate { immediate: IntegerValue::Unsigned(4095) }), ["rax"] => [0x48, 0x81, 0xf8, 0xff, 0x0f, 0, 0]),
+        vector!(WrappingAddI64, ["rbp", "r13", "r12"] => [0x4e, 0x8d, 0x64, 0x2d, 0]),
+        vector!(form!(ExactAddI64Immediate { immediate: IntegerValue::Unsigned(128), obligation, accepted_fact }), ["r12", "r15"] => [0x4d, 0x8d, 0xbc, 0x24, 0x80, 0, 0, 0]),
+        vector!(form!(ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(128), obligation, accepted_fact }), ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
+        vector!(form!(WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(128) }), ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
+        vector!(WrappingSubtractI64, 0, ["rax", "rax", "rax"] => [0x31, 0xc0]),
+        vector!(WrappingSubtractI64, 1, ["r8", "r9", "r8"] => [0x4d, 0x29, 0xc8]),
+        vector!(WrappingSubtractI64, 2, ["r8", "r9", "r9"] => [0x49, 0xf7, 0xd9, 0x4d, 0x01, 0xc1]),
+        vector!(WrappingSubtractI64, 3, ["r8", "r9", "r10"] => [0x4d, 0x89, 0xc2, 0x4d, 0x29, 0xca]),
+        vector!(WrappingMultiplyI64, 3, ["r8", "r9", "r10"] => [0x4d, 0x89, 0xc2, 0x4d, 0x0f, 0xaf, 0xd1]),
+        vector!(WrappingShiftLeftI64, ["rax", "rcx", "r9"] => [0x49, 0x89, 0xc1, 0x49, 0xd3, 0xe1]),
+        vector!(WrappingShiftRightU64, ["r10", "rcx", "r12"] => [0x4d, 0x89, 0xd4, 0x49, 0xd3, 0xec]),
+        vector!(WrappingShiftRightI64, ["rdx", "rcx", "rdi"] => [0x48, 0x89, 0xd7, 0x48, 0xd3, 0xff]),
+        vector!(form!(ExactShiftLeftI64 { obligation, accepted_fact }), ["rcx", "rcx", "r14"] => [0x49, 0x89, 0xce, 0x49, 0xd3, 0xe6]),
+        vector!(form!(ExactShiftRightU64 { obligation, accepted_fact }), ["r8", "rcx", "rax"] => [0x4c, 0x89, 0xc0, 0x48, 0xd3, 0xe8]),
+        vector!(form!(ExactShiftRightI64 { obligation, accepted_fact }), ["r15", "rcx", "r11"] => [0x4d, 0x89, 0xfb, 0x49, 0xd3, 0xfb]),
+        vector!(Bmi1AndnI64, ["r10", "r11", "r9"] => [0xc4, 0x42, 0xa8, 0xf2, 0xcb]),
+        vector!(Bmi1BlsrI64, ["r14", "r14"] => [0xc4, 0xc2, 0x88, 0xf3, 0xce]),
+        vector!(Bmi1BlsrI64, ["rcx", "rax"] => [0xc4, 0xe2, 0xf8, 0xf3, 0xc9]),
+        vector!(Bmi2BzhiU64, ["r10", "r11", "r9"] => [0xc4, 0x42, 0xa0, 0xf5, 0xca]),
+        vector!(form!(Bmi2WrappingShiftI64 { direction: Dir::Left }), ["rax", "rdx", "r9"] => [0xc4, 0x62, 0xe9, 0xf7, 0xc8]),
+        vector!(form!(Bmi2WrappingShiftI64 { direction: Dir::RightLogical }), ["r9", "r10", "r9"] => [0xc4, 0x42, 0xab, 0xf7, 0xc9]),
+        vector!(form!(Bmi2ExactShiftI64 { direction: Dir::RightArithmetic, obligation, accepted_fact }), ["rdi", "rsi", "rax"] => [0xc4, 0xe2, 0xca, 0xf7, 0xc7]),
+        vector!(BitwiseAndI64, ["r12", "r15", "r12"] => [0x4d, 0x21, 0xfc]),
+        vector!(BitwiseNotI64, ["r12", "r12"] => [0x49, 0xf7, 0xd4]),
+        vector!(Bmi1TrailingZerosU64, ["r12", "r10"] => [0xf3, 0x4d, 0x0f, 0xbc, 0xd4]),
+        vector!(Bmi1TrailingZerosU32, ["rsi", "rax"] => [0xf3, 0x0f, 0xbc, 0xc6]),
+        vector!(Bmi1TrailingZerosU32, ["r9", "r9"] => [0xf3, 0x45, 0x0f, 0xbc, 0xc9]),
+        vector!(LzcntU64, ["r12", "r10"] => [0xf3, 0x4d, 0x0f, 0xbd, 0xd4]),
+        vector!(LzcntU32, ["rsi", "rax"] => [0xf3, 0x0f, 0xbd, 0xc6]),
+        vector!(LzcntU32, ["r9", "r9"] => [0xf3, 0x45, 0x0f, 0xbd, 0xc9]),
+        vector!(TrailingZerosNonZeroU64, ["r12", "r10"] => [0x4d, 0x0f, 0xbc, 0xd4]),
+        vector!(TrailingZerosNonZeroU32, ["rsi", "rax"] => [0x0f, 0xbc, 0xc6]),
+        vector!(LeadingZerosNonZeroU64, ["r12", "r10"] => [0x4d, 0x0f, 0xbd, 0xd4, 0x41, 0x83, 0xf2, 0x3f]),
+        vector!(LeadingZerosNonZeroU32, ["rsi", "rax"] => [0x0f, 0xbd, 0xc6, 0x83, 0xf0, 0x1f]),
+        vector!(TrailingZerosU64, ["rsi", "rax"] => [0x48, 0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x40, 0x00, 0x00, 0x00]),
+        vector!(TrailingZerosU32, ["rsi", "rax"] => [0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x20, 0x00, 0x00, 0x00]),
+        vector!(LeadingZerosU64, ["rsi", "rax"] => [0x48, 0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x7f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x3f]),
+        vector!(LeadingZerosU32, ["rsi", "rax"] => [0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x3f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x1f]),
+        vector!(SwapBytesU64, ["rax", "rax"] => [0x48, 0x0f, 0xc8]),
+        vector!(SwapBytesU32, ["rax", "rax"] => [0x0f, 0xc8]),
+        vector!(ZeroBytes, ["rdi", "rcx", "rax"] => [0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x14, 0x48, 0xc7, 0x44, 0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xec, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6, 0x44, 0x07, 0x00, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2]),
+        vector!(VectorZeroBytes, ["rdi", "rcx", "rax"] => [0xc5, 0xf9, 0xef, 0xc0, 0x40, 0xb8, 0x20, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x12, 0xc4, 0xe1, 0x7e, 0x7f, 0x44, 0x07, 0xe0, 0x48, 0x83, 0xc0, 0x20, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xee, 0x48, 0x83, 0xe8, 0x18, 0x48, 0x39, 0xc8, 0x77, 0x14, 0x48, 0xc7, 0x44, 0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xec, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6, 0x44, 0x07, 0x00, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2]),
+        vector!(CopyBytes, ["rsi", "rdi", "rcx", "rax", "rdx"] => [0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x15, 0x48, 0x8b, 0x54, 0x06, 0xf8, 0x48, 0x89, 0x54, 0x07, 0xf8, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xeb, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x13, 0x48, 0x0f, 0xb6, 0x54, 0x06, 0x00, 0x40, 0x88, 0x54, 0x07, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xed]),
+        vector!(VectorCopyBytes, ["rsi", "rdi", "rcx", "rax", "rdx"] => [0x40, 0xb8, 0x20, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x19, 0xc4, 0xe1, 0x7e, 0x6f, 0x44, 0x06, 0xe0, 0xc4, 0xe1, 0x7e, 0x7f, 0x44, 0x07, 0xe0, 0x48, 0x83, 0xc0, 0x20, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xe7, 0x48, 0x83, 0xe8, 0x18, 0x48, 0x39, 0xc8, 0x77, 0x15, 0x48, 0x8b, 0x54, 0x06, 0xf8, 0x48, 0x89, 0x54, 0x07, 0xf8, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xeb, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x13, 0x48, 0x0f, 0xb6, 0x54, 0x06, 0x00, 0x40, 0x88, 0x54, 0x07, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xed]),
+        vector!(Float32ToBits, ["xmm0", "rax"] => [0x66, 0x0f, 0x7e, 0xc0]),
+        vector!(BitsToFloat32, ["r9", "xmm2"] => [0x66, 0x41, 0x0f, 0x6e, 0xd1]),
+        vector!(Float64ToBits, ["xmm8", "rax"] => [0x66, 0x4c, 0x0f, 0x7e, 0xc0]),
+        vector!(BitsToFloat64, ["r15", "xmm15"] => [0x66, 0x4d, 0x0f, 0x6e, 0xff]),
     ];
-    let constraints = crate::validate_x86_64_register_constraint_catalog(
-        crate::x86_64_register_constraint_catalog(p),
-        p,
-    )
-    .unwrap();
-    let catalog =
-        crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let catalog = linux_machine_effect_catalog();
     let mut scratch = X86_64SelectedFormScratch::new();
-    for &(kind, family, variant, names, expected) in cases {
-        let ops = views(p, names);
-        let key = Key { family, variant };
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        encode_x86_64_selected_form_into(p, kind, key, &ops, &mut scratch).unwrap();
+    for &(form, variant, register_names, expected) in cases {
+        let operands = register_view_ids(register_model, register_names);
+        let key = Key {
+            family: form.1,
+            variant,
+        };
+        let encoded = form.encode_variant(variant, register_names).unwrap();
+        encode_x86_64_selected_form_into(register_model, form.0, key, &operands, &mut scratch)
+            .unwrap();
         assert_eq!(
-            scratch.encoding, enc,
-            "reused buffer for {kind:?} v{variant}"
+            scratch.encoding, encoded,
+            "reused buffer for {:?} v{variant}",
+            form.0
         );
         let planned = catalog
             .declarations
@@ -389,127 +576,101 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             .find(|alternative| alternative.key == key)
             .unwrap();
         assert_eq!(
-            enc.footprint().encoded,
+            encoded.footprint().encoded,
             planned.encoded,
-            "{kind:?} v{variant}"
+            "{:?} v{variant}",
+            form.0
         );
-        assert_eq!(enc.bytes(), expected, "{kind:?} v{variant}");
+        assert_eq!(encoded.bytes(), expected, "{:?} v{variant}", form.0);
         assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, expected).unwrap(),
-            enc
+            form.validate_variant(variant, register_names, expected)
+                .unwrap(),
+            encoded
         );
-        assert_every_bit_flip_rejected(expected, |b| {
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, b).is_err()
+        assert_every_bit_flip_rejected(expected, |mutated| {
+            form.validate_variant(variant, register_names, mutated)
+                .is_err()
         });
-        assert_byte_fragility(expected, |b| {
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, b).is_err()
+        assert_byte_fragility(expected, |mutated| {
+            form.validate_variant(variant, register_names, mutated)
+                .is_err()
         });
     }
     assert_eq!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::ReturnScalar,
-            k(Family::ReturnScalar),
-            &views(p, &["rcx"])
-        ),
+        form!(ReturnScalar).encode(&["rcx"]),
         Err(X86_64SelectedFormEncodingError::EncodedFormMismatch)
     );
     assert_eq!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(i32::MAX as u128 + 1),
-            },
-            k(Family::CompareI64Immediate),
-            &views(p, &["rax"]),
-        ),
+        form!(CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(i32::MAX as u128 + 1),
+        })
+        .encode(&["rax"]),
         Err(X86_64SelectedFormEncodingError::ImmediateOutsideU12)
     );
 }
 
 #[test]
 fn a_same_register_copy_encodes_to_nothing_and_admits_no_bytes() {
-    let p = phys();
-    let key = k(Family::CopyI64);
-    let same = views(p, &["r9", "r9"]);
-    let enc = encode_x86_64_selected_form(p, Kind::CopyI64, key, &same).unwrap();
-    assert!(enc.bytes().is_empty());
-    assert_eq!(
-        validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &same, &[]).unwrap(),
-        enc
-    );
+    let copy = form!(CopyI64);
+    let encoded = copy.check_bytes(&["r9", "r9"], &[]);
+    assert!(encoded.bytes().is_empty());
     // `mov r9, r9` is still the wrong bytes for this row.
-    assert!(
-        validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &same, &[0x4d, 0x89, 0xc9])
-            .is_err()
-    );
+    assert!(copy.validate(&["r9", "r9"], &[0x4d, 0x89, 0xc9]).is_err());
     // A copy between different registers may not claim the empty encoding.
-    let different = views(p, &["r8", "r15"]);
     assert_eq!(
-        validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &different, &[]),
+        copy.validate(&["r8", "r15"], &[]),
         Err(X86_64SelectedFormEncodingError::MalformedEncoding)
     );
 }
 
 #[test]
 fn packed_encoder_distinguishes_upper_state_from_layout_dependent_forms() {
-    let physical = phys();
+    let register_model = physical_register_model();
     let mut scratch = X86_64SelectedFormScratch::new();
-    let clear = enc_ok(physical, Kind::VZeroUpper, Family::VZeroUpper, &[]);
-    assert_eq!(clear.bytes(), &[0xc5, 0xf8, 0x77]);
+    let clear = form!(VZeroUpper).check_bytes(&[], &[0xc5, 0xf8, 0x77]);
     encode_x86_64_selected_form_into(
-        physical,
+        register_model,
         Kind::VZeroUpper,
-        k(Family::VZeroUpper),
+        machine_alternative_key(Family::VZeroUpper),
         &[],
         &mut scratch,
     )
     .unwrap();
     assert_eq!(scratch.encoding, clear);
 
-    for (kind, family) in [
-        (
-            Kind::PackedLoad128Frame {
-                slot: FrameStorageSlotId::ActivationBase,
-                byte_offset: 0,
-            },
-            Family::PackedLoad128Frame,
-        ),
-        (Kind::Float64ToVector128, Family::Float64ToVector128),
-        (
-            Kind::PackedWidenMulI16x4ToI32x4Reg,
-            Family::PackedWidenMulI16x4ToI32x4Reg,
-        ),
+    for form in [
+        form!(PackedLoad128Frame {
+            slot: FrameStorageSlotId::ActivationBase,
+            byte_offset: 0,
+        }),
+        form!(Float64ToVector128),
+        form!(PackedWidenMulI16x4ToI32x4Reg),
     ] {
-        let key = k(family);
         use X86_64SelectedFormEncodingError::LayoutDependentForm;
+        assert_eq!(form.encode(&[]), Err(LayoutDependentForm));
         assert_eq!(
-            encode_x86_64_selected_form(physical, kind, key, &[]),
+            encode_x86_64_selected_form_into(
+                register_model,
+                form.0,
+                machine_alternative_key(form.1),
+                &[],
+                &mut scratch,
+            ),
             Err(LayoutDependentForm)
         );
-        assert_eq!(
-            encode_x86_64_selected_form_into(physical, kind, key, &[], &mut scratch),
-            Err(LayoutDependentForm)
-        );
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(physical, kind, key, &[], clear.bytes()),
-            Err(LayoutDependentForm)
-        );
+        assert_eq!(form.validate(&[], clear.bytes()), Err(LayoutDependentForm));
     }
 }
 
 #[test]
 fn variable_shift_rejects_wrong_count_or_an_early_destination_alias() {
-    let physical = phys();
-    let key = k(Family::WrappingShiftLeftI64);
-    for names in [
+    for register_names in [
         ["rax", "rdi", "r9"],
         ["rax", "rcx", "rcx"],
         ["rax", "rcx", "rax"],
     ] {
-        let operands = views(physical, &names);
         assert_eq!(
-            encode_x86_64_selected_form(physical, Kind::WrappingShiftLeftI64, key, &operands),
+            form!(WrappingShiftLeftI64).encode(&register_names),
             Err(X86_64SelectedFormEncodingError::EncodedFormMismatch)
         );
     }
@@ -517,11 +678,10 @@ fn variable_shift_rejects_wrong_count_or_an_early_destination_alias() {
 
 #[test]
 fn exhaustive_families_encode_validate_and_reject_corruptions() {
-    let p = phys();
-    let ob = ObligationId::new(1).unwrap();
-    let fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let obligation = ObligationId::new(1).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
 
-    for op in [
+    for operation in [
         SaturatingOperation::Add,
         SaturatingOperation::Subtract,
         SaturatingOperation::Divide,
@@ -529,37 +689,37 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         SaturatingOperation::Multiply,
     ] {
         for carrier in SaturatingCarrier::ALL {
-            let (kind, family) = match op {
-                SaturatingOperation::Add => (
+            let form = match operation {
+                SaturatingOperation::Add => Form(
                     Kind::SaturatingAdd { carrier },
                     Family::SaturatingAdd(carrier),
                 ),
-                SaturatingOperation::Subtract => (
+                SaturatingOperation::Subtract => Form(
                     Kind::SaturatingSubtract { carrier },
                     Family::SaturatingSubtract(carrier),
                 ),
-                SaturatingOperation::Divide => (
+                SaturatingOperation::Divide => Form(
                     Kind::SaturatingDivide {
                         carrier,
-                        obligation: ob,
-                        accepted_fact: fact,
+                        obligation,
+                        accepted_fact,
                     },
                     Family::SaturatingDivide(carrier),
                 ),
-                SaturatingOperation::Remainder => (
+                SaturatingOperation::Remainder => Form(
                     Kind::SaturatingRemainder {
                         carrier,
-                        obligation: ob,
-                        accepted_fact: fact,
+                        obligation,
+                        accepted_fact,
                     },
                     Family::SaturatingRemainder(carrier),
                 ),
-                SaturatingOperation::Multiply => (
+                SaturatingOperation::Multiply => Form(
                     Kind::SaturatingMultiply { carrier },
                     Family::SaturatingMultiply(carrier),
                 ),
             };
-            let names: &[&str] = match op {
+            let register_names: &[&str] = match operation {
                 SaturatingOperation::Divide | SaturatingOperation::Remainder => {
                     &["rax", "r11", "rax", "rdx"]
                 }
@@ -574,23 +734,24 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
                 | SaturatingOperation::Subtract
                 | SaturatingOperation::Multiply => &["r12", "r13", "r14", "r15"],
             };
-            let ops = views(p, names);
-            let key = Key { family, variant: 0 };
-            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-            if op == SaturatingOperation::Remainder {
-                assert_eq!(&enc.bytes()[..2], &[0x31, 0xd2]);
-                assert_eq!(enc.bytes().len(), if carrier.is_signed() { 16 } else { 8 });
+            let encoded = form.check_roundtrip(register_names);
+            if operation == SaturatingOperation::Remainder {
+                assert_eq!(&encoded.bytes()[..2], &[0x31, 0xd2]);
+                assert_eq!(
+                    encoded.bytes().len(),
+                    if carrier.is_signed() { 16 } else { 8 }
+                );
             }
-            assert_eq!(
-                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-                enc
-            );
         }
     }
 
-    for form in TrappingForm::ALL {
-        let kind = Kind::TrappingInteger { form };
-        let key = k(Family::TrappingInteger(form));
+    for trapping_form in TrappingForm::ALL {
+        let form = Form(
+            Kind::TrappingInteger {
+                form: trapping_form,
+            },
+            Family::TrappingInteger(trapping_form),
+        );
         let found = [
             &["rdi", "r8", "r9"][..],
             &["rdi", "rsi", "r8"],
@@ -600,22 +761,18 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &["rax", "r11", "rax", "rdx"],
         ]
         .into_iter()
-        .any(|names| {
-            let ops = views(p, names);
-            encode_x86_64_selected_form(p, kind, key, &ops).is_ok_and(|enc| {
-                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap()
-                    == enc
+        .any(|register_names| {
+            form.encode(register_names).is_ok_and(|encoded| {
+                form.validate(register_names, encoded.bytes()).unwrap() == encoded
             })
         });
-        assert!(found, "missing trapping form {form:?}");
+        assert!(found, "missing trapping form {trapping_form:?}");
     }
 
-    for form in AtomicForm::ALL {
-        let kind = Kind::AtomicAccess { form };
-        let key = k(Family::AtomicAccess(form));
-        let names: &[&str] = match form.operation {
+    for atomic_form in AtomicForm::ALL {
+        let register_names: &[&str] = match atomic_form.operation {
             AtomicOperation::CompareExchange
-                if form.width == selected_instructions::AtomicWidth::Bits128 =>
+                if atomic_form.width == selected_instructions::AtomicWidth::Bits128 =>
             {
                 &["r12", "rax", "rdx", "rbx", "rcx", "r14", "r15"]
             }
@@ -629,37 +786,30 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             | AtomicOperation::FetchXor
             | AtomicOperation::Swap => &["r12", "r13", "r15"],
         };
-        let ops = views(p, names);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
+        Form(
+            Kind::AtomicAccess { form: atomic_form },
+            Family::AtomicAccess(atomic_form),
+        )
+        .check_roundtrip(register_names);
     }
 
-    for form in IeeeFloatArithmeticForm::ALL {
-        let kind = Kind::NearestIeeeFloatArithmetic { form };
-        let key = k(Family::NearestIeeeFloatArithmetic(form));
-        let ops = views(p, &["r12", "r13", "r14", "r15"][..form.operand_count() + 1]);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
+    for float_form in IeeeFloatArithmeticForm::ALL {
+        Form(
+            Kind::NearestIeeeFloatArithmetic { form: float_form },
+            Family::NearestIeeeFloatArithmetic(float_form),
+        )
+        .check_roundtrip(&["r12", "r13", "r14", "r15"][..float_form.operand_count() + 1]);
     }
 
-    for form in FloatResultPolicyForm::ALL {
-        let kind = Kind::FloatResultPolicy { form };
-        let key = k(Family::FloatResultPolicy(form));
-        let ops = views(p, &["r12", "r13", "r15"][..form.operand_count() + 1]);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
+    for policy_form in FloatResultPolicyForm::ALL {
+        Form(
+            Kind::FloatResultPolicy { form: policy_form },
+            Family::FloatResultPolicy(policy_form),
+        )
+        .check_roundtrip(&["r12", "r13", "r15"][..policy_form.operand_count() + 1]);
     }
 
-    for (op, names) in [
+    for (operation, register_names) in [
         (
             RegisterOperation::MemoryFence(MemoryFenceKind::Full),
             &[][..],
@@ -741,44 +891,31 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &["r15"],
         ),
     ] {
-        let family = register_access::family(op).unwrap();
-        let kind = Kind::RegisterAccess { operation: op };
-        let key = Key { family, variant: 0 };
-        let ops = views(p, names);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        if op == RegisterOperation::CpuPause {
-            assert_eq!(enc.bytes(), &[0xf3, 0x90]);
+        let family = register_access::family(operation).unwrap();
+        let encoded =
+            Form(Kind::RegisterAccess { operation }, family).check_roundtrip(register_names);
+        if operation == RegisterOperation::CpuPause {
+            assert_eq!(encoded.bytes(), &[0xf3, 0x90]);
         }
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
     }
 
-    for pred in [
+    for predicate in [
         ByteSequencePredicate::NonEmpty,
         ByteSequencePredicate::NoNul,
         ByteSequencePredicate::AsciiOnly,
         ByteSequencePredicate::ValidUtf8,
     ] {
-        for reg_names in [
+        for register_names in [
             ["r13", "r14", "r12", "r15", "r8"],
             ["rax", "rcx", "rdx", "rsi", "rdi"],
         ] {
-            let ops = views(p, &reg_names);
-            let kind = Kind::ScanByteSequence { predicate: pred };
-            let key = k(Family::ScanByteSequence);
-            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let encoded = form!(ScanByteSequence { predicate }).check_roundtrip(&register_names);
             assert!(
-                enc.bytes().len() >= 13,
+                encoded.bytes().len() >= 13,
                 "ScanByteSequence {:?} with {:?} encoded {} bytes < declared min 13",
-                pred,
-                reg_names,
-                enc.bytes().len()
-            );
-            assert_eq!(
-                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-                enc
+                predicate,
+                register_names,
+                encoded.bytes().len()
             );
         }
     }
@@ -786,7 +923,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
 
 #[test]
 fn branches_memory_installed_and_hosted_forms_round_trip() {
-    let p = phys();
+    let register_model = physical_register_model();
     let operation_id = OperationId::new(1).unwrap();
     let place = PlaceId::new(2).unwrap();
     let local = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
@@ -797,249 +934,184 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
         operation: operation_id,
     };
 
-    let jmp = encode_x86_64_selected_jump_form(p, k(Family::Jump), -5).unwrap();
-    assert_eq!(jmp.bytes(), &[0xe9, 0xfb, 0xff, 0xff, 0xff]);
+    let jump_key = machine_alternative_key(Family::Jump);
+    let jump = encode_x86_64_selected_jump_form(register_model, jump_key, -5).unwrap();
+    assert_eq!(jump.bytes(), &[0xe9, 0xfb, 0xff, 0xff, 0xff]);
     assert_eq!(
-        validate_x86_64_selected_jump_form(p, k(Family::Jump), -5, jmp.bytes()).unwrap(),
-        jmp
+        validate_x86_64_selected_jump_form(register_model, jump_key, -5, jump.bytes()).unwrap(),
+        jump
     );
 
-    let jnz = encode_x86_64_selected_short_nonzero_branch_form(
-        p,
-        k(Family::ConditionalBranchNonZero),
-        12,
-    )
-    .unwrap();
-    assert_eq!(jnz.bytes(), &[0x75, 12]);
+    let nonzero_key = machine_alternative_key(Family::ConditionalBranchNonZero);
+    let branch_nonzero =
+        encode_x86_64_selected_short_nonzero_branch_form(register_model, nonzero_key, 12).unwrap();
+    assert_eq!(branch_nonzero.bytes(), &[0x75, 12]);
     assert!(
         validate_x86_64_selected_short_nonzero_branch_form(
-            p,
-            k(Family::ConditionalBranchNonZero),
+            register_model,
+            nonzero_key,
             13,
-            jnz.bytes()
+            branch_nonzero.bytes(),
         )
         .is_err()
     );
 
-    for (kind, family, names, disp) in [
+    for (form, names, displacement) in [
+        (form!(Load8 { byte_offset: 12 }), &["r12", "r15"][..], 12i64),
+        (form!(Load64 { byte_offset: 16 }), &["r12", "r15"], 16),
         (
-            Kind::Load8 { byte_offset: 12 },
-            Family::Load8,
-            &["r12", "r15"][..],
-            12i64,
-        ),
-        (
-            Kind::Load64 { byte_offset: 16 },
-            Family::Load64,
-            &["r12", "r15"],
-            16,
-        ),
-        (
-            Kind::Store {
+            form!(Store {
                 byte_offset: 6,
-                byte_size: 2,
-            },
-            Family::Store,
+                byte_size: 2
+            }),
             &["rdi", "rax"],
             6,
         ),
+        (form!(Load64Indexed), &["r13", "rcx", "r15"], 0),
         (
-            Kind::Load64Indexed,
-            Family::Load64Indexed,
-            &["r13", "rcx", "r15"],
-            0,
-        ),
-        (
-            Kind::LoadPacked {
-                byte_offset: 8,
-                width: PackedByteWidth::Five,
-            },
-            Family::LoadPacked5,
+            Form(
+                Kind::LoadPacked {
+                    byte_offset: 8,
+                    width: PackedByteWidth::Five,
+                },
+                Family::LoadPacked5,
+            ),
             &["r12", "r13", "r15"],
             8,
         ),
         (
-            Kind::StorePacked {
+            form!(StorePacked {
                 byte_offset: 8,
-                width: PackedByteWidth::Three,
-            },
-            Family::StorePacked,
+                width: PackedByteWidth::Three
+            }),
             &["r12", "r13", "r15"],
             8,
         ),
-        (
-            Kind::SaveFloatingControl { slot: boundary },
-            Family::SaveFloatingControl,
-            &[],
-            16,
-        ),
+        (form!(SaveFloatingControl { slot: boundary }), &[], 16),
     ] {
-        let ops = views(p, names);
-        let key = Key { family, variant: 0 };
-        let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_memory_form(p, kind, key, &ops, disp, enc.bytes()).unwrap(),
-            enc
-        );
+        form.check_mem_roundtrip(names, displacement);
     }
     for form in AccessorScalarForm::ALL {
-        let kind = Kind::AccessorScalarAccess {
-            form,
-            byte_offset: 16,
-            contract: [7; 32],
-        };
-        let key = k(Family::AccessorScalarAccess(form));
-        let ops = views(p, &["r12", "r15"]);
-        let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, 16).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_memory_form(p, kind, key, &ops, 16, enc.bytes()).unwrap(),
-            enc
-        );
+        Form(
+            Kind::AccessorScalarAccess {
+                form,
+                byte_offset: 16,
+                contract: [7; 32],
+            },
+            Family::AccessorScalarAccess(form),
+        )
+        .check_mem_roundtrip(&["r12", "r15"], 16);
     }
 
-    let aligned = encode_x86_64_selected_frame_form(
-        p,
-        Kind::FrameAddress {
-            slot: local,
-            byte_offset: 24,
-        },
-        k(Family::FrameAddress),
-        &views(p, &["r12"]),
-        48,
-        64,
-    )
-    .unwrap();
-    assert_eq!(
-        validate_x86_64_selected_frame_form(
-            p,
-            Kind::FrameAddress {
-                slot: local,
-                byte_offset: 24
-            },
-            k(Family::FrameAddress),
-            &views(p, &["r12"]),
-            48,
-            64,
-            aligned.bytes()
-        )
-        .unwrap(),
-        aligned
-    );
+    form!(FrameAddress {
+        slot: local,
+        byte_offset: 24,
+    })
+    .check_frame_roundtrip(&["r12"], 48, 64);
 
+    let hosted_operands = register_view_ids(register_model, &["r11"]);
+    let exit_key = machine_alternative_key(Family::HostedExitProcessI32);
+    let write_kind = Kind::HostedWriteByteI32 { slot: boundary };
+    let write_key = machine_alternative_key(Family::HostedWriteByteI32);
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_x64()] {
         let exit = hosted_exit_process::encode_x86_64_selected_hosted_exit_process_form(
             target,
-            p,
+            register_model,
             Kind::HostedExitProcessI32,
-            k(Family::HostedExitProcessI32),
-            &views(p, &["r11"]),
+            exit_key,
+            &hosted_operands,
         )
         .unwrap();
         assert_eq!(
             hosted_exit_process::validate_x86_64_selected_hosted_exit_process_form(
                 target,
-                p,
+                register_model,
                 Kind::HostedExitProcessI32,
-                k(Family::HostedExitProcessI32),
-                &views(p, &["r11"]),
-                exit.bytes()
+                exit_key,
+                &hosted_operands,
+                exit.bytes(),
             )
             .unwrap(),
             exit
         );
         let write = encode_x86_64_selected_hosted_write_byte_form(
             target,
-            p,
-            Kind::HostedWriteByteI32 { slot: boundary },
-            k(Family::HostedWriteByteI32),
-            &views(p, &["r11"]),
+            register_model,
+            write_kind,
+            write_key,
+            &hosted_operands,
             32,
         )
         .unwrap();
         assert_eq!(
             validate_x86_64_selected_hosted_write_byte_form(
                 target,
-                p,
-                Kind::HostedWriteByteI32 { slot: boundary },
-                k(Family::HostedWriteByteI32),
-                &views(p, &["r11"]),
+                register_model,
+                write_kind,
+                write_key,
+                &hosted_operands,
                 32,
-                write.bytes()
+                write.bytes(),
             )
             .unwrap(),
             write
         );
     }
 
-    let cpu = encode_x86_64_selected_form(
-        p,
-        Kind::InstalledInterruptCpuCheck { gdt_bytes: 64 },
-        k(Family::InstalledInterruptCpuCheck),
-        &views(p, &["rdi", "rsi", "rcx", "rax"]),
-    )
-    .unwrap();
-    assert_eq!(
-        validate_x86_64_selected_form_encoding(
-            p,
-            Kind::InstalledInterruptCpuCheck { gdt_bytes: 64 },
-            k(Family::InstalledInterruptCpuCheck),
-            &views(p, &["rdi", "rsi", "rcx", "rax"]),
-            cpu.bytes()
-        )
-        .unwrap(),
-        cpu
-    );
+    form!(InstalledInterruptCpuCheck { gdt_bytes: 64 })
+        .check_roundtrip(&["rdi", "rsi", "rcx", "rax"]);
 }
 
 #[test]
 fn encoded_scalar_fast_paths_encode_validate_and_cover_rex_low_bytes() {
-    let p = phys();
-    for (kind, family, names, needles) in [
+    for (form, names, needles) in [
         (
-            Kind::LoadEncodedScalar,
-            Family::LoadEncodedScalar,
+            form!(LoadEncodedScalar),
             &["r12", "r13", "r8", "r9", "r10", "rax"][..],
             &[&[0x49, 0x8b, 0x04, 0x24][..]][..],
         ),
         (
-            Kind::StoreEncodedScalar,
-            Family::StoreEncodedScalar,
-            &["rdi", "rdx", "rsi", "r8", "r9", "r10"][..],
-            &[&[0x40, 0x88, 0x37][..], &[0x48, 0x89, 0x37][..]][..],
+            form!(StoreEncodedScalar),
+            &["rdi", "rdx", "rsi", "r8", "r9", "r10"],
+            &[&[0x40, 0x88, 0x37][..], &[0x48, 0x89, 0x37][..]],
         ),
     ] {
-        let enc = enc_ok(p, kind, family, names);
+        let encoded = form.check_roundtrip(names);
         for needle in needles {
-            assert!(enc.bytes().windows(needle.len()).any(|w| w == *needle));
+            assert!(
+                encoded
+                    .bytes()
+                    .windows(needle.len())
+                    .any(|window| window == *needle)
+            );
         }
-        let ops = views(p, names);
-        assert_every_bit_flip_rejected(enc.bytes(), |b| {
-            validate_x86_64_selected_form_encoding(p, kind, k(family), &ops, b).is_err()
+        assert_every_bit_flip_rejected(encoded.bytes(), |mutated| {
+            form.validate(names, mutated).is_err()
         });
     }
 }
 
 #[test]
 fn system_call_conformance_and_callback_field_vectors() {
-    let p = crate::validated_x86_64_physical_register_model();
+    let register_model = physical_register_model();
     let target = NativeTarget::linux_x64();
-    let catalog = crate::x86_64_register_constraint_catalog_for(p);
+    let catalog = crate::x86_64_register_constraint_catalog_for(register_model);
     let kind = Kind::NormalizedForeignCall {
         boundary: semantic_vocabulary::BoundaryMachineId::new(3).unwrap(),
         ordinal: 0,
     };
-    let key = k(Family::NormalizedForeignCall);
+    let key = machine_alternative_key(Family::NormalizedForeignCall);
     fn summarize(
-        enc: ValidatedX86_64SelectedFormEncoding,
+        encoded: ValidatedX86_64SelectedFormEncoding,
     ) -> isa_conformance::system_call::Encoding {
         isa_conformance::system_call::Encoding {
-            bytes: enc.bytes().to_vec(),
-            effects: enc.footprint().encoded.clone(),
+            bytes: encoded.bytes().to_vec(),
+            effects: encoded.footprint().encoded.clone(),
         }
     }
     let rows: Vec<_> = crate::x86_64_linux_system_call_keys()
         .into_iter()
-        .map(|k| catalog.constraint(k).unwrap())
+        .map(|constraint_key| catalog.constraint(constraint_key).unwrap())
         .collect();
     let operands: Vec<_> = rows[0]
         .operands
@@ -1053,7 +1125,13 @@ fn system_call_conformance_and_callback_field_vectors() {
         .collect();
     for (number, length) in [(0, 4), (1, 7), (i64::from(u32::MAX), 7), (1_i64 << 32, 12)] {
         let encoded = system_call::encode_x86_64_selected_system_call_form(
-            target, p, kind, key, &operands, &accesses, number,
+            target,
+            register_model,
+            kind,
+            key,
+            &operands,
+            &accesses,
+            number,
         )
         .unwrap();
         assert_eq!(encoded.bytes().len(), length);
@@ -1063,7 +1141,14 @@ fn system_call_conformance_and_callback_field_vectors() {
             overlong.extend([0x0f, 0x05]);
             assert!(
                 system_call::validate_x86_64_selected_system_call_form(
-                    target, p, kind, key, &operands, &accesses, number, &overlong
+                    target,
+                    register_model,
+                    kind,
+                    key,
+                    &operands,
+                    &accesses,
+                    number,
+                    &overlong,
                 )
                 .is_err()
             );
@@ -1071,25 +1156,42 @@ fn system_call_conformance_and_callback_field_vectors() {
     }
     isa_conformance::system_call::conformance(
         &rows,
-        p.model().view_named("rsp").unwrap().id,
-        |v, a, n| {
-            system_call::encode_x86_64_selected_system_call_form(target, p, kind, key, v, a, n)
-                .map(summarize)
-        },
-        |v, a, n, b| {
-            system_call::validate_x86_64_selected_system_call_form(target, p, kind, key, v, a, n, b)
-                .map(summarize)
-        },
-        |v, a, n, b| {
-            system_call::validate_x86_64_selected_system_call_form(
-                NativeTarget::windows_x64(),
-                p,
+        register_model.model().view_named("rsp").unwrap().id,
+        |views, operand_accesses, syscall_number| {
+            system_call::encode_x86_64_selected_system_call_form(
+                target,
+                register_model,
                 kind,
                 key,
-                v,
-                a,
-                n,
-                b,
+                views,
+                operand_accesses,
+                syscall_number,
+            )
+            .map(summarize)
+        },
+        |views, operand_accesses, syscall_number, bytes| {
+            system_call::validate_x86_64_selected_system_call_form(
+                target,
+                register_model,
+                kind,
+                key,
+                views,
+                operand_accesses,
+                syscall_number,
+                bytes,
+            )
+            .map(summarize)
+        },
+        |views, operand_accesses, syscall_number, bytes| {
+            system_call::validate_x86_64_selected_system_call_form(
+                NativeTarget::windows_x64(),
+                register_model,
+                kind,
+                key,
+                views,
+                operand_accesses,
+                syscall_number,
+                bytes,
             )
             .is_err()
         },
@@ -1121,136 +1223,110 @@ fn system_call_conformance_and_callback_field_vectors() {
 
 #[test]
 fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
-    use ControlRegister as CR;
+    use ControlRegister as ControlReg;
     use PrivilegeExitKind as Exit;
-    use RegisterOperation as RO;
-    use SystemRegister as SR;
-    let p = phys();
-    let enc = |operation, family, names: &[&str]| {
-        encode_x86_64_selected_form(
-            p,
-            Kind::RegisterAccess { operation },
-            k(family),
-            &views(p, names),
-        )
-    };
+    use RegisterOperation as RegOp;
+    use SystemRegister as SysReg;
+    let register_form = |operation, family| Form(Kind::RegisterAccess { operation }, family);
+
+    for (operation, family, names, expected) in [
+        (
+            RegOp::SwapGsBase,
+            Family::SwapGsBase,
+            &[][..],
+            &[0x0f, 0x01, 0xf8][..],
+        ),
+        (
+            RegOp::SoftwareInterrupt(0x30),
+            Family::SoftwareInterrupt,
+            &[],
+            &[0xcd, 0x30],
+        ),
+        (
+            RegOp::SoftwareInterrupt(0x80),
+            Family::SoftwareInterrupt,
+            &[],
+            &[0xcd, 0x80],
+        ),
+        (
+            RegOp::SystemWrite(SysReg::Control(ControlReg::Cr3)),
+            Family::ControlRegisterWrite,
+            &["rdi"],
+            &[0x49, 0x89, 0xfa, 0x41, 0x0f, 0x22, 0xda],
+        ),
+        (
+            RegOp::FxState(FxStateOperation::Save),
+            Family::FxStateSave,
+            &["rdi"],
+            &[0x49, 0x89, 0xfa, 0x49, 0x0f, 0xae, 0x02],
+        ),
+        (
+            RegOp::FxState(FxStateOperation::Restore),
+            Family::FxStateRestore,
+            &["rsi"],
+            &[0x49, 0x89, 0xf2, 0x49, 0x0f, 0xae, 0x0a],
+        ),
+        (
+            RegOp::PrivilegeExit(Exit::InterruptReturn),
+            Family::PrivilegeInterruptReturn,
+            &["rax", "rcx", "rdx", "r8", "r9"],
+            &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0xcf],
+        ),
+        (
+            RegOp::PrivilegeExit(Exit::SystemReturn),
+            Family::PrivilegeSystemReturn,
+            &["rcx", "r11"],
+            &[0x48, 0x0f, 0x07],
+        ),
+        (
+            RegOp::PrivilegeExit(Exit::SystemReturn),
+            Family::PrivilegeSystemReturn,
+            &["r11", "rcx"],
+            &[
+                0x4d, 0x89, 0xda, 0x49, 0x89, 0xcb, 0x4c, 0x89, 0xd1, 0x48, 0x0f, 0x07,
+            ],
+        ),
+    ] {
+        register_form(operation, family).check_bytes(names, expected);
+    }
 
     assert_eq!(
-        enc(RO::SwapGsBase, Family::SwapGsBase, &[])
-            .unwrap()
-            .bytes(),
-        &[0x0f, 0x01, 0xf8]
-    );
-    for vector in [0x30u8, 0x80u8] {
-        assert_eq!(
-            enc(
-                RO::SoftwareInterrupt(vector),
-                Family::SoftwareInterrupt,
-                &[]
-            )
-            .unwrap()
-            .bytes(),
-            &[0xcd, vector]
-        );
-    }
-    assert_eq!(
-        &enc(
-            RO::SystemRead(SR::Control(CR::Cr2)),
-            Family::ControlRegisterRead,
-            &["rax"]
+        &register_form(
+            RegOp::SystemRead(SysReg::Control(ControlReg::Cr2)),
+            Family::ControlRegisterRead
         )
+        .encode(&["rax"])
         .unwrap()
         .bytes()[..4],
         &[0x41, 0x0f, 0x20, 0xd2]
     );
     assert!(
-        enc(
-            RO::SystemWrite(SR::Control(CR::Cr2)),
-            Family::ControlRegisterWrite,
-            &["rdi"]
+        register_form(
+            RegOp::SystemWrite(SysReg::Control(ControlReg::Cr2)),
+            Family::ControlRegisterWrite
         )
+        .encode(&["rdi"])
         .is_err(),
         "CR2 write must refuse encoding"
     );
     assert_eq!(
-        &enc(
-            RO::SystemRead(SR::Control(CR::Cr3)),
-            Family::ControlRegisterRead,
-            &["rax"]
+        &register_form(
+            RegOp::SystemRead(SysReg::Control(ControlReg::Cr3)),
+            Family::ControlRegisterRead
         )
+        .encode(&["rax"])
         .unwrap()
         .bytes()[..4],
         &[0x41, 0x0f, 0x20, 0xda]
     );
-    assert_eq!(
-        enc(
-            RO::SystemWrite(SR::Control(CR::Cr3)),
-            Family::ControlRegisterWrite,
-            &["rdi"]
-        )
-        .unwrap()
-        .bytes(),
-        &[0x49, 0x89, 0xfa, 0x41, 0x0f, 0x22, 0xda]
-    );
-    assert_eq!(
-        enc(
-            RO::FxState(FxStateOperation::Save),
-            Family::FxStateSave,
-            &["rdi"]
-        )
-        .unwrap()
-        .bytes(),
-        &[0x49, 0x89, 0xfa, 0x49, 0x0f, 0xae, 0x02]
-    );
-    assert_eq!(
-        enc(
-            RO::FxState(FxStateOperation::Restore),
-            Family::FxStateRestore,
-            &["rsi"]
-        )
-        .unwrap()
-        .bytes(),
-        &[0x49, 0x89, 0xf2, 0x49, 0x0f, 0xae, 0x0a]
-    );
-    assert_eq!(
-        enc(
-            RO::PrivilegeExit(Exit::InterruptReturn),
-            Family::PrivilegeInterruptReturn,
-            &["rax", "rcx", "rdx", "r8", "r9"]
-        )
-        .unwrap()
-        .bytes(),
-        &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0xcf]
-    );
-    assert_eq!(
-        enc(
-            RO::PrivilegeExit(Exit::SystemReturn),
-            Family::PrivilegeSystemReturn,
-            &["rcx", "r11"]
-        )
-        .unwrap()
-        .bytes(),
-        &[0x48, 0x0f, 0x07]
-    );
-    assert_eq!(
-        enc(
-            RO::PrivilegeExit(Exit::SystemReturn),
-            Family::PrivilegeSystemReturn,
-            &["r11", "rcx"]
-        )
-        .unwrap()
-        .bytes(),
-        &[
-            0x4d, 0x89, 0xda, 0x49, 0x89, 0xcb, 0x4c, 0x89, 0xd1, 0x48, 0x0f, 0x07
-        ]
-    );
 
-    let iretq_full = enc(
-        RO::PrivilegeExit(Exit::InterruptReturnFullContext),
+    let iretq_full_form = register_form(
+        RegOp::PrivilegeExit(Exit::InterruptReturnFullContext),
         Family::PrivilegeInterruptReturnFullContext,
-        &["rax", "rcx", "rdx", "r8", "r9", "rdi"],
-    )
-    .unwrap();
+    );
+    let iretq_full = iretq_full_form
+        .encode(&["rax", "rcx", "rdx", "r8", "r9", "rdi"])
+        .unwrap();
     assert_eq!(
         &iretq_full.bytes()[..10],
         &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0x89, 0xf8]
@@ -1261,20 +1337,17 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     );
     assert_eq!(iretq_full.bytes().len(), 10 + 14 * 4 + 5);
 
-    let iretq_full_rax = enc(
-        RO::PrivilegeExit(Exit::InterruptReturnFullContext),
-        Family::PrivilegeInterruptReturnFullContext,
-        &["rbx", "rcx", "rdx", "r8", "r9", "rax"],
-    )
-    .unwrap();
+    let iretq_full_rax = iretq_full_form
+        .encode(&["rbx", "rcx", "rdx", "r8", "r9", "rax"])
+        .unwrap();
     assert_eq!(iretq_full_rax.bytes().len(), 7 + 14 * 4 + 5);
     assert_eq!(&iretq_full_rax.bytes()[7..11], &[0x48, 0x8b, 0x58, 0x08]);
 
-    let sysret_full = enc(
-        RO::PrivilegeExit(Exit::SystemReturnFullContext),
+    let sysret_full = register_form(
+        RegOp::PrivilegeExit(Exit::SystemReturnFullContext),
         Family::PrivilegeSystemReturnFullContext,
-        &["r11", "rcx", "rax", "r10"],
     )
+    .encode(&["r11", "rcx", "rax", "r10"])
     .unwrap();
     assert_eq!(
         &sysret_full.bytes()[..12],
@@ -1293,9 +1366,9 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
 
 #[test]
 fn conditional_branch_zero_encodes_je_near_and_short_forms() {
-    let p = phys();
-    let key = k(Family::ConditionalBranchZero);
-    for (disp, expected, bad, near) in [
+    let register_model = physical_register_model();
+    let key = machine_alternative_key(Family::ConditionalBranchZero);
+    for (displacement, expected, invalid_bytes, near) in [
         (
             0x1234i64,
             &[0x0f, 0x84, 0x34, 0x12, 0x00, 0x00][..],
@@ -1304,124 +1377,108 @@ fn conditional_branch_zero_encodes_je_near_and_short_forms() {
         ),
         (16, &[0x74, 0x10], &[0x75, 0x10], false),
     ] {
-        let enc = if near {
-            encode_x86_64_selected_zero_branch_form(p, key, disp).unwrap()
+        let encoded = if near {
+            encode_x86_64_selected_zero_branch_form(register_model, key, displacement).unwrap()
         } else {
-            encode_x86_64_selected_short_zero_branch_form(p, key, disp).unwrap()
+            encode_x86_64_selected_short_zero_branch_form(register_model, key, displacement)
+                .unwrap()
         };
-        assert_eq!(enc.bytes(), expected);
+        assert_eq!(encoded.bytes(), expected);
         let check = |bytes: &[u8]| {
             if near {
-                validate_x86_64_selected_zero_branch_form(p, key, disp, bytes)
+                validate_x86_64_selected_zero_branch_form(register_model, key, displacement, bytes)
             } else {
-                validate_x86_64_selected_short_zero_branch_form(p, key, disp, bytes)
+                validate_x86_64_selected_short_zero_branch_form(
+                    register_model,
+                    key,
+                    displacement,
+                    bytes,
+                )
             }
         };
-        assert_eq!(check(enc.bytes()).unwrap(), enc);
-        assert!(check(bad).is_err());
+        assert_eq!(check(encoded.bytes()).unwrap(), encoded);
+        assert!(check(invalid_bytes).is_err());
     }
 }
 
 #[test]
 fn conditional_branch_u64_less_or_equal_and_greater_than_encode_jbe_and_ja() {
-    let p = phys();
-    let le = Family::ConditionalBranchU64LessOrEqual;
-    let gt = Family::ConditionalBranchU64GreaterThan;
-    for (family, variant, disp, expected, bad) in [
+    let register_model = physical_register_model();
+    let less_or_equal = Family::ConditionalBranchU64LessOrEqual;
+    let greater_than = Family::ConditionalBranchU64GreaterThan;
+    for (family, variant, displacement, expected, invalid_bytes) in [
         (
-            le,
+            less_or_equal,
             0u32,
             0x1234i64,
             &[0x0f, 0x86, 0x34, 0x12, 0x00, 0x00][..],
             &[0x0f, 0x87, 0x34, 0x12, 0, 0][..],
         ),
-        (le, 1, 16, &[0x76, 0x10], &[0x77, 0x10]),
+        (less_or_equal, 1, 16, &[0x76, 0x10], &[0x77, 0x10]),
         (
-            gt,
+            greater_than,
             0,
             0x1234,
             &[0x0f, 0x87, 0x34, 0x12, 0x00, 0x00],
             &[0x0f, 0x86, 0x34, 0x12, 0, 0],
         ),
-        (gt, 1, -16, &[0x77, 0xf0], &[0x76, 0xf0]),
+        (greater_than, 1, -16, &[0x77, 0xf0], &[0x76, 0xf0]),
     ] {
         let key = Key { family, variant };
-        let is_le = family == le;
-        let enc = if is_le {
-            encode_x86_64_selected_u64_less_or_equal_branch_form(p, key, disp).unwrap()
+        let is_less_or_equal = family == less_or_equal;
+        let encoded = if is_less_or_equal {
+            encode_x86_64_selected_u64_less_or_equal_branch_form(register_model, key, displacement)
+                .unwrap()
         } else {
-            encode_x86_64_selected_u64_greater_than_branch_form(p, key, disp).unwrap()
+            encode_x86_64_selected_u64_greater_than_branch_form(register_model, key, displacement)
+                .unwrap()
         };
-        assert_eq!(enc.bytes(), expected);
+        assert_eq!(encoded.bytes(), expected);
         let check = |bytes: &[u8]| {
-            if is_le {
-                validate_x86_64_selected_u64_less_or_equal_branch_form(p, key, disp, bytes)
+            if is_less_or_equal {
+                validate_x86_64_selected_u64_less_or_equal_branch_form(
+                    register_model,
+                    key,
+                    displacement,
+                    bytes,
+                )
             } else {
-                validate_x86_64_selected_u64_greater_than_branch_form(p, key, disp, bytes)
+                validate_x86_64_selected_u64_greater_than_branch_form(
+                    register_model,
+                    key,
+                    displacement,
+                    bytes,
+                )
             }
         };
-        assert_eq!(check(enc.bytes()).unwrap(), enc);
-        assert!(check(bad).is_err());
+        assert_eq!(check(encoded.bytes()).unwrap(), encoded);
+        assert!(check(invalid_bytes).is_err());
     }
 }
 
 #[test]
 fn add_shifted_left_i64_encodes_scaled_lea_and_rejects_out_of_range() {
-    let p = phys();
-    let k = k(Family::AddShiftedLeftI64);
-
-    let scale2 = encode_x86_64_selected_form(
-        p,
-        Kind::AddShiftedLeftI64 { shift: 1 },
-        k,
-        &views(p, &["rdi", "rsi", "rax"]),
-    )
-    .unwrap();
-    assert_eq!(scale2.bytes(), &[0x48, 0x8d, 0x04, 0x77]);
-
-    let scale8_rbp = encode_x86_64_selected_form(
-        p,
-        Kind::AddShiftedLeftI64 { shift: 3 },
-        k,
-        &views(p, &["rbp", "r12", "r8"]),
-    )
-    .unwrap();
-    assert_eq!(scale8_rbp.bytes(), &[0x4e, 0x8d, 0x44, 0xe5, 0x00]);
-
+    form!(AddShiftedLeftI64 { shift: 1 })
+        .check_bytes(&["rdi", "rsi", "rax"], &[0x48, 0x8d, 0x04, 0x77]);
+    form!(AddShiftedLeftI64 { shift: 3 })
+        .check_bytes(&["rbp", "r12", "r8"], &[0x4e, 0x8d, 0x44, 0xe5, 0x00]);
     // Negative: shifts outside 1..=3 and `rsp` as the scaled index must reject.
-    assert!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::AddShiftedLeftI64 { shift: 0 },
-            k,
-            &views(p, &["rdi", "rsi", "rax"]),
-        )
-        .is_err()
-    );
-    assert!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::AddShiftedLeftI64 { shift: 4 },
-            k,
-            &views(p, &["rdi", "rsi", "rax"]),
-        )
-        .is_err()
-    );
-    assert!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::AddShiftedLeftI64 { shift: 1 },
-            k,
-            &views(p, &["rdi", "rsp", "rax"]),
-        )
-        .is_err()
-    );
+    for (shift, names) in [
+        (0, ["rdi", "rsi", "rax"]),
+        (4, ["rdi", "rsi", "rax"]),
+        (1, ["rdi", "rsp", "rax"]),
+    ] {
+        assert!(form!(AddShiftedLeftI64 { shift }).encode(&names).is_err());
+    }
 }
 
 #[test]
 fn immediate_products_use_the_shortest_signed_width_and_preserve_the_binding() {
-    let physical = phys();
-    let flags = physical.model().view_named("condition_flags").unwrap();
+    let register_model = physical_register_model();
+    let flags = register_model
+        .model()
+        .view_named("condition_flags")
+        .unwrap();
     let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = AcceptedObligationFactIdentity::from_bytes([19; 32]);
     for (immediate, registers, expected) in [
@@ -1447,291 +1504,199 @@ fn immediate_products_use_the_shortest_signed_width_and_preserve_the_binding() {
             &[0x4d, 0x69, 0xf8, 0xff, 0xff, 0xff, 0x7f],
         ),
     ] {
-        let operands = views(physical, &registers);
-        for (kind, family) in [
-            (
-                Kind::ExactMultiplyI64Immediate {
-                    immediate,
-                    obligation,
-                    accepted_fact,
-                },
-                Family::ExactMultiplyI64Immediate,
-            ),
-            (
-                Kind::WrappingMultiplyI64Immediate { immediate },
-                Family::WrappingMultiplyI64Immediate,
-            ),
+        let operands = register_view_ids(register_model, &registers);
+        for form in [
+            form!(ExactMultiplyI64Immediate {
+                immediate,
+                obligation,
+                accepted_fact,
+            }),
+            form!(WrappingMultiplyI64Immediate { immediate }),
         ] {
-            let key = Key { family, variant: 0 };
-            let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-            assert_eq!(encoded.bytes(), expected);
+            let encoded = form.check_bits(&registers, expected);
             let footprint = encoded.footprint();
             assert_eq!(footprint.register_reads, [operands[0]]);
             assert_eq!(footprint.register_writes, [operands[1]]);
             assert_eq!(footprint.encoded.implicit_unit_clobbers, flags.units);
             assert!(footprint.writes_rflags);
-            let validate = |bytes: &[u8]| {
-                validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes)
-            };
-            assert_eq!(validate(expected).unwrap(), encoded);
-            for bit in 0..expected.len() * 8 {
-                let mut corrupted = expected.to_vec();
-                corrupted[bit / 8] ^= 1 << (bit % 8);
-                assert!(validate(&corrupted).is_err());
-            }
             if expected.len() == 4 {
                 let mut overlong = vec![expected[0], 0x69, expected[2]];
                 overlong.extend(immediate.to_le_bytes());
-                assert!(validate(&overlong).is_err());
+                assert!(form.validate(&registers, &overlong).is_err());
             }
-            assert!(
-                encode_x86_64_selected_form(physical, kind, Key { family, variant: 1 }, &operands)
-                    .is_err()
-            );
-            assert!(encode_x86_64_selected_form(physical, kind, key, &operands[..1]).is_err());
+            assert!(form.encode_variant(1, &registers).is_err());
+            assert!(form.encode(&registers[..1]).is_err());
         }
     }
 }
 
 #[test]
 fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() {
-    let p = phys();
-
     // CompareI64Immediate uses TEST for zero. 1..=127 uses 4-byte 0x83 imm8; 128..=4095 uses 7-byte 0x81 imm32.
-    let cmp_key = k(Family::CompareI64Immediate);
-    for (imm, reg, expected) in [
+    for (immediate, register, expected) in [
         (0u128, "rax", &[0x48, 0x85, 0xc0][..]),
         (0, "r11", &[0x4d, 0x85, 0xdb]),
         (127, "r11", &[0x49, 0x83, 0xfb, 0x7f]),
         (128, "rax", &[0x48, 0x81, 0xf8, 0x80, 0x00, 0x00, 0x00]),
     ] {
-        let kind = Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(imm),
-        };
-        let ops = views(p, &[reg]);
-        let enc = encode_x86_64_selected_form(p, kind, cmp_key, &ops).unwrap();
-        assert_eq!(enc.bytes(), expected, "CompareI64Immediate({imm})");
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, cmp_key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
+        form!(CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(immediate),
+        })
+        .check_bytes(&[register], expected);
     }
-    let zero = Kind::CompareI64Immediate {
+    let zero_compare = form!(CompareI64Immediate {
         immediate: IntegerValue::Signed(0),
-    };
-    let operands = views(p, &["r11"]);
+    });
     for invalid in [
         &[0x49, 0x83, 0xfb, 0][..],
         &[0x45, 0x85, 0xdb],
         &[0x4d, 0x85, 0xda],
     ] {
-        assert!(
-            validate_x86_64_selected_form_encoding(p, zero, cmp_key, &operands, invalid).is_err()
-        );
+        assert!(zero_compare.validate(&["r11"], invalid).is_err());
     }
     // Overlong imm32 encoding for immediate=127 must be rejected.
     assert!(
-        validate_x86_64_selected_form_encoding(
-            p,
-            Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(127),
-            },
-            cmp_key,
-            &views(p, &["rax"]),
-            &[0x48, 0x81, 0xf8, 0x7f, 0, 0, 0],
-        )
+        form!(CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(127),
+        })
+        .validate(&["rax"], &[0x48, 0x81, 0xf8, 0x7f, 0, 0, 0])
         .is_err()
     );
 
     // Low-width masks prefer sign-extended imm8, then the accumulator encoding.
-    let mask_key = k(Family::BitwiseAndI64Mask);
-    for (width, ops_names, expected) in [
-        (7u8, &["rax", "rax"][..], &[0x83, 0xe0, 0x7f][..]),
-        (7, &["rcx", "rax"], &[0x89, 0xc8, 0x83, 0xe0, 0x7f]),
-        (8, &["rax", "rax"], &[0x25, 0xff, 0x00, 0x00, 0x00]),
+    for (width, names, expected) in [
+        (7u8, ["rax", "rax"], &[0x83, 0xe0, 0x7f][..]),
+        (7, ["rcx", "rax"], &[0x89, 0xc8, 0x83, 0xe0, 0x7f]),
+        (8, ["rax", "rax"], &[0x25, 0xff, 0x00, 0x00, 0x00]),
     ] {
-        let kind = Kind::BitwiseAndI64Mask { width };
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_form(p, kind, mask_key, &ops).unwrap();
-        assert_eq!(enc.bytes(), expected, "BitwiseAndI64Mask({width})");
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, mask_key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
+        form!(BitwiseAndI64Mask { width }).check_bytes(&names, expected);
     }
 
     // Load8Indexed: ordinary low-register base uses 4-byte mod=00 without REX;
     // rbp/r13 uses 6-byte mod=01 disp8=0 without REX.W.
-    let load8_key = k(Family::Load8Indexed);
-    for (ops_names, expected) in [
-        (&["rcx", "rax", "rax"][..], &[0x0f, 0xb6, 0x04, 0x01][..]),
-        (
-            &["r13", "rcx", "r15"],
-            &[0x45, 0x0f, 0xb6, 0x7c, 0x0d, 0x00],
-        ),
+    for (names, expected) in [
+        (["rcx", "rax", "rax"], &[0x0f, 0xb6, 0x04, 0x01][..]),
+        (["r13", "rcx", "r15"], &[0x45, 0x0f, 0xb6, 0x7c, 0x0d, 0x00]),
     ] {
-        let ops = views(p, ops_names);
-        let enc =
-            encode_x86_64_selected_memory_form(p, Kind::Load8Indexed, load8_key, &ops, 0).unwrap();
-        assert_eq!(enc.bytes(), expected, "Load8Indexed({ops_names:?})");
-        assert_eq!(
-            validate_x86_64_selected_memory_form(
-                p,
-                Kind::Load8Indexed,
-                load8_key,
-                &ops,
-                0,
-                enc.bytes()
-            )
-            .unwrap(),
-            enc
-        );
+        form!(Load8Indexed).check_mem_bytes(&names, 0, expected);
     }
     // Overlong disp32=0 and redundant REX.W encodings for Load8Indexed must be rejected.
     for rejected in [
         &[0x48, 0x0f, 0xb6, 0x84, 0x01, 0, 0, 0, 0][..],
-        &[0x48, 0x0f, 0xb6, 0x04, 0x01][..],
+        &[0x48, 0x0f, 0xb6, 0x04, 0x01],
     ] {
         assert!(
-            validate_x86_64_selected_memory_form(
-                p,
-                Kind::Load8Indexed,
-                load8_key,
-                &views(p, &["rcx", "rax", "rax"]),
-                0,
-                rejected,
-            )
-            .is_err()
+            form!(Load8Indexed)
+                .validate_mem(&["rcx", "rax", "rax"], 0, rejected)
+                .is_err()
         );
     }
 
     // Store byte keeps REX=0x40 when storing sil/dil/bpl, elides it for al/cl/dl/bl.
-    let store_key = k(Family::Store);
-    let store1 = Kind::Store {
+    let store_byte = form!(Store {
         byte_offset: 0,
         byte_size: 1,
-    };
-    let sil_store =
-        encode_x86_64_selected_memory_form(p, store1, store_key, &views(p, &["rax", "rsi"]), 0)
-            .unwrap();
-    assert_eq!(sil_store.bytes(), &[0x40, 0x88, 0x30]);
-    let al_store =
-        encode_x86_64_selected_memory_form(p, store1, store_key, &views(p, &["rsi", "rax"]), 0)
-            .unwrap();
-    assert_eq!(al_store.bytes(), &[0x88, 0x06]);
+    });
+    store_byte.check_mem_bytes(&["rax", "rsi"], 0, &[0x40, 0x88, 0x30]);
+    store_byte.check_mem_bytes(&["rsi", "rax"], 0, &[0x88, 0x06]);
     assert!(
-        validate_x86_64_selected_memory_form(
-            p,
-            store1,
-            store_key,
-            &views(p, &["rsi", "rax"]),
-            0,
-            &[0x40, 0x88, 0x06],
-        )
-        .is_err()
+        store_byte
+            .validate_mem(&["rsi", "rax"], 0, &[0x40, 0x88, 0x06])
+            .is_err()
     );
 
     // Scalar QWORD-loop CopyBytes (60 B) and ZeroBytes (54 B) and AVX2-vectorized
     // VectorCopyBytes (94 B) and VectorZeroBytes (85 B) stay at their exact declared sizes
     // across ordinary and rbp/r13/sil register combinations and round-trip validate.
-    for (kind, family, expected_len) in [
-        (Kind::CopyBytes, Family::CopyBytes, 60),
-        (Kind::VectorCopyBytes, Family::VectorCopyBytes, 94),
+    for (form, expected_len, register_sets) in [
+        (
+            form!(CopyBytes),
+            60,
+            [
+                &["rdi", "rsi", "rdx", "rcx", "rax"][..],
+                &["rbp", "r13", "r8", "r9", "rsi"],
+            ],
+        ),
+        (
+            form!(VectorCopyBytes),
+            94,
+            [
+                &["rdi", "rsi", "rdx", "rcx", "rax"][..],
+                &["rbp", "r13", "r8", "r9", "rsi"],
+            ],
+        ),
+        (
+            form!(ZeroBytes),
+            54,
+            [&["rdi", "rsi", "rcx"][..], &["r13", "r8", "r9"]],
+        ),
+        (
+            form!(VectorZeroBytes),
+            85,
+            [&["rdi", "rsi", "rcx"][..], &["r13", "r8", "r9"]],
+        ),
     ] {
-        let copy_key = Key { family, variant: 0 };
-        for names in [
-            ["rdi", "rsi", "rdx", "rcx", "rax"],
-            ["rbp", "r13", "r8", "r9", "rsi"],
-        ] {
-            let ops = views(p, &names);
-            let enc = encode_x86_64_selected_form(p, kind, copy_key, &ops).unwrap();
-            assert_eq!(enc.bytes().len(), expected_len);
-            assert_eq!(
-                validate_x86_64_selected_form_encoding(p, kind, copy_key, &ops, enc.bytes())
-                    .unwrap(),
-                enc
-            );
-        }
-    }
-    for (kind, family, expected_len) in [
-        (Kind::ZeroBytes, Family::ZeroBytes, 54),
-        (Kind::VectorZeroBytes, Family::VectorZeroBytes, 85),
-    ] {
-        let zero_key = Key { family, variant: 0 };
-        for names in [["rdi", "rsi", "rcx"], ["r13", "r8", "r9"]] {
-            let ops = views(p, &names);
-            let enc = encode_x86_64_selected_form(p, kind, zero_key, &ops).unwrap();
-            assert_eq!(enc.bytes().len(), expected_len);
-            assert_eq!(
-                validate_x86_64_selected_form_encoding(p, kind, zero_key, &ops, enc.bytes())
-                    .unwrap(),
-                enc
-            );
+        for names in register_sets {
+            assert_eq!(form.check_roundtrip(names).bytes().len(), expected_len);
         }
     }
 }
 
 #[test]
 fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() {
-    let p = phys();
-    let local = selected_instructions::FrameStorageSlotId::Local(
-        selected_instructions::LocalStorageSlotId::Spill {
-            register: selected_instructions::VirtualRegisterId(0),
-        },
-    );
-    let incoming = selected_instructions::FrameStorageSlotId::Incoming {
+    let local = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
+        register: selected_instructions::VirtualRegisterId(0),
+    });
+    let incoming = FrameStorageSlotId::Incoming {
         parameter_index: 0,
         abi_stack_byte_offset: 0,
     };
-    let activation = selected_instructions::FrameStorageSlotId::ActivationBase;
-    macro_rules! fr {
-        ($id:ident, $off:expr, [$($r:expr),*], $disp:expr => [$($b:expr),*]) => {
-            (Kind::$id { slot: local, byte_offset: $off }, Family::$id, &[$($r),*][..], $disp, &[$($b),*][..])
+    let activation = FrameStorageSlotId::ActivationBase;
+    macro_rules! frame_case {
+        ($id:ident, $offset:expr, [$($register:expr),*], $displacement:expr => [$($byte:expr),*]) => {
+            (
+                form!($id { slot: local, byte_offset: $offset }),
+                &[$($register),*][..],
+                $displacement,
+                &[$($byte),*][..],
+            )
         };
     }
-    let cases: &[(Kind, Family, &[&str], i64, &[u8])] = &[
-        fr!(Load8Frame, 0, ["rax"], 0 => [0x0f, 0xb6, 0x04, 0x24]),
-        fr!(Load16Frame, 2, ["r8"], 16 => [0x44, 0x0f, 0xb7, 0x44, 0x24, 0x10]),
-        fr!(Load32Frame, 0, ["rax"], 0 => [0x8b, 0x04, 0x24]),
-        fr!(Load64Frame, 0, ["rax"], 0 => [0x48, 0x8b, 0x04, 0x24]),
-        fr!(Load64Frame, 0, ["r12"], -8 => [0x4c, 0x8b, 0x64, 0x24, 0xf8]),
-        fr!(Load64Frame, 0, ["rcx"], 256 => [0x48, 0x8b, 0x8c, 0x24, 0x00, 0x01, 0x00, 0x00]),
-        fr!(Store8Frame, 0, ["rax", "rcx"], 0 => [0x88, 0x04, 0x24]),
-        fr!(Store8Frame, 1, ["rdi", "rcx"], 16 => [0x40, 0x88, 0x7c, 0x24, 0x10]),
-        fr!(Store16Frame, 0, ["rax", "rcx"], 0 => [0x66, 0x89, 0x04, 0x24]),
-        fr!(Store32Frame, 0, ["rax", "rcx"], 0 => [0x89, 0x04, 0x24]),
-        fr!(Store64, 0, ["rax", "rcx"], 0 => [0x48, 0x89, 0x04, 0x24]),
-        fr!(Store64, 0, ["r9", "rcx"], -16 => [0x4c, 0x89, 0x4c, 0x24, 0xf0]),
-        fr!(LoadFloat64Frame, 0, ["xmm0", "rax"], 0 => [0xf2, 0x0f, 0x10, 0x04, 0x24]),
-        fr!(StoreFloat64Frame, 0, ["xmm8", "rax"], 32 => [0xf2, 0x44, 0x0f, 0x11, 0x44, 0x24, 0x20]),
-        fr!(PackedLoad256Frame, 0, ["ymm0"], 127 => [0xc5, 0xfe, 0x6f, 0x44, 0x24, 0x7f]),
-        fr!(PackedStore256Frame, 0, ["ymm8"], 128 => [0xc5, 0x7e, 0x7f, 0x84, 0x24, 0x80, 0, 0, 0]),
-        fr!(PackedLoad512Frame, 0, ["zmm31"], -8192 => [0x62, 0x61, 0xfe, 0x48, 0x6f, 0x7c, 0x24, 0x80]),
-        fr!(PackedStore512Frame, 0, ["zmm0"], 48 => [0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x84, 0x24, 48, 0, 0, 0]),
-        fr!(PackedLoad128Frame, 0, ["xmm0", "rax"], 0 => [0x0f, 0x10, 0x04, 0x24]),
-        fr!(PackedStore128Frame, 0, ["xmm8", "rax"], 32 => [0x44, 0x0f, 0x11, 0x44, 0x24, 0x20]),
-        fr!(PackedLoad128Frame, 0, ["xmm15", "rax"], -256 => [0x44, 0x0f, 0x10, 0xbc, 0x24, 0x00, 0xff, 0xff, 0xff]),
+    let cases: &[(Form, &[&str], i64, &[u8])] = &[
+        frame_case!(Load8Frame, 0, ["rax"], 0 => [0x0f, 0xb6, 0x04, 0x24]),
+        frame_case!(Load16Frame, 2, ["r8"], 16 => [0x44, 0x0f, 0xb7, 0x44, 0x24, 0x10]),
+        frame_case!(Load32Frame, 0, ["rax"], 0 => [0x8b, 0x04, 0x24]),
+        frame_case!(Load64Frame, 0, ["rax"], 0 => [0x48, 0x8b, 0x04, 0x24]),
+        frame_case!(Load64Frame, 0, ["r12"], -8 => [0x4c, 0x8b, 0x64, 0x24, 0xf8]),
+        frame_case!(Load64Frame, 0, ["rcx"], 256 => [0x48, 0x8b, 0x8c, 0x24, 0x00, 0x01, 0x00, 0x00]),
+        frame_case!(Store8Frame, 0, ["rax", "rcx"], 0 => [0x88, 0x04, 0x24]),
+        frame_case!(Store8Frame, 1, ["rdi", "rcx"], 16 => [0x40, 0x88, 0x7c, 0x24, 0x10]),
+        frame_case!(Store16Frame, 0, ["rax", "rcx"], 0 => [0x66, 0x89, 0x04, 0x24]),
+        frame_case!(Store32Frame, 0, ["rax", "rcx"], 0 => [0x89, 0x04, 0x24]),
+        frame_case!(Store64, 0, ["rax", "rcx"], 0 => [0x48, 0x89, 0x04, 0x24]),
+        frame_case!(Store64, 0, ["r9", "rcx"], -16 => [0x4c, 0x89, 0x4c, 0x24, 0xf0]),
+        frame_case!(LoadFloat64Frame, 0, ["xmm0", "rax"], 0 => [0xf2, 0x0f, 0x10, 0x04, 0x24]),
+        frame_case!(StoreFloat64Frame, 0, ["xmm8", "rax"], 32 => [0xf2, 0x44, 0x0f, 0x11, 0x44, 0x24, 0x20]),
+        frame_case!(PackedLoad256Frame, 0, ["ymm0"], 127 => [0xc5, 0xfe, 0x6f, 0x44, 0x24, 0x7f]),
+        frame_case!(PackedStore256Frame, 0, ["ymm8"], 128 => [0xc5, 0x7e, 0x7f, 0x84, 0x24, 0x80, 0, 0, 0]),
+        frame_case!(PackedLoad512Frame, 0, ["zmm31"], -8192 => [0x62, 0x61, 0xfe, 0x48, 0x6f, 0x7c, 0x24, 0x80]),
+        frame_case!(PackedStore512Frame, 0, ["zmm0"], 48 => [0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x84, 0x24, 48, 0, 0, 0]),
+        frame_case!(PackedLoad128Frame, 0, ["xmm0", "rax"], 0 => [0x0f, 0x10, 0x04, 0x24]),
+        frame_case!(PackedStore128Frame, 0, ["xmm8", "rax"], 32 => [0x44, 0x0f, 0x11, 0x44, 0x24, 0x20]),
+        frame_case!(PackedLoad128Frame, 0, ["xmm15", "rax"], -256 => [0x44, 0x0f, 0x10, 0xbc, 0x24, 0x00, 0xff, 0xff, 0xff]),
     ];
-    for &(kind, family, ops_names, disp, expected) in cases {
-        let key = k(family);
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_frame_form(p, kind, key, &ops, disp, 1).unwrap();
-        assert_eq!(enc.bytes(), expected, "{kind:?} disp={disp}");
+    for &(form, register_names, displacement, expected) in cases {
+        let encoded = form.check_frame_bytes(register_names, displacement, 1, expected);
         assert_eq!(
-            validate_x86_64_selected_frame_form(p, kind, key, &ops, disp, 1, enc.bytes()).unwrap(),
-            enc
-        );
-        assert_eq!(
-            encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap(),
-            enc
+            form.encode_mem(register_names, displacement).unwrap(),
+            encoded
         );
     }
 
-    let wide = Kind::PackedLoad512Frame {
+    let wide = form!(PackedLoad512Frame {
         slot: local,
         byte_offset: 0,
-    };
-    let wide_key = k(Family::PackedLoad512Frame);
+    });
     for (names, offset, alignment) in [
         (&["ymm0"][..], 0, 1),
         (&["zmm0", "rax"], 0, 1),
@@ -1739,94 +1704,56 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
         (&["zmm0"], i64::from(i32::MAX) + 1, 1),
         (&["zmm0"], i64::from(i32::MIN) - 1, 1),
     ] {
-        assert!(
-            encode_x86_64_selected_frame_form(
-                p,
-                wide,
-                wide_key,
-                &views(p, names),
-                offset,
-                alignment
-            )
-            .is_err()
-        );
+        assert!(wide.encode_frame(names, offset, alignment).is_err());
     }
     assert!(
-        validate_x86_64_selected_frame_form(
-            p,
-            wide,
-            wide_key,
-            &views(p, &["zmm0"]),
+        wide.validate_frame(
+            &["zmm0"],
             48,
             1,
-            &[0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x44, 0x24, 48]
+            &[0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x44, 0x24, 48],
         )
         .is_err()
     );
 
     // Over-aligned slots first form the aligned address. XMM transfers use r13 as scratch.
-    for (kind, family, ops_names, _, suffix) in [
-        fr!(Load64Frame, 16, ["r12"], 48 => [0x4d, 0x8b, 0x24, 0x24]),
-        fr!(Store64, 16, ["rax", "r12"], 48 => [0x49, 0x89, 0x04, 0x24]),
-        fr!(LoadFloat64Frame, 16, ["xmm8", "r13"], 48 => [0xf2, 0x45, 0x0f, 0x10, 0x45, 0]),
-        fr!(StoreFloat64Frame, 16, ["xmm8", "r13"], 48 => [0xf2, 0x45, 0x0f, 0x11, 0x45, 0]),
-        fr!(PackedLoad128Frame, 16, ["xmm8", "r13"], 48 => [0x45, 0x0f, 0x10, 0x45, 0]),
-        fr!(PackedStore128Frame, 16, ["xmm8", "r13"], 48 => [0x45, 0x0f, 0x11, 0x45, 0]),
+    for (form, register_names, _, suffix) in [
+        frame_case!(Load64Frame, 16, ["r12"], 48 => [0x4d, 0x8b, 0x24, 0x24]),
+        frame_case!(Store64, 16, ["rax", "r12"], 48 => [0x49, 0x89, 0x04, 0x24]),
+        frame_case!(LoadFloat64Frame, 16, ["xmm8", "r13"], 48 => [0xf2, 0x45, 0x0f, 0x10, 0x45, 0]),
+        frame_case!(StoreFloat64Frame, 16, ["xmm8", "r13"], 48 => [0xf2, 0x45, 0x0f, 0x11, 0x45, 0]),
+        frame_case!(PackedLoad128Frame, 16, ["xmm8", "r13"], 48 => [0x45, 0x0f, 0x10, 0x45, 0]),
+        frame_case!(PackedStore128Frame, 16, ["xmm8", "r13"], 48 => [0x45, 0x0f, 0x11, 0x45, 0]),
     ] {
-        let key = k(family);
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_frame_form(p, kind, key, &ops, 48, 64).unwrap();
-        assert!(enc.footprint().writes_rflags);
-        assert!(enc.bytes().len() <= 28);
-        assert!(enc.bytes().ends_with(suffix), "{kind:?}");
-        assert_eq!(
-            validate_x86_64_selected_frame_form(p, kind, key, &ops, 48, 64, enc.bytes()).unwrap(),
-            enc
-        );
+        let encoded = form.check_frame_roundtrip(register_names, 48, 64);
+        assert!(encoded.footprint().writes_rflags);
+        assert!(encoded.bytes().len() <= 28);
+        assert!(encoded.bytes().ends_with(suffix), "{:?}", form.0);
     }
 
     // Negative controls: reject overlong disp32, ActivationBase, and Incoming stores.
     assert!(
-        validate_x86_64_selected_frame_form(
-            p,
-            Kind::Load64Frame {
-                slot: local,
-                byte_offset: 0
-            },
-            k(Family::Load64Frame),
-            &views(p, &["rax"]),
-            0,
-            1,
-            &[0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0]
-        )
+        form!(Load64Frame {
+            slot: local,
+            byte_offset: 0
+        })
+        .validate_frame(&["rax"], 0, 1, &[0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0])
         .is_err()
     );
     assert!(
-        encode_x86_64_selected_frame_form(
-            p,
-            Kind::Load64Frame {
-                slot: activation,
-                byte_offset: 0
-            },
-            k(Family::Load64Frame),
-            &views(p, &["rax"]),
-            0,
-            1
-        )
+        form!(Load64Frame {
+            slot: activation,
+            byte_offset: 0
+        })
+        .encode_frame(&["rax"], 0, 1)
         .is_err()
     );
     assert!(
-        encode_x86_64_selected_frame_form(
-            p,
-            Kind::Store64 {
-                slot: incoming,
-                byte_offset: 0
-            },
-            k(Family::Store64),
-            &views(p, &["rax", "rcx"]),
-            16,
-            1
-        )
+        form!(Store64 {
+            slot: incoming,
+            byte_offset: 0
+        })
+        .encode_frame(&["rax", "rcx"], 16, 1)
         .is_err()
     );
 }
@@ -1838,7 +1765,6 @@ const GENERAL_REGISTERS: [&str; 16] = [
 
 #[test]
 fn bitwise_immediate_widths_match_assembler_and_preserve_flags() {
-    let physical = phys();
     let mut actual = Vec::new();
     for immediate in [
         i32::MIN,
@@ -1856,25 +1782,15 @@ fn bitwise_immediate_widths_match_assembler_and_preserve_flags() {
         i32::MAX,
     ] {
         let mask = i64::from(immediate) as u64;
-        for (kind, family) in [
-            (
-                Kind::BitwiseAndI64Immediate { mask },
-                Family::BitwiseAndI64Immediate,
-            ),
-            (
-                Kind::BitwiseOrI64Immediate { mask },
-                Family::BitwiseOrI64Immediate,
-            ),
-            (
-                Kind::BitwiseXorI64Immediate { mask },
-                Family::BitwiseXorI64Immediate,
-            ),
+        for form in [
+            form!(BitwiseAndI64Immediate { mask }),
+            form!(BitwiseOrI64Immediate { mask }),
+            form!(BitwiseXorI64Immediate { mask }),
         ] {
-            let key = Key { family, variant: 0 };
             for source in GENERAL_REGISTERS {
                 for destination in GENERAL_REGISTERS {
-                    let operands = views(physical, &[source, destination]);
-                    let encoded = encode_x86_64_selected_form(physical, kind, key, &operands);
+                    let operands = [source, destination];
+                    let encoded = form.encode(&operands);
                     if source == "rsp" || destination == "rsp" {
                         assert!(encoded.is_err(), "stack pointer must stay reserved");
                         continue;
@@ -1883,15 +1799,10 @@ fn bitwise_immediate_widths_match_assembler_and_preserve_flags() {
                     let bytes = encoded.bytes();
                     actual.extend_from_slice(bytes);
                     assert!(encoded.footprint().writes_rflags);
-                    let validate = |candidate: &[u8]| {
-                        validate_x86_64_selected_form_encoding(
-                            physical, kind, key, &operands, candidate,
-                        )
-                    };
-                    assert_eq!(validate(bytes).unwrap(), encoded);
+                    assert_eq!(form.validate(&operands, bytes).unwrap(), encoded);
                     let mut wrong_mask = bytes.to_vec();
                     *wrong_mask.last_mut().unwrap() ^= 1;
-                    assert!(validate(&wrong_mask).is_err());
+                    assert!(form.validate(&operands, &wrong_mask).is_err());
                 }
             }
         }
@@ -1909,9 +1820,6 @@ fn bitwise_immediate_widths_match_assembler_and_preserve_flags() {
 
 #[test]
 fn low_masks_share_the_immediate_encoder_and_reject_invalid_widths() {
-    let physical = phys();
-    let mask_key = k(Family::BitwiseAndI64Mask);
-    let immediate_key = k(Family::BitwiseAndI64Immediate);
     for (source, destination) in [
         ("rax", "rax"),
         ("r15", "rax"),
@@ -1919,47 +1827,31 @@ fn low_masks_share_the_immediate_encoder_and_reject_invalid_widths() {
         ("rcx", "r8"),
         ("r13", "r15"),
     ] {
-        let operands = views(physical, &[source, destination]);
+        let operands = [source, destination];
         for width in 1..=31 {
             let mask = (1u64 << width) - 1;
-            let low = encode_x86_64_selected_form(
-                physical,
-                Kind::BitwiseAndI64Mask { width },
-                mask_key,
-                &operands,
-            )
-            .unwrap();
-            let immediate = encode_x86_64_selected_form(
-                physical,
-                Kind::BitwiseAndI64Immediate { mask },
-                immediate_key,
-                &operands,
-            )
-            .unwrap();
+            let low = form!(BitwiseAndI64Mask { width })
+                .encode(&operands)
+                .unwrap();
+            let immediate = form!(BitwiseAndI64Immediate { mask })
+                .encode(&operands)
+                .unwrap();
             assert_eq!(low.bytes(), immediate.bytes());
             assert_eq!(low.footprint(), immediate.footprint());
         }
         for width in [0, 32, 63, 64] {
             assert!(
-                encode_x86_64_selected_form(
-                    physical,
-                    Kind::BitwiseAndI64Mask { width },
-                    mask_key,
-                    &operands
-                )
-                .is_err()
+                form!(BitwiseAndI64Mask { width })
+                    .encode(&operands)
+                    .is_err()
             );
         }
         // Not the sign extension of a signed imm32.
         for mask in [0x8000_0000, 0xffff_ffff, 1u64 << 32] {
             assert!(
-                encode_x86_64_selected_form(
-                    physical,
-                    Kind::BitwiseAndI64Immediate { mask },
-                    immediate_key,
-                    &operands
-                )
-                .is_err()
+                form!(BitwiseAndI64Immediate { mask })
+                    .encode(&operands)
+                    .is_err()
             );
         }
     }
@@ -1967,35 +1859,20 @@ fn low_masks_share_the_immediate_encoder_and_reject_invalid_widths() {
 
 #[test]
 fn group_two_immediate_shifts_and_rotations_match_assembler_for_all_register_pairs() {
-    let physical = phys();
+    let register_model = physical_register_model();
     let registers =
-        GENERAL_REGISTERS.map(|name| (name, physical.model().view_named(name).unwrap().id));
+        GENERAL_REGISTERS.map(|name| (name, register_model.model().view_named(name).unwrap().id));
     let mut actual = Vec::new();
     for shift in 0..=u8::MAX {
-        for (kind, family) in [
-            (
-                Kind::ShiftLeftI64Immediate { shift },
-                Family::ShiftLeftI64Immediate,
-            ),
-            (
-                Kind::ShiftRightU64Immediate { shift },
-                Family::ShiftRightU64Immediate,
-            ),
-            (
-                Kind::ShiftRightI64Immediate { shift },
-                Family::ShiftRightI64Immediate,
-            ),
-            (
-                Kind::RotateRightI64Immediate { shift },
-                Family::RotateRightI64Immediate,
-            ),
-            (
-                Kind::RotateRightI32Immediate { shift },
-                Family::RotateRightI32Immediate,
-            ),
+        for form in [
+            form!(ShiftLeftI64Immediate { shift }),
+            form!(ShiftRightU64Immediate { shift }),
+            form!(ShiftRightI64Immediate { shift }),
+            form!(RotateRightI64Immediate { shift }),
+            form!(RotateRightI32Immediate { shift }),
         ] {
-            let key = Key { family, variant: 0 };
-            let width = if family == Family::RotateRightI32Immediate {
+            let key = machine_alternative_key(form.1);
+            let width = if form.1 == Family::RotateRightI32Immediate {
                 32
             } else {
                 64
@@ -2004,9 +1881,10 @@ fn group_two_immediate_shifts_and_rotations_match_assembler_for_all_register_pai
             for (source, source_view) in registers {
                 for (destination, destination_view) in registers {
                     let operands = [source_view, destination_view];
-                    let encoded = encode_x86_64_selected_form(physical, kind, key, &operands);
+                    let encoded =
+                        encode_x86_64_selected_form(register_model, form.0, key, &operands);
                     if outside_width || source == "rsp" || destination == "rsp" {
-                        assert!(encoded.is_err(), "{kind:?} {source} -> {destination}");
+                        assert!(encoded.is_err(), "{:?} {source} -> {destination}", form.0);
                         continue;
                     }
                     let encoded = encoded.unwrap();
@@ -2015,15 +1893,19 @@ fn group_two_immediate_shifts_and_rotations_match_assembler_for_all_register_pai
                     assert!(encoded.footprint().writes_rflags);
                     let validate = |candidate: &[u8]| {
                         validate_x86_64_selected_form_encoding(
-                            physical, kind, key, &operands, candidate,
+                            register_model,
+                            form.0,
+                            key,
+                            &operands,
+                            candidate,
                         )
                     };
                     assert_eq!(validate(bytes).unwrap(), encoded);
-                    let is_lea_shift_left = family == Family::ShiftLeftI64Immediate
+                    let is_lea_shift_left = form.1 == Family::ShiftLeftI64Immediate
                         && (1..=3).contains(&shift)
                         && source != destination;
                     if is_lea_shift_left {
-                        assert_eq!(bytes[1], 0x8d, "{kind:?} {source} -> {destination}");
+                        assert_eq!(bytes[1], 0x8d, "{:?} {source} -> {destination}", form.0);
                         let expected_len = match shift {
                             1 if source == "rbp" || source == "r13" => 5,
                             1 => 4,
@@ -2096,82 +1978,27 @@ fn group_two_immediate_shifts_and_rotations_match_assembler_for_all_register_pai
 
 #[test]
 fn shift_left_immediate_uses_three_operand_lea_for_shifts_one_to_three() {
-    let physical = phys();
-    let key = k(Family::ShiftLeftI64Immediate);
-
     // Distinct registers with shift in 1..=3 emit three-operand `lea` without a `mov`.
-    let lea_cases: &[(u8, &str, &str, &[u8])] = &[
-        // lea rcx, [rax + rax]
-        (1, "rax", "rcx", &[0x48, 0x8d, 0x0c, 0x00]),
-        // lea rax, [rbp + rbp + 0] (rbp requires disp8 = 0)
+    for &(shift, source, destination, expected) in &[
+        (1u8, "rax", "rcx", &[0x48, 0x8d, 0x0c, 0x00][..]),
         (1, "rbp", "rax", &[0x48, 0x8d, 0x44, 0x2d, 0x00]),
-        // lea r8, [r12 + r12] (r12 has REX.X=1, REX.B=1)
         (1, "r12", "r8", &[0x4f, 0x8d, 0x04, 0x24]),
-        // lea r9, [r13 + r13 + 0] (r13 requires disp8 = 0)
         (1, "r13", "r9", &[0x4f, 0x8d, 0x4c, 0x2d, 0x00]),
-        // lea rcx, [0 + rax*4]
         (2, "rax", "rcx", &[0x48, 0x8d, 0x0c, 0x85, 0, 0, 0, 0]),
-        // lea rax, [0 + rbp*4]
         (2, "rbp", "rax", &[0x48, 0x8d, 0x04, 0xad, 0, 0, 0, 0]),
-        // lea r10, [0 + r8*4]
         (2, "r8", "r10", &[0x4e, 0x8d, 0x14, 0x85, 0, 0, 0, 0]),
-        // lea r15, [0 + r12*8]
         (3, "r12", "r15", &[0x4e, 0x8d, 0x3c, 0xe5, 0, 0, 0, 0]),
-        // lea r8, [0 + r13*8]
         (3, "r13", "r8", &[0x4e, 0x8d, 0x04, 0xed, 0, 0, 0, 0]),
-        // lea rdx, [0 + r15*8]
         (3, "r15", "rdx", &[0x4a, 0x8d, 0x14, 0xfd, 0, 0, 0, 0]),
-    ];
-    for &(shift, source, destination, expected) in lea_cases {
-        let operands = views(physical, &[source, destination]);
-        let encoded = encode_x86_64_selected_form(
-            physical,
-            Kind::ShiftLeftI64Immediate { shift },
-            key,
-            &operands,
-        )
-        .unwrap();
-        assert_eq!(
-            encoded.bytes(),
-            expected,
-            "shift={shift} {source} -> {destination}"
-        );
+        // Same register with shift in 1..=3 keeps compact in-place `shl`.
+        (1, "rax", "rax", &[0x48, 0xd1, 0xe0]),
+        (2, "rcx", "rcx", &[0x48, 0xc1, 0xe1, 0x02]),
+        (3, "r12", "r12", &[0x49, 0xc1, 0xe4, 0x03]),
+        // Shift >= 4 with distinct registers still emits `mov dst, src; shl dst, shift`.
+        (4, "r8", "r11", &[0x4d, 0x89, 0xc3, 0x49, 0xc1, 0xe3, 0x04]),
+    ] {
+        form!(ShiftLeftI64Immediate { shift }).check_bytes(&[source, destination], expected);
     }
-
-    // Same register with shift in 1..=3 keeps compact in-place `shl`.
-    let in_place_cases: &[(u8, &str, &[u8])] = &[
-        (1, "rax", &[0x48, 0xd1, 0xe0]),
-        (2, "rcx", &[0x48, 0xc1, 0xe1, 0x02]),
-        (3, "r12", &[0x49, 0xc1, 0xe4, 0x03]),
-    ];
-    for &(shift, register, expected) in in_place_cases {
-        let operands = views(physical, &[register, register]);
-        let encoded = encode_x86_64_selected_form(
-            physical,
-            Kind::ShiftLeftI64Immediate { shift },
-            key,
-            &operands,
-        )
-        .unwrap();
-        assert_eq!(
-            encoded.bytes(),
-            expected,
-            "in-place shift={shift} {register}"
-        );
-    }
-
-    // Shift >= 4 with distinct registers still emits `mov dst, src; shl dst, shift`.
-    let shift_four = encode_x86_64_selected_form(
-        physical,
-        Kind::ShiftLeftI64Immediate { shift: 4 },
-        key,
-        &views(physical, &["r8", "r11"]),
-    )
-    .unwrap();
-    assert_eq!(
-        shift_four.bytes(),
-        &[0x4d, 0x89, 0xc3, 0x49, 0xc1, 0xe3, 0x04]
-    );
 }
 
 fn assert_assembler_bytes(variable: &str, actual: &[u8], length: usize, digest: u64) {
@@ -2192,351 +2019,176 @@ fn assert_assembler_bytes(variable: &str, actual: &[u8], length: usize, digest: 
 #[test]
 fn extending_a_63_bit_word_uses_two_unit_shifts() {
     use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
-    let physical = phys();
     for (sign, final_operand) in [(Signed, 0xf8), (Unsigned, 0xe8)] {
         let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 63).unwrap();
-        let kind = Kind::ExtendIntegerWord(
-            selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+        let form = Form(
+            Kind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            ),
+            Family::ExtendIntegerWord,
         );
-        let key = k(Family::ExtendIntegerWord);
         for source in ["r8", "rax"] {
-            let operands = views(physical, &[source, "r8"]);
             let mut expected = Vec::new();
             if source != "r8" {
                 expected.extend([0x49, 0x89, 0xc0]);
             }
             expected.extend([0x49, 0xd1, 0xe0, 0x49, 0xd1, final_operand]);
-            let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-            assert_eq!(encoded.bytes(), expected);
+            form.check_bytes(&[source, "r8"], &expected);
         }
     }
 }
 
 #[test]
 fn rotate_right_i64_immediate_encodes_rorq_and_rejects_out_of_range_shift() {
-    let p = phys();
-    let enc = |shift, names: &[&str]| {
-        encode_x86_64_selected_form(
-            p,
-            Kind::RotateRightI64Immediate { shift },
-            k(Family::RotateRightI64Immediate),
-            &views(p, names),
-        )
-    };
-    assert_eq!(
-        enc(17, &["rax", "rax"]).expect("rorq $17, %rax").bytes(),
-        [0x48, 0xc1, 0xc8, 0x11]
-    );
-    assert_eq!(
-        enc(51, &["rax", "r12"])
-            .expect("mov + rorq $51, %r12")
-            .bytes(),
-        [0x49, 0x89, 0xc4, 0x49, 0xc1, 0xcc, 0x33]
-    );
-    assert!(enc(0, &["rax", "rax"]).is_err());
-    assert!(enc(64, &["rax", "rax"]).is_err());
+    form!(RotateRightI64Immediate { shift: 17 })
+        .check_bytes(&["rax", "rax"], &[0x48, 0xc1, 0xc8, 0x11]);
+    form!(RotateRightI64Immediate { shift: 51 })
+        .check_bytes(&["rax", "r12"], &[0x49, 0x89, 0xc4, 0x49, 0xc1, 0xcc, 0x33]);
+    for shift in [0, 64] {
+        assert!(
+            form!(RotateRightI64Immediate { shift })
+                .encode(&["rax", "rax"])
+                .is_err()
+        );
+    }
 }
 
 #[test]
 fn rotate_right_i32_immediate_encodes_rorl_and_rejects_out_of_range_shift() {
-    let p = phys();
-    let enc = |shift, names: &[&str]| {
-        encode_x86_64_selected_form(
-            p,
-            Kind::RotateRightI32Immediate { shift },
-            k(Family::RotateRightI32Immediate),
-            &views(p, names),
-        )
-    };
-    assert_eq!(
-        enc(25, &["rax", "rax"]).expect("rorl $25, %eax").bytes(),
-        [0xc1, 0xc8, 0x19]
-    );
-    assert_eq!(
-        enc(17, &["rax", "r12"])
-            .expect("movl + rorl $17, %r12d")
-            .bytes(),
-        [0x41, 0x89, 0xc4, 0x41, 0xc1, 0xcc, 0x11]
-    );
-    assert!(enc(0, &["rax", "rax"]).is_err());
-    assert!(enc(32, &["rax", "rax"]).is_err());
+    form!(RotateRightI32Immediate { shift: 25 }).check_bytes(&["rax", "rax"], &[0xc1, 0xc8, 0x19]);
+    form!(RotateRightI32Immediate { shift: 17 })
+        .check_bytes(&["rax", "r12"], &[0x41, 0x89, 0xc4, 0x41, 0xc1, 0xcc, 0x11]);
+    for shift in [0, 32] {
+        assert!(
+            form!(RotateRightI32Immediate { shift })
+                .encode(&["rax", "rax"])
+                .is_err()
+        );
+    }
 }
 
 #[test]
 fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
-    let p = phys();
+    macro_rules! mem_cases {
+        (@family $kind:ident) => { Family::$kind };
+        (@family $kind:ident as $family:ident) => { Family::$family };
+        ($( $kind:ident $({ $($fields:tt)* })? $(as $family:ident)? [$($reg:literal),*] @ $disp:expr => $bytes:expr; )+) => {
+            &[$((
+                Form(Kind::$kind $({ $($fields)* })?, mem_cases!(@family $kind $(as $family)?)),
+                &[$($reg),*][..],
+                $disp as i64,
+                &($bytes)[..],
+            ),)+]
+        };
+    }
     // `LoadIndexed` / `StoreIndexed` with nonzero disp, scale, and base=r13 SIB edge case.
-    for (kind, family, ops_names, disp, expected) in [
-        (
-            Kind::LoadIndexed {
-                byte_offset: 0,
-                byte_size: 8,
-                scale: 8,
-                signed: false,
-            },
-            Family::LoadIndexed64,
-            &["rdx", "rax", "rbx"][..],
-            0i64,
-            &[0x48, 0x8b, 0x1c, 0xc2][..],
-        ),
-        (
-            Kind::LoadIndexed {
-                byte_offset: 24,
-                byte_size: 1,
-                scale: 2,
-                signed: false,
-            },
-            Family::LoadIndexed8,
-            &["r13", "rcx", "r15"][..],
-            24,
-            &[0x45, 0x0f, 0xb6, 0x7c, 0x4d, 0x18][..],
-        ),
-        (
-            Kind::LoadIndexed {
-                byte_offset: 0x810,
-                byte_size: 4,
-                scale: 4,
-                signed: true,
-            },
-            Family::LoadIndexed32,
-            &["rbp", "r15", "r15"][..],
-            0x810,
-            &[0x4e, 0x63, 0xbc, 0xbd, 0x10, 0x08, 0x00, 0x00][..],
-        ),
-        (
-            Kind::LoadIndexed {
-                byte_offset: 0,
-                byte_size: 2,
-                scale: 2,
-                signed: true,
-            },
-            Family::LoadIndexed16,
-            &["r13", "rax", "rax"][..],
-            0,
-            &[0x49, 0x0f, 0xbf, 0x44, 0x45, 0x00][..],
-        ),
-        (
-            Kind::LoadIndexed {
-                byte_offset: 8,
-                byte_size: 1,
-                scale: 1,
-                signed: true,
-            },
-            Family::LoadIndexed8,
-            &["rdx", "rcx", "rsi"][..],
-            8,
-            &[0x48, 0x0f, 0xbe, 0x74, 0x0a, 0x08][..],
-        ),
-        (
-            Kind::StoreIndexed {
-                byte_offset: 256,
-                byte_size: 8,
-                scale: 8,
-            },
-            Family::StoreIndexed,
-            &["rdx", "rax", "rdi"][..],
-            256,
-            &[0x48, 0x89, 0xbc, 0xc2, 0x00, 0x01, 0x00, 0x00][..],
-        ),
-        (
-            Kind::CompareMemI64 {
-                byte_offset: 16,
-                mem_on_left: false,
-            },
-            Family::CompareMemI64,
-            &["rax", "rcx"][..],
-            16,
-            &[0x48, 0x3b, 0x41, 0x10][..],
-        ),
-        (
-            Kind::CompareMemI64 {
-                byte_offset: 16,
-                mem_on_left: true,
-            },
-            Family::CompareMemI64,
-            &["rax", "rcx"][..],
-            16,
-            &[0x48, 0x39, 0x41, 0x10][..],
-        ),
-        (
-            Kind::CompareMemI64Immediate {
-                immediate: IntegerValue::Unsigned(0x41),
-                byte_offset: 4,
-                byte_size: 1,
-            },
-            Family::CompareMemByteImmediate,
-            &["rsi"][..],
-            4,
-            &[0x80, 0x7e, 0x04, 0x41][..],
-        ),
-        (
-            Kind::CompareMemI64Immediate {
-                immediate: IntegerValue::Signed(-1),
-                byte_offset: 8,
-                byte_size: 8,
-            },
-            Family::CompareMemI64Immediate,
-            &["rsi"][..],
-            8,
-            &[0x48, 0x83, 0x7e, 0x08, 0xff][..],
-        ),
-        (
-            Kind::AddMemI64 { byte_offset: 16 },
-            Family::AddMemI64,
-            &["rax", "rcx", "rax"][..],
-            16,
-            &[0x48, 0x03, 0x41, 0x10][..],
-        ),
-        (
-            Kind::AddMemI64 { byte_offset: 16 },
-            Family::AddMemI64,
-            &["rax", "rcx", "rdx"][..],
-            16,
-            &[0x48, 0x89, 0xc2, 0x48, 0x03, 0x51, 0x10][..],
-        ),
-        (
-            Kind::AddMemI64 { byte_offset: 16 },
-            Family::AddMemI64,
-            &["rax", "rcx", "rcx"][..],
-            16,
-            &[0x48, 0x8b, 0x49, 0x10, 0x48, 0x01, 0xc1][..],
-        ),
-    ] {
-        let key = Key { family, variant: 0 };
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
-        assert_eq!(enc.bytes(), expected, "{kind:?}");
-        assert_eq!(
-            validate_x86_64_selected_memory_form(p, kind, key, &ops, disp, enc.bytes()).unwrap(),
-            enc
-        );
+    for &(form, register_names, displacement, expected) in mem_cases! {
+        LoadIndexed { byte_offset: 0, byte_size: 8, scale: 8, signed: false } as LoadIndexed64 ["rdx", "rax", "rbx"] @ 0 => [0x48, 0x8b, 0x1c, 0xc2];
+        LoadIndexed { byte_offset: 24, byte_size: 1, scale: 2, signed: false } as LoadIndexed8 ["r13", "rcx", "r15"] @ 24 => [0x45, 0x0f, 0xb6, 0x7c, 0x4d, 0x18];
+        LoadIndexed { byte_offset: 0x810, byte_size: 4, scale: 4, signed: true } as LoadIndexed32 ["rbp", "r15", "r15"] @ 0x810 => [0x4e, 0x63, 0xbc, 0xbd, 0x10, 0x08, 0x00, 0x00];
+        LoadIndexed { byte_offset: 0, byte_size: 2, scale: 2, signed: true } as LoadIndexed16 ["r13", "rax", "rax"] @ 0 => [0x49, 0x0f, 0xbf, 0x44, 0x45, 0x00];
+        LoadIndexed { byte_offset: 8, byte_size: 1, scale: 1, signed: true } as LoadIndexed8 ["rdx", "rcx", "rsi"] @ 8 => [0x48, 0x0f, 0xbe, 0x74, 0x0a, 0x08];
+        StoreIndexed { byte_offset: 256, byte_size: 8, scale: 8 } ["rdx", "rax", "rdi"] @ 256 => [0x48, 0x89, 0xbc, 0xc2, 0x00, 0x01, 0x00, 0x00];
+        CompareMemI64 { byte_offset: 16, mem_on_left: false } ["rax", "rcx"] @ 16 => [0x48, 0x3b, 0x41, 0x10];
+        CompareMemI64 { byte_offset: 16, mem_on_left: true } ["rax", "rcx"] @ 16 => [0x48, 0x39, 0x41, 0x10];
+        CompareMemI64Immediate { immediate: IntegerValue::Unsigned(0x41), byte_offset: 4, byte_size: 1 } as CompareMemByteImmediate ["rsi"] @ 4 => [0x80, 0x7e, 0x04, 0x41];
+        CompareMemI64Immediate { immediate: IntegerValue::Signed(-1), byte_offset: 8, byte_size: 8 } ["rsi"] @ 8 => [0x48, 0x83, 0x7e, 0x08, 0xff];
+        AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rax"] @ 16 => [0x48, 0x03, 0x41, 0x10];
+        AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rdx"] @ 16 => [0x48, 0x89, 0xc2, 0x48, 0x03, 0x51, 0x10];
+        AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rcx"] @ 16 => [0x48, 0x8b, 0x49, 0x10, 0x48, 0x01, 0xc1];
+    } {
+        form.check_mem_bytes(register_names, displacement, expected);
     }
 
-    // CompareMemByteImmediate must reject out-of-u8 immediates; LoadIndexed rejects rsp index.
+    // CompareMemByteImmediate must reject out-of-u8 immediates; LoadIndexed rejects rsp index and signed 64-bit.
     assert!(
-        encode_x86_64_selected_memory_form(
-            p,
+        Form(
             Kind::CompareMemI64Immediate {
                 immediate: IntegerValue::Unsigned(256),
                 byte_offset: 0,
                 byte_size: 1,
             },
-            k(Family::CompareMemByteImmediate),
-            &views(p, &["rsi"]),
-            0,
+            Family::CompareMemByteImmediate,
         )
+        .encode_mem(&["rsi"], 0)
         .is_err()
     );
-    assert!(
-        encode_x86_64_selected_memory_form(
-            p,
-            Kind::LoadIndexed {
-                byte_offset: 0,
-                byte_size: 8,
-                scale: 8,
-                signed: false,
-            },
-            k(Family::LoadIndexed64),
-            &views(p, &["rax", "rsp", "rcx"]),
-            0,
-        )
-        .is_err()
-    );
-    assert!(
-        encode_x86_64_selected_memory_form(
-            p,
-            Kind::LoadIndexed {
-                byte_offset: 0,
-                byte_size: 8,
-                scale: 8,
-                signed: true,
-            },
-            k(Family::LoadIndexed64),
-            &views(p, &["rdx", "rax", "rbx"]),
-            0,
-        )
-        .is_err()
-    );
+    for (signed, register_names) in [
+        (false, &["rax", "rsp", "rcx"]),
+        (true, &["rdx", "rax", "rbx"]),
+    ] {
+        assert!(
+            Form(
+                Kind::LoadIndexed {
+                    byte_offset: 0,
+                    byte_size: 8,
+                    scale: 8,
+                    signed,
+                },
+                Family::LoadIndexed64,
+            )
+            .encode_mem(register_names, 0)
+            .is_err()
+        );
+    }
 
     // IEEE float ops that shift XMM bitfields (Negate / FromInteger(U64)) emit VEX, never legacy 66 0f 72/73.
-    for (op, format, ops_names) in [
-        (
-            selected_instructions::IeeeFloatArithmeticOperation::Negate,
-            selected_instructions::IeeeFloatFormat::Binary32,
-            &["rax", "rcx"][..],
-        ),
-        (
-            selected_instructions::IeeeFloatArithmeticOperation::FromInteger(
-                selected_instructions::IeeeFloatIntegerCarrier::U64,
-            ),
-            selected_instructions::IeeeFloatFormat::Binary64,
-            &["rax", "rcx"][..],
-        ),
+    use selected_instructions::{
+        IeeeFloatArithmeticOperation as FloatOp, IeeeFloatFormat as FloatFmt,
+        IeeeFloatIntegerCarrier as IntCarrier,
+    };
+    for (operation, format) in [
+        (FloatOp::Negate, FloatFmt::Binary32),
+        (FloatOp::FromInteger(IntCarrier::U64), FloatFmt::Binary64),
     ] {
-        let form = IeeeFloatArithmeticForm {
-            operation: op,
-            format,
-        };
-        let kind = Kind::NearestIeeeFloatArithmetic { form };
-        let key = k(Family::NearestIeeeFloatArithmetic(form));
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        let form = IeeeFloatArithmeticForm { operation, format };
+        let encoded = Form(
+            Kind::NearestIeeeFloatArithmetic { form },
+            Family::NearestIeeeFloatArithmetic(form),
+        )
+        .check_roundtrip(&["rax", "rcx"]);
         assert!(
-            !enc.bytes()
+            !encoded
+                .bytes()
                 .windows(3)
-                .any(|w| w == [0x66, 0x0f, 0x72] || w == [0x66, 0x0f, 0x73]),
-            "legacy 66 0f 72/73 leaked into {:?}: {:02x?}",
-            op,
-            enc.bytes()
-        );
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc
+                .any(|window| window == [0x66, 0x0f, 0x72] || window == [0x66, 0x0f, 0x73]),
+            "legacy 66 0f 72/73 leaked into {operation:?}: {:02x?}",
+            encoded.bytes()
         );
     }
 
     // Sub-32-bit int-to-float uses packed VEX.128.F3.0F E6 (vcvtdq2pd), whose vvvv must be 1111 (0xfa), not !LEFT (0xda).
     for carrier in [
-        selected_instructions::IeeeFloatIntegerCarrier::U8,
-        selected_instructions::IeeeFloatIntegerCarrier::I8,
-        selected_instructions::IeeeFloatIntegerCarrier::U16,
-        selected_instructions::IeeeFloatIntegerCarrier::I16,
+        IntCarrier::U8,
+        IntCarrier::I8,
+        IntCarrier::U16,
+        IntCarrier::I16,
     ] {
-        for format in [
-            selected_instructions::IeeeFloatFormat::Binary32,
-            selected_instructions::IeeeFloatFormat::Binary64,
-        ] {
+        for format in [FloatFmt::Binary32, FloatFmt::Binary64] {
             let form = IeeeFloatArithmeticForm {
-                operation: selected_instructions::IeeeFloatArithmeticOperation::FromInteger(
-                    carrier,
-                ),
+                operation: FloatOp::FromInteger(carrier),
                 format,
             };
-            let kind = Kind::NearestIeeeFloatArithmetic { form };
-            let key = k(Family::NearestIeeeFloatArithmetic(form));
-            let ops = views(p, &["rax", "rcx"]);
-            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let encoded = Form(
+                Kind::NearestIeeeFloatArithmetic { form },
+                Family::NearestIeeeFloatArithmetic(form),
+            )
+            .check_roundtrip(&["rax", "rcx"]);
             assert!(
-                enc.bytes()
+                encoded
+                    .bytes()
                     .windows(4)
-                    .any(|w| w == [0xc5, 0xfa, 0xe6, 0xe4]),
-                "missing valid vcvtdq2pd (vvvv=1111) for {:?}/{:?}: {:02x?}",
-                carrier,
-                format,
-                enc.bytes()
+                    .any(|window| window == [0xc5, 0xfa, 0xe6, 0xe4]),
+                "missing valid vcvtdq2pd (vvvv=1111) for {carrier:?}/{format:?}: {:02x?}",
+                encoded.bytes()
             );
             assert!(
-                !enc.bytes()
+                !encoded
+                    .bytes()
                     .windows(4)
-                    .any(|w| w == [0xc5, 0xda, 0xe6, 0xe4]),
-                "invalid vcvtdq2pd vvvv leaked for {:?}/{:?}: {:02x?}",
-                carrier,
-                format,
-                enc.bytes()
-            );
-            assert_eq!(
-                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-                enc
+                    .any(|window| window == [0xc5, 0xda, 0xe6, 0xe4]),
+                "invalid vcvtdq2pd vvvv leaked for {carrier:?}/{format:?}: {:02x?}",
+                encoded.bytes()
             );
         }
     }
@@ -2545,10 +2197,8 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
 #[test]
 fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
     use selected_instructions::instructions::SseIntegerOp;
-    let physical = phys();
-    let key = k(Family::PackedSseBinary128Reg);
-    let operands = views(physical, &["xmm9", "xmm15", "xmm9"]);
-    let untied = views(physical, &["xmm9", "xmm15", "xmm15"]);
+    let operands = &["xmm9", "xmm15", "xmm9"];
+    let untied = &["xmm9", "xmm15", "xmm15"];
     for (operation, opcode) in [
         (SseIntegerOp::AddBytes, &[0xfc][..]),
         (SseIntegerOp::AddBytesUnsignedSaturating, &[0xdc]),
@@ -2567,60 +2217,33 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
         (SseIntegerOp::Or, &[0xeb]),
         (SseIntegerOp::Xor, &[0xef]),
     ] {
-        let kind = Kind::PackedSseBinary128Reg { operation };
+        let form = form!(PackedSseBinary128Reg { operation });
         let expected = [&[0x66, 0x45, 0x0f][..], opcode, &[0xcf]].concat();
-        let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-        assert_eq!(encoding.bytes(), expected, "{operation:?}");
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, &expected)
-                .unwrap(),
-            encoding
-        );
+        let encoding = form.check_bits(operands, &expected);
         assert_eq!(encoding.footprint().encoded.external_operand_reads, [0, 1]);
         assert_eq!(encoding.footprint().encoded.external_operand_writes, [2]);
-        assert!(encode_x86_64_selected_form(physical, kind, key, &untied).is_err());
-        assert_every_bit_flip_rejected(&expected, |mutated| {
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, mutated).is_err()
-        });
+        assert!(form.encode(untied).is_err());
     }
-    let copy = k(Family::PackedCopy128Reg);
     for (names, expected) in [
         (["xmm11", "xmm1"], &[0x66, 0x41, 0x0f, 0x6f, 0xcb][..]),
         (["xmm5", "xmm5"], &[]),
     ] {
-        let operands = views(physical, &names);
-        let encoding =
-            encode_x86_64_selected_form(physical, Kind::PackedCopy128Reg, copy, &operands).unwrap();
-        assert_eq!(encoding.bytes(), expected);
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(
-                physical,
-                Kind::PackedCopy128Reg,
-                copy,
-                &operands,
-                expected
-            )
-            .unwrap(),
-            encoding
-        );
+        form!(PackedCopy128Reg).check_bytes(&names, expected);
     }
 }
 
 #[test]
 fn wrapping_halfwords_use_sse2_and_store_exactly_eight_bytes() {
-    let physical = phys();
     // Independently assembled with clang -cc1as -triple x86_64-apple-darwin
     // -show-encoding. All register banks and the SIB index need extension bits.
-    for (kind, family, names, expected) in [
+    for (form, names, expected) in [
         (
-            Kind::PackedFromGpr64ZeroExtend,
-            Family::PackedFromGpr64ZeroExtend,
+            form!(PackedFromGpr64ZeroExtend),
             &["r12", "xmm15"][..],
             &[0x66, 0x4d, 0x0f, 0x6e, 0xfc][..],
         ),
         (
-            Kind::PackedNarrowI32x4ToI16x4WrappingReg,
-            Family::PackedNarrowI32x4ToI16x4WrappingReg,
+            form!(PackedNarrowI32x4ToI16x4WrappingReg),
             &["xmm2", "xmm9"],
             &[
                 0xf2, 0x44, 0x0f, 0x70, 0xca, 0x88, 0xf3, 0x45, 0x0f, 0x70, 0xc9, 0x88, 0x66, 0x45,
@@ -2628,33 +2251,23 @@ fn wrapping_halfwords_use_sse2_and_store_exactly_eight_bytes() {
             ],
         ),
         (
-            Kind::PackedShiftLeftUniformI16x8Reg,
-            Family::PackedShiftLeftUniformI16x8Reg,
+            form!(PackedShiftLeftUniformI16x8Reg),
             &["xmm9", "xmm15", "xmm9"],
             &[0x66, 0x45, 0x0f, 0xf1, 0xcf],
         ),
         (
-            Kind::PackedStore64Indexed {
+            form!(PackedStore64Indexed {
                 byte_offset: 16,
                 scale: 2,
-            },
-            Family::PackedStore64Indexed,
+            }),
             &["r13", "r12", "xmm9"],
             &[0x66, 0x47, 0x0f, 0xd6, 0x4c, 0x65, 0x10],
         ),
     ] {
-        let key = Key { family, variant: 0 };
-        let operands = views(physical, names);
-        let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-        assert_eq!(encoding.bytes(), expected, "{kind:?}");
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
-                .unwrap(),
-            encoding
-        );
+        let encoding = form.check_bits(names, expected);
         let effects = &encoding.footprint().encoded;
         assert!(effects.implicit_unit_clobbers.is_empty());
-        if family == Family::PackedStore64Indexed {
+        if form.1 == Family::PackedStore64Indexed {
             assert_eq!(
                 effects.memory,
                 MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
@@ -2665,25 +2278,16 @@ fn wrapping_halfwords_use_sse2_and_store_exactly_eight_bytes() {
             assert_eq!(effects.external_operand_reads, [0, 1, 2]);
             assert!(effects.external_operand_writes.is_empty());
         }
-        assert_every_bit_flip_rejected(expected, |mutated| {
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, mutated).is_err()
-        });
     }
     assert!(
-        encode_x86_64_selected_form(
-            physical,
-            Kind::PackedShiftLeftUniformI16x8Reg,
-            k(Family::PackedShiftLeftUniformI16x8Reg),
-            &views(physical, &["xmm1", "xmm2", "xmm2"]),
-        )
-        .is_err()
+        form!(PackedShiftLeftUniformI16x8Reg)
+            .encode(&["xmm1", "xmm2", "xmm2"])
+            .is_err()
     );
 }
 
 #[test]
 fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
-    let p = phys();
-    let key = k(Family::PackedBroadcastGpr);
     for (lane_bytes, half_width) in [
         (1u8, false),
         (2, false),
@@ -2693,258 +2297,167 @@ fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
         (2, true),
         (4, true),
     ] {
-        for names in [&["rax", "xmm0"][..], &["r12", "xmm15"][..]] {
-            let kind = Kind::PackedBroadcastGpr {
-                lane_bytes,
-                half_width,
-            };
-            let ops = views(p, names);
-            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        let form = form!(PackedBroadcastGpr {
+            lane_bytes,
+            half_width,
+        });
+        for names in [&["rax", "xmm0"][..], &["r12", "xmm15"]] {
+            let encoded = form.check_roundtrip(names);
             assert!(
-                (9..=21).contains(&enc.bytes().len()),
+                (9..=21).contains(&encoded.bytes().len()),
                 "lane_bytes={lane_bytes} names={names:?} len={}",
-                enc.bytes().len()
+                encoded.bytes().len()
             );
-            assert_eq!(
-                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-                enc
-            );
-            let mut mutated = enc.bytes().to_vec();
+            let mut mutated = encoded.bytes().to_vec();
             *mutated.last_mut().unwrap() ^= 1;
-            assert!(validate_x86_64_selected_form_encoding(p, kind, key, &ops, &mutated).is_err());
+            assert!(form.validate(names, &mutated).is_err());
         }
     }
-    for (bad_width, half_width) in [(0u8, false), (3, false), (16, false), (8, true)] {
+    for (lane_bytes, half_width) in [(0u8, false), (3, false), (16, false), (8, true)] {
         assert_eq!(
-            encode_x86_64_selected_form(
-                p,
-                Kind::PackedBroadcastGpr {
-                    lane_bytes: bad_width,
-                    half_width,
-                },
-                key,
-                &views(p, &["rax", "xmm0"]),
-            ),
+            form!(PackedBroadcastGpr {
+                lane_bytes,
+                half_width,
+            })
+            .encode(&["rax", "xmm0"]),
             Err(X86_64SelectedFormEncodingError::MalformedEncoding)
         );
     }
     assert_eq!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::PackedBroadcastGpr {
-                lane_bytes: 2,
-                half_width: false,
-            },
-            key,
-            &views(p, &["rax"]),
-        ),
+        form!(PackedBroadcastGpr {
+            lane_bytes: 2,
+            half_width: false,
+        })
+        .encode(&["rax"]),
         Err(X86_64SelectedFormEncodingError::OperandCountMismatch)
     );
 }
 
 #[test]
 fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
-    let p = phys();
-
-    // WrappingAddI64Immediate, BitwiseAndI64Immediate, BitwiseXorI64Immediate, signed CompareI64Immediate.
-    for (kind, family, ops_names) in [
+    for (form, register_names) in [
         (
-            Kind::WrappingAddI64Immediate { offset: 128 },
-            Family::WrappingAddI64Immediate,
+            form!(WrappingAddI64Immediate { offset: 128 }),
             &["rax", "rcx"][..],
         ),
         (
-            Kind::WrappingAddI64Immediate { offset: -128 },
-            Family::WrappingAddI64Immediate,
-            &["rdx", "rdx"][..],
+            form!(WrappingAddI64Immediate { offset: -128 }),
+            &["rdx", "rdx"],
         ),
         (
-            Kind::BitwiseAndI64Immediate { mask: 0x3f },
-            Family::BitwiseAndI64Immediate,
-            &["rsi", "rsi"][..],
+            form!(BitwiseAndI64Immediate { mask: 0x3f }),
+            &["rsi", "rsi"],
         ),
         (
-            Kind::BitwiseAndI64Immediate { mask: 0xff_0000 },
-            Family::BitwiseAndI64Immediate,
-            &["r13", "rdx"][..],
+            form!(BitwiseAndI64Immediate { mask: 0xff_0000 }),
+            &["r13", "rdx"],
         ),
         (
-            Kind::BitwiseXorI64Immediate { mask: 0x80 },
-            Family::BitwiseXorI64Immediate,
-            &["rdx", "rdx"][..],
+            form!(BitwiseXorI64Immediate { mask: 0x80 }),
+            &["rdx", "rdx"],
+        ),
+        (form!(BitwiseOrI64Immediate { mask: 1 }), &["rax", "rax"]),
+        (
+            form!(BitwiseOrI64Immediate { mask: 0x00ff_0000 }),
+            &["r9", "rcx"],
         ),
         (
-            Kind::BitwiseOrI64Immediate { mask: 1 },
-            Family::BitwiseOrI64Immediate,
-            &["rax", "rax"][..],
+            form!(CompareI64Immediate {
+                immediate: IntegerValue::Signed(-32768)
+            }),
+            &["r8"],
         ),
+        (form!(PackedSanitizeTblIndicesU8x16Reg), &["xmm1", "xmm2"]),
+        (form!(PackedTblU8x16RawReg), &["xmm0", "xmm2", "xmm4"]),
         (
-            Kind::BitwiseOrI64Immediate { mask: 0x00ff_0000 },
-            Family::BitwiseOrI64Immediate,
-            &["r9", "rcx"][..],
+            form!(PackedLoad32ZeroExtendIndexed),
+            &["rdi", "rax", "xmm3"],
         ),
+        (form!(PackedStore32Indexed), &["rdi", "rcx", "xmm8"]),
         (
-            Kind::CompareI64Immediate {
-                immediate: IntegerValue::Signed(-32768),
-            },
-            Family::CompareI64Immediate,
-            &["r8"][..],
-        ),
-        (
-            Kind::PackedSanitizeTblIndicesU8x16Reg,
-            Family::PackedSanitizeTblIndicesU8x16Reg,
-            &["xmm1", "xmm2"][..],
-        ),
-        (
-            Kind::PackedTblU8x16RawReg,
-            Family::PackedTblU8x16RawReg,
-            &["xmm0", "xmm2", "xmm4"][..],
-        ),
-    ] {
-        let key = Key { family, variant: 0 };
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc,
-            "{kind:?}"
-        );
-    }
-
-    // PackedLoad32ZeroExtendIndexed and PackedStore32Indexed memory forms.
-    for (kind, family, ops_names) in [
-        (
-            Kind::PackedLoad32ZeroExtendIndexed,
-            Family::PackedLoad32ZeroExtendIndexed,
-            &["rdi", "rax", "xmm3"][..],
-        ),
-        (
-            Kind::PackedStore32Indexed,
-            Family::PackedStore32Indexed,
-            &["rdi", "rcx", "xmm8"][..],
-        ),
-        (
-            Kind::PackedLoad128Indexed {
+            form!(PackedLoad128Indexed {
                 byte_offset: 0,
-                scale: 1,
-            },
-            Family::PackedLoad128Indexed,
-            &["rdi", "rax", "xmm3"][..],
+                scale: 1
+            }),
+            &["rdi", "rax", "xmm3"],
         ),
         (
-            Kind::PackedLoad128Indexed {
+            form!(PackedLoad128Indexed {
                 byte_offset: 16,
-                scale: 4,
-            },
-            Family::PackedLoad128Indexed,
-            &["rbp", "r9", "xmm11"][..],
+                scale: 4
+            }),
+            &["rbp", "r9", "xmm11"],
         ),
         (
-            Kind::PackedStore128Indexed {
+            form!(PackedStore128Indexed {
                 byte_offset: 0,
-                scale: 8,
-            },
-            Family::PackedStore128Indexed,
-            &["r13", "rcx", "xmm8"][..],
+                scale: 8
+            }),
+            &["r13", "rcx", "xmm8"],
         ),
         (
-            Kind::PackedStore128Indexed {
+            form!(PackedStore128Indexed {
                 byte_offset: 512,
-                scale: 2,
-            },
-            Family::PackedStore128Indexed,
-            &["rdi", "rsi", "xmm2"][..],
+                scale: 2
+            }),
+            &["rdi", "rsi", "xmm2"],
         ),
     ] {
-        let key = Key { family, variant: 0 };
-        let ops = views(p, ops_names);
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc,
-            "{kind:?}"
-        );
+        form.check_roundtrip(register_names);
     }
     // MOVDQU xmm3, [rdi + rax] and MOVDQU [rdi + rsi*2 + 512], xmm2.
-    let load_enc = encode_x86_64_selected_form(
-        p,
-        Kind::PackedLoad128Indexed {
-            byte_offset: 0,
-            scale: 1,
-        },
-        k(Family::PackedLoad128Indexed),
-        &views(p, &["rdi", "rax", "xmm3"]),
-    )
-    .unwrap();
-    assert_eq!(load_enc.bytes(), &[0xf3, 0x0f, 0x6f, 0x1c, 0x07]);
-    let store_enc = encode_x86_64_selected_form(
-        p,
-        Kind::PackedStore128Indexed {
-            byte_offset: 512,
-            scale: 2,
-        },
-        k(Family::PackedStore128Indexed),
-        &views(p, &["rdi", "rsi", "xmm2"]),
-    )
-    .unwrap();
-    assert_eq!(
-        store_enc.bytes(),
-        &[0xf3, 0x0f, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00]
+    form!(PackedLoad128Indexed {
+        byte_offset: 0,
+        scale: 1,
+    })
+    .check_bytes(&["rdi", "rax", "xmm3"], &[0xf3, 0x0f, 0x6f, 0x1c, 0x07]);
+    form!(PackedStore128Indexed {
+        byte_offset: 512,
+        scale: 2,
+    })
+    .check_bytes(
+        &["rdi", "rsi", "xmm2"],
+        &[0xf3, 0x0f, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00],
     );
     // Reject unsupported SIB scale 16 on x86-64.
     assert!(
-        encode_x86_64_selected_form(
-            p,
-            Kind::PackedLoad128Indexed {
-                byte_offset: 0,
-                scale: 16,
-            },
-            k(Family::PackedLoad128Indexed),
-            &views(p, &["rdi", "rax", "xmm3"]),
-        )
+        form!(PackedLoad128Indexed {
+            byte_offset: 0,
+            scale: 16,
+        })
+        .encode(&["rdi", "rax", "xmm3"])
         .is_err()
     );
 }
 
 #[test]
 fn ordinary_xmm_transfers_use_movdqu_without_avx() {
-    let physical = phys();
-    for (kind, family, names, expected) in [
+    let register_model = physical_register_model();
+    for (form, names, expected) in [
         (
-            Kind::PackedLoad128 { byte_offset: 0 },
-            Family::PackedLoad128,
+            form!(PackedLoad128 { byte_offset: 0 }),
             ["rdi", "xmm3"],
             &[0xf3, 0x0f, 0x6f, 0x1f][..],
         ),
         (
-            Kind::PackedLoad128 { byte_offset: 0 },
-            Family::PackedLoad128,
+            form!(PackedLoad128 { byte_offset: 0 }),
             ["r13", "xmm8"],
-            &[0xf3, 0x45, 0x0f, 0x6f, 0x45, 0][..],
+            &[0xf3, 0x45, 0x0f, 0x6f, 0x45, 0],
         ),
         (
-            Kind::PackedStore128 { byte_offset: 127 },
-            Family::PackedStore128,
+            form!(PackedStore128 { byte_offset: 127 }),
             ["rsi", "xmm2"],
-            &[0xf3, 0x0f, 0x7f, 0x56, 0x7f][..],
+            &[0xf3, 0x0f, 0x7f, 0x56, 0x7f],
         ),
         (
-            Kind::PackedStore128 { byte_offset: 512 },
-            Family::PackedStore128,
+            form!(PackedStore128 { byte_offset: 512 }),
             ["r12", "xmm15"],
-            &[0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0, 2, 0, 0][..],
+            &[0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0, 2, 0, 0],
         ),
     ] {
-        let key = Key { family, variant: 0 };
-        let operands = views(physical, &names);
-        let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-        assert_eq!(encoded.bytes(), expected);
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
-                .unwrap(),
-            encoded,
-        );
-        let inputs = if family == Family::PackedLoad128 {
+        let encoded = form.check_bytes(&names, expected);
+        let operands = register_view_ids(register_model, &names);
+        let inputs = if form.1 == Family::PackedLoad128 {
             1
         } else {
             2
@@ -2952,110 +2465,80 @@ fn ordinary_xmm_transfers_use_movdqu_without_avx() {
         assert_eq!(encoded.footprint().register_reads, operands[..inputs]);
         assert_eq!(encoded.footprint().register_writes, operands[inputs..]);
     }
-    let key = k(Family::PackedLoad128);
-    let operands = views(physical, &["rdi", "xmm3"]);
     assert!(
-        validate_x86_64_selected_form_encoding(
-            physical,
-            Kind::PackedLoad128 { byte_offset: 0 },
-            key,
-            &operands,
-            &[0xc5, 0xfa, 0x6f, 0x1f],
-        )
-        .is_err()
+        form!(PackedLoad128 { byte_offset: 0 })
+            .validate(&["rdi", "xmm3"], &[0xc5, 0xfa, 0x6f, 0x1f])
+            .is_err()
     );
     assert!(
-        encode_x86_64_selected_form(
-            physical,
-            Kind::PackedLoad128 {
-                byte_offset: u32::MAX
-            },
-            key,
-            &operands,
-        )
+        form!(PackedLoad128 {
+            byte_offset: u32::MAX,
+        })
+        .encode(&["rdi", "xmm3"])
         .is_err()
     );
 }
 
 #[test]
 fn indexed_vectors_use_sse_or_avx2_with_exact_sib_displacements() {
-    let physical = phys();
     // Clang's x86_64 integrated assembler, covering both VEX prefix lengths,
     // REX.R/X/B, forced disp8 zero, signed disp8 and disp32.
-    for (kind, family, names, expected) in [
+    for (form, names, expected) in [
         (
-            Kind::PackedLoad128Indexed {
+            form!(PackedLoad128Indexed {
                 byte_offset: 16,
-                scale: 4,
-            },
-            Family::PackedLoad128Indexed,
+                scale: 4
+            }),
             ["rbp", "r9", "xmm11"],
             &[0xf3, 0x46, 0x0f, 0x6f, 0x5c, 0x8d, 0x10][..],
         ),
         (
-            Kind::PackedStore128Indexed {
+            form!(PackedStore128Indexed {
                 byte_offset: 0,
-                scale: 8,
-            },
-            Family::PackedStore128Indexed,
+                scale: 8
+            }),
             ["r13", "r12", "xmm9"],
-            &[0xf3, 0x47, 0x0f, 0x7f, 0x4c, 0xe5, 0x00][..],
+            &[0xf3, 0x47, 0x0f, 0x7f, 0x4c, 0xe5, 0x00],
         ),
         (
-            Kind::PackedLoad256Indexed {
+            form!(PackedLoad256Indexed {
                 byte_offset: 0,
-                scale: 1,
-            },
-            Family::PackedLoad256Indexed,
+                scale: 1
+            }),
             ["rdi", "rax", "ymm3"],
-            &[0xc5, 0xfe, 0x6f, 0x1c, 0x07][..],
+            &[0xc5, 0xfe, 0x6f, 0x1c, 0x07],
         ),
         (
-            Kind::PackedStore256Indexed {
+            form!(PackedStore256Indexed {
                 byte_offset: 512,
-                scale: 2,
-            },
-            Family::PackedStore256Indexed,
+                scale: 2
+            }),
             ["rdi", "rsi", "ymm2"],
-            &[0xc5, 0xfe, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00][..],
+            &[0xc5, 0xfe, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00],
         ),
         (
-            Kind::PackedLoad256Indexed {
+            form!(PackedLoad256Indexed {
                 byte_offset: -128,
-                scale: 4,
-            },
-            Family::PackedLoad256Indexed,
+                scale: 4
+            }),
             ["rbp", "r9", "ymm11"],
-            &[0xc4, 0x21, 0x7e, 0x6f, 0x5c, 0x8d, 0x80][..],
+            &[0xc4, 0x21, 0x7e, 0x6f, 0x5c, 0x8d, 0x80],
         ),
         (
-            Kind::PackedStore256Indexed {
+            form!(PackedStore256Indexed {
                 byte_offset: 0,
-                scale: 8,
-            },
-            Family::PackedStore256Indexed,
+                scale: 8
+            }),
             ["r13", "r12", "ymm9"],
-            &[0xc4, 0x01, 0x7e, 0x7f, 0x4c, 0xe5, 0x00][..],
+            &[0xc4, 0x01, 0x7e, 0x7f, 0x4c, 0xe5, 0x00],
         ),
     ] {
-        let key = Key { family, variant: 0 };
-        let operands = views(physical, &names);
-        let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-        assert_eq!(encoded.bytes(), expected, "{kind:?}");
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
-                .unwrap(),
-            encoded,
-        );
+        form.check_bytes(&names, expected);
         let mut corrupted = expected.to_vec();
         *corrupted.last_mut().unwrap() ^= 1;
-        assert!(
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, &corrupted)
-                .is_err()
-        );
+        assert!(form.validate(&names, &corrupted).is_err());
     }
 
-    let key = k(Family::PackedLoad256Indexed);
     for (scale, index, destination) in [
         (0, "rcx", "ymm1"),
         (3, "rcx", "ymm1"),
@@ -3063,12 +2546,14 @@ fn indexed_vectors_use_sse_or_avx2_with_exact_sib_displacements() {
         (4, "rsp", "ymm1"),
         (4, "rcx", "xmm1"),
     ] {
-        let kind = Kind::PackedLoad256Indexed {
-            byte_offset: 0,
-            scale,
-        };
-        let operands = views(physical, &["rdi", index, destination]);
-        assert!(encode_x86_64_selected_form(physical, kind, key, &operands).is_err());
+        assert!(
+            form!(PackedLoad256Indexed {
+                byte_offset: 0,
+                scale,
+            })
+            .encode(&["rdi", index, destination])
+            .is_err()
+        );
     }
 }
 
@@ -3076,23 +2561,17 @@ fn indexed_vectors_use_sse_or_avx2_with_exact_sib_displacements() {
 fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
     use selected_instructions::MachineSizeKnowledge;
 
-    let p = phys();
-    let constraints = crate::validate_x86_64_register_constraint_catalog(
-        crate::x86_64_register_constraint_catalog(p),
-        p,
-    )
-    .unwrap();
-    let catalog =
-        crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
-    let check_size = |key: Key, actual: usize, label: &str| {
-        let alt = catalog
+    let catalog = linux_machine_effect_catalog();
+    let check_size = |family: Family, actual: usize, label: &str| {
+        let key = machine_alternative_key(family);
+        let alternative = catalog
             .declarations
             .iter()
-            .flat_map(|decl| decl.alternatives.iter())
-            .find(|alt| alt.key == key)
+            .flat_map(|declaration| declaration.alternatives.iter())
+            .find(|alternative| alternative.key == key)
             .unwrap_or_else(|| panic!("missing catalog declaration for {label} ({key:?})"));
         let actual_u16 = u16::try_from(actual).expect("encoded byte count fits u16");
-        match alt.size {
+        match alternative.size {
             MachineSizeKnowledge::ExactBytes(expected) => {
                 assert_eq!(actual_u16, expected, "{label}: exact size mismatch");
             }
@@ -3104,10 +2583,10 @@ fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
                     actual_u16 >= minimum_bytes,
                     "{label}: actual {actual_u16} < declared min {minimum_bytes}"
                 );
-                if let Some(max) = maximum_bytes {
+                if let Some(maximum) = maximum_bytes {
                     assert!(
-                        actual_u16 <= max,
-                        "{label}: actual {actual_u16} > declared max {max}"
+                        actual_u16 <= maximum,
+                        "{label}: actual {actual_u16} > declared max {maximum}"
                     );
                 }
             }
@@ -3117,359 +2596,250 @@ fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
     // Every AccessorScalarForm across low-GPR disp=0 (shortest REX-elided form)
     // and SIB/high-GPR disp32 (longest form).
     for form in AccessorScalarForm::ALL {
-        for (names, disp) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"][..], 0x1000)] {
-            let kind = Kind::AccessorScalarAccess {
-                form,
-                byte_offset: disp as u32,
-                contract: [7; 32],
-            };
-            let key = k(Family::AccessorScalarAccess(form));
-            let ops = views(p, names);
-            let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
+        let family = Family::AccessorScalarAccess(form);
+        for (register_names, displacement) in
+            [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"], 0x1000)]
+        {
+            let encoded = Form(
+                Kind::AccessorScalarAccess {
+                    form,
+                    byte_offset: displacement as u32,
+                    contract: [7; 32],
+                },
+                family,
+            )
+            .encode_mem(register_names, displacement)
+            .unwrap();
             check_size(
-                key,
-                enc.bytes().len(),
-                &format!("AccessorScalarAccess({form:?}, {names:?}, disp={disp})"),
+                family,
+                encoded.bytes().len(),
+                &format!("AccessorScalarAccess({form:?}, {register_names:?}, disp={displacement})"),
             );
         }
     }
 
     // Only address projections can expand beyond one signed displacement.
     // Reusing r12 forces the longest base encoding on every step.
-    let key = k(Family::AddressOffset);
-    let operands = views(p, &["r12", "r12"]);
-    for (byte_offset, expected) in [(1 << 31, 13), (u32::MAX - 1, 16), (u32::MAX, 21)] {
-        let kind = Kind::AddressOffset { byte_offset };
-        let enc =
-            encode_x86_64_selected_memory_form(p, kind, key, &operands, i64::from(byte_offset))
-                .unwrap();
-        assert_eq!(enc.bytes().len(), expected);
-        check_size(key, enc.bytes().len(), &format!("{kind:?}"));
+    for (byte_offset, expected_len) in [(1 << 31, 13), (u32::MAX - 1, 16), (u32::MAX, 21)] {
+        let form = form!(AddressOffset { byte_offset });
+        let encoded = form
+            .encode_mem(&["r12", "r12"], i64::from(byte_offset))
+            .unwrap();
+        assert_eq!(encoded.bytes().len(), expected_len);
+        check_size(form.1, encoded.bytes().len(), &format!("{:?}", form.0));
     }
 
     // Ordinary loads, stores, indexed accesses, and byte loops across low and high GPRs.
-    for (names, disp) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"][..], 0x1000)] {
-        let ops = views(p, names);
-        for (kind, family) in [
-            (
-                Kind::Load8 {
-                    byte_offset: disp as u32,
-                },
-                Family::Load8,
-            ),
-            (
-                Kind::Load16 {
-                    byte_offset: disp as u32,
-                },
-                Family::Load16,
-            ),
-            (
-                Kind::Load32 {
-                    byte_offset: disp as u32,
-                },
-                Family::Load32,
-            ),
-            (
-                Kind::Load64 {
-                    byte_offset: disp as u32,
-                },
-                Family::Load64,
-            ),
-            (
-                Kind::AddressOffset {
-                    byte_offset: disp as u32,
-                },
-                Family::AddressOffset,
-            ),
-            (
-                Kind::Store {
-                    byte_offset: disp as u32,
-                    byte_size: 1,
-                },
-                Family::Store,
-            ),
-            (
-                Kind::Store {
-                    byte_offset: disp as u32,
-                    byte_size: 2,
-                },
-                Family::Store,
-            ),
-            (
-                Kind::Store {
-                    byte_offset: disp as u32,
-                    byte_size: 4,
-                },
-                Family::Store,
-            ),
-            (
-                Kind::Store {
-                    byte_offset: disp as u32,
-                    byte_size: 8,
-                },
-                Family::Store,
-            ),
-        ] {
-            let key = Key { family, variant: 0 };
-            let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
-            check_size(key, enc.bytes().len(), &format!("{kind:?} {names:?}"));
-        }
-    }
-
-    for (names, disp) in [
-        (&["rax", "rcx", "rdx"][..], 0i64),
-        (&["r13", "r14", "r15"][..], 0x1000),
-    ] {
-        let ops = views(p, names);
-        for (kind, family, d) in [
-            (Kind::Load8Indexed, Family::Load8Indexed, 0),
-            (Kind::Load16Indexed, Family::Load16Indexed, 0),
-            (Kind::Load32Indexed, Family::Load32Indexed, 0),
-            (Kind::Load64Indexed, Family::Load64Indexed, 0),
-            (
-                Kind::LoadIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 1,
-                    scale: 1,
-                    signed: false,
-                },
-                Family::LoadIndexed8,
-                disp,
-            ),
-            (
-                Kind::LoadIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 2,
-                    scale: 2,
-                    signed: true,
-                },
-                Family::LoadIndexed16,
-                disp,
-            ),
-            (
-                Kind::LoadIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 4,
-                    scale: 4,
-                    signed: false,
-                },
-                Family::LoadIndexed32,
-                disp,
-            ),
-            (
-                Kind::LoadIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 8,
-                    scale: 8,
-                    signed: false,
-                },
-                Family::LoadIndexed64,
-                disp,
-            ),
-            (
-                Kind::StoreIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 1,
-                    scale: 1,
-                },
-                Family::StoreIndexed,
-                disp,
-            ),
-            (
-                Kind::StoreIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 2,
-                    scale: 2,
-                },
-                Family::StoreIndexed,
-                disp,
-            ),
-            (
-                Kind::StoreIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 4,
-                    scale: 4,
-                },
-                Family::StoreIndexed,
-                disp,
-            ),
-            (
-                Kind::StoreIndexed {
-                    byte_offset: disp as i32,
-                    byte_size: 8,
-                    scale: 8,
-                },
-                Family::StoreIndexed,
-                disp,
-            ),
-        ] {
-            let key = Key { family, variant: 0 };
-            let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, d).unwrap();
-            check_size(key, enc.bytes().len(), &format!("{kind:?} {names:?} d={d}"));
-        }
-    }
-
-    for names in [
-        &["rax", "rcx", "rdx", "rsi", "rdi", "rbx", "rbp", "r8"][..],
-        &["r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"][..],
-    ] {
-        let ops = views(p, names);
-        let key = k(Family::CompareByteSequences);
-        let enc = encode_x86_64_selected_form(p, Kind::CompareByteSequences, key, &ops).unwrap();
+    let check_mem = |form: Form, register_names: &[&str], displacement: i64| {
+        let encoded = form.encode_mem(register_names, displacement).unwrap();
         check_size(
-            key,
-            enc.bytes().len(),
-            &format!("CompareByteSequences {names:?}"),
+            form.1,
+            encoded.bytes().len(),
+            &format!("{:?} {register_names:?} d={displacement}", form.0),
         );
+    };
+    for (register_names, displacement) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"], 0x1000)] {
+        let byte_offset = displacement as u32;
+        for form in [
+            form!(Load8 { byte_offset }),
+            form!(Load16 { byte_offset }),
+            form!(Load32 { byte_offset }),
+            form!(Load64 { byte_offset }),
+            form!(AddressOffset { byte_offset }),
+        ] {
+            check_mem(form, register_names, displacement);
+        }
+        for byte_size in [1, 2, 4, 8] {
+            check_mem(
+                form!(Store {
+                    byte_offset,
+                    byte_size
+                }),
+                register_names,
+                displacement,
+            );
+        }
     }
 
-    for names in [
-        &["rax", "rcx", "rdx", "rsi", "rdi"][..],
-        &["r8", "r9", "r10", "r11", "r12"][..],
+    for (register_names, displacement) in [
+        (&["rax", "rcx", "rdx"][..], 0i64),
+        (&["r13", "r14", "r15"], 0x1000),
     ] {
-        let ops = views(p, names);
-        let key = k(Family::CopyBytes);
-        let enc = encode_x86_64_selected_form(p, Kind::CopyBytes, key, &ops).unwrap();
-        check_size(key, enc.bytes().len(), &format!("CopyBytes {names:?}"));
+        let byte_offset = displacement as i32;
+        for form in [
+            form!(Load8Indexed),
+            form!(Load16Indexed),
+            form!(Load32Indexed),
+            form!(Load64Indexed),
+        ] {
+            check_mem(form, register_names, 0);
+        }
+        for (byte_size, signed, family) in [
+            (1, false, Family::LoadIndexed8),
+            (2, true, Family::LoadIndexed16),
+            (4, false, Family::LoadIndexed32),
+            (8, false, Family::LoadIndexed64),
+        ] {
+            check_mem(
+                Form(
+                    Kind::LoadIndexed {
+                        byte_offset,
+                        byte_size,
+                        scale: byte_size,
+                        signed,
+                    },
+                    family,
+                ),
+                register_names,
+                displacement,
+            );
+            check_mem(
+                form!(StoreIndexed {
+                    byte_offset,
+                    byte_size,
+                    scale: byte_size
+                }),
+                register_names,
+                displacement,
+            );
+        }
     }
 
-    for names in [&["rax", "rcx", "rdx"][..], &["r8", "r9", "r10"][..]] {
-        let ops = views(p, names);
-        let key = k(Family::ZeroBytes);
-        let enc = encode_x86_64_selected_form(p, Kind::ZeroBytes, key, &ops).unwrap();
-        check_size(key, enc.bytes().len(), &format!("ZeroBytes {names:?}"));
+    for (form, register_sets) in [
+        (
+            form!(CompareByteSequences),
+            [
+                &["rax", "rcx", "rdx", "rsi", "rdi", "rbx", "rbp", "r8"][..],
+                &["r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+            ],
+        ),
+        (
+            form!(CopyBytes),
+            [
+                &["rax", "rcx", "rdx", "rsi", "rdi"][..],
+                &["r8", "r9", "r10", "r11", "r12"],
+            ],
+        ),
+        (
+            form!(ZeroBytes),
+            [&["rax", "rcx", "rdx"][..], &["r8", "r9", "r10"]],
+        ),
+    ] {
+        for register_names in register_sets {
+            let encoded = form.encode(register_names).unwrap();
+            check_size(
+                form.1,
+                encoded.bytes().len(),
+                &format!("{:?} {register_names:?}", form.0),
+            );
+        }
     }
 }
 
 #[test]
 fn wave_z2_simd_reg_ops_encode_validate_and_fit_max_bytes() {
-    use selected_instructions::{PackedFloatReduceOp as FR, PackedIntReduceOp as IR};
-    let p = phys();
-
-    let check = |kind: Kind, family: Family, names: &[&str]| {
-        let enc = enc_ok(p, kind, family, names);
-        assert!(!enc.bytes().is_empty(), "{kind:?} {names:?}");
+    use selected_instructions::{
+        PackedFloatReduceOp as FloatReduce, PackedIntReduceOp as IntReduce,
     };
 
-    for names in [
-        &["xmm1", "xmm2", "xmm0"][..],
-        &["xmm14", "xmm15", "xmm13"][..],
-    ] {
-        check(
-            Kind::PackedCmpGeU16x8Reg,
-            Family::PackedCmpGeU16x8Reg,
-            names,
+    let check = |form: Form, register_names: &[&str]| {
+        let encoded = form.check_roundtrip(register_names);
+        assert!(
+            !encoded.bytes().is_empty(),
+            "{:?} {register_names:?}",
+            form.0
         );
-        check(
-            Kind::PackedCmpGtU16x8Reg,
-            Family::PackedCmpGtU16x8Reg,
-            names,
-        );
-        check(
-            Kind::PackedSubHalvingU16x8Reg,
-            Family::PackedSubHalvingU16x8Reg,
-            names,
-        );
-        check(
-            Kind::PackedShiftLanesI16x8Reg,
-            Family::PackedShiftLanesI16x8Reg,
-            names,
-        );
-        check(
-            Kind::PackedShiftLanesU16x8Reg,
-            Family::PackedShiftLanesU16x8Reg,
-            names,
-        );
-    }
+    };
 
-    for names in [&["xmm1", "xmm0"][..], &["xmm14", "xmm15"][..]] {
-        check(
-            Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 4 },
-            Family::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
-            names,
-        );
-        check(Kind::PackedAbsF32x4Reg, Family::PackedAbsF32x4Reg, names);
-        check(Kind::PackedAbsF64x2Reg, Family::PackedAbsF64x2Reg, names);
-        check(Kind::PackedNegF64x2Reg, Family::PackedNegF64x2Reg, names);
-        for op in [
-            FR::SumF32x4,
-            FR::MinF32x4,
-            FR::MaxF32x4,
-            FR::SumF64x2,
-            FR::MinF64x2,
-            FR::MaxF64x2,
+    for register_names in [&["xmm1", "xmm2", "xmm0"][..], &["xmm14", "xmm15", "xmm13"]] {
+        for form in [
+            form!(PackedCmpGeU16x8Reg),
+            form!(PackedCmpGtU16x8Reg),
+            form!(PackedSubHalvingU16x8Reg),
+            form!(PackedShiftLanesI16x8Reg),
+            form!(PackedShiftLanesU16x8Reg),
         ] {
-            check(
-                Kind::PackedReduceFloatReg { op },
-                Family::PackedReduceFloatReg,
-                names,
-            );
+            check(form, register_names);
         }
     }
 
-    for names in [&["xmm1", "rax"][..], &["xmm15", "r12"][..]] {
-        for op in [
-            IR::AddU8x16,
-            IR::MinU8x16,
-            IR::MaxU8x16,
-            IR::AddI16x8,
-            IR::MinI16x8,
-            IR::MaxI16x8,
-            IR::MinU16x8,
-            IR::MaxU16x8,
-            IR::AddI32x4,
-            IR::MinI32x4,
-            IR::MaxI32x4,
-            IR::MinU32x4,
-            IR::MaxU32x4,
+    for register_names in [&["xmm1", "xmm0"][..], &["xmm14", "xmm15"]] {
+        for form in [
+            form!(PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 4 }),
+            form!(PackedAbsF32x4Reg),
+            form!(PackedAbsF64x2Reg),
+            form!(PackedNegF64x2Reg),
         ] {
-            check(
-                Kind::PackedReduceIntReg { op },
-                Family::PackedReduceIntReg,
-                names,
-            );
+            check(form, register_names);
+        }
+        for op in [
+            FloatReduce::SumF32x4,
+            FloatReduce::MinF32x4,
+            FloatReduce::MaxF32x4,
+            FloatReduce::SumF64x2,
+            FloatReduce::MinF64x2,
+            FloatReduce::MaxF64x2,
+        ] {
+            check(form!(PackedReduceFloatReg { op }), register_names);
+        }
+    }
+
+    for register_names in [&["xmm1", "rax"][..], &["xmm15", "r12"]] {
+        for op in [
+            IntReduce::AddU8x16,
+            IntReduce::MinU8x16,
+            IntReduce::MaxU8x16,
+            IntReduce::AddI16x8,
+            IntReduce::MinI16x8,
+            IntReduce::MaxI16x8,
+            IntReduce::MinU16x8,
+            IntReduce::MaxU16x8,
+            IntReduce::AddI32x4,
+            IntReduce::MinI32x4,
+            IntReduce::MaxI32x4,
+            IntReduce::MinU32x4,
+            IntReduce::MaxU32x4,
+        ] {
+            check(form!(PackedReduceIntReg { op }), register_names);
         }
     }
 }
 
 #[test]
 fn prefetch_encodes_both_localities_and_extended_base() {
-    let physical = phys();
-    let alternative = k(Family::PrefetchRead);
     for (streaming, base, expected) in [
         (false, "rax", &[0x0f, 0x18, 0x08][..]),
         (true, "r13", &[0x41, 0x0f, 0x18, 0x45, 0x00]),
     ] {
-        let kind = Kind::RegisterAccess {
-            operation: RegisterOperation::PrefetchRead { streaming },
-        };
-        let operands = views(physical, &[base]);
-        let encoded = encode_x86_64_selected_form(physical, kind, alternative, &operands).unwrap();
-        assert_eq!(encoded.bytes(), expected);
-        validate_x86_64_selected_form_encoding(physical, kind, alternative, &operands, expected)
-            .unwrap();
+        Form(
+            Kind::RegisterAccess {
+                operation: RegisterOperation::PrefetchRead { streaming },
+            },
+            Family::PrefetchRead,
+        )
+        .check_bytes(&[base], expected);
     }
 }
 
 #[test]
 fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
-    let physical = phys();
-    let kind = Kind::StreamingCopy;
-    let alternative = k(Family::StreamingCopy);
-    let operands = views(physical, &["rax", "rcx", "rdx", "r8", "r9"]);
-    let encoded = encode_x86_64_selected_form(physical, kind, alternative, &operands).unwrap();
-    let expected_clobbers =
-        register_model::sorted_units(["condition_flags", "xmm0", "xmm1"].into_iter().flat_map(
-            |name| {
-                physical
-                    .model()
-                    .view_named(name)
-                    .unwrap()
-                    .units
-                    .iter()
-                    .copied()
-            },
-        ));
+    let register_model = physical_register_model();
+    let operands = &["rax", "rcx", "rdx", "r8", "r9"];
+    let encoded = form!(StreamingCopy).check_roundtrip(operands);
+    let view_units = |name| {
+        register_model
+            .model()
+            .view_named(name)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+    };
+    let expected_clobbers = register_model::sorted_units(
+        ["condition_flags", "xmm0", "xmm1"]
+            .into_iter()
+            .flat_map(view_units),
+    );
     assert_eq!(
         encoded.footprint().encoded.implicit_unit_clobbers,
         expected_clobbers
@@ -3481,41 +2851,25 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
         "StreamingCopy must not emit VEX/AVX bytes: {:02x?}",
         encoded.bytes()
     );
-    let scalar_copy =
-        encode_x86_64_selected_form(physical, Kind::CopyBytes, k(Family::CopyBytes), &operands)
-            .unwrap();
+    let scalar_copy = form!(CopyBytes).encode(operands).unwrap();
     assert!(
         encoded.bytes().ends_with(scalar_copy.bytes()),
         "StreamingCopy fallback must match baseline scalar CopyBytes"
     );
     // Contrast with VectorCopyBytes (selected only when AVX2 is guaranteed):
     // it emits 3-byte VEX (0xc4) vmovdqu ymm0 and clobbers ymm0.
-    let vector_copy = encode_x86_64_selected_form(
-        physical,
-        Kind::VectorCopyBytes,
-        k(Family::VectorCopyBytes),
-        &operands,
-    )
-    .unwrap();
+    let vector_copy = form!(VectorCopyBytes).encode(operands).unwrap();
     assert!(
         vector_copy.bytes().contains(&0xc4),
         "VectorCopyBytes must emit VEX/AVX bytes"
     );
-    assert!(
-        physical
-            .model()
-            .view_named("ymm0")
-            .unwrap()
-            .units
-            .iter()
-            .all(|unit| {
-                vector_copy
-                    .footprint()
-                    .encoded
-                    .implicit_unit_clobbers
-                    .contains(unit)
-            })
-    );
+    assert!(view_units("ymm0").all(|unit| {
+        vector_copy
+            .footprint()
+            .encoded
+            .implicit_unit_clobbers
+            .contains(&unit)
+    }));
     for bytes in [
         &[0x40, 0xf6, 0xc1, 15][..],
         &[0x40, 0xf6, 0xc1, 31],
@@ -3529,21 +2883,9 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
                 .any(|window| window == bytes)
         );
     }
-    let ymm0_upper_units: Vec<_> = physical
-        .model()
-        .view_named("ymm0")
-        .unwrap()
-        .units
-        .iter()
-        .copied()
-        .filter(|unit| {
-            !physical
-                .model()
-                .view_named("xmm0")
-                .unwrap()
-                .units
-                .contains(unit)
-        })
+    let xmm0_units: Vec<_> = view_units("xmm0").collect();
+    let ymm0_upper_units: Vec<_> = view_units("ymm0")
+        .filter(|unit| !xmm0_units.contains(unit))
         .collect();
     assert!(!ymm0_upper_units.is_empty());
     for register_names in [
@@ -3551,16 +2893,8 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
         ["r12", "r13", "r14", "r15", "rbx"],
         ["rbp", "r11", "rdi", "rsi", "r10"],
     ] {
-        let case_operands = views(physical, &register_names);
-        let case_encoded =
-            encode_x86_64_selected_form(physical, kind, alternative, &case_operands).unwrap();
-        let case_scalar = encode_x86_64_selected_form(
-            physical,
-            Kind::CopyBytes,
-            k(Family::CopyBytes),
-            &case_operands,
-        )
-        .unwrap();
+        let case_encoded = form!(StreamingCopy).encode(&register_names).unwrap();
+        let case_scalar = form!(CopyBytes).encode(&register_names).unwrap();
         assert!(
             (138..=150).contains(&case_encoded.bytes().len()),
             "StreamingCopy length {} outside declared 138..=150 for {register_names:?}",
@@ -3581,56 +2915,41 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
             "StreamingCopy must not clobber upper ymm0 for {register_names:?}"
         );
     }
-    assert_eq!(
-        validate_x86_64_selected_form_encoding(
-            physical,
-            kind,
-            alternative,
-            &operands,
-            encoded.bytes()
-        )
-        .unwrap(),
-        encoded
-    );
 }
 
 #[test]
 fn high_multiply_preserves_both_results() {
-    let physical = phys();
-    for (kind, family, opcode) in [
-        (Kind::MultiplyHighU64, Family::MultiplyHighU64, 0xe1),
-        (Kind::MultiplyHighI64, Family::MultiplyHighI64, 0xe9),
+    for (form, opcode) in [
+        (form!(MultiplyHighU64), 0xe1),
+        (form!(MultiplyHighI64), 0xe9),
     ] {
-        let key = Key { family, variant: 0 };
-        let operands = views(physical, &["rax", "rcx", "rax", "rdx"]);
-
-        let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
-        assert_eq!(encoding.bytes(), [0x48, 0xf7, opcode]);
-        assert_every_bit_flip_rejected(encoding.bytes(), |bytes| {
-            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes).is_err()
-        });
+        form.check_bits(&["rax", "rcx", "rax", "rdx"], &[0x48, 0xf7, opcode]);
     }
 }
 
 #[test]
 fn hosted_exit_omits_only_the_edi_identity_copy() {
-    let physical = phys();
+    let register_model = physical_register_model();
     let kind = Kind::HostedExitProcessI32;
-    let key = k(Family::HostedExitProcessI32);
+    let key = machine_alternative_key(Family::HostedExitProcessI32);
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_x64()] {
-        let operands = views(physical, &["rdi"]);
+        let operands = register_view_ids(register_model, &["rdi"]);
         let encoded = hosted_exit_process::encode_x86_64_selected_hosted_exit_process_form(
-            target, physical, kind, key, &operands,
+            target,
+            register_model,
+            kind,
+            key,
+            &operands,
         )
         .unwrap();
         assert_eq!(encoded.bytes().len(), 9);
         let validate = |register, bytes: &[u8]| {
             hosted_exit_process::validate_x86_64_selected_hosted_exit_process_form(
                 target,
-                physical,
+                register_model,
                 kind,
                 key,
-                &views(physical, &[register]),
+                &register_view_ids(register_model, &[register]),
                 bytes,
             )
         };
@@ -3645,7 +2964,6 @@ fn hosted_exit_omits_only_the_edi_identity_copy() {
 #[test]
 fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
     use selected_instructions::MachineSizeKnowledge;
-    let p = phys();
     let bank_combos: [&[&str]; 4] = [
         &["rax", "rcx", "rdx", "rsi"],
         &["r12", "r13", "r14", "r15"],
@@ -3654,20 +2972,18 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
     ];
     let mut mismatches = Vec::new();
     let mut check_float =
-        |label: String, kind, family, arity: usize, declared: MachineSizeKnowledge| {
+        |label: String, form: Form, arity: usize, declared: MachineSizeKnowledge| {
             for combo in bank_combos {
                 let names = &combo[..arity];
-                let enc =
-                    encode_x86_64_selected_form(p, kind, k(family), &views(p, names)).unwrap();
-                let actual = enc.bytes().len() as u16;
-                let ok = match declared {
+                let actual = form.encode(names).unwrap().bytes().len() as u16;
+                let matches_declared = match declared {
                     MachineSizeKnowledge::ExactBytes(expected) => actual == expected,
                     MachineSizeKnowledge::EncoderResolved {
                         minimum_bytes,
                         maximum_bytes,
                     } => actual >= minimum_bytes && maximum_bytes.is_none_or(|max| actual <= max),
                 };
-                if !ok {
+                if !matches_declared {
                     mismatches.push(format!(
                         "{label} combo={names:?} actual={actual} declared={declared:?}"
                     ));
@@ -3677,8 +2993,10 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
     for form in IeeeFloatArithmeticForm::ALL {
         check_float(
             format!("form={form:?}"),
-            Kind::NearestIeeeFloatArithmetic { form },
-            Family::NearestIeeeFloatArithmetic(form),
+            Form(
+                Kind::NearestIeeeFloatArithmetic { form },
+                Family::NearestIeeeFloatArithmetic(form),
+            ),
             form.operand_count() + 1,
             target_x86_64::float_sizes::ieee_float_arithmetic_size(form),
         );
@@ -3686,21 +3004,19 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
     for form in FloatResultPolicyForm::ALL {
         check_float(
             format!("policy={form:?}"),
-            Kind::FloatResultPolicy { form },
-            Family::FloatResultPolicy(form),
+            Form(
+                Kind::FloatResultPolicy { form },
+                Family::FloatResultPolicy(form),
+            ),
             form.operand_count() + 1,
             target_x86_64::float_sizes::float_result_policy_size(form),
         );
     }
     assert!(
         mismatches.is_empty(),
-        "x86-64 float size declaration mismatches ({}):
-{}",
+        "x86-64 float size declaration mismatches ({}):\n{}",
         mismatches.len(),
-        mismatches.join(
-            "
-"
-        )
+        mismatches.join("\n")
     );
 }
 
@@ -3720,18 +3036,17 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
         while pc < bytes.len() {
             steps += 1;
             assert!(steps <= 32, "non-terminating predicate sequence");
-            let b0 = bytes[pc];
-            if b0 == 0xc5 {
-                // 2-byte VEX: [c5, RvvvvLpp, opcode, modrm, (imm8)]
-                let v1 = bytes[pc + 1];
-                let r_bit = ((v1 >> 7) ^ 1) as usize;
-                let vvvv = ((!v1 >> 3) & 0xf) as usize;
-                let pp = v1 & 3;
-                let op = bytes[pc + 2];
+            let first = bytes[pc];
+            if first == 0xc5 {
+                let vex_byte = bytes[pc + 1];
+                let r_bit = ((vex_byte >> 7) ^ 1) as usize;
+                let vvvv = ((!vex_byte >> 3) & 0xf) as usize;
+                let pp = vex_byte & 3;
+                let opcode = bytes[pc + 2];
                 let modrm = bytes[pc + 3];
                 let reg = (r_bit << 3) | (((modrm >> 3) & 7) as usize);
                 let rm = (modrm & 7) as usize;
-                match (pp, op) {
+                match (pp, opcode) {
                     (1, 0x6e) => {
                         xmm[reg] = u64::from(gpr[rm] as u32);
                         pc += 4;
@@ -3741,73 +3056,59 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
                         pc += 4;
                     }
                     (1, 0x72) if ((modrm >> 3) & 7) == 2 => {
-                        let count = bytes[pc + 4];
-                        xmm[vvvv] = u64::from((xmm[rm] as u32) >> count);
+                        xmm[vvvv] = u64::from((xmm[rm] as u32) >> bytes[pc + 4]);
                         pc += 5;
                     }
                     (1, 0x73) if ((modrm >> 3) & 7) == 2 => {
-                        let count = bytes[pc + 4];
-                        xmm[vvvv] = xmm[rm] >> count;
+                        xmm[vvvv] = xmm[rm] >> bytes[pc + 4];
                         pc += 5;
                     }
                     (2, 0xc2) => {
-                        let pred = bytes[pc + 4];
-                        assert_eq!(pred, 3, "expected UNORD predicate");
-                        let a = f32::from_bits(xmm[vvvv] as u32);
-                        let b = f32::from_bits(xmm[rm] as u32);
-                        xmm[reg] = if a.is_nan() || b.is_nan() {
-                            u64::from(u32::MAX)
-                        } else {
-                            0
-                        };
+                        assert_eq!(bytes[pc + 4], 3, "expected UNORD predicate");
+                        let unordered = f32::from_bits(xmm[vvvv] as u32).is_nan()
+                            || f32::from_bits(xmm[rm] as u32).is_nan();
+                        xmm[reg] = if unordered { u64::from(u32::MAX) } else { 0 };
                         pc += 5;
                     }
                     (3, 0xc2) => {
-                        let pred = bytes[pc + 4];
-                        assert_eq!(pred, 3, "expected UNORD predicate");
-                        let a = f64::from_bits(xmm[vvvv]);
-                        let b = f64::from_bits(xmm[rm]);
-                        xmm[reg] = if a.is_nan() || b.is_nan() {
-                            u64::MAX
-                        } else {
-                            0
-                        };
+                        assert_eq!(bytes[pc + 4], 3, "expected UNORD predicate");
+                        let unordered =
+                            f64::from_bits(xmm[vvvv]).is_nan() || f64::from_bits(xmm[rm]).is_nan();
+                        xmm[reg] = if unordered { u64::MAX } else { 0 };
                         pc += 5;
                     }
-                    _ => panic!("unexpected 2-byte VEX pp={pp} op={op:#x}"),
+                    _ => panic!("unexpected 2-byte VEX pp={pp} op={opcode:#x}"),
                 }
-            } else if b0 == 0xc4 {
-                // 3-byte VEX: vmovd/vmovq with W=1 or r8..r15
-                let v1 = bytes[pc + 1];
-                let v2 = bytes[pc + 2];
-                let r_bit = ((v1 >> 7) ^ 1) as usize;
-                let b_bit = ((v1 >> 5) & 1 ^ 1) as usize;
-                let w = (v2 >> 7) != 0;
-                let op = bytes[pc + 3];
+            } else if first == 0xc4 {
+                let vex1 = bytes[pc + 1];
+                let vex2 = bytes[pc + 2];
+                let r_bit = ((vex1 >> 7) ^ 1) as usize;
+                let b_bit = ((vex1 >> 5) & 1 ^ 1) as usize;
+                let wide = (vex2 >> 7) != 0;
+                let opcode = bytes[pc + 3];
                 let modrm = bytes[pc + 4];
                 let reg = (r_bit << 3) | (((modrm >> 3) & 7) as usize);
                 let rm = (b_bit << 3) | ((modrm & 7) as usize);
-                match op {
+                match opcode {
                     0x6e => {
-                        xmm[reg] = if w {
+                        xmm[reg] = if wide {
                             gpr[rm]
                         } else {
                             u64::from(gpr[rm] as u32)
-                        };
-                        pc += 5;
+                        }
                     }
                     0x7e => {
-                        gpr[rm] = if w {
+                        gpr[rm] = if wide {
                             xmm[reg]
                         } else {
                             u64::from(xmm[reg] as u32)
-                        };
-                        pc += 5;
+                        }
                     }
-                    _ => panic!("unexpected 3-byte VEX op={op:#x}"),
+                    _ => panic!("unexpected 3-byte VEX op={opcode:#x}"),
                 }
-            } else if (b0 & 0xf0) == 0x70 {
-                let cc = b0 & 0xf;
+                pc += 5;
+            } else if (first & 0xf0) == 0x70 {
+                let cc = first & 0xf;
                 let disp = bytes[pc + 1] as i8;
                 let taken = match cc {
                     4 => zf,
@@ -3820,16 +3121,16 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
                     pc = (pc as isize + disp as isize) as usize;
                 }
             } else {
-                let (rex, op_idx) = if (b0 & 0xf0) == 0x40 {
-                    (Some(b0), pc + 1)
+                let (rex, op_idx) = if (first & 0xf0) == 0x40 {
+                    (Some(first), pc + 1)
                 } else {
                     (None, pc)
                 };
-                let rex_w = rex.is_some_and(|r| (r & 8) != 0);
-                let rex_r = rex.map_or(0, |r| ((r >> 2) & 1) as usize);
-                let rex_b = rex.map_or(0, |r| (r & 1) as usize);
-                let op = bytes[op_idx];
-                match op {
+                let rex_w = rex.is_some_and(|prefix| (prefix & 8) != 0);
+                let rex_r = rex.map_or(0, |prefix| ((prefix >> 2) & 1) as usize);
+                let rex_b = rex.map_or(0, |prefix| (prefix & 1) as usize);
+                let opcode = bytes[op_idx];
+                match opcode {
                     0x89 => {
                         let modrm = bytes[op_idx + 1];
                         let reg = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
@@ -3845,101 +3146,90 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
                         let modrm = bytes[op_idx + 1];
                         let ext = (modrm >> 3) & 7;
                         let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                        let count = bytes[op_idx + 2];
+                        let count = u32::from(bytes[op_idx + 2]);
                         match (rex_w, ext) {
                             (false, 4) => {
-                                let v = (gpr[rm] as u32).wrapping_shl(u32::from(count));
-                                gpr[rm] = u64::from(v);
-                                zf = v == 0;
+                                let shifted = (gpr[rm] as u32).wrapping_shl(count);
+                                gpr[rm] = u64::from(shifted);
+                                zf = shifted == 0;
                             }
                             (false, 5) => {
-                                let v = (gpr[rm] as u32).wrapping_shr(u32::from(count));
-                                gpr[rm] = u64::from(v);
-                                zf = v == 0;
+                                let shifted = (gpr[rm] as u32).wrapping_shr(count);
+                                gpr[rm] = u64::from(shifted);
+                                zf = shifted == 0;
                             }
                             (true, 4) => {
-                                let v = gpr[rm].wrapping_shl(u32::from(count));
-                                gpr[rm] = v;
-                                zf = v == 0;
+                                gpr[rm] = gpr[rm].wrapping_shl(count);
+                                zf = gpr[rm] == 0;
                             }
                             (true, 5) => {
-                                let v = gpr[rm].wrapping_shr(u32::from(count));
-                                gpr[rm] = v;
-                                zf = v == 0;
+                                gpr[rm] = gpr[rm].wrapping_shr(count);
+                                zf = gpr[rm] == 0;
                             }
-                            (true, 1) => {
-                                gpr[rm] = gpr[rm].rotate_right(u32::from(count));
-                            }
+                            (true, 1) => gpr[rm] = gpr[rm].rotate_right(count),
                             _ => panic!("unexpected c1 shift rex_w={rex_w} ext={ext}"),
                         }
                         pc = op_idx + 3;
                     }
                     0x83 => {
                         let modrm = bytes[op_idx + 1];
-                        let ext = (modrm >> 3) & 7;
+                        assert_eq!((modrm >> 3) & 7, 5);
+                        assert!(!rex_w);
                         let rm = (rex_b << 3) | ((modrm & 7) as usize);
                         let imm = bytes[op_idx + 2] as i8 as i32 as u32;
-                        assert_eq!(ext, 5);
-                        assert!(!rex_w);
-                        let a = gpr[rm] as u32;
-                        let (res, borrow) = a.overflowing_sub(imm);
-                        gpr[rm] = u64::from(res);
-                        zf = res == 0;
+                        let (result, borrow) = (gpr[rm] as u32).overflowing_sub(imm);
+                        gpr[rm] = u64::from(result);
+                        zf = result == 0;
                         cf = borrow;
                         pc = op_idx + 3;
                     }
                     0x81 => {
                         let modrm = bytes[op_idx + 1];
-                        let ext = (modrm >> 3) & 7;
+                        assert_eq!((modrm >> 3) & 7, 7);
                         let rm = (rex_b << 3) | ((modrm & 7) as usize);
                         let imm =
                             u32::from_le_bytes(bytes[op_idx + 2..op_idx + 6].try_into().unwrap());
-                        assert_eq!(ext, 7);
-                        if rex_w {
-                            let imm64 = imm as i32 as i64 as u64;
-                            let (res, borrow) = gpr[rm].overflowing_sub(imm64);
-                            zf = res == 0;
-                            cf = borrow;
+                        let (is_zero, borrow) = if rex_w {
+                            let (result, borrow) =
+                                gpr[rm].overflowing_sub(imm as i32 as i64 as u64);
+                            (result == 0, borrow)
                         } else {
-                            let (res, borrow) = (gpr[rm] as u32).overflowing_sub(imm);
-                            zf = res == 0;
-                            cf = borrow;
-                        }
+                            let (result, borrow) = (gpr[rm] as u32).overflowing_sub(imm);
+                            (result == 0, borrow)
+                        };
+                        zf = is_zero;
+                        cf = borrow;
                         pc = op_idx + 6;
                     }
                     0x0f => {
                         let op2 = bytes[op_idx + 1];
                         let modrm = bytes[op_idx + 2];
+                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
                         if (op2 & 0xf0) == 0x90 {
                             assert!(rex.is_some(), "setcc must emit REX for uniform 8-bit regs");
-                            let cc = op2 & 0xf;
-                            let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                            let cond = match cc {
+                            let cond = match op2 & 0xf {
                                 2 => cf,
                                 4 => zf,
                                 5 => !zf,
-                                _ => panic!("unexpected setcc cc={cc}"),
+                                other => panic!("unexpected setcc cc={other}"),
                             };
                             gpr[rm] = (gpr[rm] & !0xff) | u64::from(cond);
-                            pc = op_idx + 3;
                         } else if op2 == 0xb6 {
                             assert!(rex.is_some(), "movzx must emit REX for uniform 8-bit regs");
                             let reg = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
-                            let rm = (rex_b << 3) | ((modrm & 7) as usize);
                             gpr[reg] = gpr[rm] & 0xff;
-                            pc = op_idx + 3;
                         } else {
                             panic!("unexpected 0f op2={op2:#x}");
                         }
+                        pc = op_idx + 3;
                     }
-                    _ => panic!("unexpected opcode {op:#x} at pc={pc}"),
+                    _ => panic!("unexpected opcode {opcode:#x} at pc={pc}"),
                 }
             }
         }
         gpr[dst_reg]
     }
 
-    let p = phys();
     let reg_pairs: &[(&str, usize, &str, usize)] = &[
         ("rax", 0, "rcx", 1),
         ("rax", 0, "rsi", 6),
@@ -3951,133 +3241,104 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
         ("rax", 0, "r13", 13),
         ("r12", 12, "rsi", 6),
     ];
-    let f32_cases: &[(u32, f32)] = &[
-        (0x0000_0000, 0.0),
-        (0x8000_0000, -0.0),
-        (0x0000_0001, f32::from_bits(0x0000_0001)),
-        (0x007f_ffff, f32::from_bits(0x007f_ffff)),
-        (0x8000_0001, f32::from_bits(0x8000_0001)),
-        (0x807f_ffff, f32::from_bits(0x807f_ffff)),
-        (0x0080_0000, f32::MIN_POSITIVE),
-        (0x3f80_0000, 1.0),
-        (0x7f7f_ffff, f32::MAX),
-        (0x8080_0000, -f32::MIN_POSITIVE),
-        (0xff7f_ffff, f32::MIN),
-        (0x7f80_0000, f32::INFINITY),
-        (0xff80_0000, f32::NEG_INFINITY),
-        (0x7f80_0001, f32::from_bits(0x7f80_0001)),
-        (0x7fc0_0000, f32::NAN),
-        (0xffff_ffff, f32::from_bits(0xffff_ffff)),
+    let f32_bits_cases: &[u32] = &[
+        0x0000_0000,
+        0x8000_0000,
+        0x0000_0001,
+        0x007f_ffff,
+        0x8000_0001,
+        0x807f_ffff,
+        0x0080_0000,
+        0x3f80_0000,
+        0x7f7f_ffff,
+        0x8080_0000,
+        0xff7f_ffff,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7f80_0001,
+        0x7fc0_0000,
+        0xffff_ffff,
     ];
-    let f64_cases: &[(u64, f64)] = &[
-        (0x0000_0000_0000_0000, 0.0),
-        (0x8000_0000_0000_0000, -0.0),
-        (0x0000_0000_0000_0001, f64::from_bits(1)),
-        (0x000f_ffff_ffff_ffff, f64::from_bits(0x000f_ffff_ffff_ffff)),
-        (0x8000_0000_0000_0001, f64::from_bits(0x8000_0000_0000_0001)),
-        (0x800f_ffff_ffff_ffff, f64::from_bits(0x800f_ffff_ffff_ffff)),
-        (0x0010_0000_0000_0000, f64::MIN_POSITIVE),
-        (0x3ff0_0000_0000_0000, 1.0),
-        (0x7fef_ffff_ffff_ffff, f64::MAX),
-        (0x8010_0000_0000_0000, -f64::MIN_POSITIVE),
-        (0xffef_ffff_ffff_ffff, f64::MIN),
-        (0x7ff0_0000_0000_0000, f64::INFINITY),
-        (0xfff0_0000_0000_0000, f64::NEG_INFINITY),
-        (0x7ff0_0000_0000_0001, f64::from_bits(0x7ff0_0000_0000_0001)),
-        (0x7ff8_0000_0000_0000, f64::NAN),
-        (0xffff_ffff_ffff_ffff, f64::from_bits(0xffff_ffff_ffff_ffff)),
+    let f64_bits_cases: &[u64] = &[
+        0x0000_0000_0000_0000,
+        0x8000_0000_0000_0000,
+        0x0000_0000_0000_0001,
+        0x000f_ffff_ffff_ffff,
+        0x8000_0000_0000_0001,
+        0x800f_ffff_ffff_ffff,
+        0x0010_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x8010_0000_0000_0000,
+        0xffef_ffff_ffff_ffff,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0x7ff8_0000_0000_0000,
+        0xffff_ffff_ffff_ffff,
     ];
-    let preds = [
+    let predicates = [
         Op::IsNan,
         Op::IsInfinite,
         Op::IsFinite,
         Op::IsNormal,
         Op::IsSubnormal,
     ];
-    let eval_pred = |op, flags: (bool, bool, bool, bool, bool)| -> u64 {
-        u64::from(match op {
-            Op::IsNan => flags.0,
-            Op::IsInfinite => flags.1,
-            Op::IsFinite => flags.2,
-            Op::IsNormal => flags.3,
-            Op::IsSubnormal => flags.4,
-            Op::DirectedBinary { .. }
-            | Op::DirectedSquareRoot { .. }
-            | Op::DirectedFusedMultiplyAdd { .. }
-            | Op::Add
-            | Op::Subtract
-            | Op::Multiply
-            | Op::Divide
-            | Op::Minimum
-            | Op::Maximum
-            | Op::Negate
-            | Op::SquareRoot
-            | Op::ConvertFormat
-            | Op::FromInteger(_)
-            | Op::TruncateToInteger { .. }
-            | Op::MultiplyThenAdd
-            | Op::FusedMultiplyAdd
-            | Op::Classify
-            | Op::Compare(_) => panic!("non-predicate float op {op:?}"),
+    let f32_samples: Vec<(u64, [bool; 5])> = f32_bits_cases
+        .iter()
+        .map(|&bits| {
+            let value = f32::from_bits(bits);
+            // Dirty upper 32 bits must be ignored for binary32 predicates.
+            (
+                0xABCD_EF01_0000_0000 | u64::from(bits),
+                [
+                    value.is_nan(),
+                    value.is_infinite(),
+                    value.is_finite(),
+                    value.is_normal(),
+                    value.is_subnormal(),
+                ],
+            )
         })
-    };
-    for op in preds {
-        for &(src_name, src_id, dst_name, dst_id) in reg_pairs {
-            let ops = views(p, &[src_name, dst_name]);
-            let enc_pred = |format| {
-                let form = IeeeFloatArithmeticForm {
-                    format,
-                    operation: op,
-                };
-                encode_x86_64_selected_form(
-                    p,
+        .collect();
+    let f64_samples: Vec<(u64, [bool; 5])> = f64_bits_cases
+        .iter()
+        .map(|&bits| {
+            let value = f64::from_bits(bits);
+            (
+                bits,
+                [
+                    value.is_nan(),
+                    value.is_infinite(),
+                    value.is_finite(),
+                    value.is_normal(),
+                    value.is_subnormal(),
+                ],
+            )
+        })
+        .collect();
+    for (predicate_index, operation) in predicates.into_iter().enumerate() {
+        for &(source_name, source_id, destination_name, destination_id) in reg_pairs {
+            for (format, samples) in [
+                (Fmt::Binary32, f32_samples.as_slice()),
+                (Fmt::Binary64, f64_samples.as_slice()),
+            ] {
+                let form = IeeeFloatArithmeticForm { format, operation };
+                let encoded = Form(
                     Kind::NearestIeeeFloatArithmetic { form },
-                    k(Family::NearestIeeeFloatArithmetic(form)),
-                    &ops,
+                    Family::NearestIeeeFloatArithmetic(form),
                 )
-                .unwrap()
-            };
-            let f32_enc = enc_pred(Fmt::Binary32);
-            for &(bits, val) in f32_cases {
-                let expected = eval_pred(
-                    op,
-                    (
-                        val.is_nan(),
-                        val.is_infinite(),
-                        val.is_finite(),
-                        val.is_normal(),
-                        val.is_subnormal(),
-                    ),
-                );
-                // Dirty upper 32 bits must be ignored for binary32 predicates.
-                let actual = run_x64_predicate(
-                    f32_enc.bytes(),
-                    src_id,
-                    0xABCD_EF01_0000_0000 | u64::from(bits),
-                    dst_id,
-                );
-                assert_eq!(
-                    actual, expected,
-                    "f32 {op:?} ({src_name}->{dst_name}) bits={bits:#010x}"
-                );
-            }
-            let f64_enc = enc_pred(Fmt::Binary64);
-            for &(bits, val) in f64_cases {
-                let expected = eval_pred(
-                    op,
-                    (
-                        val.is_nan(),
-                        val.is_infinite(),
-                        val.is_finite(),
-                        val.is_normal(),
-                        val.is_subnormal(),
-                    ),
-                );
-                let actual = run_x64_predicate(f64_enc.bytes(), src_id, bits, dst_id);
-                assert_eq!(
-                    actual, expected,
-                    "f64 {op:?} ({src_name}->{dst_name}) bits={bits:#018x}"
-                );
+                .encode(&[source_name, destination_name])
+                .unwrap();
+                for &(input_bits, flags) in samples {
+                    let actual =
+                        run_x64_predicate(encoded.bytes(), source_id, input_bits, destination_id);
+                    assert_eq!(
+                        actual,
+                        u64::from(flags[predicate_index]),
+                        "{format:?} {operation:?} ({source_name}->{destination_name}) bits={input_bits:#018x}"
+                    );
+                }
             }
         }
     }
@@ -4165,14 +3426,7 @@ fn run_baseline_bit_count(
 
 #[test]
 fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
-    let p = phys();
-    let constraints = crate::validate_x86_64_register_constraint_catalog(
-        crate::x86_64_register_constraint_catalog(p),
-        p,
-    )
-    .unwrap();
-    let catalog =
-        crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let catalog = linux_machine_effect_catalog();
     let mut inputs = vec![
         0,
         1,
@@ -4186,65 +3440,17 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
         0x0000_0001_0000_0000,
     ];
     inputs.extend((0..64).map(|bit| 1_u64 << bit));
-    for (kind, family, is_64, leading, guard_zero) in [
-        (
-            Kind::TrailingZerosU64,
-            Family::TrailingZerosU64,
-            true,
-            false,
-            true,
-        ),
-        (
-            Kind::TrailingZerosU32,
-            Family::TrailingZerosU32,
-            false,
-            false,
-            true,
-        ),
-        (
-            Kind::LeadingZerosU64,
-            Family::LeadingZerosU64,
-            true,
-            true,
-            true,
-        ),
-        (
-            Kind::LeadingZerosU32,
-            Family::LeadingZerosU32,
-            false,
-            true,
-            true,
-        ),
-        (
-            Kind::TrailingZerosNonZeroU64,
-            Family::TrailingZerosNonZeroU64,
-            true,
-            false,
-            false,
-        ),
-        (
-            Kind::TrailingZerosNonZeroU32,
-            Family::TrailingZerosNonZeroU32,
-            false,
-            false,
-            false,
-        ),
-        (
-            Kind::LeadingZerosNonZeroU64,
-            Family::LeadingZerosNonZeroU64,
-            true,
-            true,
-            false,
-        ),
-        (
-            Kind::LeadingZerosNonZeroU32,
-            Family::LeadingZerosNonZeroU32,
-            false,
-            true,
-            false,
-        ),
+    for (form, is_64, leading, guard_zero) in [
+        (form!(TrailingZerosU64), true, false, true),
+        (form!(TrailingZerosU32), false, false, true),
+        (form!(LeadingZerosU64), true, true, true),
+        (form!(LeadingZerosU32), false, true, true),
+        (form!(TrailingZerosNonZeroU64), true, false, false),
+        (form!(TrailingZerosNonZeroU32), false, false, false),
+        (form!(LeadingZerosNonZeroU64), true, true, false),
+        (form!(LeadingZerosNonZeroU32), false, true, false),
     ] {
-        let key = Key { family, variant: 0 };
+        let key = machine_alternative_key(form.1);
         let planned = catalog
             .declarations
             .iter()
@@ -4259,14 +3465,14 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
             ("rdi", 7, "r15", 15),
             ("r8", 8, "rcx", 1),
         ] {
-            let ops = views(p, &[source_name, dest_name]);
-            let encoded = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let encoded = form.encode(&[source_name, dest_name]).unwrap();
             let bytes = encoded.bytes();
             assert_eq!(encoded.footprint().encoded, planned.encoded);
-            assert_eq!(bytes.contains(&0x75), guard_zero, "JNZ for {kind:?}");
+            assert_eq!(bytes.contains(&0x75), guard_zero, "JNZ for {:?}", form.0);
             assert!(
                 !bytes.contains(&0xf3),
-                "{kind:?} {source_name}->{dest_name}"
+                "{:?} {source_name}->{dest_name}",
+                form.0
             );
             for &input in &inputs {
                 if !guard_zero && (if is_64 { input == 0 } else { input as u32 == 0 }) {
@@ -4281,7 +3487,8 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
                 assert_eq!(
                     run_baseline_bit_count(bytes, input, source_register, dest_register),
                     u64::from(expected),
-                    "{kind:?} {source_name}->{dest_name} input {input:#x}"
+                    "{:?} {source_name}->{dest_name} input {input:#x}",
+                    form.0
                 );
             }
         }

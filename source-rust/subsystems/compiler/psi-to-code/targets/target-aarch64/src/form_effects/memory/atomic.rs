@@ -1,39 +1,15 @@
 // Effect and exact byte-size declarations for AArch64 atomic memory operations.
 
 use register_model::RegisterConstraintKey;
-use selected_instructions::AtomicForm;
-use selected_instructions::AtomicOperation;
-use selected_instructions::AtomicWidth;
-use selected_instructions::MachineAlternativeFamily;
-use selected_instructions::MachineBarrier;
-use selected_instructions::MachineEffectDeclaration;
-use selected_instructions::MachineEncodedControlEffect;
-use selected_instructions::MachineEncodedEffects;
-use selected_instructions::MachineEncodedMemoryEffect;
-use selected_instructions::MachineEncodedTrapBehavior;
-use selected_instructions::MachineMemoryEffect;
-use selected_instructions::MachineSemanticKind;
-use selected_instructions::MachineSizeKnowledge;
-use selected_instructions::MachineTrapBehavior;
+use selected_instructions::{
+    AtomicForm, AtomicOperation, AtomicWidth, MachineEffectDeclaration, MachineEncodedEffects,
+    MachineSizeKnowledge,
+};
 
 pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
     let retry = form
         .operation
         .retries_until_commit(target::Architecture::Aarch64);
-    let mut effects = MachineEncodedEffects {
-        memory: MachineEncodedMemoryEffect::AtomicPointerV1 {
-            pointer_operand: 0,
-            form,
-        },
-        trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ..MachineEncodedEffects::fallthrough_v1(
-            (0..form.input_count()).collect(),
-            form.output_operands().collect(),
-        )
-    };
-    if retry {
-        effects.control = MachineEncodedControlEffect::AtomicRetryUntilCommitV1;
-    }
     let compares = matches!(
         form.operation,
         AtomicOperation::CompareExchange | AtomicOperation::CompareExchangeOnce
@@ -41,13 +17,13 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
     let units = crate::form_effects::cached_units();
     // LL/SC retry loops clobber x16/x17 as scratch registers, and
     // compare-exchange forms additionally clobber NZCV.
-    effects.implicit_unit_clobbers = match (retry, compares) {
+    let clobbers = match (retry, compares) {
         (true, true) => units.slice(units.atomic_retry_compare_clobbers).to_vec(),
         (true, false) => units.slice(units.atomic_retry_clobbers).to_vec(),
         (false, true) => units.slice(units.atomic_compare_clobbers).to_vec(),
         (false, false) => Vec::new(),
     };
-    effects
+    MachineEncodedEffects::atomic_access_v1(form, retry, clobbers)
 }
 
 pub fn declaration(
@@ -65,13 +41,9 @@ pub fn declaration(
         | AtomicOperation::FetchXor
         | AtomicOperation::Swap => RETRY_UPDATE_BYTES,
     };
-    MachineEffectDeclaration::single(
-        MachineSemanticKind::AtomicAccess(form),
+    MachineEffectDeclaration::atomic_access(
+        form,
         constraint,
-        MachineMemoryEffect::AtomicPointerV1,
-        MachineTrapBehavior::MayArchitecturalFaultV1,
-        MachineBarrier::ExternalEffect,
-        MachineAlternativeFamily::AtomicAccess(form),
         MachineSizeKnowledge::ExactBytes(byte_count),
         effects(form),
     )

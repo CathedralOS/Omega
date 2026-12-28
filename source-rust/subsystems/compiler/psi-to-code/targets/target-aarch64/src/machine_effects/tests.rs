@@ -14,10 +14,52 @@ use crate::{
 };
 use selected_instructions::MachineEncodedStackEffect;
 
+fn constraints() -> PreparedRegisterConstraintCatalog {
+    let physical = crate::validated_aarch64_physical_register_model();
+    validate_aarch64_register_constraint_catalog(
+        aarch64_register_constraint_catalog(physical),
+        physical,
+    )
+    .unwrap_or_else(|error: Aarch64RegisterConstraintCatalogValidationError| panic!("{error}"))
+}
+
+fn catalog_for(
+    target: NativeTarget,
+    constraints: &PreparedRegisterConstraintCatalog,
+) -> selected_instructions::MachineEffectCatalog {
+    aarch64_machine_effect_catalog(target, constraints).unwrap()
+}
+
+fn units_named(register_name: &str) -> Vec<register_model::RegisterUnitId> {
+    crate::aarch64_physical_register_model_ref()
+        .view_named(register_name)
+        .unwrap()
+        .units
+        .clone()
+}
+
+fn assert_alt_corruption_rejected(
+    target: NativeTarget,
+    constraints: &PreparedRegisterConstraintCatalog,
+    catalog: &selected_instructions::MachineEffectCatalog,
+    semantic: MachineSemanticKind,
+    label: &str,
+    mutate: impl FnOnce(&mut selected_instructions::MachineAlternative),
+) {
+    let mut mutated = catalog.clone();
+    mutated
+        .declaration_by_semantic_mut(semantic)
+        .unwrap()
+        .edit_alternatives(|alternatives| mutate(&mut alternatives[0]));
+    assert!(
+        validate_aarch64_machine_effect_catalog(target, constraints, mutated).is_err(),
+        "{label}"
+    );
+}
+
 #[test]
 fn effect_classification_keeps_operand_and_implicit_effects_together() {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let flags = physical.view_named("nzcv").unwrap().units.clone();
+    let flags = units_named("nzcv");
     let comparison = super::encoded_effects(MachineSemanticKind::CompareI64, true).unwrap();
     assert_eq!(comparison.external_operand_reads, [0, 1]);
     assert_eq!(comparison.implicit_unit_defs, flags);
@@ -69,70 +111,48 @@ fn effect_classification_requires_context_and_rejects_other_architecture() {
     }
 }
 
-fn constraints() -> PreparedRegisterConstraintCatalog {
-    let physical = crate::validated_aarch64_physical_register_model();
-    validate_aarch64_register_constraint_catalog(
-        aarch64_register_constraint_catalog(physical),
-        physical,
-    )
-    .unwrap_or_else(|error: Aarch64RegisterConstraintCatalogValidationError| panic!("{error}"))
-}
-
-macro_rules! eq {
-    ($left:expr => $right:expr) => {
-        assert_eq!($left, $right);
-    };
-}
-
 #[test]
 fn every_saturating_carrier_binds_its_shape_key_size_and_flags() {
     use selected_instructions::{SaturatingCarrier, SaturatingOperation};
     let constraints = constraints();
-    let nzcv = crate::aarch64_physical_register_model_ref()
-        .view_named("nzcv")
-        .unwrap()
-        .units
-        .clone();
+    let nzcv = units_named("nzcv");
+    let semantic_for = |operation, carrier| match operation {
+        SaturatingOperation::Add => MachineSemanticKind::SaturatingAdd(carrier),
+        SaturatingOperation::Subtract => MachineSemanticKind::SaturatingSubtract(carrier),
+        SaturatingOperation::Divide => MachineSemanticKind::SaturatingDivide(carrier),
+        SaturatingOperation::Remainder => MachineSemanticKind::SaturatingRemainder(carrier),
+        SaturatingOperation::Multiply => MachineSemanticKind::SaturatingMultiply(carrier),
+    };
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let catalog = catalog_for(target, &constraints);
         for carrier in SaturatingCarrier::ALL {
             let signed = carrier.is_signed();
             let narrow = carrier.is_narrow();
-            for (operation, semantic) in [
-                (
-                    SaturatingOperation::Add,
-                    MachineSemanticKind::SaturatingAdd(carrier),
-                ),
-                (
-                    SaturatingOperation::Subtract,
-                    MachineSemanticKind::SaturatingSubtract(carrier),
-                ),
-                (
-                    SaturatingOperation::Divide,
-                    MachineSemanticKind::SaturatingDivide(carrier),
-                ),
-                (
-                    SaturatingOperation::Remainder,
-                    MachineSemanticKind::SaturatingRemainder(carrier),
-                ),
-                (
-                    SaturatingOperation::Multiply,
-                    MachineSemanticKind::SaturatingMultiply(carrier),
-                ),
+            let sibling = match carrier {
+                SaturatingCarrier::I8 => SaturatingCarrier::U8,
+                SaturatingCarrier::I16 => SaturatingCarrier::U16,
+                SaturatingCarrier::I32 => SaturatingCarrier::U32,
+                SaturatingCarrier::I64 => SaturatingCarrier::U64,
+                SaturatingCarrier::U8 => SaturatingCarrier::I8,
+                SaturatingCarrier::U16 => SaturatingCarrier::I16,
+                SaturatingCarrier::U32 => SaturatingCarrier::I32,
+                SaturatingCarrier::U64 => SaturatingCarrier::I64,
+            };
+            for operation in [
+                SaturatingOperation::Add,
+                SaturatingOperation::Subtract,
+                SaturatingOperation::Divide,
+                SaturatingOperation::Remainder,
+                SaturatingOperation::Multiply,
             ] {
+                let semantic = semantic_for(operation, carrier);
                 let (key, size, writes): (_, u16, &[u16]) = match operation {
                     SaturatingOperation::Add if carrier == SaturatingCarrier::U64 => {
                         (crate::register_model::AARCH64_SATURATING_ADD_U64, 8, &[2])
                     }
                     SaturatingOperation::Add => (
                         crate::register_model::AARCH64_SATURATING_ADD_CLAMPED,
-                        if !narrow {
-                            16
-                        } else if signed {
-                            28
-                        } else {
-                            16
-                        },
+                        if narrow && signed { 28 } else { 16 },
                         &[2, 3],
                     ),
                     SaturatingOperation::Subtract if !signed => (
@@ -201,51 +221,17 @@ fn every_saturating_carrier_binds_its_shape_key_size_and_flags() {
                     "{semantic:?}"
                 );
                 for corruption in 0..3 {
-                    let mut changed = catalog.clone();
-                    changed
-                        .declaration_by_semantic_mut(semantic)
-                        .unwrap()
-                        .edit_alternatives(|alts| {
-                            let alternative = &mut alts[0];
-                            match corruption {
-                                0 => alternative.encoded.external_operand_writes.clear(),
-                                1 => alternative.size = MachineSizeKnowledge::ExactBytes(size + 4),
-                                _ => {
-                                    let sibling = match carrier {
-                                        SaturatingCarrier::I8 => SaturatingCarrier::U8,
-                                        SaturatingCarrier::I16 => SaturatingCarrier::U16,
-                                        SaturatingCarrier::I32 => SaturatingCarrier::U32,
-                                        SaturatingCarrier::I64 => SaturatingCarrier::U64,
-                                        SaturatingCarrier::U8 => SaturatingCarrier::I8,
-                                        SaturatingCarrier::U16 => SaturatingCarrier::I16,
-                                        SaturatingCarrier::U32 => SaturatingCarrier::I32,
-                                        SaturatingCarrier::U64 => SaturatingCarrier::I64,
-                                    };
-                                    alternative.key.family = match operation {
-                                        SaturatingOperation::Add => {
-                                            MachineSemanticKind::SaturatingAdd(sibling)
-                                        }
-                                        SaturatingOperation::Subtract => {
-                                            MachineSemanticKind::SaturatingSubtract(sibling)
-                                        }
-                                        SaturatingOperation::Divide => {
-                                            MachineSemanticKind::SaturatingDivide(sibling)
-                                        }
-                                        SaturatingOperation::Remainder => {
-                                            MachineSemanticKind::SaturatingRemainder(sibling)
-                                        }
-                                        SaturatingOperation::Multiply => {
-                                            MachineSemanticKind::SaturatingMultiply(sibling)
-                                        }
-                                    }
-                                    .into();
-                                }
-                            };
-                        });
-                    assert!(
-                        validate_aarch64_machine_effect_catalog(target, &constraints, changed)
-                            .is_err(),
-                        "{semantic:?} corruption {corruption}"
+                    assert_alt_corruption_rejected(
+                        target,
+                        &constraints,
+                        &catalog,
+                        semantic,
+                        &format!("{semantic:?} corruption {corruption}"),
+                        |alternative| match corruption {
+                            0 => alternative.encoded.external_operand_writes.clear(),
+                            1 => alternative.size = MachineSizeKnowledge::ExactBytes(size + 4),
+                            _ => alternative.key.family = semantic_for(operation, sibling).into(),
+                        },
                     );
                 }
             }
@@ -260,9 +246,11 @@ fn packed_f16x8_widening_declares_two_vector_results_and_one_scratch_register() 
     let constraints = constraints();
     let key = crate::AARCH64_PACKED_CONVERT_F16X8_F32X8_REG;
     let row = constraints.constraint(key).unwrap();
-    let physical = crate::aarch64_physical_register_model_ref();
-    let vector = physical.view_named("q0").unwrap().class;
-    let scratch = &physical.view_named("x9").unwrap().units;
+    let vector = crate::aarch64_physical_register_model_ref()
+        .view_named("q0")
+        .unwrap()
+        .class;
+    let scratch = units_named("x9");
     assert_eq!(
         row.operands,
         [
@@ -271,23 +259,25 @@ fn packed_f16x8_widening_declares_two_vector_results_and_one_scratch_register() 
             RegisterOperandConstraint::allocatable(2, RegisterOperandAccess::Def, vector),
         ]
     );
-    assert_eq!(&row.clobbers, scratch);
+    assert_eq!(row.clobbers, scratch);
     let mut expected = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1, 2]);
-    expected.implicit_unit_clobbers = scratch.clone();
+    expected.implicit_unit_clobbers = scratch;
     for target in [
         NativeTarget::linux_arm64(),
         NativeTarget::macos_arm64(),
         NativeTarget::windows_arm64(),
     ] {
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let catalog = catalog_for(target, &constraints);
         let declaration = catalog
             .declaration_by_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
             .unwrap();
         assert_eq!(declaration.constraint, key);
         assert_eq!(declaration.alternatives.len(), 1);
-        let alternative = &declaration.alternatives[0];
-        assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(36));
-        assert_eq!(alternative.encoded, expected);
+        assert_eq!(
+            declaration.alternatives[0].size,
+            MachineSizeKnowledge::ExactBytes(36)
+        );
+        assert_eq!(declaration.alternatives[0].encoded, expected);
     }
 }
 
@@ -295,31 +285,34 @@ fn packed_f16x8_widening_declares_two_vector_results_and_one_scratch_register() 
 fn wrapping_remainder_catalog_preserves_inputs_and_flags() {
     let constraints = constraints();
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let catalog = catalog_for(target, &constraints);
         let declaration = catalog
             .declaration_by_semantic(MachineSemanticKind::WrappingRemainderI64)
             .unwrap();
-        eq!(declaration.constraint => crate::register_model::AARCH64_REMAINDER_I64);
-        eq!(declaration.alternatives[0].size => MachineSizeKnowledge::ExactBytes(8));
+        assert_eq!(
+            declaration.constraint,
+            crate::register_model::AARCH64_REMAINDER_I64
+        );
+        assert_eq!(
+            declaration.alternatives[0].size,
+            MachineSizeKnowledge::ExactBytes(8)
+        );
         assert_eq!(
             declaration.alternatives[0].encoded,
             MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2])
         );
         for corruption in 0..3 {
-            let mut changed = catalog.clone();
-            changed
-                .declaration_by_semantic_mut(MachineSemanticKind::WrappingRemainderI64)
-                .unwrap()
-                .edit_alternatives(|alts| {
-                    let alternative = &mut alts[0];
-                    match corruption {
-                        0 => alternative.encoded.external_operand_reads.truncate(1),
-                        1 => alternative.size = MachineSizeKnowledge::ExactBytes(4),
-                        _ => alternative.key.family = MachineSemanticKind::ExactDivideU64.into(),
-                    };
-                });
-            assert!(
-                validate_aarch64_machine_effect_catalog(target, &constraints, changed).is_err()
+            assert_alt_corruption_rejected(
+                target,
+                &constraints,
+                &catalog,
+                MachineSemanticKind::WrappingRemainderI64,
+                &format!("wrapping remainder corruption {corruption}"),
+                |alternative| match corruption {
+                    0 => alternative.encoded.external_operand_reads.truncate(1),
+                    1 => alternative.size = MachineSizeKnowledge::ExactBytes(4),
+                    _ => alternative.key.family = MachineSemanticKind::ExactDivideU64.into(),
+                },
             );
         }
     }
@@ -327,33 +320,36 @@ fn wrapping_remainder_catalog_preserves_inputs_and_flags() {
 
 #[test]
 fn bitwise_xor_catalog_binds_family_size_and_pure_effects() {
+    let constraints = constraints();
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
-        let constraints = constraints();
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let catalog = catalog_for(target, &constraints);
         validate_aarch64_machine_effect_catalog(target, &constraints, catalog.clone()).unwrap();
         let declaration = catalog
             .declaration_by_semantic(MachineSemanticKind::BitwiseXorI64)
             .unwrap();
         assert_eq!(declaration.alternatives.len(), 1);
         let alternative = &declaration.alternatives[0];
-        eq!(alternative.key.family => MachineSemanticKind::BitwiseXorI64.into());
+        assert_eq!(
+            alternative.key.family,
+            MachineSemanticKind::BitwiseXorI64.into()
+        );
         assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(4));
-        eq!(alternative.encoded => MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]));
+        assert_eq!(
+            alternative.encoded,
+            MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2])
+        );
         for corruption in 0..3 {
-            let mut changed = catalog.clone();
-            changed
-                .declaration_by_semantic_mut(MachineSemanticKind::BitwiseXorI64)
-                .unwrap()
-                .edit_alternatives(|alts| {
-                    let alternative = &mut alts[0];
-                    match corruption {
-                        0 => alternative.key.family = MachineSemanticKind::BitwiseAndI64.into(),
-                        1 => alternative.encoded.external_operand_reads.truncate(1),
-                        _ => alternative.size = MachineSizeKnowledge::ExactBytes(8),
-                    }
-                });
-            assert!(
-                validate_aarch64_machine_effect_catalog(target, &constraints, changed).is_err()
+            assert_alt_corruption_rejected(
+                target,
+                &constraints,
+                &catalog,
+                MachineSemanticKind::BitwiseXorI64,
+                &format!("bitwise xor corruption {corruption}"),
+                |alternative| match corruption {
+                    0 => alternative.key.family = MachineSemanticKind::BitwiseAndI64.into(),
+                    1 => alternative.encoded.external_operand_reads.truncate(1),
+                    _ => alternative.size = MachineSizeKnowledge::ExactBytes(8),
+                },
             );
         }
     }
@@ -361,9 +357,9 @@ fn bitwise_xor_catalog_binds_family_size_and_pure_effects() {
 
 #[test]
 fn integer_normalization_catalog_binds_identity_size_and_effects() {
+    let constraints = constraints();
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
-        let constraints = constraints();
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let catalog = catalog_for(target, &constraints);
         validate_aarch64_machine_effect_catalog(target, &constraints, catalog.clone()).unwrap();
         for semantic in [
             MachineSemanticKind::ZeroExtendU16,
@@ -377,17 +373,22 @@ fn integer_normalization_catalog_binds_identity_size_and_effects() {
             let alternative = &declaration.alternatives[0];
             assert_eq!(alternative.key.family, semantic.into());
             assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(4));
-            eq!(alternative.encoded => MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]));
+            assert_eq!(
+                alternative.encoded,
+                MachineEncodedEffects::fallthrough_v1(vec![0], vec![1])
+            );
             for corruption in 0..3 {
-                let mut changed = catalog.clone();
-                let row = changed.declaration_by_semantic_mut(semantic).unwrap();
-                row.edit_alternatives(|alts| match corruption {
-                    0 => alts[0].key.family = MachineSemanticKind::CopyI64.into(),
-                    1 => alts[0].size = MachineSizeKnowledge::ExactBytes(1),
-                    _ => alts[0].encoded.external_operand_reads.clear(),
-                });
-                assert!(
-                    validate_aarch64_machine_effect_catalog(target, &constraints, changed).is_err()
+                assert_alt_corruption_rejected(
+                    target,
+                    &constraints,
+                    &catalog,
+                    semantic,
+                    &format!("{semantic:?} corruption {corruption}"),
+                    |alternative| match corruption {
+                        0 => alternative.key.family = MachineSemanticKind::CopyI64.into(),
+                        1 => alternative.size = MachineSizeKnowledge::ExactBytes(1),
+                        _ => alternative.encoded.external_operand_reads.clear(),
+                    },
                 );
             }
         }
@@ -396,9 +397,13 @@ fn integer_normalization_catalog_binds_identity_size_and_effects() {
 
 #[test]
 fn catalog_declares_one_flag_transparent_subtraction_alternative() {
+    let constraints = constraints();
+    let branch_size = MachineSizeKnowledge::EncoderResolved {
+        minimum_bytes: 4,
+        maximum_bytes: Some(8),
+    };
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
-        let constraints = constraints();
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let catalog = catalog_for(target, &constraints);
         let subtract = catalog
             .declaration_by_semantic(MachineSemanticKind::ExactSubtractI64)
             .unwrap();
@@ -411,8 +416,14 @@ fn catalog_declares_one_flag_transparent_subtraction_alternative() {
         assert!(register_effects.implicit_defs.is_empty());
         assert!(register_effects.clobbers.is_empty());
         assert_eq!(subtract.alternatives.len(), 1);
-        eq!(subtract.alternatives[0].applicability => MachineAlternativeApplicability::Always);
-        eq!(subtract.alternatives[0].size => MachineSizeKnowledge::ExactBytes(4));
+        assert_eq!(
+            subtract.alternatives[0].applicability,
+            MachineAlternativeApplicability::Always
+        );
+        assert_eq!(
+            subtract.alternatives[0].size,
+            MachineSizeKnowledge::ExactBytes(4)
+        );
         let less_than_branch = catalog
             .declaration_by_semantic(MachineSemanticKind::ConditionalBranchU64LessThan)
             .unwrap();
@@ -422,58 +433,51 @@ fn catalog_declares_one_flag_transparent_subtraction_alternative() {
         assert_eq!(less_than_branch.constraint, AARCH64_CONDITIONAL_BRANCH);
         assert_eq!(less_than_branch.barrier, MachineBarrier::ControlFlow);
         assert_eq!(less_than_branch.alternatives.len(), 1);
-        assert_eq!(
-            less_than_branch.alternatives[0].size,
-            MachineSizeKnowledge::EncoderResolved {
-                minimum_bytes: 4,
-                maximum_bytes: Some(8),
-            }
-        );
+        assert_eq!(less_than_branch.alternatives[0].size, branch_size);
         assert_eq!(
             less_than_branch.alternatives[0].encoded.control,
             MachineEncodedControlEffect::ConditionalRelativeBranchV1
         );
-        eq!(signed_less_than_branch.constraint => AARCH64_CONDITIONAL_BRANCH);
+        assert_eq!(
+            signed_less_than_branch.constraint,
+            AARCH64_CONDITIONAL_BRANCH
+        );
         assert_eq!(signed_less_than_branch.alternatives.len(), 1);
         assert_eq!(
             signed_less_than_branch.alternatives[0].key.family,
             selected_instructions::MachineAlternativeFamily::ConditionalBranchI64LessThan
         );
+        assert_eq!(signed_less_than_branch.alternatives[0].size, branch_size);
+        let scalar_call = catalog
+            .declaration_by_semantic(MachineSemanticKind::CallScalar)
+            .expect("supported target declares scalar call");
         assert_eq!(
-            signed_less_than_branch.alternatives[0].size,
-            MachineSizeKnowledge::EncoderResolved {
-                minimum_bytes: 4,
-                maximum_bytes: Some(8),
+            scalar_call.call,
+            MachineCallEffect::InternalNormalReturnV1 {
+                pre_call_stack_alignment: 16,
             }
         );
-        let scalar_call = catalog.declaration_by_semantic(MachineSemanticKind::CallScalar);
-        {
-            let scalar_call = scalar_call.expect("supported target declares scalar call");
-            assert_eq!(
-                scalar_call.call,
-                MachineCallEffect::InternalNormalReturnV1 {
-                    pre_call_stack_alignment: 16,
-                }
-            );
-            eq!(scalar_call.alternatives[0].size => MachineSizeKnowledge::ExactBytes(4));
-            assert_eq!(
-                scalar_call.alternatives[0].encoded.control,
-                MachineEncodedControlEffect::DirectRelativeCallV1
-            );
-            assert_eq!(
-                scalar_call.alternatives[0].encoded.stack,
-                MachineEncodedStackEffect::UnchangedV1
-            );
-        }
+        assert_eq!(
+            scalar_call.alternatives[0].size,
+            MachineSizeKnowledge::ExactBytes(4)
+        );
+        assert_eq!(
+            scalar_call.alternatives[0].encoded.control,
+            MachineEncodedControlEffect::DirectRelativeCallV1
+        );
+        assert_eq!(
+            scalar_call.alternatives[0].encoded.stack,
+            MachineEncodedStackEffect::UnchangedV1
+        );
         assert!(validate_aarch64_machine_effect_catalog(target, &constraints, catalog).is_ok());
-        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
-        let return_unit = catalog
+        let return_unit = catalog_for(target, &constraints)
             .declaration_by_semantic(MachineSemanticKind::ReturnUnit)
-            .unwrap();
+            .unwrap()
+            .constraint;
         assert!(
             constraints
                 .catalog()
-                .constraint(return_unit.constraint)
+                .constraint(return_unit)
                 .unwrap()
                 .operands
                 .is_empty()
@@ -485,32 +489,35 @@ fn catalog_declares_one_flag_transparent_subtraction_alternative() {
 fn semantic_validator_rejects_invented_alias_or_size_semantics() {
     let target = NativeTarget::linux_arm64();
     let constraints = constraints();
-    let mut wrong = aarch64_machine_effect_catalog(target, &constraints).unwrap();
-    let subtract = wrong
-        .declaration_by_semantic_mut(MachineSemanticKind::ExactSubtractI64)
-        .unwrap();
-    subtract.edit_alternatives(|alts| {
-        alts[0].applicability = MachineAlternativeApplicability::ResultAliasesOperand {
-            result: 2,
-            operand: 0,
-        };
-    });
-    assert_eq!(
-        validate_aarch64_machine_effect_catalog(target, &constraints, wrong),
-        Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
-    );
+    let base = catalog_for(target, &constraints);
 
-    let mut wrong = aarch64_machine_effect_catalog(target, &constraints).unwrap();
-    wrong
-        .declaration_by_semantic_mut(MachineSemanticKind::MaterializeI64)
-        .unwrap()
-        .edit_alternatives(|alts| {
-            alts[0].size = MachineSizeKnowledge::ExactBytes(4);
-        });
-    assert_eq!(
-        validate_aarch64_machine_effect_catalog(target, &constraints, wrong),
-        Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
-    );
+    for (semantic, mutate) in [
+        (
+            MachineSemanticKind::ExactSubtractI64,
+            (|alternative: &mut selected_instructions::MachineAlternative| {
+                alternative.applicability = MachineAlternativeApplicability::ResultAliasesOperand {
+                    result: 2,
+                    operand: 0,
+                };
+            }) as fn(&mut selected_instructions::MachineAlternative),
+        ),
+        (
+            MachineSemanticKind::MaterializeI64,
+            (|alternative: &mut selected_instructions::MachineAlternative| {
+                alternative.size = MachineSizeKnowledge::ExactBytes(4);
+            }) as fn(&mut selected_instructions::MachineAlternative),
+        ),
+    ] {
+        let mut wrong = base.clone();
+        wrong
+            .declaration_by_semantic_mut(semantic)
+            .unwrap()
+            .edit_alternatives(|alts| mutate(&mut alts[0]));
+        assert_eq!(
+            validate_aarch64_machine_effect_catalog(target, &constraints, wrong),
+            Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
+        );
+    }
 }
 
 #[test]
@@ -534,9 +541,7 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
             crate::AARCH64_DARWIN_HOSTED_WRITE_BYTE_I32,
         ),
     ] {
-        let keys = aarch64_machine_effect_catalog(target, &constraints)
-            .unwrap()
-            .selected_keys;
+        let keys = catalog_for(target, &constraints).selected_keys;
         assert_eq!(keys.return_i64, return_i64);
         assert_eq!(keys.return_unit, return_unit);
         assert_eq!(keys.hosted_exit_process_i32, Some(exit));
@@ -585,25 +590,25 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
                 .chain(crate::aarch64_vector128_aggregate_call_keys(darwin))
                 .collect::<Vec<_>>()
         );
-        eq!(
-            keys.return_aggregate => crate::aarch64_register_aggregate_return_keys(darwin)
+        assert_eq!(
+            keys.return_aggregate,
+            crate::aarch64_register_aggregate_return_keys(darwin)
                 .into_iter()
                 .chain(std::iter::once(crate::aarch64_vector128_return_key(darwin)))
                 .collect::<Vec<_>>()
         );
-        eq!(keys.return_float => crate::aarch64_float_scalar_return_keys(darwin));
+        assert_eq!(
+            keys.return_float,
+            crate::aarch64_float_scalar_return_keys(darwin)
+        );
     }
 }
 
 #[test]
 fn windows_arm64_keeps_x18_reserved_and_declares_no_system_calls() {
     let constraints = constraints();
-    let windows = aarch64_machine_effect_catalog(NativeTarget::windows_arm64(), &constraints)
-        .unwrap()
-        .selected_keys;
-    let darwin = aarch64_machine_effect_catalog(NativeTarget::macos_arm64(), &constraints)
-        .unwrap()
-        .selected_keys;
+    let windows = catalog_for(NativeTarget::windows_arm64(), &constraints).selected_keys;
+    let darwin = catalog_for(NativeTarget::macos_arm64(), &constraints).selected_keys;
     // Windows reserves x18 for the TEB exactly as Darwin reserves it, so
     // both select the call rows that preserve x18.
     assert_eq!(windows.return_i64, AARCH64_DARWIN_RETURN);
@@ -616,27 +621,16 @@ fn windows_arm64_keeps_x18_reserved_and_declares_no_system_calls() {
 #[test]
 fn hosted_rows_follow_the_declared_target_not_the_format_shape() {
     let constraints = constraints();
-    for (undeclared, return_i64) in [
-        (
-            NativeTarget {
-                pointer_size: 4,
-                pointer_alignment: 4,
-                ..NativeTarget::linux_arm64()
-            },
-            AARCH64_AAPCS64_RETURN,
-        ),
-        (
-            NativeTarget {
-                pointer_size: 4,
-                pointer_alignment: 4,
-                ..NativeTarget::macos_arm64()
-            },
-            AARCH64_DARWIN_RETURN,
-        ),
+    for (base_target, return_i64) in [
+        (NativeTarget::linux_arm64(), AARCH64_AAPCS64_RETURN),
+        (NativeTarget::macos_arm64(), AARCH64_DARWIN_RETURN),
     ] {
-        let keys = aarch64_machine_effect_catalog(undeclared, &constraints)
-            .unwrap()
-            .selected_keys;
+        let undeclared = NativeTarget {
+            pointer_size: 4,
+            pointer_alignment: 4,
+            ..base_target
+        };
+        let keys = catalog_for(undeclared, &constraints).selected_keys;
         assert_eq!(keys.return_i64, return_i64);
         assert!(keys.hosted_write_byte_i32.is_none());
         assert!(keys.hosted_exit_process_i32.is_none());
@@ -647,9 +641,8 @@ fn hosted_rows_follow_the_declared_target_not_the_format_shape() {
 fn tail_call_instantiation_strips_link_register_and_sets_four_byte_branch() {
     let constraints = constraints();
     let physical = crate::validated_aarch64_physical_register_model();
-    let link_units = &physical.model().view_named("x30").unwrap().units;
-    let catalog =
-        aarch64_machine_effect_catalog(NativeTarget::macos_arm64(), &constraints).unwrap();
+    let link_units = units_named("x30");
+    let catalog = catalog_for(NativeTarget::macos_arm64(), &constraints);
     let unit_key = catalog.selected_keys.call_unit[2];
     let unit_row = constraints.constraint(unit_key).unwrap();
     assert!(
@@ -681,8 +674,9 @@ fn tail_call_instantiation_strips_link_register_and_sets_four_byte_branch() {
         "tail call must not clobber x30"
     );
 
-    let scalar_key = catalog.selected_keys.call_scalar[0];
-    let scalar_row = constraints.constraint(scalar_key).unwrap();
+    let scalar_row = constraints
+        .constraint(catalog.selected_keys.call_scalar[0])
+        .unwrap();
     assert!(
         selected_instructions::calls::tail_call::instantiate_constraint(scalar_row, physical)
             .is_none(),
@@ -701,27 +695,31 @@ fn tail_call_instantiation_strips_link_register_and_sets_four_byte_branch() {
     )
     .expect("tail-call declaration instantiates cleanly");
     assert_eq!(declaration.barrier, MachineBarrier::Call);
-    let alt = &declaration.alternatives[0];
+    let alternative = &declaration.alternatives[0];
     assert_eq!(
-        alt.key.family,
+        alternative.key.family,
         selected_instructions::MachineAlternativeFamily::TailCall
     );
-    assert_eq!(alt.size, MachineSizeKnowledge::ExactBytes(4));
+    assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(4));
     assert_eq!(
-        alt.encoded.memory,
+        alternative.encoded.memory,
         super::MachineEncodedMemoryEffect::NoneV1
     );
-    assert_eq!(alt.encoded.stack, MachineEncodedStackEffect::UnchangedV1);
     assert_eq!(
-        alt.encoded.control,
+        alternative.encoded.stack,
+        MachineEncodedStackEffect::UnchangedV1
+    );
+    assert_eq!(
+        alternative.encoded.control,
         MachineEncodedControlEffect::DirectRelativeTailCallV1
     );
     assert!(
-        alt.encoded
+        alternative
+            .encoded
             .implicit_unit_defs
             .iter()
             .all(|unit| !link_units.contains(unit))
-            && alt
+            && alternative
                 .encoded
                 .implicit_unit_clobbers
                 .iter()

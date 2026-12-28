@@ -13,7 +13,9 @@
 // representations—the former shuttles GPR bit-patterns through fixed scratch XMMs,
 // while the latter operates directly on register-allocated XMM operands.
 
-use super::request_validation::{guard_canonical, resolve_registers, validate_request};
+use super::request_validation::{
+    guard_canonical, resolve_gpr64_code, resolve_registers, validate_request,
+};
 use super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineEncodedEffects,
     RegisterViewId, SelectedInstructionKind as Kind, ValidatedPhysicalRegisterModel,
@@ -23,8 +25,7 @@ use super::{
 use selected_instructions::{
     FloatResultPolicyForm, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation as FloatOp,
     IeeeFloatBinaryOperation, IeeeFloatIntegerCarrier as IntCarrier, IeeeFloatRoundingDirection,
-    IeeeFloatToIntegerDomain, LocalStorageSlotId, MachineSemanticKind,
-    float_bit_transfer_properties,
+    IeeeFloatToIntegerDomain, float_bit_transfer_properties,
 };
 
 pub(super) mod float_bits;

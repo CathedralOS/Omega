@@ -175,6 +175,56 @@ memory_effects! {
     28 => CatalogFenceV1,
 }
 
+impl MachineEncodedMemoryEffect {
+    /// Maps ordinary memory, frame, bulk-byte, and packed memory effects to their
+    /// summary `MachineMemoryEffect`. Dedicated/special effects return `None` so
+    /// each target catalog decides explicitly whether to admit or reject them.
+    pub const fn summary_effect(self) -> Option<super::catalog::MachineMemoryEffect> {
+        use super::catalog::MachineMemoryEffect as Summary;
+        match self {
+            Self::NoneV1 => Some(Summary::NoneV1),
+            Self::ReadPointerV1 { .. } | Self::ReadIndexedPointerV1 { .. } => {
+                Some(Summary::ReadPointerV1)
+            }
+            Self::WritePointerV1 { .. } | Self::WriteIndexedPointerV1 { .. } => {
+                Some(Summary::WritePointerV1)
+            }
+            Self::ReadFrameStorageV1 { .. } => Some(Summary::ReadFrameStorageV1),
+            Self::WriteFrameStorageV1 { .. } => Some(Summary::WriteFrameStorageV1),
+            Self::CopyBytesV1 { .. } => Some(Summary::CopyBytesV1),
+            Self::ZeroBytesV1 { .. } => Some(Summary::ZeroBytesV1),
+            Self::ReadEncodedScalarV1 { .. } => Some(Summary::ReadEncodedScalarV1),
+            Self::WriteEncodedScalarV1 { .. } => Some(Summary::WriteEncodedScalarV1),
+            Self::ScanByteSequenceV1 { .. } => Some(Summary::ScanByteSequenceV1),
+            Self::CompareByteSequencesV1 { .. } => Some(Summary::CompareByteSequencesV1),
+            Self::PackedBinary16BytesV1 { .. } => Some(Summary::PackedBinary16BytesV1),
+            Self::PackedTernary16BytesV1 { .. } => Some(Summary::PackedTernary16BytesV1),
+            Self::PackedVectorLoadBytesV1 { .. } => Some(Summary::PackedVectorLoadBytesV1),
+            Self::PackedVectorStoreBytesV1 { .. } => Some(Summary::PackedVectorStoreBytesV1),
+            Self::PackedUnary16To16BytesV1 { .. } => Some(Summary::PackedUnary16To16BytesV1),
+            Self::PackedUnary8To16BytesV1 { .. } => Some(Summary::PackedUnary8To16BytesV1),
+            Self::PackedUnary16To8BytesV1 { .. } => Some(Summary::PackedUnary16To8BytesV1),
+            Self::PackedUnary4To16BytesV1 { .. } => Some(Summary::PackedUnary4To16BytesV1),
+            Self::PackedUnary16To4BytesV1 { .. } => Some(Summary::PackedUnary16To4BytesV1),
+            Self::ReadActivationStackV1 { .. }
+            | Self::WriteReturnAddressBelowStackPointerV1 { .. }
+            | Self::HostedWriteByteV1 { .. }
+            | Self::AtomicPointerV1 { .. }
+            | Self::TemporaryStackStorageV1 { .. }
+            | Self::AtomicFenceV1
+            | Self::ReadTableFieldV1 { .. }
+            | Self::PrivateCallbackMaterializationV1
+            | Self::WriteFixedPointerV1 { .. }
+            | Self::TaskRegisterActivationV1 { .. }
+            | Self::SegmentDescriptorReloadV1 { .. }
+            | Self::InstalledInterruptCpuCheckV1 { .. }
+            | Self::InstalledInterruptTaskCommitV1 { .. }
+            | Self::InstalledInterruptTablePublicationV1 { .. }
+            | Self::CatalogFenceV1 => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

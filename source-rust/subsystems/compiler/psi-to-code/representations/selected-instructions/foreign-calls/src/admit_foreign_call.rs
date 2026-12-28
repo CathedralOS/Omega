@@ -207,3 +207,203 @@ pub fn admit(
     }
     Ok((boundary, ordinal))
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScalarCallFixup<Kind, State> {
+    pub kind: Kind,
+    pub state: State,
+    pub callee: semantic_vocabulary::MachineId,
+    pub opcode_byte_offset: u16,
+    pub patch_byte_offset: u16,
+    pub reference_byte_offset: u16,
+    pub patch_byte_width: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScalarCallTemplate<const BYTE_COUNT: usize, Fixup> {
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operand_views: Vec<RegisterViewId>,
+    effects: MachineEncodedEffects,
+    bytes: [u8; BYTE_COUNT],
+    fixup: Fixup,
+}
+
+impl<const BYTE_COUNT: usize, Fixup: Copy> ScalarCallTemplate<BYTE_COUNT, Fixup> {
+    pub fn new(
+        kind: SelectedInstructionKind,
+        alternative: MachineAlternativeKey,
+        operand_views: &[RegisterViewId],
+        effects: &MachineEncodedEffects,
+        bytes: [u8; BYTE_COUNT],
+        fixup: Fixup,
+    ) -> Self {
+        Self {
+            kind,
+            alternative,
+            operand_views: operand_views.to_vec(),
+            effects: effects.clone(),
+            bytes,
+            fixup,
+        }
+    }
+
+    pub const fn kind(&self) -> SelectedInstructionKind {
+        self.kind
+    }
+
+    pub const fn alternative(&self) -> MachineAlternativeKey {
+        self.alternative
+    }
+
+    pub fn operand_views(&self) -> &[RegisterViewId] {
+        &self.operand_views
+    }
+
+    pub const fn effects(&self) -> &MachineEncodedEffects {
+        &self.effects
+    }
+
+    pub const fn bytes(&self) -> &[u8; BYTE_COUNT] {
+        &self.bytes
+    }
+
+    pub const fn fixup(&self) -> Fixup {
+        self.fixup
+    }
+}
+
+pub fn row_matches_views(
+    row: &RegisterInstructionConstraint,
+    operand_views: &[RegisterViewId],
+) -> bool {
+    row.operands.len() == operand_views.len()
+        && row
+            .operands
+            .iter()
+            .zip(operand_views)
+            .all(|(operand, view)| operand.fixed_view == Some(*view))
+}
+
+pub fn admit_dynamic_call<'effects>(
+    physical: &ValidatedPhysicalRegisterModel,
+    canonical_identity: PhysicalRegisterModelIdentity,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    selector_register_name: &str,
+    operand_views: &'effects [RegisterViewId],
+    effects: &'effects MachineEncodedEffects,
+) -> Result<
+    (
+        u64,
+        Vec<RegisterViewId>,
+        std::borrow::Cow<'effects, MachineEncodedEffects>,
+        usize,
+    ),
+    Error,
+> {
+    if physical.identity() != canonical_identity {
+        return Err(Error::NonCanonicalPhysicalModel);
+    }
+    let code_offset = kind
+        .call_target()
+        .and_then(|target| target.indirect_code_offset())
+        .ok_or(Error::InstructionKindMismatch)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let family = match kind {
+        SelectedInstructionKind::CallUnit { .. } => {
+            selected_instructions::MachineAlternativeFamily::CallUnit
+        }
+        SelectedInstructionKind::CallScalar { .. } => {
+            selected_instructions::MachineAlternativeFamily::CallScalar
+        }
+        SelectedInstructionKind::CallAggregate { .. } => {
+            selected_instructions::MachineAlternativeFamily::CallAggregate
+        }
+        _ => return Err(Error::InstructionKindMismatch),
+    };
+    if alternative != (MachineAlternativeKey { family, variant: 1 }) {
+        return Err(Error::AlternativeMismatch);
+    }
+    let selector_view = physical
+        .model()
+        .view_named(selector_register_name)
+        .ok_or(Error::OperandViewMismatch)?
+        .id;
+    let (ordinary_views, abi_effects) =
+        selected_instructions::calls::private_inputs::ordinary_operands(
+            physical,
+            operand_views,
+            effects,
+        )
+        .ok_or(Error::OperandViewMismatch)?;
+    let mut stripped_views = ordinary_views.into_owned();
+    let selector_position = stripped_views
+        .iter()
+        .position(|view| *view == selector_view)
+        .ok_or(Error::OperandViewMismatch)?;
+    stripped_views.remove(selector_position);
+    Ok((code_offset, stripped_views, abi_effects, selector_position))
+}
+
+pub fn verify_dynamic_call_effects(
+    physical: &ValidatedPhysicalRegisterModel,
+    baseline: &MachineEncodedEffects,
+    selector_position: usize,
+    abi_effects: &MachineEncodedEffects,
+) -> Result<(), Error> {
+    if selector_position != baseline.external_operand_reads.len() {
+        return Err(Error::OperandViewMismatch);
+    }
+    let expected = selected_instructions::calls::dynamic::encoded_effects(
+        baseline,
+        physical.model().architecture,
+    )
+    .ok_or(Error::EffectMismatch)?;
+    if abi_effects != &expected {
+        return Err(Error::EffectMismatch);
+    }
+    Ok(())
+}
+
+/// Validates a `SaveFloatingControl` or `RestoreFloatingControl` boundary slot
+/// request and returns `(is_restore, byte_offset)`.
+pub fn floating_control_request(
+    physical: &ValidatedPhysicalRegisterModel,
+    canonical_identity: PhysicalRegisterModelIdentity,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+    max_displacement: i64,
+) -> Option<(bool, u32)> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let semantic = match kind {
+        SelectedInstructionKind::SaveFloatingControl {
+            slot: selected_instructions::LocalStorageSlotId::Boundary { .. },
+        } => selected_instructions::MachineSemanticKind::SaveFloatingControl,
+        SelectedInstructionKind::RestoreFloatingControl {
+            slot: selected_instructions::LocalStorageSlotId::Boundary { .. },
+        } => selected_instructions::MachineSemanticKind::RestoreFloatingControl,
+        _ => return None,
+    };
+    if physical.identity() != canonical_identity
+        || !operands.is_empty()
+        || alternative
+            != (MachineAlternativeKey {
+                family: semantic.into(),
+                variant: 0,
+            })
+        || !(0..=max_displacement).contains(&displacement)
+        || displacement % 8 != 0
+    {
+        return None;
+    }
+    let offset = u32::try_from(displacement).ok()?;
+    Some((
+        semantic == selected_instructions::MachineSemanticKind::RestoreFloatingControl,
+        offset,
+    ))
+}

@@ -2,15 +2,14 @@
 // `vzeroupper` packed SIMD selected forms.
 
 use super::{
-    Error, Family, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey,
-    MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedStackEffect, MemEff,
-    RegisterViewId, Trap, ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
-    X86_64SelectedFormFootprint, check_alt, float_minmax_num_insns, resolve_gpr, resolve_xmm,
+    Clobbers, Error, Family, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey, PackedSpec,
+    RegisterViewId, ValidatedPhysicalRegisterModel, XMM01, check_alt, float_minmax_num_insns,
+    pick_xmm_scratches, pure_spec, resolve_gpr, resolve_xmm, resolve_ymm, resolve_ymms,
+    resolve_zmm, resolve_zmms, vector_mem_spec,
 };
-use register_model::RegisterUnitId;
+use crate::x86_64_encoding::packed_integer::{ZmmBinary, ZmmCompare, ZmmLane, ZmmShift, ZmmUnary};
 
-fn integer_lane(lane_bytes: u8) -> Result<crate::x86_64_encoding::packed_integer::ZmmLane, Error> {
-    use crate::x86_64_encoding::packed_integer::ZmmLane;
+fn integer_lane(lane_bytes: u8) -> Result<ZmmLane, Error> {
     match lane_bytes {
         1 => Ok(ZmmLane::Byte),
         2 => Ok(ZmmLane::Word),
@@ -20,120 +19,15 @@ fn integer_lane(lane_bytes: u8) -> Result<crate::x86_64_encoding::packed_integer
     }
 }
 
-fn resolve_zmm(
-    physical: &ValidatedPhysicalRegisterModel,
-    register: RegisterViewId,
-) -> Result<u8, Error> {
-    target_x86_64::X86VectorBank::Zmm
-        .encoding(physical, register)
-        .ok_or(Error::EncodedFormMismatch)
-}
-
-pub(super) fn resolve_ymm(
-    physical: &ValidatedPhysicalRegisterModel,
-    view_id: RegisterViewId,
-) -> Result<u8, Error> {
-    target_x86_64::X86VectorBank::Ymm
-        .encoding(physical, view_id)
-        .ok_or(Error::EncodedFormMismatch)
-}
-
-// Only registers 0..15 lose bits 128..511. High EVEX registers survive.
-pub(super) fn ymm_high_units(
-    physical: &ValidatedPhysicalRegisterModel,
-) -> Result<Vec<RegisterUnitId>, Error> {
-    if physical.identity() != crate::canonical_x86_64_physical_register_model_identity() {
-        return Err(Error::NonCanonicalPhysicalModel);
-    }
-    Ok(target_x86_64::register_model::ymm_high_units())
-}
-
-fn ymm0_to_3_units(
-    physical: &ValidatedPhysicalRegisterModel,
-) -> Result<Vec<RegisterUnitId>, Error> {
-    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
-        static CANONICAL_YMM0_TO_3_UNITS: std::sync::OnceLock<Vec<RegisterUnitId>> =
-            std::sync::OnceLock::new();
-        let units = CANONICAL_YMM0_TO_3_UNITS.get_or_init(|| {
-            let mut out = Vec::with_capacity(8);
-            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .expect("canonical x86-64 ymm view");
-                out.extend(view.units.iter().copied());
-            }
-            register_model::sorted_units(out)
-        });
-        return Ok(units.clone());
-    }
-    let mut clobbers = Vec::with_capacity(8);
-    for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
-        let view = physical
-            .model()
-            .view_named(name)
-            .ok_or(Error::NonCanonicalPhysicalModel)?;
-        clobbers.extend(view.units.iter().copied());
-    }
-    Ok(register_model::sorted_units(clobbers))
-}
-
-fn xmm0_to_1_units(
-    physical: &ValidatedPhysicalRegisterModel,
-) -> Result<Vec<RegisterUnitId>, Error> {
-    super::resolve_clobber_units(
-        physical,
-        &[
-            calling_conventions::MachineRegister::X86Xmm(0),
-            calling_conventions::MachineRegister::X86Xmm(1),
-        ],
-    )
-}
-
-struct Vector256Spec {
-    instructions: Vec<Insn>,     // Ordered AVX/AVX2/AVX-512 instructions to emit.
-    reads: Vec<RegisterViewId>,  // Explicit operand views read.
-    writes: Vec<RegisterViewId>, // Explicit operand views written.
-    ext_reads: Vec<u16>,         // Operand-list indices corresponding to `reads`.
-    ext_writes: Vec<u16>,        // Operand-list indices corresponding to `writes`.
-    clobbers: Vec<RegisterUnitId>, // Pre-resolved physical register units clobbered implicitly.
-    memory: MemEff,              // Memory access effect (`NoneV1` for register-only forms).
-    trap: Trap, // Architectural fault behavior (`NeverV1` for register-only forms).
-}
-
-fn pure(
-    instructions: Vec<Insn>,
-    reads: Vec<RegisterViewId>,
-    writes: Vec<RegisterViewId>,
-    ext_reads: Vec<u16>,
-    ext_writes: Vec<u16>,
-) -> Vector256Spec {
-    Vector256Spec {
-        instructions,
-        reads,
-        writes,
-        ext_reads,
-        ext_writes,
-        clobbers: Vec::new(),
-        memory: MemEff::NoneV1,
-        trap: Trap::NeverV1,
-    }
-}
-
-fn try_spec(
+pub(super) fn try_spec(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Option<Result<Vector256Spec, Error>> {
-    if let Some(result) = try_binary_ymm_op(physical, kind, alternative, operands)
+) -> Option<Result<PackedSpec, Error>> {
+    try_binary_ymm_op(physical, kind, alternative, operands)
         .or_else(|| try_unary_ymm_op(physical, kind, alternative, operands))
-    {
-        return Some(result);
-    }
-    let mut handled = true;
-    let result = spec_other(physical, kind, alternative, operands, &mut handled);
-    handled.then_some(result)
+        .or_else(|| spec_other(physical, kind, alternative, operands).transpose())
 }
 
 fn spec_other(
@@ -141,933 +35,680 @@ fn spec_other(
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-    handled: &mut bool,
-) -> Result<Vector256Spec, Error> {
+) -> Result<Option<PackedSpec>, Error> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    match kind {
-        Kind::VZeroUpper => {
-            check_alt(physical, alternative, Family::VZeroUpper)?;
-            if !operands.is_empty() {
-                return Err(Error::OperandCountMismatch);
+    let spec = 'handled: {
+        Some(match kind {
+            Kind::VZeroUpper => {
+                check_alt(physical, alternative, Family::VZeroUpper)?;
+                if !operands.is_empty() {
+                    return Err(Error::OperandCountMismatch);
+                }
+                pure_spec(vec![Insn::Vzeroupper], operands, 0).with_clobbers(Clobbers::YmmHigh)
             }
-            Ok(Vector256Spec {
-                instructions: vec![Insn::Vzeroupper],
-                reads: Vec::new(),
-                writes: Vec::new(),
-                ext_reads: Vec::new(),
-                ext_writes: Vec::new(),
-                clobbers: ymm_high_units(physical)?,
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedLoad512 { .. } | Kind::PackedLoadInteger512 { .. } => {
-            check_alt(physical, alternative, Family::PackedLoad512)?;
-            let &[pointer, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let displacement = if let Kind::PackedLoad512 { byte_offset } = kind {
-                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?
-            } else {
-                0
-            };
-            let base = resolve_gpr(physical, pointer)?;
-            let destination_zmm = resolve_zmm(physical, destination)?;
-            Ok(Vector256Spec {
-                instructions: vec![Insn::LoadIntegerZmm {
-                    lane: if let Kind::PackedLoadInteger512 { lane_bytes } = kind {
-                        integer_lane(lane_bytes)?
+            Kind::PackedLoad512 { .. }
+            | Kind::PackedLoadInteger512 { .. }
+            | Kind::PackedStore512 { .. }
+            | Kind::PackedStoreInteger512 { .. } => {
+                let is_load = matches!(
+                    kind,
+                    Kind::PackedLoad512 { .. } | Kind::PackedLoadInteger512 { .. }
+                );
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_load {
+                        Family::PackedLoad512
                     } else {
-                        crate::x86_64_encoding::packed_integer::ZmmLane::Qword
+                        Family::PackedStore512
                     },
-                    destination_zmm,
-                    base,
-                    displacement,
-                }],
-                reads: vec![pointer],
-                writes: vec![destination],
-                ext_reads: vec![0],
-                ext_writes: vec![1],
-                clobbers: Vec::new(),
-                memory: MemEff::PackedVectorLoadBytesV1 {
-                    pointer_operand: 0,
-                    byte_count: 64,
-                },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
-        }
-        Kind::PackedStore512 { .. } | Kind::PackedStoreInteger512 { .. } => {
-            check_alt(physical, alternative, Family::PackedStore512)?;
-            let &[pointer, source] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let displacement = if let Kind::PackedStore512 { byte_offset } = kind {
-                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?
-            } else {
-                0
-            };
-            let base = resolve_gpr(physical, pointer)?;
-            let source_zmm = resolve_zmm(physical, source)?;
-            Ok(Vector256Spec {
-                instructions: vec![Insn::StoreIntegerZmm {
-                    lane: if let Kind::PackedStoreInteger512 { lane_bytes } = kind {
-                        integer_lane(lane_bytes)?
-                    } else {
-                        crate::x86_64_encoding::packed_integer::ZmmLane::Qword
-                    },
-                    source_zmm,
-                    base,
-                    displacement,
-                }],
-                reads: vec![pointer, source],
-                writes: Vec::new(),
-                ext_reads: vec![0, 1],
-                ext_writes: Vec::new(),
-                clobbers: Vec::new(),
-                memory: MemEff::PackedVectorStoreBytesV1 {
-                    pointer_operand: 0,
-                    byte_count: 64,
-                },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
-        }
-        Kind::PackedCopy512Reg => {
-            check_alt(physical, alternative, Family::PackedCopy512Reg)?;
-            let &[source, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_zmm = resolve_zmm(physical, source)?;
-            let destination_zmm = resolve_zmm(physical, destination)?;
-            let instructions = if source == destination {
-                Vec::new()
-            } else {
-                vec![Insn::VmovupsZmm {
-                    source_zmm,
-                    destination_zmm,
-                }]
-            };
-            Ok(pure(
-                instructions,
-                vec![source],
-                vec![destination],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedBroadcastGpr512 { lane_bytes } => {
-            check_alt(physical, alternative, Family::PackedBroadcastGpr512)?;
-            let &[source, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let lane = integer_lane(lane_bytes)?;
-            let instruction = Insn::BroadcastGprZmm {
-                lane,
-                source_gpr: resolve_gpr(physical, source)?,
-                destination_zmm: resolve_zmm(physical, destination)?,
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![source],
-                vec![destination],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedInsertHigh256Of512Reg => {
-            check_alt(physical, alternative, Family::PackedInsertHigh256Of512Reg)?;
-            let &[low, high, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            // The high half of the first source is replaced. Only its YMM view is read.
-            let instruction = Insn::InsertI64x4 {
-                destination_zmm: resolve_zmm(physical, destination)?,
-                low_zmm: resolve_ymm(physical, low)?,
-                high_ymm: resolve_ymm(physical, high)?,
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![low, high],
-                vec![destination],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
-        Kind::PackedExtract256Of512Reg { high, linear_pack } => {
-            check_alt(physical, alternative, Family::PackedExtract256Of512Reg)?;
-            let &[source, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let destination_ymm = resolve_ymm(physical, destination)?;
-            let source_zmm = resolve_zmm(physical, source)?;
-            // The low half is already available through the aliasing YMM view.
-            let mut instructions = Vec::new();
-            if high || destination_ymm != source_zmm {
-                instructions.push(Insn::ExtractI64x4 {
-                    destination_ymm,
-                    source_zmm,
-                    high,
-                });
+                )?;
+                let &[pointer, vector_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let displacement = match kind {
+                    Kind::PackedLoad512 { byte_offset } | Kind::PackedStore512 { byte_offset } => {
+                        i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?
+                    }
+                    _ => 0,
+                };
+                let lane = match kind {
+                    Kind::PackedLoadInteger512 { lane_bytes }
+                    | Kind::PackedStoreInteger512 { lane_bytes } => integer_lane(lane_bytes)?,
+                    _ => ZmmLane::Qword,
+                };
+                let base = resolve_gpr(physical, pointer)?;
+                let vector_zmm = resolve_zmm(physical, vector_operand)?;
+                let instruction = if is_load {
+                    Insn::LoadIntegerZmm {
+                        lane,
+                        destination_zmm: vector_zmm,
+                        base,
+                        displacement,
+                    }
+                } else {
+                    Insn::StoreIntegerZmm {
+                        lane,
+                        source_zmm: vector_zmm,
+                        base,
+                        displacement,
+                    }
+                };
+                vector_mem_spec(vec![instruction], operands, is_load, 64)
             }
-            if linear_pack {
-                instructions.push(ymm2!(
-                    VpermqYmm,
-                    destination_ymm,
-                    destination_ymm,
-                    imm = 0xd8
-                ));
+            Kind::PackedCopy512Reg => {
+                check_alt(physical, alternative, Family::PackedCopy512Reg)?;
+                let [source_zmm, destination_zmm] = resolve_zmms::<2>(physical, operands)?;
+                let instructions = if operands[0] == operands[1] {
+                    Vec::new()
+                } else {
+                    vec![Insn::VmovupsZmm {
+                        source_zmm,
+                        destination_zmm,
+                    }]
+                };
+                pure_spec(instructions, operands, 1)
             }
-            Ok(pure(
-                instructions,
-                vec![source],
-                vec![destination],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedWidenU8x32ToI16x32Reg => {
-            check_alt(physical, alternative, Family::PackedWidenU8x32ToI16x32Reg)?;
-            let &[source, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let instruction = Insn::UnaryZmm {
-                operation: crate::x86_64_encoding::packed_integer::ZmmUnary::WidenUnsignedBytes,
-                destination_zmm: resolve_zmm(physical, destination)?,
-                source: resolve_ymm(physical, source)?,
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![source],
-                vec![destination],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedIntegerUnary512 { operation } => {
-            use crate::x86_64_encoding::packed_integer::{ZmmShift, ZmmUnary};
-            use selected_instructions::instructions::IntegerUnary512 as Unary;
-            check_alt(physical, alternative, Family::PackedIntegerUnary512)?;
-            let &[source, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_zmm = resolve_zmm(physical, source)?;
-            let destination_zmm = resolve_zmm(physical, destination)?;
-            let shift = |operation, count| Insn::ShiftZmm {
-                operation,
-                destination_zmm,
-                source_zmm,
-                count,
-            };
-            let absolute = |operation| Insn::UnaryZmm {
-                operation,
-                destination_zmm,
-                source: source_zmm,
-            };
-            let instruction = match operation {
-                Unary::AbsByte => absolute(ZmmUnary::AbsByte),
-                Unary::AbsWord => absolute(ZmmUnary::AbsWord),
-                Unary::AbsDword => absolute(ZmmUnary::AbsDword),
-                Unary::LeftWord(count) => shift(ZmmShift::LeftWord, count),
-                Unary::RightWord(count) => shift(ZmmShift::RightWord, count),
-                Unary::RightArithmeticWord(count) => shift(ZmmShift::RightArithmeticWord, count),
-                Unary::LeftDword(count) => shift(ZmmShift::LeftDword, count),
-                Unary::RightDword(count) => shift(ZmmShift::RightDword, count),
-                Unary::RightArithmeticDword(count) => shift(ZmmShift::RightArithmeticDword, count),
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![source],
-                vec![destination],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedIntegerBinary512 { operation } => {
-            use crate::x86_64_encoding::packed_integer::{ZmmBinary, ZmmCompare, ZmmLane};
-            use selected_instructions::instructions::IntegerBinary512 as Binary;
-            check_alt(physical, alternative, Family::PackedIntegerBinary512)?;
-            let &[left, right, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left_zmm = resolve_zmm(physical, left)?;
-            let right_zmm = resolve_zmm(physical, right)?;
-            let destination_zmm = resolve_zmm(physical, destination)?;
-            let binary = |operation| {
-                vec![Insn::BinaryZmm {
+            Kind::PackedBroadcastGpr512 { lane_bytes } => {
+                check_alt(physical, alternative, Family::PackedBroadcastGpr512)?;
+                let &[source, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let instruction = Insn::BroadcastGprZmm {
+                    lane: integer_lane(lane_bytes)?,
+                    source_gpr: resolve_gpr(physical, source)?,
+                    destination_zmm: resolve_zmm(physical, destination)?,
+                };
+                pure_spec(vec![instruction], operands, 1)
+            }
+            Kind::PackedInsertHigh256Of512Reg => {
+                check_alt(physical, alternative, Family::PackedInsertHigh256Of512Reg)?;
+                let &[low, high, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                // The high half of the first source is replaced. Only its YMM view is read.
+                let instruction = Insn::InsertI64x4 {
+                    destination_zmm: resolve_zmm(physical, destination)?,
+                    low_zmm: resolve_ymm(physical, low)?,
+                    high_ymm: resolve_ymm(physical, high)?,
+                };
+                pure_spec(vec![instruction], operands, 2)
+            }
+            Kind::PackedExtract256Of512Reg { high, linear_pack } => {
+                check_alt(physical, alternative, Family::PackedExtract256Of512Reg)?;
+                let &[source, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let destination_ymm = resolve_ymm(physical, destination)?;
+                let source_zmm = resolve_zmm(physical, source)?;
+                // The low half is already available through the aliasing YMM view.
+                let mut instructions = Vec::new();
+                if high || destination_ymm != source_zmm {
+                    instructions.push(Insn::ExtractI64x4 {
+                        destination_ymm,
+                        source_zmm,
+                        high,
+                    });
+                }
+                if linear_pack {
+                    instructions.push(ymm2!(
+                        VpermqYmm,
+                        destination_ymm,
+                        destination_ymm,
+                        imm = 0xd8
+                    ));
+                }
+                pure_spec(instructions, operands, 1)
+            }
+            Kind::PackedWidenU8x32ToI16x32Reg => {
+                check_alt(physical, alternative, Family::PackedWidenU8x32ToI16x32Reg)?;
+                let &[source, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let instruction = Insn::UnaryZmm {
+                    operation: ZmmUnary::WidenUnsignedBytes,
+                    destination_zmm: resolve_zmm(physical, destination)?,
+                    source: resolve_ymm(physical, source)?,
+                };
+                pure_spec(vec![instruction], operands, 1)
+            }
+            Kind::PackedIntegerUnary512 { operation } => {
+                use selected_instructions::instructions::IntegerUnary512 as Unary;
+                check_alt(physical, alternative, Family::PackedIntegerUnary512)?;
+                let [source_zmm, destination_zmm] = resolve_zmms::<2>(physical, operands)?;
+                let shift = |operation, count| Insn::ShiftZmm {
                     operation,
-                    left_zmm,
-                    right_zmm,
                     destination_zmm,
-                }]
-            };
-            let compare = |operation, lane| {
-                vec![
-                    Insn::CompareZmmToMask {
-                        operation,
-                        destination_k: 1,
+                    source_zmm,
+                    count,
+                };
+                let absolute = |operation| Insn::UnaryZmm {
+                    operation,
+                    destination_zmm,
+                    source: source_zmm,
+                };
+                let instruction = match operation {
+                    Unary::AbsByte => absolute(ZmmUnary::AbsByte),
+                    Unary::AbsWord => absolute(ZmmUnary::AbsWord),
+                    Unary::AbsDword => absolute(ZmmUnary::AbsDword),
+                    Unary::LeftWord(count) => shift(ZmmShift::LeftWord, count),
+                    Unary::RightWord(count) => shift(ZmmShift::RightWord, count),
+                    Unary::RightArithmeticWord(count) => {
+                        shift(ZmmShift::RightArithmeticWord, count)
+                    }
+                    Unary::LeftDword(count) => shift(ZmmShift::LeftDword, count),
+                    Unary::RightDword(count) => shift(ZmmShift::RightDword, count),
+                    Unary::RightArithmeticDword(count) => {
+                        shift(ZmmShift::RightArithmeticDword, count)
+                    }
+                };
+                pure_spec(vec![instruction], operands, 1)
+            }
+            Kind::PackedIntegerBinary512 { operation } => {
+                use selected_instructions::instructions::IntegerBinary512 as Binary;
+                check_alt(physical, alternative, Family::PackedIntegerBinary512)?;
+                let [left_zmm, right_zmm, destination_zmm] = resolve_zmms::<3>(physical, operands)?;
+                macro_rules! map_zmm_binary {
+                (
+                    bin: [$($bin:ident),+ $(,)?],
+                    cmp: [$($cmp:ident => ($zcmp:ident, $lane:ident)),+ $(,)?]
+                ) => {
+                    match operation {
+                        $(
+                            Binary::$bin => vec![Insn::BinaryZmm {
+                                operation: ZmmBinary::$bin,
+                                left_zmm,
+                                right_zmm,
+                                destination_zmm,
+                            }],
+                        )+
+                        $(
+                            Binary::$cmp => vec![
+                                Insn::CompareZmmToMask {
+                                    operation: ZmmCompare::$zcmp,
+                                    destination_k: 1,
+                                    left_zmm,
+                                    right_zmm,
+                                },
+                                Insn::MaskToZmm {
+                                    lane: ZmmLane::$lane,
+                                    destination_zmm,
+                                    source_k: 1,
+                                },
+                            ],
+                        )+
+                    }
+                };
+            }
+                let instructions = map_zmm_binary! {
+                    bin: [
+                        AddByte, SubByte, AddWord, SubWord, AddDword, SubDword,
+                        AddUnsignedWordSaturating, SubUnsignedWordSaturating,
+                        MinUnsignedWord, MaxUnsignedWord, AddQword, SubQword,
+                        AddSignedByteSaturating, SubSignedByteSaturating,
+                        MinSignedByte, MaxSignedByte,
+                        AddUnsignedByteSaturating, SubUnsignedByteSaturating,
+                        AddSignedWordSaturating, SubSignedWordSaturating,
+                        MinUnsignedByte, MaxUnsignedByte, AverageUnsignedByte,
+                        MinSignedWord, MaxSignedWord, MinSignedDword, MaxSignedDword,
+                        MulLowWord, MulLowDword, MulHighRoundScaleWord,
+                        MulAddWords, MulAddBytesSaturating,
+                        PackUnsignedBytes, PackSignedWords,
+                        And, AndNot, Or, Xor,
+                    ],
+                    cmp: [
+                        CmpEqByte => (EqualByte, Byte),
+                        CmpGtSignedByte => (GreaterSignedByte, Byte),
+                        CmpEqWord => (EqualWord, Word),
+                        CmpGtSignedWord => (GreaterSignedWord, Word),
+                        CmpEqDword => (EqualDword, Dword),
+                        CmpGtSignedDword => (GreaterSignedDword, Dword),
+                        CmpEqQword => (EqualQword, Qword),
+                        CmpGtSignedQword => (GreaterSignedQword, Qword),
+                    ]
+                };
+                pure_spec(instructions, operands, 2)
+            }
+            Kind::PackedAddF32x16 | Kind::PackedMulF32x16 => {
+                let [left_zmm, right_zmm, destination_zmm] = resolve_zmms::<3>(physical, operands)?;
+                let instruction = if kind == Kind::PackedAddF32x16 {
+                    check_alt(physical, alternative, Family::PackedAddF32x16)?;
+                    Insn::VaddpsZmm {
+                        destination_zmm,
                         left_zmm,
                         right_zmm,
-                    },
-                    Insn::MaskToZmm {
-                        lane,
-                        destination_zmm,
-                        source_k: 1,
-                    },
-                ]
-            };
-            let instructions = match operation {
-                Binary::AddByte => binary(ZmmBinary::AddByte),
-                Binary::SubByte => binary(ZmmBinary::SubByte),
-                Binary::AddWord => binary(ZmmBinary::AddWord),
-                Binary::SubWord => binary(ZmmBinary::SubWord),
-                Binary::AddDword => binary(ZmmBinary::AddDword),
-                Binary::SubDword => binary(ZmmBinary::SubDword),
-                Binary::AddUnsignedWordSaturating => binary(ZmmBinary::AddUnsignedWordSaturating),
-                Binary::SubUnsignedWordSaturating => binary(ZmmBinary::SubUnsignedWordSaturating),
-                Binary::MinUnsignedWord => binary(ZmmBinary::MinUnsignedWord),
-                Binary::MaxUnsignedWord => binary(ZmmBinary::MaxUnsignedWord),
-                Binary::AddQword => binary(ZmmBinary::AddQword),
-                Binary::SubQword => binary(ZmmBinary::SubQword),
-                Binary::AddSignedByteSaturating => binary(ZmmBinary::AddSignedByteSaturating),
-                Binary::SubSignedByteSaturating => binary(ZmmBinary::SubSignedByteSaturating),
-                Binary::MinSignedByte => binary(ZmmBinary::MinSignedByte),
-                Binary::MaxSignedByte => binary(ZmmBinary::MaxSignedByte),
-                Binary::AddUnsignedByteSaturating => binary(ZmmBinary::AddUnsignedByteSaturating),
-                Binary::SubUnsignedByteSaturating => binary(ZmmBinary::SubUnsignedByteSaturating),
-                Binary::AddSignedWordSaturating => binary(ZmmBinary::AddSignedWordSaturating),
-                Binary::SubSignedWordSaturating => binary(ZmmBinary::SubSignedWordSaturating),
-                Binary::MinUnsignedByte => binary(ZmmBinary::MinUnsignedByte),
-                Binary::MaxUnsignedByte => binary(ZmmBinary::MaxUnsignedByte),
-                Binary::AverageUnsignedByte => binary(ZmmBinary::AverageUnsignedByte),
-                Binary::MinSignedWord => binary(ZmmBinary::MinSignedWord),
-                Binary::MaxSignedWord => binary(ZmmBinary::MaxSignedWord),
-                Binary::MinSignedDword => binary(ZmmBinary::MinSignedDword),
-                Binary::MaxSignedDword => binary(ZmmBinary::MaxSignedDword),
-                Binary::MulLowWord => binary(ZmmBinary::MulLowWord),
-                Binary::MulLowDword => binary(ZmmBinary::MulLowDword),
-                Binary::MulHighRoundScaleWord => binary(ZmmBinary::MulHighRoundScaleWord),
-                Binary::MulAddWords => binary(ZmmBinary::MulAddWords),
-                Binary::MulAddBytesSaturating => binary(ZmmBinary::MulAddBytesSaturating),
-                Binary::PackUnsignedBytes => binary(ZmmBinary::PackUnsignedBytes),
-                Binary::PackSignedWords => binary(ZmmBinary::PackSignedWords),
-                Binary::And => binary(ZmmBinary::And),
-                Binary::AndNot => binary(ZmmBinary::AndNot),
-                Binary::Or => binary(ZmmBinary::Or),
-                Binary::Xor => binary(ZmmBinary::Xor),
-                Binary::CmpEqByte => compare(ZmmCompare::EqualByte, ZmmLane::Byte),
-                Binary::CmpGtSignedByte => compare(ZmmCompare::GreaterSignedByte, ZmmLane::Byte),
-                Binary::CmpEqWord => compare(ZmmCompare::EqualWord, ZmmLane::Word),
-                Binary::CmpGtSignedWord => compare(ZmmCompare::GreaterSignedWord, ZmmLane::Word),
-                Binary::CmpEqDword => compare(ZmmCompare::EqualDword, ZmmLane::Dword),
-                Binary::CmpGtSignedDword => compare(ZmmCompare::GreaterSignedDword, ZmmLane::Dword),
-                Binary::CmpEqQword => compare(ZmmCompare::EqualQword, ZmmLane::Qword),
-                Binary::CmpGtSignedQword => compare(ZmmCompare::GreaterSignedQword, ZmmLane::Qword),
-            };
-            Ok(pure(
-                instructions,
-                vec![left, right],
-                vec![destination],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
-        Kind::PackedAddF32x16 | Kind::PackedMulF32x16 => {
-            let &[left, right, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left_zmm = resolve_zmm(physical, left)?;
-            let right_zmm = resolve_zmm(physical, right)?;
-            let destination_zmm = resolve_zmm(physical, destination)?;
-            let instruction = if kind == Kind::PackedAddF32x16 {
-                check_alt(physical, alternative, Family::PackedAddF32x16)?;
-                Insn::VaddpsZmm {
-                    destination_zmm,
-                    left_zmm,
-                    right_zmm,
-                }
-            } else {
-                check_alt(physical, alternative, Family::PackedMulF32x16)?;
-                Insn::VmulpsZmm {
-                    destination_zmm,
-                    left_zmm,
-                    right_zmm,
-                }
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![left, right],
-                vec![destination],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
-        Kind::Vpternlogd128 { imm8 }
-        | Kind::Vpternlogd256 { imm8 }
-        | Kind::Vpternlogd512 { imm8 } => {
-            let &[left, right, accumulator, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let (family, length_code, bank) = if matches!(kind, Kind::Vpternlogd128 { .. }) {
-                (Family::Vpternlogd128, 0, target_x86_64::X86VectorBank::Xmm)
-            } else if matches!(kind, Kind::Vpternlogd256 { .. }) {
-                (Family::Vpternlogd256, 1, target_x86_64::X86VectorBank::Ymm)
-            } else {
-                (Family::Vpternlogd512, 2, target_x86_64::X86VectorBank::Zmm)
-            };
-            check_alt(physical, alternative, family)?;
-            if length_code != 0 && destination != accumulator {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let resolve = |view| {
-                bank.encoding(physical, view)
-                    .ok_or(Error::EncodedFormMismatch)
-            };
-            let mut sources = [resolve(accumulator)?, resolve(left)?, resolve(right)?];
-            let output = resolve(destination)?;
-            let mut instructions = Vec::new();
-            let mut table = imm8;
-            if let Some(index) = sources.iter().position(|&source| source == output) {
-                sources.swap(0, index);
-                if index != 0 {
-                    table = 0;
-                    for row in 0..8 {
-                        let mut bits = [row >> 2, (row >> 1) & 1, row & 1];
-                        bits.swap(0, index);
-                        let original = bits[0] * 4 + bits[1] * 2 + bits[2];
-                        table |= ((imm8 >> original) & 1) << row;
                     }
-                }
-            } else {
-                instructions.push(xmm2!(CopyPacked, output, sources[0]));
+                } else {
+                    check_alt(physical, alternative, Family::PackedMulF32x16)?;
+                    Insn::VmulpsZmm {
+                        destination_zmm,
+                        left_zmm,
+                        right_zmm,
+                    }
+                };
+                pure_spec(vec![instruction], operands, 2)
             }
-            instructions.push(Insn::Vpternlogd {
-                length_code,
-                destination: output,
-                left: sources[1],
-                right: sources[2],
-                imm8: table,
-            });
-            Ok(pure(
-                instructions,
-                vec![left, right, accumulator],
-                vec![destination],
-                vec![0, 1, 2],
-                vec![3],
-            ))
-        }
-        Kind::PackedFmaF32x16 | Kind::PackedUsdotAddU8I8x64ToI32x16 => {
-            let &[left, right, accumulator, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            if accumulator != destination {
-                return Err(Error::EncodedFormMismatch);
+            Kind::Vpternlogd128 { imm8 }
+            | Kind::Vpternlogd256 { imm8 }
+            | Kind::Vpternlogd512 { imm8 } => {
+                let &[left, right, accumulator, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let (family, length_code, bank) = if matches!(kind, Kind::Vpternlogd128 { .. }) {
+                    (Family::Vpternlogd128, 0, target_x86_64::X86VectorBank::Xmm)
+                } else if matches!(kind, Kind::Vpternlogd256 { .. }) {
+                    (Family::Vpternlogd256, 1, target_x86_64::X86VectorBank::Ymm)
+                } else {
+                    (Family::Vpternlogd512, 2, target_x86_64::X86VectorBank::Zmm)
+                };
+                check_alt(physical, alternative, family)?;
+                if length_code != 0 && destination != accumulator {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let resolve = |view| {
+                    bank.encoding(physical, view)
+                        .ok_or(Error::EncodedFormMismatch)
+                };
+                let mut sources = [resolve(accumulator)?, resolve(left)?, resolve(right)?];
+                let output = resolve(destination)?;
+                let mut instructions = Vec::new();
+                let mut table = imm8;
+                if let Some(index) = sources.iter().position(|&source| source == output) {
+                    sources.swap(0, index);
+                    if index != 0 {
+                        table = 0;
+                        for row in 0..8 {
+                            let mut bits = [row >> 2, (row >> 1) & 1, row & 1];
+                            bits.swap(0, index);
+                            let original = bits[0] * 4 + bits[1] * 2 + bits[2];
+                            table |= ((imm8 >> original) & 1) << row;
+                        }
+                    }
+                } else {
+                    instructions.push(xmm2!(CopyPacked, output, sources[0]));
+                }
+                instructions.push(Insn::Vpternlogd {
+                    length_code,
+                    destination: output,
+                    left: sources[1],
+                    right: sources[2],
+                    imm8: table,
+                });
+                pure_spec(instructions, operands, 3)
             }
-            let left_zmm = resolve_zmm(physical, left)?;
-            let right_zmm = resolve_zmm(physical, right)?;
-            let accumulator_zmm = resolve_zmm(physical, accumulator)?;
-            let instruction = if kind == Kind::PackedFmaF32x16 {
-                check_alt(physical, alternative, Family::PackedFmaF32x16)?;
-                Insn::Vfmadd231psZmm {
-                    accumulator_zmm,
-                    left_zmm,
-                    right_zmm,
+            Kind::PackedFmaF32x16 | Kind::PackedUsdotAddU8I8x64ToI32x16 => {
+                let &[_, _, accumulator, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                if accumulator != destination {
+                    return Err(Error::EncodedFormMismatch);
                 }
-            } else {
-                check_alt(physical, alternative, Family::PackedUsdotAddU8I8x64ToI32x16)?;
-                Insn::VpdpbusdZmm {
-                    accumulator_zmm,
-                    unsigned_bytes_zmm: left_zmm,
-                    signed_bytes_zmm: right_zmm,
-                }
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![left, right, accumulator],
-                vec![destination],
-                vec![0, 1, 2],
-                vec![3],
-            ))
-        }
-        Kind::PackedLoad256 { byte_offset } => {
-            check_alt(physical, alternative, Family::PackedLoad256)?;
-            let &[ptr_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-            let base = resolve_gpr(physical, ptr_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            Ok(Vector256Spec {
-                instructions: vec![Insn::VmovupsYmmLoad {
-                    destination_ymm,
-                    base,
-                    disp,
-                }],
-                reads: vec![ptr_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0],
-                ext_writes: vec![1],
-                clobbers: Vec::new(),
-                memory: MemEff::PackedVectorLoadBytesV1 {
-                    pointer_operand: 0,
-                    byte_count: 32,
-                },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
-        }
-        Kind::PackedStore256 { byte_offset } => {
-            check_alt(physical, alternative, Family::PackedStore256)?;
-            let &[ptr_id, src_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-            let base = resolve_gpr(physical, ptr_id)?;
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            Ok(Vector256Spec {
-                instructions: vec![Insn::VmovupsYmmStore {
-                    base,
-                    disp,
-                    source_ymm,
-                }],
-                reads: vec![ptr_id, src_id],
-                writes: Vec::new(),
-                ext_reads: vec![0, 1],
-                ext_writes: Vec::new(),
-                clobbers: Vec::new(),
-                memory: MemEff::PackedVectorStoreBytesV1 {
-                    pointer_operand: 0,
-                    byte_count: 32,
-                },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
-        }
-        Kind::PackedMaterializeZero512 => {
-            use crate::x86_64_encoding::packed_integer::ZmmBinary;
-            check_alt(physical, alternative, Family::PackedMaterializeZero512)?;
-            let &[destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let destination_zmm = resolve_zmm(physical, destination)?;
-            let instruction = Insn::BinaryZmm {
-                operation: ZmmBinary::Xor,
-                left_zmm: destination_zmm,
-                right_zmm: destination_zmm,
-                destination_zmm,
-            };
-            Ok(pure(
-                vec![instruction],
-                vec![],
-                vec![destination],
-                vec![],
-                vec![0],
-            ))
-        }
-        Kind::PackedMaterializeZero256 => {
-            check_alt(physical, alternative, Family::PackedMaterializeZero256)?;
-            let &[dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let destination = resolve_ymm(physical, dst_id)?;
-            Ok(Vector256Spec {
-                instructions: vec![ymm3!(VpxorYmm, destination, destination, destination)],
-                reads: Vec::new(),
-                writes: vec![dst_id],
-                ext_reads: Vec::new(),
-                ext_writes: vec![0],
-                clobbers: Vec::new(),
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedBroadcastGpr256 { lane_bytes } => {
-            check_alt(physical, alternative, Family::PackedBroadcastGpr256)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source = resolve_gpr(physical, src_id)?;
-            let destination = resolve_ymm(physical, dst_id)?;
-            let broadcast = match lane_bytes {
-                1 => Insn::VpbroadcastbYmmXmm {
-                    destination_ymm: destination,
-                    source_xmm: destination,
-                },
-                2 => Insn::VpbroadcastwYmmXmm {
-                    destination_ymm: destination,
-                    source_xmm: destination,
-                },
-                4 => Insn::VpbroadcastdYmmXmm {
-                    destination_ymm: destination,
-                    source_xmm: destination,
-                },
-                8 => Insn::VpbroadcastqYmmXmm {
-                    destination_ymm: destination,
-                    source_xmm: destination,
-                },
-                _ => return Err(Error::EncodedFormMismatch),
-            };
-            Ok(Vector256Spec {
-                instructions: vec![
-                    Insn::VmovqFromGpr {
-                        destination_xmm: destination,
-                        source_gpr: source,
+                let [left_zmm, right_zmm, accumulator_zmm, _] =
+                    resolve_zmms::<4>(physical, operands)?;
+                let instruction = if kind == Kind::PackedFmaF32x16 {
+                    check_alt(physical, alternative, Family::PackedFmaF32x16)?;
+                    Insn::Vfmadd231psZmm {
+                        accumulator_zmm,
+                        left_zmm,
+                        right_zmm,
+                    }
+                } else {
+                    check_alt(physical, alternative, Family::PackedUsdotAddU8I8x64ToI32x16)?;
+                    Insn::VpdpbusdZmm {
+                        accumulator_zmm,
+                        unsigned_bytes_zmm: left_zmm,
+                        signed_bytes_zmm: right_zmm,
+                    }
+                };
+                pure_spec(vec![instruction], operands, 3)
+            }
+            Kind::PackedLoad256 { byte_offset } | Kind::PackedStore256 { byte_offset } => {
+                let is_load = matches!(kind, Kind::PackedLoad256 { .. });
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_load {
+                        Family::PackedLoad256
+                    } else {
+                        Family::PackedStore256
                     },
-                    broadcast,
-                ],
-                reads: vec![src_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0],
-                ext_writes: vec![1],
-                clobbers: Vec::new(),
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedBroadcastLoad64To256 { byte_offset }
-        | Kind::PackedBroadcastLoad128To256 { byte_offset } => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, byte_count) = match kind {
-                Kind::PackedBroadcastLoad64To256 { .. } => (Family::PackedBroadcastLoad64To256, 8),
-                _ => (Family::PackedBroadcastLoad128To256, 16),
-            };
-            check_alt(physical, alternative, family)?;
-            let &[ptr_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-            let base = resolve_gpr(physical, ptr_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            let instruction = if byte_count == 8 {
-                Insn::VpbroadcastqYmmLoad {
-                    destination_ymm,
-                    base,
-                    disp,
-                }
-            } else {
-                Insn::Vbroadcasti128Load {
-                    destination_ymm,
-                    base,
-                    disp,
-                }
-            };
-            Ok(Vector256Spec {
-                instructions: vec![instruction],
-                reads: vec![ptr_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0],
-                ext_writes: vec![1],
-                clobbers: Vec::new(),
-                memory: MemEff::PackedVectorLoadBytesV1 {
-                    pointer_operand: 0,
-                    byte_count,
-                },
-                trap: Trap::MayArchitecturalFaultV1,
-            })
-        }
-        Kind::PackedExtractLow128Of256Reg | Kind::PackedExtractHigh128Of256Reg => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let family = match kind {
-                Kind::PackedExtractLow128Of256Reg => Family::PackedExtractLow128Of256Reg,
-                _ => Family::PackedExtractHigh128Of256Reg,
-            };
-            check_alt(physical, alternative, family)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_xmm = resolve_xmm(physical, dst_id)?;
-            let insns = match kind {
-                // The low lane already is the `xmm` view of the source register.
-                Kind::PackedExtractLow128Of256Reg if destination_xmm == source_ymm => Vec::new(),
-                Kind::PackedExtractLow128Of256Reg => {
-                    vec![xmm2!(VmovapsReg, destination_xmm, source_ymm)]
-                }
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                _ => vec![Insn::Vextractf128Hi {
-                    destination_xmm,
-                    source_ymm,
-                }],
-            };
-            Ok(pure(insns, vec![src_id], vec![dst_id], vec![0], vec![1]))
-        }
-        Kind::PackedBlendHalvesI256Reg => {
-            check_alt(physical, alternative, Family::PackedBlendHalvesI256Reg)?;
-            let &[lhs_id, rhs_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left_ymm = resolve_ymm(physical, lhs_id)?;
-            let right_ymm = resolve_ymm(physical, rhs_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            // Dwords 0..3 (the low lane) come from `left`, dwords 4..7 from `right`.
-            Ok(pure(
-                vec![ymm3!(
-                    VpblenddYmm,
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                    imm = 0xf0
-                )],
-                vec![lhs_id, rhs_id],
-                vec![dst_id],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
-        Kind::PackedInsertHigh128Of256Reg => {
-            check_alt(physical, alternative, Family::PackedInsertHigh128Of256Reg)?;
-            let &[lo_id, hi_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let low_ymm = resolve_xmm(physical, lo_id)?;
-            let high_xmm = resolve_xmm(physical, hi_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            Ok(pure(
-                vec![Insn::Vinserti128Hi {
-                    destination_ymm,
-                    low_ymm,
-                    high_xmm,
-                }],
-                vec![lo_id, hi_id],
-                vec![dst_id],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
-        Kind::PackedWidenLowInLanesU8x32Reg | Kind::PackedWidenHighInLanesU8x32Reg => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let family = match kind {
-                Kind::PackedWidenLowInLanesU8x32Reg => Family::PackedWidenLowInLanesU8x32Reg,
-                _ => Family::PackedWidenHighInLanesU8x32Reg,
-            };
-            check_alt(physical, alternative, family)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            // Interleaving each byte with itself and shifting every word right by
-            // eight zero-extends the selected half of each lane without a zero
-            // register, so the source and destination may share a register.
-            let unpack = match kind {
-                Kind::PackedWidenLowInLanesU8x32Reg => {
-                    ymm3!(VpunpcklbwYmm, destination_ymm, source_ymm, source_ymm)
-                }
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                _ => ymm3!(VpunpckhbwYmm, destination_ymm, source_ymm, source_ymm),
-            };
-            Ok(pure(
-                vec![
-                    unpack,
-                    ymm2!(VpsrlwImmYmm, destination_ymm, destination_ymm, count = 8),
-                ],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedCopy256Reg => {
-            check_alt(physical, alternative, Family::PackedCopy256Reg)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            let insns = if destination_ymm == source_ymm {
-                Vec::new()
-            } else {
-                vec![ymm2!(VmovapsYmmReg, destination_ymm, source_ymm)]
-            };
-            Ok(pure(insns, vec![src_id], vec![dst_id], vec![0], vec![1]))
-        }
-        Kind::PackedSplatF32x8Reg => {
-            check_alt(physical, alternative, Family::PackedSplatF32x8Reg)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_xmm = resolve_xmm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            Ok(pure(
-                vec![Insn::VbroadcastssYmm {
-                    destination_ymm,
-                    source_xmm,
-                }],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedAbsDiffI16x16Reg => {
-            check_alt(physical, alternative, Family::PackedAbsDiffI16x16Reg)?;
-            let &[lhs_id, rhs_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left_ymm = resolve_ymm(physical, lhs_id)?;
-            let right_ymm = resolve_ymm(physical, rhs_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            let scratch = (0..4)
-                .find(|&candidate| {
-                    candidate != left_ymm && candidate != right_ymm && candidate != destination_ymm
-                })
-                .expect("four candidates minus at most three operands");
-            // Compute max(l, r) - min(l, r) wrapping mod 2^16, which equals
-            // |l - r| mod 2^16 for every signed i16 pair. Compute max into
-            // `scratch` first so `destination_ymm` may alias either input.
-            let insns = vec![
-                ymm3!(VpmaxswYmm, scratch, left_ymm, right_ymm),
-                ymm3!(VpminswYmm, destination_ymm, left_ymm, right_ymm),
-                ymm3!(VpsubwYmm, destination_ymm, scratch, destination_ymm),
-            ];
-            Ok(Vector256Spec {
-                instructions: insns,
-                reads: vec![lhs_id, rhs_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0, 1],
-                ext_writes: vec![2],
-                clobbers: ymm0_to_3_units(physical)?,
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedMulHighRoundScaleI16x16Reg => {
-            check_alt(
-                physical,
-                alternative,
-                Family::PackedMulHighRoundScaleI16x16Reg,
-            )?;
-            let &[lhs_id, rhs_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left_ymm = resolve_ymm(physical, lhs_id)?;
-            let right_ymm = resolve_ymm(physical, rhs_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            let scratch = (0..4)
-                .find(|&candidate| {
-                    candidate != left_ymm && candidate != right_ymm && candidate != destination_ymm
-                })
-                .expect("four candidates minus at most three operands");
-            let insns = vec![
-                ymm3!(VpmulhrswYmm, destination_ymm, left_ymm, right_ymm),
-                ymm3!(VpcmpeqwYmm, scratch, scratch, scratch),
-                ymm2!(VpsllwImmYmm, scratch, scratch, count = 15),
-                ymm3!(VpcmpeqwYmm, scratch, destination_ymm, scratch),
-                ymm3!(VpxorYmm, destination_ymm, destination_ymm, scratch),
-            ];
-            Ok(Vector256Spec {
-                instructions: insns,
-                reads: vec![lhs_id, rhs_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0, 1],
-                ext_writes: vec![2],
-                clobbers: ymm0_to_3_units(physical)?,
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedPackI32x8ToI16x16Reg | Kind::PackedNarrowI16x16ToU8x32Reg => {
-            let narrow = matches!(kind, Kind::PackedNarrowI16x16ToU8x32Reg);
-            let family = if narrow {
-                Family::PackedNarrowI16x16ToU8x32Reg
-            } else {
-                Family::PackedPackI32x8ToI16x16Reg
-            };
-            check_alt(physical, alternative, family)?;
-            let &[left_id, right_id, destination_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left_ymm = resolve_ymm(physical, left_id)?;
-            let right_ymm = resolve_ymm(physical, right_id)?;
-            let destination_ymm = resolve_ymm(physical, destination_id)?;
-            let pack = if narrow {
-                ymm3!(VpackuswbYmm, destination_ymm, left_ymm, right_ymm)
-            } else {
-                ymm3!(VpackssdwYmm, destination_ymm, left_ymm, right_ymm)
-            };
-            // AVX2 vpackssdw/vpackuswb pack within each 128-bit lane:
-            // [lo_a, lo_b, hi_a, hi_b]. vpermq with 0xD8 (3,1,2,0) restores
-            // linear order [lo_a, hi_a, lo_b, hi_b] in place.
-            let perm = ymm2!(VpermqYmm, destination_ymm, destination_ymm, imm = 0xd8);
-            Ok(pure(
-                vec![pack, perm],
-                vec![left_id, right_id],
-                vec![destination_id],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
-        Kind::PackedMovemaskU8x32Reg => {
-            check_alt(physical, alternative, Family::PackedMovemaskU8x32Reg)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_gpr = resolve_gpr(physical, dst_id)?;
-            Ok(pure(
-                vec![Insn::VpmovmskbYmm {
-                    destination_gpr,
-                    source_ymm,
-                }],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedAvxVnniDotAddU8I8x32Reg { encoding } => {
-            check_alt(physical, alternative, Family::PackedAvxVnniDotAddU8I8x32Reg)?;
-            let &[unsigned_bytes, signed_bytes, accumulator, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            if accumulator != destination {
-                return Err(Error::EncodedFormMismatch);
+                )?;
+                let &[pointer_operand, vector_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+                let base = resolve_gpr(physical, pointer_operand)?;
+                let vector_ymm = resolve_ymm(physical, vector_operand)?;
+                let instruction = if is_load {
+                    Insn::VmovupsYmmLoad {
+                        destination_ymm: vector_ymm,
+                        base,
+                        disp,
+                    }
+                } else {
+                    Insn::VmovupsYmmStore {
+                        base,
+                        disp,
+                        source_ymm: vector_ymm,
+                    }
+                };
+                vector_mem_spec(vec![instruction], operands, is_load, 32)
             }
-            Ok(pure(
-                vec![byte_dot_instruction(
-                    encoding,
-                    resolve_ymm(physical, accumulator)?,
-                    resolve_ymm(physical, unsigned_bytes)?,
-                    resolve_ymm(physical, signed_bytes)?,
-                )],
-                vec![unsigned_bytes, signed_bytes, accumulator],
-                vec![destination],
-                vec![0, 1, 2],
-                vec![3],
-            ))
-        }
-        Kind::PackedSdotAddI8x32ToI32x8Reg { .. } | Kind::PackedUsdotAddU8I8x32ToI32x8Reg => {
-            let signed = matches!(kind, Kind::PackedSdotAddI8x32ToI32x8Reg { .. });
-            let family = if signed {
-                Family::PackedSdotAddI8x32ToI32x8Reg
-            } else {
-                Family::PackedUsdotAddU8I8x32ToI32x8Reg
-            };
-            check_alt(physical, alternative, family)?;
-            let &[
-                left_register,
-                right_register,
-                accumulator_register,
-                destination_register,
-                first_scratch_register,
-                second_scratch_register,
-            ] = operands
-            else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left = resolve_ymm(physical, left_register)?;
-            let right = resolve_ymm(physical, right_register)?;
-            let accumulator = resolve_ymm(physical, accumulator_register)?;
-            let destination = resolve_ymm(physical, destination_register)?;
-            let first_scratch = resolve_ymm(physical, first_scratch_register)?;
-            let second_scratch = resolve_ymm(physical, second_scratch_register)?;
-            if let Kind::PackedSdotAddI8x32ToI32x8Reg {
-                vnni_encoding: Some(encoding),
-            } = kind
-            {
-                return Ok(pure(
+            Kind::PackedMaterializeZero512 => {
+                check_alt(physical, alternative, Family::PackedMaterializeZero512)?;
+                let [destination_zmm] = resolve_zmms::<1>(physical, operands)?;
+                let instruction = Insn::BinaryZmm {
+                    operation: ZmmBinary::Xor,
+                    left_zmm: destination_zmm,
+                    right_zmm: destination_zmm,
+                    destination_zmm,
+                };
+                pure_spec(vec![instruction], operands, 0)
+            }
+            Kind::PackedMaterializeZero256 => {
+                check_alt(physical, alternative, Family::PackedMaterializeZero256)?;
+                let [destination] = resolve_ymms::<1>(physical, operands)?;
+                pure_spec(
+                    vec![ymm3!(VpxorYmm, destination, destination, destination)],
+                    operands,
+                    0,
+                )
+            }
+            Kind::PackedBroadcastGpr256 { lane_bytes } => {
+                check_alt(physical, alternative, Family::PackedBroadcastGpr256)?;
+                let &[source_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let source = resolve_gpr(physical, source_operand)?;
+                let destination = resolve_ymm(physical, destination_operand)?;
+                let broadcast = match lane_bytes {
+                    1 => Insn::VpbroadcastbYmmXmm {
+                        destination_ymm: destination,
+                        source_xmm: destination,
+                    },
+                    2 => Insn::VpbroadcastwYmmXmm {
+                        destination_ymm: destination,
+                        source_xmm: destination,
+                    },
+                    4 => Insn::VpbroadcastdYmmXmm {
+                        destination_ymm: destination,
+                        source_xmm: destination,
+                    },
+                    8 => Insn::VpbroadcastqYmmXmm {
+                        destination_ymm: destination,
+                        source_xmm: destination,
+                    },
+                    _ => return Err(Error::EncodedFormMismatch),
+                };
+                pure_spec(
+                    vec![
+                        Insn::VmovqFromGpr {
+                            destination_xmm: destination,
+                            source_gpr: source,
+                        },
+                        broadcast,
+                    ],
+                    operands,
+                    1,
+                )
+            }
+            Kind::PackedBroadcastLoad64To256 { byte_offset }
+            | Kind::PackedBroadcastLoad128To256 { byte_offset } => {
+                let is_qword = matches!(kind, Kind::PackedBroadcastLoad64To256 { .. });
+                let (family, byte_count) = if is_qword {
+                    (Family::PackedBroadcastLoad64To256, 8)
+                } else {
+                    (Family::PackedBroadcastLoad128To256, 16)
+                };
+                check_alt(physical, alternative, family)?;
+                let &[pointer_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+                let base = resolve_gpr(physical, pointer_operand)?;
+                let destination_ymm = resolve_ymm(physical, destination_operand)?;
+                let instruction = if is_qword {
+                    Insn::VpbroadcastqYmmLoad {
+                        destination_ymm,
+                        base,
+                        disp,
+                    }
+                } else {
+                    Insn::Vbroadcasti128Load {
+                        destination_ymm,
+                        base,
+                        disp,
+                    }
+                };
+                vector_mem_spec(vec![instruction], operands, true, byte_count)
+            }
+            Kind::PackedExtractLow128Of256Reg | Kind::PackedExtractHigh128Of256Reg => {
+                let is_low = matches!(kind, Kind::PackedExtractLow128Of256Reg);
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_low {
+                        Family::PackedExtractLow128Of256Reg
+                    } else {
+                        Family::PackedExtractHigh128Of256Reg
+                    },
+                )?;
+                let &[source_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let source_ymm = resolve_ymm(physical, source_operand)?;
+                let destination_xmm = resolve_xmm(physical, destination_operand)?;
+                let instructions = if is_low {
+                    // The low lane already is the `xmm` view of the source register.
+                    if destination_xmm == source_ymm {
+                        Vec::new()
+                    } else {
+                        vec![xmm2!(VmovapsReg, destination_xmm, source_ymm)]
+                    }
+                } else {
+                    vec![Insn::Vextractf128Hi {
+                        destination_xmm,
+                        source_ymm,
+                    }]
+                };
+                pure_spec(instructions, operands, 1)
+            }
+            Kind::PackedBlendHalvesI256Reg => {
+                check_alt(physical, alternative, Family::PackedBlendHalvesI256Reg)?;
+                let [left_ymm, right_ymm, destination_ymm] = resolve_ymms::<3>(physical, operands)?;
+                // Dwords 0..3 (the low lane) come from `left`, dwords 4..7 from `right`.
+                pure_spec(
+                    vec![ymm3!(
+                        VpblenddYmm,
+                        destination_ymm,
+                        left_ymm,
+                        right_ymm,
+                        imm = 0xf0
+                    )],
+                    operands,
+                    2,
+                )
+            }
+            Kind::PackedInsertHigh128Of256Reg => {
+                check_alt(physical, alternative, Family::PackedInsertHigh128Of256Reg)?;
+                let &[low_operand, high_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let instruction = Insn::Vinserti128Hi {
+                    destination_ymm: resolve_ymm(physical, destination_operand)?,
+                    low_ymm: resolve_xmm(physical, low_operand)?,
+                    high_xmm: resolve_xmm(physical, high_operand)?,
+                };
+                pure_spec(vec![instruction], operands, 2)
+            }
+            Kind::PackedWidenLowInLanesU8x32Reg | Kind::PackedWidenHighInLanesU8x32Reg => {
+                let is_low = matches!(kind, Kind::PackedWidenLowInLanesU8x32Reg);
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_low {
+                        Family::PackedWidenLowInLanesU8x32Reg
+                    } else {
+                        Family::PackedWidenHighInLanesU8x32Reg
+                    },
+                )?;
+                let [source_ymm, destination_ymm] = resolve_ymms::<2>(physical, operands)?;
+                // Interleaving each byte with itself and shifting every word right by
+                // eight zero-extends the selected half of each lane without a zero
+                // register, so the source and destination may share a register.
+                let unpack = if is_low {
+                    ymm3!(VpunpcklbwYmm, destination_ymm, source_ymm, source_ymm)
+                } else {
+                    ymm3!(VpunpckhbwYmm, destination_ymm, source_ymm, source_ymm)
+                };
+                pure_spec(
+                    vec![
+                        unpack,
+                        ymm2!(VpsrlwImmYmm, destination_ymm, destination_ymm, count = 8),
+                    ],
+                    operands,
+                    1,
+                )
+            }
+            Kind::PackedCopy256Reg => {
+                check_alt(physical, alternative, Family::PackedCopy256Reg)?;
+                let [source_ymm, destination_ymm] = resolve_ymms::<2>(physical, operands)?;
+                let instructions = if destination_ymm == source_ymm {
+                    Vec::new()
+                } else {
+                    vec![ymm2!(VmovapsYmmReg, destination_ymm, source_ymm)]
+                };
+                pure_spec(instructions, operands, 1)
+            }
+            Kind::PackedSplatF32x8Reg => {
+                check_alt(physical, alternative, Family::PackedSplatF32x8Reg)?;
+                let &[source_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                pure_spec(
+                    vec![Insn::VbroadcastssYmm {
+                        destination_ymm: resolve_ymm(physical, destination_operand)?,
+                        source_xmm: resolve_xmm(physical, source_operand)?,
+                    }],
+                    operands,
+                    1,
+                )
+            }
+            Kind::PackedAbsDiffI16x16Reg | Kind::PackedMulHighRoundScaleI16x16Reg => {
+                let is_abs_diff = matches!(kind, Kind::PackedAbsDiffI16x16Reg);
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_abs_diff {
+                        Family::PackedAbsDiffI16x16Reg
+                    } else {
+                        Family::PackedMulHighRoundScaleI16x16Reg
+                    },
+                )?;
+                let [left_ymm, right_ymm, destination_ymm] = resolve_ymms::<3>(physical, operands)?;
+                let [scratch] = pick_xmm_scratches::<1>(4, &[left_ymm, right_ymm, destination_ymm]);
+                let instructions = if is_abs_diff {
+                    // Compute max(l, r) - min(l, r) wrapping mod 2^16, which equals
+                    // |l - r| mod 2^16 for every signed i16 pair. Compute max into
+                    // `scratch` first so `destination_ymm` may alias either input.
+                    vec![
+                        ymm3!(VpmaxswYmm, scratch, left_ymm, right_ymm),
+                        ymm3!(VpminswYmm, destination_ymm, left_ymm, right_ymm),
+                        ymm3!(VpsubwYmm, destination_ymm, scratch, destination_ymm),
+                    ]
+                } else {
+                    vec![
+                        ymm3!(VpmulhrswYmm, destination_ymm, left_ymm, right_ymm),
+                        ymm3!(VpcmpeqwYmm, scratch, scratch, scratch),
+                        ymm2!(VpsllwImmYmm, scratch, scratch, count = 15),
+                        ymm3!(VpcmpeqwYmm, scratch, destination_ymm, scratch),
+                        ymm3!(VpxorYmm, destination_ymm, destination_ymm, scratch),
+                    ]
+                };
+                pure_spec(instructions, operands, 2).with_clobbers(Clobbers::Ymm0To3)
+            }
+            Kind::PackedPackI32x8ToI16x16Reg | Kind::PackedNarrowI16x16ToU8x32Reg => {
+                let narrow = matches!(kind, Kind::PackedNarrowI16x16ToU8x32Reg);
+                check_alt(
+                    physical,
+                    alternative,
+                    if narrow {
+                        Family::PackedNarrowI16x16ToU8x32Reg
+                    } else {
+                        Family::PackedPackI32x8ToI16x16Reg
+                    },
+                )?;
+                let [left_ymm, right_ymm, destination_ymm] = resolve_ymms::<3>(physical, operands)?;
+                let pack = if narrow {
+                    ymm3!(VpackuswbYmm, destination_ymm, left_ymm, right_ymm)
+                } else {
+                    ymm3!(VpackssdwYmm, destination_ymm, left_ymm, right_ymm)
+                };
+                // AVX2 vpackssdw/vpackuswb pack within each 128-bit lane:
+                // [lo_a, lo_b, hi_a, hi_b]. vpermq with 0xD8 (3,1,2,0) restores
+                // linear order [lo_a, hi_a, lo_b, hi_b] in place.
+                let perm = ymm2!(VpermqYmm, destination_ymm, destination_ymm, imm = 0xd8);
+                pure_spec(vec![pack, perm], operands, 2)
+            }
+            Kind::PackedMovemaskU8x32Reg => {
+                check_alt(physical, alternative, Family::PackedMovemaskU8x32Reg)?;
+                let &[source_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                pure_spec(
+                    vec![Insn::VpmovmskbYmm {
+                        destination_gpr: resolve_gpr(physical, destination_operand)?,
+                        source_ymm: resolve_ymm(physical, source_operand)?,
+                    }],
+                    operands,
+                    1,
+                )
+            }
+            Kind::PackedAvxVnniDotAddU8I8x32Reg { encoding } => {
+                check_alt(physical, alternative, Family::PackedAvxVnniDotAddU8I8x32Reg)?;
+                let &[_, _, accumulator, destination] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                if accumulator != destination {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let [unsigned_ymm, signed_ymm, accumulator_ymm, _] =
+                    resolve_ymms::<4>(physical, operands)?;
+                pure_spec(
+                    vec![byte_dot_instruction(
+                        encoding,
+                        accumulator_ymm,
+                        unsigned_ymm,
+                        signed_ymm,
+                    )],
+                    operands,
+                    3,
+                )
+            }
+            Kind::PackedSdotAddI8x32ToI32x8Reg { .. } | Kind::PackedUsdotAddU8I8x32ToI32x8Reg => {
+                let signed = matches!(kind, Kind::PackedSdotAddI8x32ToI32x8Reg { .. });
+                check_alt(
+                    physical,
+                    alternative,
+                    if signed {
+                        Family::PackedSdotAddI8x32ToI32x8Reg
+                    } else {
+                        Family::PackedUsdotAddU8I8x32ToI32x8Reg
+                    },
+                )?;
+                let [
+                    left,
+                    right,
+                    accumulator,
+                    destination,
+                    first_scratch,
+                    second_scratch,
+                ] = resolve_ymms::<6>(physical, operands)?;
+                let instructions = if let Kind::PackedSdotAddI8x32ToI32x8Reg {
+                    vnni_encoding: Some(encoding),
+                } = kind
+                {
                     signed_avx_vnni_dot(
                         encoding,
                         left,
@@ -1076,264 +717,188 @@ fn spec_other(
                         destination,
                         first_scratch,
                         second_scratch,
-                    ),
-                    vec![left_register, right_register, accumulator_register],
+                    )
+                } else {
+                    // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
+                    // contribution is negative only when the left input is signed.
+                    let combine = if signed {
+                        ymm3!(VpsubdYmm, first_scratch, first_scratch, second_scratch)
+                    } else {
+                        ymm3!(VpadddYmm, first_scratch, first_scratch, second_scratch)
+                    };
                     vec![
-                        destination_register,
-                        first_scratch_register,
-                        second_scratch_register,
-                    ],
-                    vec![0, 1, 2],
-                    vec![3, 4, 5],
-                ));
+                        ymm3!(VpcmpeqwYmm, destination, destination, destination),
+                        ymm2!(VpsrlwImmYmm, first_scratch, destination, count = 9),
+                        ymm3!(VpackuswbYmm, first_scratch, first_scratch, first_scratch),
+                        ymm3!(VpandYmm, first_scratch, left, first_scratch),
+                        ymm3!(VpxorYmm, second_scratch, left, first_scratch),
+                        ymm3!(VpmaddubswYmm, first_scratch, first_scratch, right),
+                        ymm3!(VpmaddubswYmm, second_scratch, second_scratch, right),
+                        ymm2!(VpsrlwImmYmm, destination, destination, count = 15),
+                        ymm3!(VpmaddwdYmm, first_scratch, first_scratch, destination),
+                        ymm3!(VpmaddwdYmm, second_scratch, second_scratch, destination),
+                        combine,
+                        ymm3!(VpadddYmm, destination, accumulator, first_scratch),
+                    ]
+                };
+                pure_spec(instructions, operands, 3)
             }
-            // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
-            // contribution is negative only when the left input is signed.
-            let combine = if signed {
-                ymm3!(VpsubdYmm, first_scratch, first_scratch, second_scratch)
-            } else {
-                ymm3!(VpadddYmm, first_scratch, first_scratch, second_scratch)
-            };
-            let instructions = vec![
-                ymm3!(VpcmpeqwYmm, destination, destination, destination),
-                ymm2!(VpsrlwImmYmm, first_scratch, destination, count = 9),
-                ymm3!(VpackuswbYmm, first_scratch, first_scratch, first_scratch),
-                ymm3!(VpandYmm, first_scratch, left, first_scratch),
-                ymm3!(VpxorYmm, second_scratch, left, first_scratch),
-                ymm3!(VpmaddubswYmm, first_scratch, first_scratch, right),
-                ymm3!(VpmaddubswYmm, second_scratch, second_scratch, right),
-                ymm2!(VpsrlwImmYmm, destination, destination, count = 15),
-                ymm3!(VpmaddwdYmm, first_scratch, first_scratch, destination),
-                ymm3!(VpmaddwdYmm, second_scratch, second_scratch, destination),
-                combine,
-                ymm3!(VpadddYmm, destination, accumulator, first_scratch),
-            ];
-            Ok(pure(
-                instructions,
-                vec![left_register, right_register, accumulator_register],
-                vec![
-                    destination_register,
-                    first_scratch_register,
-                    second_scratch_register,
-                ],
-                vec![0, 1, 2],
-                vec![3, 4, 5],
-            ))
-        }
-        Kind::PackedConvertF16x8ToF32x8Reg | Kind::PackedConvertF32x8ToF16x8Reg => {
-            let &[src, dst] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let insn = if kind == Kind::PackedConvertF16x8ToF32x8Reg {
-                check_alt(physical, alternative, Family::PackedConvertF16x8ToF32x8Reg)?;
-                Insn::Vcvtph2psYmm {
-                    destination_ymm: resolve_ymm(physical, dst)?,
-                    source_xmm: resolve_xmm(physical, src)?,
-                }
-            } else {
-                check_alt(physical, alternative, Family::PackedConvertF32x8ToF16x8Reg)?;
-                Insn::Vcvtps2phYmm {
-                    destination_xmm: resolve_xmm(physical, dst)?,
-                    source_ymm: resolve_ymm(physical, src)?,
-                }
-            };
-            Ok(pure(vec![insn], vec![src], vec![dst], vec![0], vec![1]))
-        }
-        Kind::PackedFmaF32x8Reg => {
-            check_alt(physical, alternative, Family::PackedFmaF32x8Reg)?;
-            let &[acc_id, a_id, b_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let accumulator = resolve_ymm(physical, acc_id)?;
-            let first = resolve_ymm(physical, a_id)?;
-            let second = resolve_ymm(physical, b_id)?;
-            let destination = resolve_ymm(physical, dst_id)?;
-            // Select the FMA operand permutation (`231` vs `132`) that writes
-            // directly into an aliased input so we only emit a move when `d` is
-            // distinct from all three sources.
-            let insns = if destination == accumulator {
-                vec![Insn::Vfmadd231psYmm {
-                    destination_ymm: destination,
-                    a_ymm: first,
-                    b_ymm: second,
-                }]
-            } else if destination == first {
-                vec![Insn::Vfmadd132psYmm {
-                    destination_ymm: destination,
-                    c_ymm: accumulator,
-                    b_ymm: second,
-                }]
-            } else if destination == second {
-                vec![Insn::Vfmadd132psYmm {
-                    destination_ymm: destination,
-                    c_ymm: accumulator,
-                    b_ymm: first,
-                }]
-            } else {
-                vec![
-                    ymm2!(VmovapsYmmReg, destination, accumulator),
-                    Insn::Vfmadd231psYmm {
+            Kind::PackedConvertF16x8ToF32x8Reg | Kind::PackedConvertF32x8ToF16x8Reg => {
+                let &[source_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let instruction = if kind == Kind::PackedConvertF16x8ToF32x8Reg {
+                    check_alt(physical, alternative, Family::PackedConvertF16x8ToF32x8Reg)?;
+                    Insn::Vcvtph2psYmm {
+                        destination_ymm: resolve_ymm(physical, destination_operand)?,
+                        source_xmm: resolve_xmm(physical, source_operand)?,
+                    }
+                } else {
+                    check_alt(physical, alternative, Family::PackedConvertF32x8ToF16x8Reg)?;
+                    Insn::Vcvtps2phYmm {
+                        destination_xmm: resolve_xmm(physical, destination_operand)?,
+                        source_ymm: resolve_ymm(physical, source_operand)?,
+                    }
+                };
+                pure_spec(vec![instruction], operands, 1)
+            }
+            Kind::PackedFmaF32x8Reg => {
+                check_alt(physical, alternative, Family::PackedFmaF32x8Reg)?;
+                let [accumulator, first, second, destination] =
+                    resolve_ymms::<4>(physical, operands)?;
+                // Select the FMA operand permutation (`231` vs `132`) that writes
+                // directly into an aliased input so we only emit a move when `d` is
+                // distinct from all three sources.
+                let instructions = if destination == accumulator {
+                    vec![Insn::Vfmadd231psYmm {
                         destination_ymm: destination,
                         a_ymm: first,
                         b_ymm: second,
+                    }]
+                } else if destination == first {
+                    vec![Insn::Vfmadd132psYmm {
+                        destination_ymm: destination,
+                        c_ymm: accumulator,
+                        b_ymm: second,
+                    }]
+                } else if destination == second {
+                    vec![Insn::Vfmadd132psYmm {
+                        destination_ymm: destination,
+                        c_ymm: accumulator,
+                        b_ymm: first,
+                    }]
+                } else {
+                    vec![
+                        ymm2!(VmovapsYmmReg, destination, accumulator),
+                        Insn::Vfmadd231psYmm {
+                            destination_ymm: destination,
+                            a_ymm: first,
+                            b_ymm: second,
+                        },
+                    ]
+                };
+                pure_spec(instructions, operands, 3)
+            }
+            Kind::PackedConvertI32x8ToF32x8Reg => {
+                check_alt(physical, alternative, Family::PackedConvertI32x8ToF32x8Reg)?;
+                let [source_ymm, destination_ymm] = resolve_ymms::<2>(physical, operands)?;
+                pure_spec(
+                    vec![ymm2!(Vcvtdq2psYmm, destination_ymm, source_ymm)],
+                    operands,
+                    1,
+                )
+            }
+            Kind::PackedConvertF32x8ToI32x8SaturatingReg => {
+                check_alt(
+                    physical,
+                    alternative,
+                    Family::PackedConvertF32x8ToI32x8SaturatingReg,
+                )?;
+                let [source, destination] = resolve_ymms::<2>(physical, operands)?;
+                let mut instructions = Vec::with_capacity(if source != 0 { 7 } else { 6 });
+                if source != 0 {
+                    instructions.push(ymm2!(VmovapsYmmReg, 0, source));
+                }
+                instructions.extend([
+                    ymm2!(Vcvttps2dqYmm, 1, 0),
+                    ymm3!(VcmppsYmm, 2, 0, 0, predicate = 0),
+                    ymm3!(VpandYmm, 1, 1, 2),
+                    // After NaNs are cleared, a negative result from a nonnegative input
+                    // can only be the INT_MIN sentinel for positive overflow. Invert those
+                    // lanes to INT_MAX, leaving negative overflow and exact INT_MIN alone.
+                    ymm3!(VpandnYmm, 2, 0, 1),
+                    ymm2!(VpsradImmYmm, 2, 2, count = 31),
+                    ymm3!(VpxorYmm, destination, 1, 2),
+                ]);
+                pure_spec(instructions, operands, 1).with_clobbers(Clobbers::Ymm0To3)
+            }
+            Kind::PackedMinF32x8Reg | Kind::PackedMaxF32x8Reg => {
+                let is_max = matches!(kind, Kind::PackedMaxF32x8Reg);
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_max {
+                        Family::PackedMaxF32x8Reg
+                    } else {
+                        Family::PackedMinF32x8Reg
                     },
-                ]
-            };
-            Ok(pure(
-                insns,
-                vec![acc_id, a_id, b_id],
-                vec![dst_id],
-                vec![0, 1, 2],
-                vec![3],
-            ))
-        }
-        Kind::PackedConvertI32x8ToF32x8Reg => {
-            check_alt(physical, alternative, Family::PackedConvertI32x8ToF32x8Reg)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            Ok(pure(
-                vec![ymm2!(Vcvtdq2psYmm, destination_ymm, source_ymm)],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedConvertF32x8ToI32x8SaturatingReg => {
-            check_alt(
-                physical,
-                alternative,
-                Family::PackedConvertF32x8ToI32x8SaturatingReg,
-            )?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source = resolve_ymm(physical, src_id)?;
-            let destination = resolve_ymm(physical, dst_id)?;
-            let mut insns = Vec::with_capacity(if source != 0 { 7 } else { 6 });
-            if source != 0 {
-                insns.push(ymm2!(VmovapsYmmReg, 0, source));
+                )?;
+                let [left, right, destination] = resolve_ymms::<3>(physical, operands)?;
+                let mut instructions = Vec::with_capacity(3 + MINMAX_LEN);
+                let mut push_mov = |destination_ymm, source_ymm| {
+                    instructions.push(ymm2!(VmovapsYmmReg, destination_ymm, source_ymm));
+                };
+                if left == 1 && right == 0 {
+                    push_mov(2, 0);
+                    push_mov(0, 1);
+                    push_mov(1, 2);
+                } else if right == 0 {
+                    push_mov(1, 0);
+                    if left != 0 {
+                        push_mov(0, left);
+                    }
+                } else {
+                    if left != 0 {
+                        push_mov(0, left);
+                    }
+                    if right != 1 {
+                        push_mov(1, right);
+                    }
+                }
+                instructions.extend(float_minmax_num_insns(
+                    is_max,
+                    FloatLanes::F32x8,
+                    destination,
+                ));
+                pure_spec(instructions, operands, 2).with_clobbers(Clobbers::Ymm0To3)
             }
-            insns.extend([
-                ymm2!(Vcvttps2dqYmm, 1, 0),
-                ymm3!(VcmppsYmm, 2, 0, 0, predicate = 0),
-                ymm3!(VpandYmm, 1, 1, 2),
-                // After NaNs are cleared, a negative result from a nonnegative input
-                // can only be the INT_MIN sentinel for positive overflow. Invert those
-                // lanes to INT_MAX, leaving negative overflow and exact INT_MIN alone.
-                ymm3!(VpandnYmm, 2, 0, 1),
-                ymm2!(VpsradImmYmm, 2, 2, count = 31),
-                ymm3!(VpxorYmm, destination, 1, 2),
-            ]);
-            Ok(Vector256Spec {
-                instructions: insns,
-                reads: vec![src_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0],
-                ext_writes: vec![1],
-                clobbers: ymm0_to_3_units(physical)?,
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedMinF32x8Reg | Kind::PackedMaxF32x8Reg => {
-            let is_max = matches!(kind, Kind::PackedMaxF32x8Reg);
-            let family = if is_max {
-                Family::PackedMaxF32x8Reg
-            } else {
-                Family::PackedMinF32x8Reg
-            };
-            check_alt(physical, alternative, family)?;
-            let &[left_id, right_id, destination_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let left = resolve_ymm(physical, left_id)?;
-            let right = resolve_ymm(physical, right_id)?;
-            let destination = resolve_ymm(physical, destination_id)?;
-            let prefix_len = if left == 1 && right == 0 {
-                3
-            } else if right == 0 {
-                1 + usize::from(left != 0)
-            } else {
-                usize::from(left != 0) + usize::from(right != 1)
-            };
-            let mut instructions = Vec::with_capacity(prefix_len + MINMAX_LEN);
-            let mut push_mov = |destination_ymm, source_ymm| {
-                instructions.push(ymm2!(VmovapsYmmReg, destination_ymm, source_ymm));
-            };
-            if left == 1 && right == 0 {
-                push_mov(2, 0);
-                push_mov(0, 1);
-                push_mov(1, 2);
-            } else if right == 0 {
-                push_mov(1, 0);
-                if left != 0 {
-                    push_mov(0, left);
-                }
-            } else {
-                if left != 0 {
-                    push_mov(0, left);
-                }
-                if right != 1 {
-                    push_mov(1, right);
-                }
+            Kind::PackedHsumF32x8ToF32Reg => {
+                check_alt(physical, alternative, Family::PackedHsumF32x8ToF32Reg)?;
+                let &[source_operand, destination_operand] = operands else {
+                    return Err(Error::OperandCountMismatch);
+                };
+                let source = resolve_ymm(physical, source_operand)?;
+                let destination = resolve_xmm(physical, destination_operand)?;
+                let high_half = if destination != source {
+                    destination
+                } else {
+                    u8::from(source == 0)
+                };
+                let instructions = vec![
+                    Insn::Vextractf128Hi {
+                        destination_xmm: high_half,
+                        source_ymm: source,
+                    },
+                    xmm3!(Vaddps, destination, source, high_half),
+                    xmm3!(Vhaddps, destination, destination, destination),
+                    xmm3!(Vhaddps, destination, destination, destination),
+                ];
+                pure_spec(instructions, operands, 1).with_regs(XMM01)
             }
-            instructions.extend(float_minmax_num_insns(
-                is_max,
-                FloatLanes::F32x8,
-                destination,
-            ));
-            Ok(Vector256Spec {
-                instructions,
-                reads: vec![left_id, right_id],
-                writes: vec![destination_id],
-                ext_reads: vec![0, 1],
-                ext_writes: vec![2],
-                clobbers: ymm0_to_3_units(physical)?,
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        Kind::PackedHsumF32x8ToF32Reg => {
-            check_alt(physical, alternative, Family::PackedHsumF32x8ToF32Reg)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source = resolve_ymm(physical, src_id)?;
-            let destination = resolve_xmm(physical, dst_id)?;
-            let high_half = if destination != source {
-                destination
-            } else {
-                u8::from(source == 0)
-            };
-            let insns = vec![
-                Insn::Vextractf128Hi {
-                    destination_xmm: high_half,
-                    source_ymm: source,
-                },
-                xmm3!(Vaddps, destination, source, high_half),
-                xmm3!(Vhaddps, destination, destination, destination),
-                xmm3!(Vhaddps, destination, destination, destination),
-            ];
-            Ok(Vector256Spec {
-                instructions: insns,
-                reads: vec![src_id],
-                writes: vec![dst_id],
-                ext_reads: vec![0],
-                ext_writes: vec![1],
-                clobbers: xmm0_to_1_units(physical)?,
-                memory: MemEff::NoneV1,
-                trap: Trap::NeverV1,
-            })
-        }
-        _ => {
-            *handled = false;
-            Err(Error::EncodedFormMismatch)
-        }
-    }
+            _ => break 'handled None,
+        })
+    };
+    Ok(spec)
 }
 
 fn finish_binary_ymm_reg(
@@ -1343,25 +908,19 @@ fn finish_binary_ymm_reg(
     family: Family,
     reject_immediate: bool,
     make_instruction: impl FnOnce(u8, u8, u8) -> Insn,
-) -> Result<Vector256Spec, Error> {
+) -> Result<PackedSpec, Error> {
     check_alt(physical, alternative, family)?;
-    let &[left_id, right_id, destination_id] = operands else {
+    if operands.len() != 3 {
         return Err(Error::OperandCountMismatch);
-    };
+    }
     if reject_immediate {
         return Err(Error::EncodedFormMismatch);
     }
-    let instruction = make_instruction(
-        resolve_ymm(physical, left_id)?,
-        resolve_ymm(physical, right_id)?,
-        resolve_ymm(physical, destination_id)?,
-    );
-    Ok(pure(
-        vec![instruction],
-        vec![left_id, right_id],
-        vec![destination_id],
-        vec![0, 1],
-        vec![2],
+    let [left_ymm, right_ymm, destination_ymm] = resolve_ymms::<3>(physical, operands)?;
+    Ok(pure_spec(
+        vec![make_instruction(left_ymm, right_ymm, destination_ymm)],
+        operands,
+        2,
     ))
 }
 
@@ -1370,7 +929,7 @@ fn try_binary_ymm_op(
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Option<Result<Vector256Spec, Error>> {
+) -> Option<Result<PackedSpec, Error>> {
     macro_rules! binary_ymm_ops {
         (plain: { $($plain_kind:ident => $plain_insn:ident),+ $(,)? }) => {
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
@@ -1511,12 +1070,43 @@ fn try_binary_ymm_op(
     }
 }
 
+fn finish_unary_ymm_reg(
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    family: Family,
+    source_is_xmm: bool,
+    check_alt_first: bool,
+    make_instruction: impl FnOnce(u8, u8) -> Insn,
+) -> Result<PackedSpec, Error> {
+    if check_alt_first {
+        check_alt(physical, alternative, family)?;
+    }
+    let &[source_operand, destination_operand] = operands else {
+        return Err(Error::OperandCountMismatch);
+    };
+    let source = if source_is_xmm {
+        resolve_xmm(physical, source_operand)?
+    } else {
+        resolve_ymm(physical, source_operand)?
+    };
+    let destination = resolve_ymm(physical, destination_operand)?;
+    if !check_alt_first {
+        check_alt(physical, alternative, family)?;
+    }
+    Ok(pure_spec(
+        vec![make_instruction(destination, source)],
+        operands,
+        1,
+    ))
+}
+
 fn try_unary_ymm_op(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Option<Result<Vector256Spec, Error>> {
+) -> Option<Result<PackedSpec, Error>> {
     macro_rules! unary_ymm_ops {
         (
             abs: { $($abs_kind:ident => $abs_insn:ident),+ $(,)? },
@@ -1527,55 +1117,41 @@ fn try_unary_ymm_op(
             #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
                 $(
-                    Kind::$abs_kind => Some((|| {
-                        let &[source_id, destination_id] = operands else {
-                            return Err(Error::OperandCountMismatch);
-                        };
-                        let source_ymm = resolve_ymm(physical, source_id)?;
-                        let destination_ymm = resolve_ymm(physical, destination_id)?;
-                        check_alt(physical, alternative, Family::$abs_kind)?;
-                        Ok(pure(
-                            vec![Insn::$abs_insn { destination_ymm, source_ymm }],
-                            vec![source_id],
-                            vec![destination_id],
-                            vec![0],
-                            vec![1],
-                        ))
-                    })()),
+                    Kind::$abs_kind => Some(finish_unary_ymm_reg(
+                        physical,
+                        alternative,
+                        operands,
+                        Family::$abs_kind,
+                        false,
+                        false,
+                        |destination_ymm, source_ymm| Insn::$abs_insn { destination_ymm, source_ymm },
+                    )),
                 )+
                 $(
-                    Kind::$shift_kind { count } => Some((|| {
-                        check_alt(physical, alternative, Family::$shift_kind)?;
-                        let &[source_id, destination_id] = operands else {
-                            return Err(Error::OperandCountMismatch);
-                        };
-                        let source_ymm = resolve_ymm(physical, source_id)?;
-                        let destination_ymm = resolve_ymm(physical, destination_id)?;
-                        Ok(pure(
-                            vec![Insn::$shift_insn { destination_ymm, source_ymm, count }],
-                            vec![source_id],
-                            vec![destination_id],
-                            vec![0],
-                            vec![1],
-                        ))
-                    })()),
+                    Kind::$shift_kind { count } => Some(finish_unary_ymm_reg(
+                        physical,
+                        alternative,
+                        operands,
+                        Family::$shift_kind,
+                        false,
+                        true,
+                        |destination_ymm, source_ymm| Insn::$shift_insn {
+                            destination_ymm,
+                            source_ymm,
+                            count,
+                        },
+                    )),
                 )+
                 $(
-                    Kind::$widen_kind => Some((|| {
-                        check_alt(physical, alternative, Family::$widen_kind)?;
-                        let &[source_id, destination_id] = operands else {
-                            return Err(Error::OperandCountMismatch);
-                        };
-                        let source_xmm = resolve_xmm(physical, source_id)?;
-                        let destination_ymm = resolve_ymm(physical, destination_id)?;
-                        Ok(pure(
-                            vec![Insn::$widen_insn { destination_ymm, source_xmm }],
-                            vec![source_id],
-                            vec![destination_id],
-                            vec![0],
-                            vec![1],
-                        ))
-                    })()),
+                    Kind::$widen_kind => Some(finish_unary_ymm_reg(
+                        physical,
+                        alternative,
+                        operands,
+                        Family::$widen_kind,
+                        true,
+                        true,
+                        |destination_ymm, source_xmm| Insn::$widen_insn { destination_ymm, source_xmm },
+                    )),
                 )+
                 _ => None,
             }
@@ -1602,71 +1178,6 @@ fn try_unary_ymm_op(
             PackedWidenU8x8ToI32x8Reg => VpmovzxbdYmm,
         }
     }
-}
-
-fn encode_spec(spec: &Vector256Spec) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::with_capacity(spec.instructions.len() * 6);
-    for instruction in &spec.instructions {
-        instruction
-            .encode(&mut bytes)
-            .ok_or(Error::EncodedFormMismatch)?;
-    }
-    Ok(bytes)
-}
-
-fn build_validated(spec: Vector256Spec, bytes: Vec<u8>) -> ValidatedX86_64SelectedFormEncoding {
-    ValidatedX86_64SelectedFormEncoding {
-        bytes,
-        footprint: X86_64SelectedFormFootprint {
-            register_reads: spec.reads,
-            register_writes: spec.writes,
-            writes_rflags: false,
-            encoded: MachineEncodedEffects {
-                external_operand_reads: spec.ext_reads,
-                external_operand_writes: spec.ext_writes,
-                implicit_state: selected_instructions::ImplicitMachineState::None,
-                implicit_unit_uses: Vec::new(),
-                implicit_unit_defs: Vec::new(),
-                implicit_unit_clobbers: spec.clobbers,
-                memory: spec.memory,
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: spec.trap,
-                control: MachineEncodedControlEffect::FallThroughV1,
-            },
-        },
-    }
-}
-
-pub(super) fn try_encode(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Option<Result<ValidatedX86_64SelectedFormEncoding, Error>> {
-    let spec_result = try_spec(physical, kind, alternative, operands)?;
-    Some((|| {
-        let spec = spec_result?;
-        let bytes = encode_spec(&spec)?;
-        Ok(build_validated(spec, bytes))
-    })())
-}
-
-pub(super) fn try_validate(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-    bytes: &[u8],
-) -> Option<Result<ValidatedX86_64SelectedFormEncoding, Error>> {
-    let spec_result = try_spec(physical, kind, alternative, operands)?;
-    Some((|| {
-        let spec = spec_result?;
-        let expected = encode_spec(&spec)?;
-        if bytes != expected {
-            return Err(Error::EncodedFormMismatch);
-        }
-        Ok(build_validated(spec, expected))
-    })())
 }
 
 fn signed_avx_vnni_dot(

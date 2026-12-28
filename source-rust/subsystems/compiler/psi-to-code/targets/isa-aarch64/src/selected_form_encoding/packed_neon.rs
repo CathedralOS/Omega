@@ -447,18 +447,92 @@ fn encode_ternary_mem(
     ))
 }
 
+#[derive(Clone, Copy)]
+enum MovemaskKind {
+    U8x16,
+    U32x4,
+    U64x2,
+}
+
+fn append_movemask_body<const N: usize>(
+    words: &mut enc::WordBuf<N>,
+    kind: MovemaskKind,
+    source: u32,
+    target_vec: u32,
+    mask_vec: u32,
+    gpr: u32,
+    extract_to_gpr: bool,
+) {
+    let target = target_vec as u8;
+    let mask = mask_vec as u8;
+    match kind {
+        MovemaskKind::U8x16 => {
+            words.extend_slice(&[
+                0x4f09_0400 | (source << 5) | target_vec, // sshr vT.16b, vS.16b, #7
+                0xd280_0000 | (0x0201 << 5) | gpr,        // movz xG, #0x0201
+                0xf2a0_0000 | (0x0804 << 5) | gpr,        // movk xG, #0x0804, lsl #16
+                0xf2c0_0000 | (0x2010 << 5) | gpr,        // movk xG, #0x2010, lsl #32
+                0xf2e0_0000 | (0x8040 << 5) | gpr,        // movk xG, #0x8040, lsl #48
+                0x4e08_0c00 | (gpr << 5) | mask_vec,      // dup vM.2d, xG
+                neon_rrr(0x4e20_1c00, target, target, mask), // and vT.16b, vT.16b, vM.16b
+            ]);
+            let addp_rhs = if extract_to_gpr {
+                target
+            } else {
+                words.push(0x4f00_0400 | mask_vec); // movi vM.4s, #0
+                mask
+            };
+            let addp = neon_rrr(0x4e20_bc00, target, target, addp_rhs);
+            words.extend_slice(&[addp, addp, addp]);
+            if extract_to_gpr {
+                words.push(0x0e02_3c00 | (target_vec << 5) | gpr); // umov wG, vT.h[0]
+            }
+        }
+        MovemaskKind::U32x4 => {
+            words.extend_slice(&[
+                0x4f21_0400 | (source << 5) | target_vec, // sshr vT.4s, vS.4s, #31
+                0xd280_0000 | (1 << 5) | gpr,             // movz xG, #1
+                0xf2c0_0000 | (2 << 5) | gpr,             // movk xG, #2, lsl #32
+                0x4e08_1c00 | (gpr << 5) | mask_vec,      // ins vM.d[0], xG
+                0xd280_0000 | (4 << 5) | gpr,             // movz xG, #4
+                0xf2c0_0000 | (8 << 5) | gpr,             // movk xG, #8, lsl #32
+                0x4e18_1c00 | (gpr << 5) | mask_vec,      // ins vM.d[1], xG
+                neon_rrr(0x4e20_1c00, target, target, mask), // and vT.16b, vT.16b, vM.16b
+                0x4eb1_b800 | (target_vec << 5) | target_vec, // addv sT, vT.4s
+            ]);
+            if extract_to_gpr {
+                words.push(0x0e04_3c00 | (target_vec << 5) | gpr); // umov wG, vT.s[0]
+            }
+        }
+        MovemaskKind::U64x2 => {
+            words.extend_slice(&[
+                0x4f41_0400 | (source << 5) | target_vec, // sshr vT.2d, vS.2d, #63
+                0xd280_0000 | (1 << 5) | gpr,             // movz xG, #1
+                0x4e08_1c00 | (gpr << 5) | mask_vec,      // ins vM.d[0], xG
+                0xd280_0000 | (2 << 5) | gpr,             // movz xG, #2
+                0x4e18_1c00 | (gpr << 5) | mask_vec,      // ins vM.d[1], xG
+                neon_rrr(0x4e20_1c00, target, target, mask), // and vT.16b, vT.16b, vM.16b
+                neon_rrr(0x4ee0_bc00, target, target, target), // addp vT.2d, vT.2d, vT.2d
+            ]);
+            if extract_to_gpr {
+                words.push(0x0e04_3c00 | (target_vec << 5) | gpr); // umov wG, vT.s[0]
+            }
+        }
+    }
+}
+
 fn encode_movemask_mem(
     physical: &ValidatedPhysicalRegisterModel,
     alternative: MachineAlternativeKey,
     family: Fam,
     operands: &[RegisterViewId],
-    build_body: impl FnOnce(u32, &mut enc::WordBuf<13>),
+    movemask: MovemaskKind,
 ) -> Result<Encoded, Error> {
     check_alt(physical, alternative, family)?;
     let [source, destination, scratch] = resolve_exact_gprs::<3>(physical, operands)?;
     let mut words = enc::WordBuf::<13>::new();
     words.push(LDR_Q0 | (u32::from(source) << 5));
-    build_body(u32::from(scratch), &mut words);
+    append_movemask_body(&mut words, movemask, 0, 0, 1, u32::from(scratch), false);
     words.push(STR_S0 | (u32::from(destination) << 5));
     Ok(make_encoded_bytes(
         words.into_bytes(),
@@ -750,318 +824,317 @@ unary_mem_ops! {
     }
 }
 
+fn finish_mem(
+    words: &[u32],
+    operands: &[RegisterViewId],
+    clobbers: ScratchRegisters,
+    memory: MemEff,
+) -> Encoded {
+    make_encoded(
+        words,
+        operands,
+        (0..operands.len() as u16).collect(),
+        Vec::new(),
+        clobbers,
+        memory,
+        Trap::MayArchitecturalFaultV1,
+    )
+}
+
+fn finish_mem_bytes(
+    bytes: Vec<u8>,
+    operands: &[RegisterViewId],
+    clobbers: ScratchRegisters,
+    memory: MemEff,
+) -> Encoded {
+    make_encoded_bytes(
+        bytes,
+        operands,
+        (0..operands.len() as u16).collect(),
+        Vec::new(),
+        clobbers,
+        memory,
+        Trap::MayArchitecturalFaultV1,
+    )
+}
+
+fn dot_add_fallback_words(
+    signed: bool,
+    left: u8,
+    right: u8,
+    accumulator: u8,
+    destination: u8,
+    first_scratch: u8,
+    second_scratch: u8,
+) -> [u32; 6] {
+    // Baseline ARMv8.0-A NEON fallback (`linux_arm64`/`windows_arm64`).
+    let (mull_lo, mull_hi, addlp) = if signed {
+        (0x0e20_c000_u32, 0x4e20_c000_u32, 0x4e60_2800_u32)
+    } else {
+        (0x2e20_c000_u32, 0x6e20_c000_u32, 0x6e60_2800_u32)
+    };
+    [
+        neon_rrr(mull_lo, first_scratch, left, right),
+        neon_rrr(mull_hi, second_scratch, left, right),
+        neon_rr(addlp, first_scratch, first_scratch),
+        neon_rr(addlp, second_scratch, second_scratch),
+        neon_rrr(0x4ea0_bc00, first_scratch, first_scratch, second_scratch),
+        neon_rrr(0x4ea0_8400, destination, accumulator, first_scratch),
+    ]
+}
+
 fn try_special_mem_op(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Option<Result<Encoded, Error>> {
+    try_special_mem_op_inner(physical, kind, alternative, operands).transpose()
+}
+
+fn try_special_mem_op_inner(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<Option<Encoded>, Error> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    Some(match kind {
-        Kind::PackedMovemaskU8x16 => encode_movemask_mem(
-            physical,
-            alternative,
-            Fam::PackedMovemaskU8x16,
-            operands,
-            |s, w| {
-                w.extend_slice(&[
-                    0x4f09_0400,                     // sshr v0.16b, v0.16b, #7
-                    0xd280_0000 | (0x0201 << 5) | s, // movz x_scr, #0x0201
-                    0xf2a0_0000 | (0x0804 << 5) | s, // movk x_scr, #0x0804, lsl #16
-                    0xf2c0_0000 | (0x2010 << 5) | s, // movk x_scr, #0x2010, lsl #32
-                    0xf2e0_0000 | (0x8040 << 5) | s, // movk x_scr, #0x8040, lsl #48
-                    0x4e08_0c01 | (s << 5),          // dup v1.2d, x_scr
-                    0x4e21_1c00,                     // and v0.16b, v0.16b, v1.16b
-                    0x4f00_0401,                     // movi v1.4s, #0
-                    0x4e21_bc00,                     // addp v0.16b, v0.16b, v1.16b
-                    0x4e21_bc00,                     // addp v0.16b, v0.16b, v1.16b
-                    0x4e21_bc00,                     // addp v0.16b, v0.16b, v1.16b
-                ]);
-            },
-        ),
-        Kind::PackedMovemaskU32x4 => encode_movemask_mem(
-            physical,
-            alternative,
-            Fam::PackedMovemaskU32x4,
-            operands,
-            |s, w| {
-                w.extend_slice(&[
-                    0x4f21_0400,                // sshr v0.4s, v0.4s, #31
-                    0xd280_0000 | (1 << 5) | s, // movz x_scr, #1
-                    0xf2c0_0000 | (2 << 5) | s, // movk x_scr, #2, lsl #32
-                    0x4e08_1c01 | (s << 5),     // ins v1.d[0], x_scr
-                    0xd280_0000 | (4 << 5) | s, // movz x_scr, #4
-                    0xf2c0_0000 | (8 << 5) | s, // movk x_scr, #8, lsl #32
-                    0x4e18_1c01 | (s << 5),     // ins v1.d[1], x_scr
-                    0x4e21_1c00,                // and v0.16b, v0.16b, v1.16b
-                    0x4eb1_b800,                // addv s0, v0.4s
-                ]);
-            },
-        ),
-        Kind::PackedMovemaskU64x2 => encode_movemask_mem(
-            physical,
-            alternative,
-            Fam::PackedMovemaskU64x2,
-            operands,
-            |s, w| {
-                w.extend_slice(&[
-                    0x4f41_0400,                // sshr v0.2d, v0.2d, #63
-                    0xd280_0000 | (1 << 5) | s, // movz x_scr, #1
-                    0x4e08_1c01 | (s << 5),     // ins v1.d[0], x_scr
-                    0xd280_0000 | (2 << 5) | s, // movz x_scr, #2
-                    0x4e18_1c01 | (s << 5),     // ins v1.d[1], x_scr
-                    0x4e21_1c00,                // and v0.16b, v0.16b, v1.16b
-                    0x4ee0_bc00,                // addp v0.2d, v0.2d, v0.2d
-                ]);
-            },
-        ),
-        Kind::PackedTableLookup2U8x16 => encode_ternary_mem(
-            physical,
-            alternative,
-            Fam::PackedTableLookup2U8x16,
-            operands,
-            [0, 1, 2],
-            neon_rrr(0x4e00_2000, 0, 0, 2), // tbl v0.16b, {v0.16b, v1.16b}, v2.16b
-        ),
-        Kind::PackedFmaF32x4 => encode_ternary_mem(
-            physical,
-            alternative,
-            Fam::PackedFmaF32x4,
-            operands,
-            [2, 0, 1],
-            0x4e22_cc20, // fmla v0.4s, v1.4s, v2.4s
-        ),
-        Kind::PackedFmaF64x2 => encode_ternary_mem(
-            physical,
-            alternative,
-            Fam::PackedFmaF64x2,
-            operands,
-            [2, 0, 1],
-            0x4e62_cc20, // fmla v0.2d, v1.2d, v2.2d
-        ),
-        Kind::PackedBitSelectF32x4 => encode_ternary_mem(
-            physical,
-            alternative,
-            Fam::PackedBitSelectF32x4,
-            operands,
-            [0, 1, 2],
-            0x6e62_1c20, // bsl v0.16b, v1.16b, v2.16b
-        ),
-        Kind::PackedDeinterleave3U8x16
-        | Kind::PackedInterleave3U8x16
-        | Kind::PackedDeinterleave4U8x16
-        | Kind::PackedInterleave4U8x16
-        | Kind::PackedInterleave4U8x8 => {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (fam, load_op, store_op, scratch_count) = match kind {
-                Kind::PackedDeinterleave3U8x16 => (
-                    Fam::PackedDeinterleave3U8x16,
-                    0x4c40_4000_u32,
-                    0x4c00_6000_u32,
-                    3_u8,
-                ),
-                Kind::PackedInterleave3U8x16 => (
-                    Fam::PackedInterleave3U8x16,
-                    0x4c40_6000_u32,
-                    0x4c00_4000_u32,
-                    3_u8,
-                ),
-                Kind::PackedDeinterleave4U8x16 => (
-                    Fam::PackedDeinterleave4U8x16,
-                    0x4c40_0000_u32,
-                    0x4c00_2000_u32,
-                    4_u8,
-                ),
-                Kind::PackedInterleave4U8x16 => (
-                    Fam::PackedInterleave4U8x16,
-                    0x4c40_2000_u32,
-                    0x4c00_0000_u32,
-                    4_u8,
-                ),
-                Kind::PackedInterleave4U8x8 => (
-                    Fam::PackedInterleave4U8x8,
-                    0x0c40_2000_u32,
-                    0x0c00_0000_u32,
-                    4_u8,
-                ),
-                _ => return None,
-            };
-            check_alt(physical, alternative, fam).and_then(|()| {
-                let registers = resolve_exact_gprs::<2>(physical, operands)?;
+    let encoded = 'handled: {
+        Some(match kind {
+            Kind::PackedMovemaskU8x16 | Kind::PackedMovemaskU32x4 | Kind::PackedMovemaskU64x2 => {
+                let (family, movemask) = match kind {
+                    Kind::PackedMovemaskU8x16 => (Fam::PackedMovemaskU8x16, MovemaskKind::U8x16),
+                    Kind::PackedMovemaskU32x4 => (Fam::PackedMovemaskU32x4, MovemaskKind::U32x4),
+                    Kind::PackedMovemaskU64x2 => (Fam::PackedMovemaskU64x2, MovemaskKind::U64x2),
+                    _ => return Err(Error::EncodedFormMismatch),
+                };
+                encode_movemask_mem(physical, alternative, family, operands, movemask)?
+            }
+            Kind::PackedTableLookup2U8x16 => encode_ternary_mem(
+                physical,
+                alternative,
+                Fam::PackedTableLookup2U8x16,
+                operands,
+                [0, 1, 2],
+                neon_rrr(0x4e00_2000, 0, 0, 2), // tbl v0.16b, {v0.16b, v1.16b}, v2.16b
+            )?,
+            Kind::PackedFmaF32x4 => encode_ternary_mem(
+                physical,
+                alternative,
+                Fam::PackedFmaF32x4,
+                operands,
+                [2, 0, 1],
+                0x4e22_cc20, // fmla v0.4s, v1.4s, v2.4s
+            )?,
+            Kind::PackedFmaF64x2 => encode_ternary_mem(
+                physical,
+                alternative,
+                Fam::PackedFmaF64x2,
+                operands,
+                [2, 0, 1],
+                0x4e62_cc20, // fmla v0.2d, v1.2d, v2.2d
+            )?,
+            Kind::PackedBitSelectF32x4 => encode_ternary_mem(
+                physical,
+                alternative,
+                Fam::PackedBitSelectF32x4,
+                operands,
+                [0, 1, 2],
+                0x6e62_1c20, // bsl v0.16b, v1.16b, v2.16b
+            )?,
+            Kind::PackedDeinterleave3U8x16
+            | Kind::PackedInterleave3U8x16
+            | Kind::PackedDeinterleave4U8x16
+            | Kind::PackedInterleave4U8x16
+            | Kind::PackedInterleave4U8x8 => {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                let (family, load_op, store_op, scratch_count) = match kind {
+                    Kind::PackedDeinterleave3U8x16 => (
+                        Fam::PackedDeinterleave3U8x16,
+                        0x4c40_4000_u32,
+                        0x4c00_6000_u32,
+                        3_u8,
+                    ),
+                    Kind::PackedInterleave3U8x16 => (
+                        Fam::PackedInterleave3U8x16,
+                        0x4c40_6000_u32,
+                        0x4c00_4000_u32,
+                        3_u8,
+                    ),
+                    Kind::PackedDeinterleave4U8x16 => (
+                        Fam::PackedDeinterleave4U8x16,
+                        0x4c40_0000_u32,
+                        0x4c00_2000_u32,
+                        4_u8,
+                    ),
+                    Kind::PackedInterleave4U8x16 => (
+                        Fam::PackedInterleave4U8x16,
+                        0x4c40_2000_u32,
+                        0x4c00_0000_u32,
+                        4_u8,
+                    ),
+                    Kind::PackedInterleave4U8x8 => (
+                        Fam::PackedInterleave4U8x8,
+                        0x0c40_2000_u32,
+                        0x0c00_0000_u32,
+                        4_u8,
+                    ),
+                    _ => return Err(Error::EncodedFormMismatch),
+                };
+                check_alt(physical, alternative, family)?;
+                let [source, destination] = resolve_exact_gprs::<2>(physical, operands)?;
                 let words = [
-                    load_op | (u32::from(registers[0]) << 5),
-                    store_op | (u32::from(registers[1]) << 5),
+                    load_op | (u32::from(source) << 5),
+                    store_op | (u32::from(destination) << 5),
                 ];
-                Ok(make_encoded(
+                finish_mem(
                     &words,
                     operands,
-                    vec![0, 1],
-                    Vec::new(),
                     ScratchRegisters::vectors(0, scratch_count),
                     UNARY_16_TO_16,
+                )
+            }
+            Kind::PackedWidenDupU8x4ToI16x8 => encode_unary_mem_seq(
+                physical,
+                alternative,
+                Fam::PackedWidenDupU8x4ToI16x8,
+                operands,
+                UNARY_4_TO_16,
+                LDR_S0,
+                &[0x0e00_3800, 0x2f08_a400], // zip1.8b v0, v0, v0; ushll.8h v0, v0, #0
+                STR_Q0,
+            )?,
+            Kind::PackedUsdotAddU8I8x16ToI32x4 => {
+                check_alt(physical, alternative, Fam::PackedUsdotAddU8I8x16ToI32x4)?;
+                let [left, right, accumulator, destination] =
+                    resolve_exact_gprs::<4>(physical, operands)?;
+                let mut words = enc::WordBuf::<14>::new();
+                words.push(LDR_Q0 | (u32::from(left) << 5));
+                words.push((LDR_Q0 | 1) | (u32::from(right) << 5));
+                words.push((LDR_Q0 | 2) | (u32::from(accumulator) << 5));
+                words.extend_slice(&mixed_dot_words(0, 1, 2, 2, [3, 4, 5]));
+                words.push((STR_Q0 | 2) | (u32::from(destination) << 5));
+                finish_mem_bytes(
+                    words.into_bytes(),
+                    operands,
+                    ScratchRegisters::vectors(0, 6),
+                    TERNARY_MEM,
+                )
+            }
+            Kind::PackedUdotAddU8x16ToU32x4 | Kind::PackedSdotAddI8x16ToI32x4 => {
+                let signed = kind == Kind::PackedSdotAddI8x16ToI32x4;
+                let family = if signed {
+                    Fam::PackedSdotAddI8x16ToI32x4
+                } else {
+                    Fam::PackedUdotAddU8x16ToU32x4
+                };
+                if physical.identity()
+                    != crate::canonical_aarch64_physical_register_model_identity()
+                    || alternative.family != family
+                    || alternative.variant > 1
+                {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let registers = resolve_exact_gprs::<4>(physical, operands)?;
+                let mut words = enc::WordBuf::<10>::new();
+                words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+                words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
+                words.push((LDR_Q0 | 2) | (u32::from(registers[2]) << 5));
+                let scratch_count = if alternative.variant == 0 {
+                    let dot_op = if signed {
+                        0x4e80_9400_u32
+                    } else {
+                        0x6e80_9400_u32
+                    };
+                    words.push(neon_rrr(dot_op, 2, 0, 1)); // udot/sdot.4s v2, v0, v1
+                    3
+                } else {
+                    words.extend_slice(&dot_add_fallback_words(signed, 0, 1, 2, 2, 3, 4));
+                    5
+                };
+                words.push((STR_Q0 | 2) | (u32::from(registers[3]) << 5));
+                finish_mem_bytes(
+                    words.into_bytes(),
+                    operands,
+                    ScratchRegisters::vectors(0, scratch_count),
+                    TERNARY_MEM,
+                )
+            }
+            Kind::PackedClmulStepU64x2 => encode_binary_mem_seq(
+                physical,
+                alternative,
+                Fam::PackedClmulStepU64x2,
+                operands,
+                LDR_Q0,
+                &[0x0ee1_e002, 0x4ee1_e000, 0x6e22_1c00], // pmull.1q; pmull2.1q; eor.16b
+                STR_Q0,
+                3,
+            )?,
+            Kind::PackedShuffleI16x8 { lanes } => {
+                let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
+                check_alt(physical, alternative, Fam::PackedShuffleI16x8)?;
+                let registers = resolve_exact_gprs::<3>(physical, operands)?;
+                let mut words = enc::WordBuf::<8>::new();
+                words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+                words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
+                append_fast_shuffle(&mut words, pattern, 0, 0, 1);
+                words.push(STR_Q0 | (u32::from(registers[2]) << 5));
+                finish_mem_bytes(
+                    words.into_bytes(),
+                    operands,
+                    ScratchRegisters::vectors(0, 2),
+                    BINARY_MEM,
+                )
+            }
+            Kind::PackedShuffleGeneralI16x8 { lanes } => {
+                if lanes.iter().any(|&lane| lane >= 16) {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                check_alt(physical, alternative, Fam::PackedShuffleGeneralI16x8)?;
+                let registers = resolve_exact_gprs::<4>(physical, operands)?;
+                if registers[..3].contains(&registers[3]) {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let mut words = enc::WordBuf::<12>::new();
+                words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+                words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
+                for (destination_lane, &source_lane) in lanes.iter().enumerate() {
+                    let source_vec = u32::from(source_lane >= 8);
+                    let source_index = u32::from(source_lane & 7);
+                    words.push(
+                        0x6e02_0402
+                            | ((destination_lane as u32) << 18)
+                            | (source_index << 12)
+                            | (source_vec << 5),
+                    );
+                }
+                words.push((STR_Q0 | 2) | (u32::from(registers[2]) << 5));
+                make_encoded_bytes(
+                    words.into_bytes(),
+                    operands,
+                    vec![0, 1, 2],
+                    vec![3],
+                    ScratchRegisters::vectors(0, 3),
+                    BINARY_MEM,
                     Trap::MayArchitecturalFaultV1,
-                ))
-            })
-        }
-        Kind::PackedWidenDupU8x4ToI16x8 => encode_unary_mem_seq(
-            physical,
-            alternative,
-            Fam::PackedWidenDupU8x4ToI16x8,
-            operands,
-            UNARY_4_TO_16,
-            LDR_S0,
-            &[0x0e00_3800, 0x2f08_a400], // zip1.8b v0, v0, v0; ushll.8h v0, v0, #0
-            STR_Q0,
-        ),
-        Kind::PackedUsdotAddU8I8x16ToI32x4 => (|| {
-            check_alt(physical, alternative, Fam::PackedUsdotAddU8I8x16ToI32x4)?;
-            let [left, right, accumulator, destination] =
-                resolve_exact_gprs::<4>(physical, operands)?;
-            let mut words = enc::WordBuf::<14>::new();
-            words.push(LDR_Q0 | (u32::from(left) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(right) << 5));
-            words.push((LDR_Q0 | 2) | (u32::from(accumulator) << 5));
-            words.extend_slice(&mixed_dot_words(0, 1, 2, 2, [3, 4, 5]));
-            words.push((STR_Q0 | 2) | (u32::from(destination) << 5));
-            Ok(make_encoded_bytes(
-                words.into_bytes(),
-                operands,
-                vec![0, 1, 2, 3],
-                Vec::new(),
-                ScratchRegisters::vectors(0, 6),
-                TERNARY_MEM,
-                Trap::MayArchitecturalFaultV1,
-            ))
-        })(),
-        Kind::PackedUdotAddU8x16ToU32x4 | Kind::PackedSdotAddI8x16ToI32x4 => (|| {
-            let signed = kind == Kind::PackedSdotAddI8x16ToI32x4;
-            let fam = if signed {
-                Fam::PackedSdotAddI8x16ToI32x4
-            } else {
-                Fam::PackedUdotAddU8x16ToU32x4
-            };
-            if physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
-                || alternative.family != fam
-                || alternative.variant > 1
-            {
-                return Err(Error::EncodedFormMismatch);
+                )
             }
-            let registers = resolve_exact_gprs::<4>(physical, operands)?;
-            let mut words = enc::WordBuf::<10>::new();
-            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
-            words.push((LDR_Q0 | 2) | (u32::from(registers[2]) << 5));
-            let scratch_count = if alternative.variant == 0 {
-                let dot_op = if signed {
-                    0x4e80_9400_u32
-                } else {
-                    0x6e80_9400_u32
-                };
-                words.push(neon_rrr(dot_op, 2, 0, 1)); // udot/sdot.4s v2, v0, v1
-                3
-            } else {
-                // Baseline ARMv8.0-A NEON fallback (`linux_arm64`/`windows_arm64`).
-                let (mull_lo, mull_hi, addlp) = if signed {
-                    (0x0e20_c000_u32, 0x4e20_c000_u32, 0x4e60_2800_u32)
-                } else {
-                    (0x2e20_c000_u32, 0x6e20_c000_u32, 0x6e60_2800_u32)
-                };
-                words.extend_slice(&[
-                    neon_rrr(mull_lo, 3, 0, 1),
-                    neon_rrr(mull_hi, 4, 0, 1),
-                    neon_rr(addlp, 3, 3),
-                    neon_rr(addlp, 4, 4),
-                    neon_rrr(0x4ea0_bc00, 3, 3, 4),
-                    neon_rrr(0x4ea0_8400, 2, 2, 3),
-                ]);
-                5
-            };
-            words.push((STR_Q0 | 2) | (u32::from(registers[3]) << 5));
-            Ok(make_encoded_bytes(
-                words.into_bytes(),
-                operands,
-                vec![0, 1, 2, 3],
-                Vec::new(),
-                ScratchRegisters::vectors(0, scratch_count),
-                TERNARY_MEM,
-                Trap::MayArchitecturalFaultV1,
-            ))
-        })(),
-        Kind::PackedClmulStepU64x2 => encode_binary_mem_seq(
-            physical,
-            alternative,
-            Fam::PackedClmulStepU64x2,
-            operands,
-            LDR_Q0,
-            &[0x0ee1_e002, 0x4ee1_e000, 0x6e22_1c00], // pmull.1q; pmull2.1q; eor.16b
-            STR_Q0,
-            3,
-        ),
-        Kind::PackedShuffleI16x8 { lanes } => (|| {
-            let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
-            check_alt(physical, alternative, Fam::PackedShuffleI16x8)?;
-            let registers = resolve_exact_gprs::<3>(physical, operands)?;
-            let mut words = enc::WordBuf::<8>::new();
-            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
-            append_fast_shuffle(&mut words, pattern, 0, 0, 1);
-            words.push(STR_Q0 | (u32::from(registers[2]) << 5));
-            Ok(make_encoded_bytes(
-                words.into_bytes(),
-                operands,
-                vec![0, 1, 2],
-                Vec::new(),
-                ScratchRegisters::vectors(0, 2),
-                BINARY_MEM,
-                Trap::MayArchitecturalFaultV1,
-            ))
-        })(),
-        Kind::PackedShuffleGeneralI16x8 { lanes } => (|| {
-            if lanes.iter().any(|&lane| lane >= 16) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            check_alt(physical, alternative, Fam::PackedShuffleGeneralI16x8)?;
-            let registers = resolve_exact_gprs::<4>(physical, operands)?;
-            if registers[..3].contains(&registers[3]) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let mut words = enc::WordBuf::<12>::new();
-            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
-            for (dst_lane, &src_lane) in lanes.iter().enumerate() {
-                let source_vec = u32::from(src_lane >= 8);
-                let source_index = u32::from(src_lane & 7);
-                words.push(
-                    0x6e02_0402
-                        | ((dst_lane as u32) << 18)
-                        | (source_index << 12)
-                        | (source_vec << 5),
-                );
-            }
-            words.push((STR_Q0 | 2) | (u32::from(registers[2]) << 5));
-            Ok(make_encoded_bytes(
-                words.into_bytes(),
-                operands,
-                vec![0, 1, 2],
-                vec![3],
-                ScratchRegisters::vectors(0, 3),
-                BINARY_MEM,
-                Trap::MayArchitecturalFaultV1,
-            ))
-        })(),
-        Kind::PackedShiftLeftBytesU8x16 { count } | Kind::PackedShiftRightBytesU8x16 { count } => {
-            (|| {
+            Kind::PackedShiftLeftBytesU8x16 { count }
+            | Kind::PackedShiftRightBytesU8x16 { count } => {
                 if count >= 16 {
                     return Err(Error::EncodedFormMismatch);
                 }
                 let is_left = matches!(kind, Kind::PackedShiftLeftBytesU8x16 { .. });
-                let family = if is_left {
-                    Fam::PackedShiftLeftBytesU8x16
-                } else {
-                    Fam::PackedShiftRightBytesU8x16
-                };
-                check_alt(physical, alternative, family)?;
+                check_alt(
+                    physical,
+                    alternative,
+                    if is_left {
+                        Fam::PackedShiftLeftBytesU8x16
+                    } else {
+                        Fam::PackedShiftRightBytesU8x16
+                    },
+                )?;
                 let registers = resolve_exact_gprs::<2>(physical, operands)?;
                 let (vn, vm, imm4) = if is_left && count > 0 {
                     (1u32, 0u32, u32::from(16 - count))
@@ -1074,36 +1147,31 @@ fn try_special_mem_op(
                     0x6e00_0000 | (vm << 16) | (imm4 << 11) | (vn << 5),
                     STR_Q0 | (u32::from(registers[1]) << 5),
                 ];
-                Ok(make_encoded(
+                finish_mem(
                     &words,
                     operands,
-                    vec![0, 1],
-                    Vec::new(),
                     ScratchRegisters::vectors(0, 2),
                     UNARY_16_TO_16,
-                    Trap::MayArchitecturalFaultV1,
-                ))
-            })()
-        }
-        Kind::PackedShuffleU32x4 { control } => (|| {
-            check_alt(physical, alternative, Fam::PackedShuffleU32x4)?;
-            let registers = resolve_exact_gprs::<2>(physical, operands)?;
-            let mut words = enc::WordBuf::<8>::new();
-            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
-            append_shuffle_u32x4(&mut words, 1, 0, control);
-            words.push((STR_Q0 | 1) | (u32::from(registers[1]) << 5));
-            Ok(make_encoded_bytes(
-                words.into_bytes(),
-                operands,
-                vec![0, 1],
-                Vec::new(),
-                ScratchRegisters::vectors(0, 2),
-                UNARY_16_TO_16,
-                Trap::MayArchitecturalFaultV1,
-            ))
-        })(),
-        _ => return None,
-    })
+                )
+            }
+            Kind::PackedShuffleU32x4 { control } => {
+                check_alt(physical, alternative, Fam::PackedShuffleU32x4)?;
+                let registers = resolve_exact_gprs::<2>(physical, operands)?;
+                let mut words = enc::WordBuf::<8>::new();
+                words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+                append_shuffle_u32x4(&mut words, 1, 0, control);
+                words.push((STR_Q0 | 1) | (u32::from(registers[1]) << 5));
+                finish_mem_bytes(
+                    words.into_bytes(),
+                    operands,
+                    ScratchRegisters::vectors(0, 2),
+                    UNARY_16_TO_16,
+                )
+            }
+            _ => break 'handled None,
+        })
+    };
+    Ok(encoded)
 }
 
 fn append_shuffle_u32x4<const N: usize>(

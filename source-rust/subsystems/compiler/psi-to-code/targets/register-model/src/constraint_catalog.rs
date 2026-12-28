@@ -70,497 +70,532 @@ pub fn encode_constraint_key(bytes: &mut Vec<u8>, key: RegisterConstraintKey) {
     crate::codec_bytes::push_encoded(bytes, key.variant.to_le_bytes());
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetRegisterEnvironmentConstraintKeys {
-    pub access_read: Option<RegisterConstraintKey>,
-    pub access_write: Option<RegisterConstraintKey>,
-    pub port_write: Option<RegisterConstraintKey>,
-    pub system_register_read: Option<RegisterConstraintKey>,
-    pub system_register_write: Option<RegisterConstraintKey>,
-    pub global_descriptor_table: Option<RegisterConstraintKey>,
-    pub fx_state_save: Option<RegisterConstraintKey>,
-    pub fx_state_restore: Option<RegisterConstraintKey>,
-    pub privilege_interrupt_return: Option<RegisterConstraintKey>,
-    pub privilege_interrupt_return_full_context: Option<RegisterConstraintKey>,
-    pub privilege_system_return: Option<RegisterConstraintKey>,
-    pub privilege_system_return_full_context: Option<RegisterConstraintKey>,
-    pub task_register_activate: Option<RegisterConstraintKey>,
-    pub task_register_read: Option<RegisterConstraintKey>,
-    pub installed_interrupt_cpu_check: Option<RegisterConstraintKey>,
-    pub installed_interrupt_task_commit: Option<RegisterConstraintKey>,
-    pub installed_interrupt_table_publication: Option<RegisterConstraintKey>,
-    pub code_segment_reload: Option<RegisterConstraintKey>,
-    pub data_segment_reload: Option<RegisterConstraintKey>,
-    pub segment_selector_read: Option<RegisterConstraintKey>,
-    pub control_register_read: Option<RegisterConstraintKey>,
-    pub control_register_write: Option<RegisterConstraintKey>,
-    pub port_register_read: Option<RegisterConstraintKey>,
-    pub port_register_write: Option<RegisterConstraintKey>,
-    pub model_specific_read: Option<RegisterConstraintKey>,
-    pub model_specific_write: Option<RegisterConstraintKey>,
-    pub processor_halt: Option<RegisterConstraintKey>,
-    pub swap_gs_base: Option<RegisterConstraintKey>,
-    pub cpu_feature_probe: Option<RegisterConstraintKey>,
-    pub time_stamp_counter_read: Option<RegisterConstraintKey>,
-    pub software_interrupt: Option<RegisterConstraintKey>,
-    pub interrupt_control: Option<RegisterConstraintKey>,
-    pub prefetch_read: Option<RegisterConstraintKey>,
-    pub cpu_pause: Option<RegisterConstraintKey>,
-    pub memory_fence: Option<RegisterConstraintKey>,
-    pub atomic_fence: Option<RegisterConstraintKey>,
-    pub atomic_load: Option<RegisterConstraintKey>,
-    pub atomic_store: Option<RegisterConstraintKey>,
-    pub atomic_update: Option<RegisterConstraintKey>,
-    pub atomic_compare_exchange: Option<RegisterConstraintKey>,
-    pub atomic_compare_exchange_once: Option<RegisterConstraintKey>, // Single-attempt exchange returns observed resident and outcome tag.
-    pub atomic_compare_exchange_wide: Option<RegisterConstraintKey>,
-    pub atomic_bitwise_update: Option<RegisterConstraintKey>, // Bitwise RMW retry sequence with its own register contract.
-    pub crash: RegisterConstraintKey,
-    pub privileged_crash: Option<RegisterConstraintKey>,
-    pub load64: Option<RegisterConstraintKey>,
-    pub load_packed: Option<RegisterConstraintKey>,
-    pub store_packed: Option<RegisterConstraintKey>,
-    pub load8: Option<RegisterConstraintKey>,
-    pub load16: Option<RegisterConstraintKey>,
-    pub load32: Option<RegisterConstraintKey>,
-    pub load8_indexed: Option<RegisterConstraintKey>,
-    pub scaled_indexed_load: Option<RegisterConstraintKey>,
-    pub packed_add_i16x8: Option<RegisterConstraintKey>,
-    pub packed_sub_i16x8: Option<RegisterConstraintKey>,
-    pub packed_shuffle_i16x8: Option<RegisterConstraintKey>,
-    pub packed_shuffle_general_i16x8: Option<RegisterConstraintKey>,
-    pub packed_shift_right_i16x8: Option<RegisterConstraintKey>,
-    pub packed_widen_u8x8_to_i16x8: Option<RegisterConstraintKey>,
-    pub packed_narrow_i16x8_to_u8x8_saturating: Option<RegisterConstraintKey>,
-    pub packed_load_i16x4_zero_extend: Option<RegisterConstraintKey>,
-    pub packed_widen_u8x4_to_i16x8: Option<RegisterConstraintKey>,
-    pub packed_narrow_i16x8_to_u8x4_saturating: Option<RegisterConstraintKey>,
-    pub packed_load_128: Option<RegisterConstraintKey>,
-    pub packed_store_128: Option<RegisterConstraintKey>,
-    pub packed_load_64_zero_extend: Option<RegisterConstraintKey>,
-    pub packed_store_64: Option<RegisterConstraintKey>,
-    pub packed_load_32_zero_extend: Option<RegisterConstraintKey>,
-    pub packed_store_32: Option<RegisterConstraintKey>,
-    pub packed_materialize_zero: Option<RegisterConstraintKey>,
-    pub packed_from_gpr64_zero_extend: Option<RegisterConstraintKey>,
-    pub packed_broadcast_gpr: Option<RegisterConstraintKey>,
-    pub packed_to_gpr64: Option<RegisterConstraintKey>,
-    pub packed_high_to_gpr64: Option<RegisterConstraintKey>,
-    pub packed_movemask_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_movemask_u8x32_reg: Option<RegisterConstraintKey>,
-    pub count_ones_u64: Option<RegisterConstraintKey>,
-    pub count_ones_u32: Option<RegisterConstraintKey>,
-    pub packed_movemask_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_movemask_u64x2_reg: Option<RegisterConstraintKey>,
-    pub float64_to_vector128: Option<RegisterConstraintKey>,
-    pub vector128_to_float64: Option<RegisterConstraintKey>,
-    pub materialize_scalar_float_immediate: Option<RegisterConstraintKey>,
-    pub packed_from_gpr64_pair: Option<RegisterConstraintKey>,
-    pub packed_add_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_right_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_shuffle_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_u8x8_to_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_high_u8x16_to_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_narrow_i16x8_to_u8x8_saturating_reg: Option<RegisterConstraintKey>,
-    pub packed_add_u8x16: Option<RegisterConstraintKey>,
-    pub packed_min_i16x8: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i16x8: Option<RegisterConstraintKey>,
-    pub packed_bit_and_i16x8: Option<RegisterConstraintKey>,
-    pub packed_bit_andnot_i16x8: Option<RegisterConstraintKey>,
-    pub packed_abs_i16x8: Option<RegisterConstraintKey>,
-    pub packed_sqrt_f32x4: Option<RegisterConstraintKey>,
-    pub packed_sqrt_f64x2: Option<RegisterConstraintKey>,
-    pub packed_convert_i32x4_to_f32x4: Option<RegisterConstraintKey>,
-    pub packed_convert_f32x4_to_i32x4_saturating: Option<RegisterConstraintKey>,
-    pub packed_shift_left_i16x8: Option<RegisterConstraintKey>,
-    pub packed_shift_right_logical_i16x8: Option<RegisterConstraintKey>,
-    pub packed_shift_left_u64x2: Option<RegisterConstraintKey>,
-    pub packed_shift_right_logical_u64x2: Option<RegisterConstraintKey>,
-    pub packed_add_u32x4: Option<RegisterConstraintKey>,
-    pub packed_udot_u8x16_to_u32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_xor_u64x2: Option<RegisterConstraintKey>,
-    pub packed_clmul_step_u64x2: Option<RegisterConstraintKey>,
-    pub packed_aes_encrypt_round: Option<RegisterConstraintKey>,
-    pub packed_aes_encrypt_last_round: Option<RegisterConstraintKey>,
-    pub packed_aes_decrypt_round: Option<RegisterConstraintKey>,
-    pub packed_aes_decrypt_last_round: Option<RegisterConstraintKey>,
-    pub packed_sha256_message1: Option<RegisterConstraintKey>,
-    pub packed_sha256_message2: Option<RegisterConstraintKey>,
-    pub packed_sha256_rounds2: Option<RegisterConstraintKey>,
-    pub packed_add_f32x4: Option<RegisterConstraintKey>,
-    pub packed_add_f32x16: Option<RegisterConstraintKey>,
-    pub packed_sub_f32x4: Option<RegisterConstraintKey>,
-    pub packed_mul_f32x4: Option<RegisterConstraintKey>,
-    pub packed_mul_f32x16: Option<RegisterConstraintKey>,
-    pub packed_fma_f32x4: Option<RegisterConstraintKey>,
-    pub packed_usdot_add_u8_i8x64_to_i32x16: Option<RegisterConstraintKey>,
-    pub packed_fma_f32x16: Option<RegisterConstraintKey>,
-    pub packed_abs_diff_i16x8: Option<RegisterConstraintKey>,
-    pub packed_mul_i16x8: Option<RegisterConstraintKey>,
-    pub packed_tbl_u8x16: Option<RegisterConstraintKey>,
-    pub packed_align_right_bytes_u8x16: Option<RegisterConstraintKey>,
-    pub packed_shuffle_u32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_or_u8x16: Option<RegisterConstraintKey>,
-    pub packed_mul_i32x4: Option<RegisterConstraintKey>,
-    pub packed_shift_right_i32x4: Option<RegisterConstraintKey>,
-    pub packed_widen_i16x4_to_i32x4: Option<RegisterConstraintKey>,
-    pub packed_narrow_i32x4_to_i16x4_saturating: Option<RegisterConstraintKey>,
-    pub packed_sub_i32x4: Option<RegisterConstraintKey>,
-    pub packed_pack_i32x4_pair_to_i16x8_saturating: Option<RegisterConstraintKey>,
-    pub packed_deinterleave3_u8x16: Option<RegisterConstraintKey>,
-    pub packed_interleave3_u8x16: Option<RegisterConstraintKey>,
-    pub packed_concat_u8x8: Option<RegisterConstraintKey>,
-    pub packed_deinterleave4_u8x16: Option<RegisterConstraintKey>,
-    pub packed_narrow_pair_i16x8_to_u8x16_saturating: Option<RegisterConstraintKey>,
-    pub packed_interleave4_u8x16: Option<RegisterConstraintKey>,
-    pub packed_interleave4_u8x8: Option<RegisterConstraintKey>,
-    pub packed_widen_dup_u8x4_to_i16x8: Option<RegisterConstraintKey>,
-    pub packed_rounding_shift_right_i32x4: Option<RegisterConstraintKey>,
-    pub packed_widen_low_i16x8_to_i32x4: Option<RegisterConstraintKey>,
-    pub packed_widen_high_i16x8_to_i32x4: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_u8x16: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i8x16: Option<RegisterConstraintKey>,
-    pub packed_bit_and_u8x16: Option<RegisterConstraintKey>,
-    pub packed_movemask_u8x16: Option<RegisterConstraintKey>,
-    pub packed_movemask_u32x4: Option<RegisterConstraintKey>,
-    pub packed_movemask_u64x2: Option<RegisterConstraintKey>,
-    pub packed_shift_left_u32x4: Option<RegisterConstraintKey>,
-    pub packed_shift_right_logical_u32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_and_u32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_andnot_u32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_xor_u32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_or_u32x4: Option<RegisterConstraintKey>,
-    pub packed_sub_u8x16: Option<RegisterConstraintKey>,
-    pub packed_min_u8x16: Option<RegisterConstraintKey>,
-    pub packed_max_u8x16: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_u32x4: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i32x4: Option<RegisterConstraintKey>,
-    pub packed_div_f32x4: Option<RegisterConstraintKey>,
-    pub packed_add_f64x2: Option<RegisterConstraintKey>,
-    pub packed_sub_f64x2: Option<RegisterConstraintKey>,
-    pub packed_mul_f64x2: Option<RegisterConstraintKey>,
-    pub packed_div_f64x2: Option<RegisterConstraintKey>,
-    pub packed_min_f32x4: Option<RegisterConstraintKey>,
-    pub packed_max_f32x4: Option<RegisterConstraintKey>,
-    pub packed_min_f64x2: Option<RegisterConstraintKey>,
-    pub packed_max_f64x2: Option<RegisterConstraintKey>,
-    pub packed_neg_f32x4: Option<RegisterConstraintKey>,
-    pub packed_bit_select_f32x4: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_f32x4: Option<RegisterConstraintKey>,
-    pub packed_cmplt_f32x4: Option<RegisterConstraintKey>,
-    pub packed_cmple_f32x4: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_f64x2: Option<RegisterConstraintKey>,
-    pub packed_cmplt_f64x2: Option<RegisterConstraintKey>,
-    pub packed_cmple_f64x2: Option<RegisterConstraintKey>,
-    pub packed_fma_f64x2: Option<RegisterConstraintKey>,
-    pub packed_table_lookup_2_u8x16: Option<RegisterConstraintKey>,
-    pub packed_abs_i8x16: Option<RegisterConstraintKey>,
-    pub packed_abs_i32x4: Option<RegisterConstraintKey>,
-    pub packed_shift_left_bytes_u8x16: Option<RegisterConstraintKey>,
-    pub packed_shift_right_bytes_u8x16: Option<RegisterConstraintKey>,
-    pub packed_mul_high_i16x8: Option<RegisterConstraintKey>,
-    pub packed_mul_high_round_scale_i16x8: Option<RegisterConstraintKey>,
-    pub packed_add_u64x2: Option<RegisterConstraintKey>,
-    pub packed_sub_u64x2: Option<RegisterConstraintKey>,
-    pub packed_max_i16x8: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_i16x8: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_u8x16: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_u8x16: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_i8x16: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_i8x16: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_i16x8: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_i16x8: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_u16x8: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_u16x8: Option<RegisterConstraintKey>,
-    pub packed_min_i8x16: Option<RegisterConstraintKey>,
-    pub packed_max_i8x16: Option<RegisterConstraintKey>,
-    pub packed_min_u16x8: Option<RegisterConstraintKey>,
-    pub packed_max_u16x8: Option<RegisterConstraintKey>,
-    pub packed_min_i32x4: Option<RegisterConstraintKey>,
-    pub packed_max_i32x4: Option<RegisterConstraintKey>,
-    pub packed_min_u32x4: Option<RegisterConstraintKey>,
-    pub packed_max_u32x4: Option<RegisterConstraintKey>,
-    pub packed_avg_u8x16: Option<RegisterConstraintKey>,
-    pub packed_avg_u16x8: Option<RegisterConstraintKey>,
-    pub packed_mul_high_u16x8: Option<RegisterConstraintKey>,
-    pub packed_mul_add_words_to_i32x4: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_u64x2: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i64x2: Option<RegisterConstraintKey>,
-    pub packed_add_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_min_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_and_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_andnot_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_abs_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_sqrt_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_sqrt_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_convert_i32x4_to_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_convert_f16x4_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_convert_f32x4_to_i32x4_saturating_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_left_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_right_logical_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_left_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_right_logical_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_add_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_udot_u8x16_to_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_xor_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_clmul_step_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_clmul_xor_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_add_f32x4_reg: Option<RegisterConstraintKey>,
-    pub scalar_float_binary_reg: Option<RegisterConstraintKey>,
-    pub scalar_float_unary_reg: Option<RegisterConstraintKey>,
-    pub scalar_float_compare_reg: Option<RegisterConstraintKey>,
-    pub scalar_float_compare_flags: Option<RegisterConstraintKey>,
-    pub select_i64: Option<RegisterConstraintKey>,
-    pub conditional_compare_i64: Option<RegisterConstraintKey>,
-    pub conditional_compare_i64_immediate: Option<RegisterConstraintKey>,
-    pub branch_if_zero: Option<RegisterConstraintKey>,
-    pub load8_frame: Option<RegisterConstraintKey>,
-    pub load16_frame: Option<RegisterConstraintKey>,
-    pub load32_frame: Option<RegisterConstraintKey>,
-    pub load64_frame: Option<RegisterConstraintKey>,
-    pub store8_frame: Option<RegisterConstraintKey>,
-    pub store16_frame: Option<RegisterConstraintKey>,
-    pub store32_frame: Option<RegisterConstraintKey>,
-    pub packed_load_256_frame: Option<RegisterConstraintKey>,
-    pub packed_load_512_frame: Option<RegisterConstraintKey>,
-    pub packed_load_128_frame: Option<RegisterConstraintKey>,
-    pub packed_store_256_frame: Option<RegisterConstraintKey>,
-    pub packed_store_512_frame: Option<RegisterConstraintKey>,
-    pub packed_store_128_frame: Option<RegisterConstraintKey>,
-    pub packed_load_128_frame_pair: Option<RegisterConstraintKey>,
-    pub packed_store_128_frame_pair: Option<RegisterConstraintKey>,
-    pub packed_dot_add_u8x16_to_u32x4: Option<RegisterConstraintKey>,
-    pub packed_dot_add_u8x16_to_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_usdot_add_u8_i8x16_to_i32x4: Option<RegisterConstraintKey>,
-    pub packed_usdot_add_u8_i8x16_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub load_float64_frame: Option<RegisterConstraintKey>,
-    pub store_float64_frame: Option<RegisterConstraintKey>,
-    pub packed_load32_indexed: Option<RegisterConstraintKey>,
-    pub packed_load64_zero_extend_indexed: Option<RegisterConstraintKey>,
-    pub packed_store32_indexed: Option<RegisterConstraintKey>,
-    pub packed_store64_indexed: Option<RegisterConstraintKey>,
-    pub load64_pair: Option<RegisterConstraintKey>,
-    pub store64_pair: Option<RegisterConstraintKey>,
-    pub packed_load128_pair: Option<RegisterConstraintKey>,
-    pub packed_store128_pair: Option<RegisterConstraintKey>,
-    pub packed_store_128_streaming: Option<RegisterConstraintKey>,
-    pub multiply_i64_immediate: Option<RegisterConstraintKey>,
-    pub multiply_add_i64: Option<RegisterConstraintKey>,
-    pub vzeroupper: Option<RegisterConstraintKey>,
-    pub packed_load_512: Option<RegisterConstraintKey>,
-    pub packed_load_256: Option<RegisterConstraintKey>,
-    pub packed_store_512: Option<RegisterConstraintKey>,
-    pub packed_store_256: Option<RegisterConstraintKey>,
-    pub packed_load_256_indexed: Option<RegisterConstraintKey>,
-    pub packed_store_256_indexed: Option<RegisterConstraintKey>,
-    pub packed_materialize_zero_256: Option<RegisterConstraintKey>,
-    pub packed_materialize_zero_512: Option<RegisterConstraintKey>,
-    pub packed_copy_512_reg: Option<RegisterConstraintKey>,
-    pub packed_insert_high_256_of_512_reg: Option<RegisterConstraintKey>,
-    pub packed_extract_256_of_512_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_u8x32_to_i16x32_reg: Option<RegisterConstraintKey>,
-    pub packed_copy_256_reg: Option<RegisterConstraintKey>,
-    pub packed_splat_f32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_add_f32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_f32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_f32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_fma_f32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_sdot_add_i8x32_to_i32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_usdot_add_u8_i8x32_to_i32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_avx_vnni_dot_add_u8_i8x32_reg: Option<RegisterConstraintKey>,
-    pub packed_convert_f16x8_to_f32x8_reg: Option<RegisterConstraintKey>,
-    pub packed_convert_f32x8_to_f16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_hsum_f32x8_to_f32_reg: Option<RegisterConstraintKey>,
-    pub packed_binary_256_clobber_ymm0_3_reg: Option<RegisterConstraintKey>,
-    pub packed_unary_256_clobber_ymm0_3_reg: Option<RegisterConstraintKey>,
-    pub packed_insert_high_128_of_256_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_fma_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_add_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_mul_add_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_mul_add_high_u8x16_to_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_abs_diff_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_difference_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_mul_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_mul_high_u8x16_to_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_select_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_tbl_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_sanitize_tbl_indices_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_tbl_u8x16_raw_reg: Option<RegisterConstraintKey>,
-    pub packed_align_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_shuffle_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_or_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_narrow_i32x4_to_i16x4_saturating_reg: Option<RegisterConstraintKey>,
-    pub packed_narrow_i32x4_to_i16x4_wrapping_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_pack_i32x4_pair_to_i16x8_saturating_reg: Option<RegisterConstraintKey>,
-    pub packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_narrow_pair_i16x8_to_u8x16_saturating_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_dup_u8x4_to_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_low_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_widen_high_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_and_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_left_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_right_logical_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_and_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_andnot_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_xor_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_or_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_min_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_max_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_div_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_add_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_div_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_min_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_max_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_min_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_max_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_neg_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_bit_select_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmplt_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmple_f32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_cmplt_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_cmple_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_fma_f64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_table_lookup_2_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_abs_i8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_abs_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_left_bytes_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_high_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_high_round_scale_i16x16_reg: Option<RegisterConstraintKey>,
-    pub packed_add_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_sub_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_max_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_i8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_i8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_add_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_saturating_sub_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_min_i8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_max_i8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_min_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_max_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_min_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_max_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_min_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_max_u32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_avg_u8x16_reg: Option<RegisterConstraintKey>,
-    pub packed_avg_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_high_u16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_mul_add_words_to_i32x4_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpeq_u64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_cmpgt_i64x2_reg: Option<RegisterConstraintKey>,
-    pub packed_copy_128_reg: Option<RegisterConstraintKey>,
-    pub packed_reduce_int_reg: Option<RegisterConstraintKey>,
-    pub packed_shift_lanes_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_binary_128_tied_left_reg: Option<RegisterConstraintKey>,
-    pub packed_extract_128_of_256_reg: Option<RegisterConstraintKey>,
-    pub packed_concat_u8x8_reg: Option<RegisterConstraintKey>,
-    pub packed_shuffle_general_i16x8_reg: Option<RegisterConstraintKey>,
-    pub packed_deinterleave3_u8x16_mem_to_regs: Option<RegisterConstraintKey>,
-    pub packed_interleave3_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
-    pub packed_deinterleave4_u8x16_mem_to_regs: Option<RegisterConstraintKey>,
-    pub packed_interleave4_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
-    pub packed_interleave4_u8x8_regs_to_mem: Option<RegisterConstraintKey>,
-    pub streaming_copy: Option<RegisterConstraintKey>,
-    pub copy_bytes: Option<RegisterConstraintKey>,
-    pub vector_copy_bytes: Option<RegisterConstraintKey>,
-    pub zero_bytes: Option<RegisterConstraintKey>, // Bulk zero fill: two preserved inputs and one early-clobber cursor scratch.
-    pub vector_zero_bytes: Option<RegisterConstraintKey>,
-    pub scan_byte_sequence: Option<RegisterConstraintKey>, // Byte-sequence predicate scan: two preserved inputs, two early-clobber scratch, one 0/1 result.
-    pub load_encoded_scalar: Option<RegisterConstraintKey>, // Exact codec-selected read: preserved address/codec, four early-clobber homes.
-    pub store_encoded_scalar: Option<RegisterConstraintKey>, // Exact codec-selected write: preserved address/codec/value, three early-clobber homes.
-    pub compare_byte_sequences: Option<RegisterConstraintKey>, // Byte-sequence content compare: four preserved inputs, three early-clobber scratch, one 0/1 result.
-    pub store: Option<RegisterConstraintKey>,
-    pub load_indexed: Option<RegisterConstraintKey>,
-    pub store_indexed: Option<RegisterConstraintKey>,
-    pub compare_mem_i64: Option<RegisterConstraintKey>,
-    pub compare_mem_i64_immediate: Option<RegisterConstraintKey>,
-    pub add_mem_i64: Option<RegisterConstraintKey>,
-    pub address_offset: Option<RegisterConstraintKey>,
-    pub store64: Option<RegisterConstraintKey>,
-    pub frame_address: Option<RegisterConstraintKey>,
-    pub byte_literal_image_address: Option<RegisterConstraintKey>, // PC-relative byte-literal image address when supported.
-    pub hosted_write_byte_i32: Option<RegisterConstraintKey>,
-    pub save_floating_control: Option<RegisterConstraintKey>,
-    pub restore_floating_control: Option<RegisterConstraintKey>,
-    pub hosted_exit_process_i32: Option<RegisterConstraintKey>,
-    pub call_unit: Vec<RegisterConstraintKey>, // Target-owned resultless call keys indexed by argument count.
-    pub call_unit_mixed: Vec<RegisterConstraintKey>, // Canonical mixed integer/FP register call rows.
-    pub call_scalar: Vec<RegisterConstraintKey>,     // Target-owned scalar register-call keys.
-    pub call_aggregate: Vec<RegisterConstraintKey>, // Argument-count-major aggregate-result call rows.
-    pub call_normalized_foreign: Vec<RegisterConstraintKey>, // Per-plan normalized foreign call rows.
-    pub return_aggregate: Vec<RegisterConstraintKey>, // Direct returns indexed by fragment count minus one.
-    pub materialize_i64: RegisterConstraintKey,
-    pub materialize_boolean: RegisterConstraintKey,
-    pub copy_i64: RegisterConstraintKey,
-    pub copy_float64: Option<RegisterConstraintKey>,
-    pub extend_integer_word: RegisterConstraintKey,
-    pub float32_to_bits: Option<RegisterConstraintKey>,
-    pub float64_to_bits: Option<RegisterConstraintKey>,
-    pub bits_to_float32: Option<RegisterConstraintKey>,
-    pub bits_to_float64: Option<RegisterConstraintKey>,
-    pub ieee_float_arithmetic: Option<RegisterConstraintKey>, // Nearest-even IEEE arithmetic on general-register payloads.
-    pub ieee_float_directed_binary: Option<RegisterConstraintKey>, // Explicit binary rounding with local control preservation.
-    pub ieee_float_directed_ternary: Option<RegisterConstraintKey>,
-    pub ieee_float_directed_unary: Option<RegisterConstraintKey>, // Explicit unary rounding with local control preservation.
-    pub ieee_float_unary: Option<RegisterConstraintKey>, // Unary IEEE forms with one general-register input and one result.
-    pub ieee_float_conversion_control: Option<RegisterConstraintKey>, // Unary IEEE integer conversions that clobber control state.
-    pub ieee_float_ternary: Option<RegisterConstraintKey>,
-    pub add_i64: RegisterConstraintKey,
-    pub add_i64_immediate: RegisterConstraintKey,
-    pub subtract_i64: RegisterConstraintKey,
-    pub multiply_i64: RegisterConstraintKey,
-    pub saturating_subtract_unsigned: RegisterConstraintKey,
-    pub saturating_add_u64: RegisterConstraintKey,
-    pub divide_u64: RegisterConstraintKey,
-    pub remainder_u64: RegisterConstraintKey,
-    pub remainder_i64: RegisterConstraintKey,
-    pub divide_i64: RegisterConstraintKey,
-    pub shift_i64: RegisterConstraintKey, // Two-source variable-count shift row.
-    pub saturating_add_clamped: RegisterConstraintKey,
-    pub saturating_subtract_clamped: RegisterConstraintKey,
-    pub saturating_divide_signed: RegisterConstraintKey,
-    pub saturating_multiply_clamped: RegisterConstraintKey, // Saturating multiplication of every carrier except u64.
-    pub saturating_multiply_u64: RegisterConstraintKey, // Saturating u64 multiplication using high-half overflow check.
-    pub trapping_binary: RegisterConstraintKey, // Trapping add, subtract, and non-x86-u64 multiply.
-    pub trapping_fixed_pair: RegisterConstraintKey, // Trapping divide, remainder, and x86-64 u64 multiply.
-    pub trapping_shift: RegisterConstraintKey, // Trapping shifts with target-constrained count operand.
-    pub trapping_convert: RegisterConstraintKey, // Trapping conversion with representability scratch.
-    pub float_result_trapping: Option<RegisterConstraintKey>, // Post-call trapping IEEE adapter.
-    pub float_result_saturating: Option<RegisterConstraintKey>, // Post-call saturating IEEE adapter.
-    pub subtract_i64_immediate: RegisterConstraintKey,
-    pub compare_i64_zero: RegisterConstraintKey,
-    pub compare_i64: RegisterConstraintKey,
-    pub compare_i64_immediate: RegisterConstraintKey,
-    pub conditional_branch: RegisterConstraintKey,
-    pub jump: RegisterConstraintKey,
-    pub return_i64: RegisterConstraintKey,
-    pub return_float: Vec<RegisterConstraintKey>,
-    pub return_unit: RegisterConstraintKey,
+macro_rules! define_environment_constraint_keys {
+    (
+        required: [ $($req:ident),+ $(,)? ],
+        lists: [ $($list:ident),+ $(,)? ],
+        optional: [ $($opt:ident),+ $(,)? ],
+    ) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct RequiredEnvironmentConstraintKeys {
+            $(pub $req: RegisterConstraintKey,)+
+        }
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub struct TargetRegisterEnvironmentConstraintKeys {
+            $(pub $opt: Option<RegisterConstraintKey>,)+
+            $(pub $list: Vec<RegisterConstraintKey>,)+
+            $(pub $req: RegisterConstraintKey,)+
+        }
+
+        impl TargetRegisterEnvironmentConstraintKeys {
+            pub fn from_required(required: RequiredEnvironmentConstraintKeys) -> Self {
+                Self {
+                    $($opt: None,)+
+                    $($list: Vec::new(),)+
+                    $($req: required.$req,)+
+                }
+            }
+        }
+    };
+}
+
+define_environment_constraint_keys! {
+    required: [
+        crash,
+        materialize_i64,
+        materialize_boolean,
+        copy_i64,
+        extend_integer_word,
+        add_i64,
+        add_i64_immediate,
+        subtract_i64,
+        multiply_i64,
+        saturating_subtract_unsigned,
+        saturating_add_u64,
+        divide_u64,
+        remainder_u64,
+        remainder_i64,
+        divide_i64,
+        shift_i64, // Two-source variable-count shift row.
+        saturating_add_clamped,
+        saturating_subtract_clamped,
+        saturating_divide_signed,
+        saturating_multiply_clamped, // Saturating multiplication of every carrier except u64.
+        saturating_multiply_u64, // Saturating u64 multiplication using high-half overflow check.
+        trapping_binary, // Trapping add, subtract, and non-x86-u64 multiply.
+        trapping_fixed_pair, // Trapping divide, remainder, and x86-64 u64 multiply.
+        trapping_shift, // Trapping shifts with target-constrained count operand.
+        trapping_convert, // Trapping conversion with representability scratch.
+        subtract_i64_immediate,
+        compare_i64_zero,
+        compare_i64,
+        compare_i64_immediate,
+        conditional_branch,
+        jump,
+        return_i64,
+        return_unit,
+    ],
+    lists: [
+        call_unit, // Target-owned resultless call keys indexed by argument count.
+        call_unit_mixed, // Canonical mixed integer/FP register call rows.
+        call_scalar,     // Target-owned scalar register-call keys.
+        call_aggregate, // Argument-count-major aggregate-result call rows.
+        call_normalized_foreign, // Per-plan normalized foreign call rows.
+        return_aggregate, // Direct returns indexed by fragment count minus one.
+        return_float,
+    ],
+    optional: [
+        access_read,
+        access_write,
+        port_write,
+        system_register_read,
+        system_register_write,
+        global_descriptor_table,
+        fx_state_save,
+        fx_state_restore,
+        privilege_interrupt_return,
+        privilege_interrupt_return_full_context,
+        privilege_system_return,
+        privilege_system_return_full_context,
+        task_register_activate,
+        task_register_read,
+        installed_interrupt_cpu_check,
+        installed_interrupt_task_commit,
+        installed_interrupt_table_publication,
+        code_segment_reload,
+        data_segment_reload,
+        segment_selector_read,
+        control_register_read,
+        control_register_write,
+        port_register_read,
+        port_register_write,
+        model_specific_read,
+        model_specific_write,
+        processor_halt,
+        swap_gs_base,
+        cpu_feature_probe,
+        time_stamp_counter_read,
+        software_interrupt,
+        interrupt_control,
+        prefetch_read,
+        cpu_pause,
+        memory_fence,
+        atomic_fence,
+        atomic_load,
+        atomic_store,
+        atomic_update,
+        atomic_compare_exchange,
+        atomic_compare_exchange_once, // Single-attempt exchange returns observed resident and outcome tag.
+        atomic_compare_exchange_wide,
+        atomic_bitwise_update, // Bitwise RMW retry sequence with its own register contract.
+        privileged_crash,
+        load64,
+        load_packed,
+        store_packed,
+        load8,
+        load16,
+        load32,
+        load8_indexed,
+        scaled_indexed_load,
+        packed_add_i16x8,
+        packed_sub_i16x8,
+        packed_shuffle_i16x8,
+        packed_shuffle_general_i16x8,
+        packed_shift_right_i16x8,
+        packed_widen_u8x8_to_i16x8,
+        packed_narrow_i16x8_to_u8x8_saturating,
+        packed_load_i16x4_zero_extend,
+        packed_widen_u8x4_to_i16x8,
+        packed_narrow_i16x8_to_u8x4_saturating,
+        packed_load_128,
+        packed_store_128,
+        packed_load_64_zero_extend,
+        packed_store_64,
+        packed_load_32_zero_extend,
+        packed_store_32,
+        packed_materialize_zero,
+        packed_from_gpr64_zero_extend,
+        packed_broadcast_gpr,
+        packed_to_gpr64,
+        packed_high_to_gpr64,
+        packed_movemask_u8x16_reg,
+        packed_movemask_u8x32_reg,
+        count_ones_u64,
+        count_ones_u32,
+        packed_movemask_u32x4_reg,
+        packed_movemask_u64x2_reg,
+        float64_to_vector128,
+        vector128_to_float64,
+        materialize_scalar_float_immediate,
+        packed_from_gpr64_pair,
+        packed_add_i16x8_reg,
+        packed_sub_i16x8_reg,
+        packed_shift_right_i16x8_reg,
+        packed_shuffle_i16x8_reg,
+        packed_widen_u8x8_to_i16x8_reg,
+        packed_widen_high_u8x16_to_i16x8_reg,
+        packed_narrow_i16x8_to_u8x8_saturating_reg,
+        packed_add_u8x16,
+        packed_min_i16x8,
+        packed_cmpgt_i16x8,
+        packed_bit_and_i16x8,
+        packed_bit_andnot_i16x8,
+        packed_abs_i16x8,
+        packed_sqrt_f32x4,
+        packed_sqrt_f64x2,
+        packed_convert_i32x4_to_f32x4,
+        packed_convert_f32x4_to_i32x4_saturating,
+        packed_shift_left_i16x8,
+        packed_shift_right_logical_i16x8,
+        packed_shift_left_u64x2,
+        packed_shift_right_logical_u64x2,
+        packed_add_u32x4,
+        packed_udot_u8x16_to_u32x4,
+        packed_bit_xor_u64x2,
+        packed_clmul_step_u64x2,
+        packed_aes_encrypt_round,
+        packed_aes_encrypt_last_round,
+        packed_aes_decrypt_round,
+        packed_aes_decrypt_last_round,
+        packed_sha256_message1,
+        packed_sha256_message2,
+        packed_sha256_rounds2,
+        packed_add_f32x4,
+        packed_add_f32x16,
+        packed_sub_f32x4,
+        packed_mul_f32x4,
+        packed_mul_f32x16,
+        packed_fma_f32x4,
+        packed_usdot_add_u8_i8x64_to_i32x16,
+        packed_fma_f32x16,
+        packed_abs_diff_i16x8,
+        packed_mul_i16x8,
+        packed_tbl_u8x16,
+        packed_align_right_bytes_u8x16,
+        packed_shuffle_u32x4,
+        packed_bit_or_u8x16,
+        packed_mul_i32x4,
+        packed_shift_right_i32x4,
+        packed_widen_i16x4_to_i32x4,
+        packed_narrow_i32x4_to_i16x4_saturating,
+        packed_sub_i32x4,
+        packed_pack_i32x4_pair_to_i16x8_saturating,
+        packed_deinterleave3_u8x16,
+        packed_interleave3_u8x16,
+        packed_concat_u8x8,
+        packed_deinterleave4_u8x16,
+        packed_narrow_pair_i16x8_to_u8x16_saturating,
+        packed_interleave4_u8x16,
+        packed_interleave4_u8x8,
+        packed_widen_dup_u8x4_to_i16x8,
+        packed_rounding_shift_right_i32x4,
+        packed_widen_low_i16x8_to_i32x4,
+        packed_widen_high_i16x8_to_i32x4,
+        packed_cmpeq_u8x16,
+        packed_cmpgt_i8x16,
+        packed_bit_and_u8x16,
+        packed_movemask_u8x16,
+        packed_movemask_u32x4,
+        packed_movemask_u64x2,
+        packed_shift_left_u32x4,
+        packed_shift_right_logical_u32x4,
+        packed_bit_and_u32x4,
+        packed_bit_andnot_u32x4,
+        packed_bit_xor_u32x4,
+        packed_bit_or_u32x4,
+        packed_sub_u8x16,
+        packed_min_u8x16,
+        packed_max_u8x16,
+        packed_cmpeq_u32x4,
+        packed_cmpgt_i32x4,
+        packed_div_f32x4,
+        packed_add_f64x2,
+        packed_sub_f64x2,
+        packed_mul_f64x2,
+        packed_div_f64x2,
+        packed_min_f32x4,
+        packed_max_f32x4,
+        packed_min_f64x2,
+        packed_max_f64x2,
+        packed_neg_f32x4,
+        packed_bit_select_f32x4,
+        packed_cmpeq_f32x4,
+        packed_cmplt_f32x4,
+        packed_cmple_f32x4,
+        packed_cmpeq_f64x2,
+        packed_cmplt_f64x2,
+        packed_cmple_f64x2,
+        packed_fma_f64x2,
+        packed_table_lookup_2_u8x16,
+        packed_abs_i8x16,
+        packed_abs_i32x4,
+        packed_shift_left_bytes_u8x16,
+        packed_shift_right_bytes_u8x16,
+        packed_mul_high_i16x8,
+        packed_mul_high_round_scale_i16x8,
+        packed_add_u64x2,
+        packed_sub_u64x2,
+        packed_max_i16x8,
+        packed_cmpeq_i16x8,
+        packed_saturating_add_u8x16,
+        packed_saturating_sub_u8x16,
+        packed_saturating_add_i8x16,
+        packed_saturating_sub_i8x16,
+        packed_saturating_add_i16x8,
+        packed_saturating_sub_i16x8,
+        packed_saturating_add_u16x8,
+        packed_saturating_sub_u16x8,
+        packed_min_i8x16,
+        packed_max_i8x16,
+        packed_min_u16x8,
+        packed_max_u16x8,
+        packed_min_i32x4,
+        packed_max_i32x4,
+        packed_min_u32x4,
+        packed_max_u32x4,
+        packed_avg_u8x16,
+        packed_avg_u16x8,
+        packed_mul_high_u16x8,
+        packed_mul_add_words_to_i32x4,
+        packed_cmpeq_u64x2,
+        packed_cmpgt_i64x2,
+        packed_add_u8x16_reg,
+        packed_min_i16x8_reg,
+        packed_cmpgt_i16x8_reg,
+        packed_bit_and_i16x8_reg,
+        packed_bit_andnot_i16x8_reg,
+        packed_abs_i16x8_reg,
+        packed_sqrt_f32x4_reg,
+        packed_sqrt_f64x2_reg,
+        packed_convert_i32x4_to_f32x4_reg,
+        packed_convert_f16x4_f32x4_reg,
+        packed_convert_f32x4_to_i32x4_saturating_reg,
+        packed_shift_left_i16x8_reg,
+        packed_shift_right_logical_i16x8_reg,
+        packed_shift_left_u64x2_reg,
+        packed_shift_right_logical_u64x2_reg,
+        packed_add_u32x4_reg,
+        packed_udot_u8x16_to_u32x4_reg,
+        packed_bit_xor_u64x2_reg,
+        packed_clmul_step_u64x2_reg,
+        packed_clmul_xor_u64x2_reg,
+        packed_add_f32x4_reg,
+        scalar_float_binary_reg,
+        scalar_float_unary_reg,
+        scalar_float_compare_reg,
+        scalar_float_compare_flags,
+        select_i64,
+        conditional_compare_i64,
+        conditional_compare_i64_immediate,
+        branch_if_zero,
+        load8_frame,
+        load16_frame,
+        load32_frame,
+        load64_frame,
+        store8_frame,
+        store16_frame,
+        store32_frame,
+        packed_load_256_frame,
+        packed_load_512_frame,
+        packed_load_128_frame,
+        packed_store_256_frame,
+        packed_store_512_frame,
+        packed_store_128_frame,
+        packed_load_128_frame_pair,
+        packed_store_128_frame_pair,
+        packed_dot_add_u8x16_to_u32x4,
+        packed_dot_add_u8x16_to_u32x4_reg,
+        packed_usdot_add_u8_i8x16_to_i32x4,
+        packed_usdot_add_u8_i8x16_to_i32x4_reg,
+        load_float64_frame,
+        store_float64_frame,
+        packed_load32_indexed,
+        packed_load64_zero_extend_indexed,
+        packed_store32_indexed,
+        packed_store64_indexed,
+        load64_pair,
+        store64_pair,
+        packed_load128_pair,
+        packed_store128_pair,
+        packed_store_128_streaming,
+        multiply_i64_immediate,
+        multiply_add_i64,
+        vzeroupper,
+        packed_load_512,
+        packed_load_256,
+        packed_store_512,
+        packed_store_256,
+        packed_load_256_indexed,
+        packed_store_256_indexed,
+        packed_materialize_zero_256,
+        packed_materialize_zero_512,
+        packed_copy_512_reg,
+        packed_insert_high_256_of_512_reg,
+        packed_extract_256_of_512_reg,
+        packed_widen_u8x32_to_i16x32_reg,
+        packed_copy_256_reg,
+        packed_splat_f32x8_reg,
+        packed_add_f32x8_reg,
+        packed_sub_f32x8_reg,
+        packed_mul_f32x8_reg,
+        packed_fma_f32x8_reg,
+        packed_sdot_add_i8x32_to_i32x8_reg,
+        packed_usdot_add_u8_i8x32_to_i32x8_reg,
+        packed_avx_vnni_dot_add_u8_i8x32_reg,
+        packed_convert_f16x8_to_f32x8_reg,
+        packed_convert_f32x8_to_f16x8_reg,
+        packed_hsum_f32x8_to_f32_reg,
+        packed_binary_256_clobber_ymm0_3_reg,
+        packed_unary_256_clobber_ymm0_3_reg,
+        packed_insert_high_128_of_256_reg,
+        packed_sub_f32x4_reg,
+        packed_mul_f32x4_reg,
+        packed_fma_f32x4_reg,
+        packed_mul_add_i16x8_reg,
+        packed_widen_mul_add_i16x4_to_i32x4_reg,
+        packed_widen_mul_add_high_u8x16_to_u16x8_reg,
+        packed_abs_diff_i16x8_reg,
+        packed_difference_reg,
+        packed_widen_mul_i16x4_to_i32x4_reg,
+        packed_widen_mul_high_u8x16_to_u16x8_reg,
+        packed_bit_select_i16x8_reg,
+        packed_mul_i16x8_reg,
+        packed_tbl_u8x16_reg,
+        packed_sanitize_tbl_indices_u8x16_reg,
+        packed_tbl_u8x16_raw_reg,
+        packed_align_right_bytes_u8x16_reg,
+        packed_shuffle_u32x4_reg,
+        packed_bit_or_u8x16_reg,
+        packed_mul_i32x4_reg,
+        packed_shift_right_i32x4_reg,
+        packed_widen_i16x4_to_i32x4_reg,
+        packed_narrow_i32x4_to_i16x4_saturating_reg,
+        packed_narrow_i32x4_to_i16x4_wrapping_reg,
+        packed_sub_i32x4_reg,
+        packed_pack_i32x4_pair_to_i16x8_saturating_reg,
+        packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg,
+        packed_narrow_pair_i16x8_to_u8x16_saturating_reg,
+        packed_widen_dup_u8x4_to_i16x8_reg,
+        packed_rounding_shift_right_i32x4_reg,
+        packed_widen_low_i16x8_to_i32x4_reg,
+        packed_widen_high_i16x8_to_i32x4_reg,
+        packed_cmpeq_u8x16_reg,
+        packed_cmpgt_i8x16_reg,
+        packed_bit_and_u8x16_reg,
+        packed_shift_left_u32x4_reg,
+        packed_shift_right_logical_u32x4_reg,
+        packed_bit_and_u32x4_reg,
+        packed_bit_andnot_u32x4_reg,
+        packed_bit_xor_u32x4_reg,
+        packed_bit_or_u32x4_reg,
+        packed_sub_u8x16_reg,
+        packed_min_u8x16_reg,
+        packed_max_u8x16_reg,
+        packed_cmpeq_u32x4_reg,
+        packed_cmpgt_i32x4_reg,
+        packed_div_f32x4_reg,
+        packed_add_f64x2_reg,
+        packed_sub_f64x2_reg,
+        packed_mul_f64x2_reg,
+        packed_div_f64x2_reg,
+        packed_min_f32x4_reg,
+        packed_max_f32x4_reg,
+        packed_min_f64x2_reg,
+        packed_max_f64x2_reg,
+        packed_neg_f32x4_reg,
+        packed_bit_select_f32x4_reg,
+        packed_cmpeq_f32x4_reg,
+        packed_cmplt_f32x4_reg,
+        packed_cmple_f32x4_reg,
+        packed_cmpeq_f64x2_reg,
+        packed_cmplt_f64x2_reg,
+        packed_cmple_f64x2_reg,
+        packed_fma_f64x2_reg,
+        packed_table_lookup_2_u8x16_reg,
+        packed_abs_i8x16_reg,
+        packed_abs_i32x4_reg,
+        packed_shift_left_bytes_u8x16_reg,
+        packed_shift_right_bytes_u8x16_reg,
+        packed_mul_high_i16x8_reg,
+        packed_mul_high_round_scale_i16x8_reg,
+        packed_mul_high_round_scale_i16x16_reg,
+        packed_add_u64x2_reg,
+        packed_sub_u64x2_reg,
+        packed_max_i16x8_reg,
+        packed_cmpeq_i16x8_reg,
+        packed_saturating_add_u8x16_reg,
+        packed_saturating_sub_u8x16_reg,
+        packed_saturating_add_i8x16_reg,
+        packed_saturating_sub_i8x16_reg,
+        packed_saturating_add_i16x8_reg,
+        packed_saturating_sub_i16x8_reg,
+        packed_saturating_add_u16x8_reg,
+        packed_saturating_sub_u16x8_reg,
+        packed_min_i8x16_reg,
+        packed_max_i8x16_reg,
+        packed_min_u16x8_reg,
+        packed_max_u16x8_reg,
+        packed_min_i32x4_reg,
+        packed_max_i32x4_reg,
+        packed_min_u32x4_reg,
+        packed_max_u32x4_reg,
+        packed_avg_u8x16_reg,
+        packed_avg_u16x8_reg,
+        packed_mul_high_u16x8_reg,
+        packed_mul_add_words_to_i32x4_reg,
+        packed_cmpeq_u64x2_reg,
+        packed_cmpgt_i64x2_reg,
+        packed_copy_128_reg,
+        packed_reduce_int_reg,
+        packed_shift_lanes_i16x8_reg,
+        packed_binary_128_tied_left_reg,
+        packed_extract_128_of_256_reg,
+        packed_concat_u8x8_reg,
+        packed_shuffle_general_i16x8_reg,
+        packed_deinterleave3_u8x16_mem_to_regs,
+        packed_interleave3_u8x16_regs_to_mem,
+        packed_deinterleave4_u8x16_mem_to_regs,
+        packed_interleave4_u8x16_regs_to_mem,
+        packed_interleave4_u8x8_regs_to_mem,
+        streaming_copy,
+        copy_bytes,
+        vector_copy_bytes,
+        zero_bytes, // Bulk zero fill: two preserved inputs and one early-clobber cursor scratch.
+        vector_zero_bytes,
+        scan_byte_sequence, // Byte-sequence predicate scan: two preserved inputs, two early-clobber scratch, one 0/1 result.
+        load_encoded_scalar, // Exact codec-selected read: preserved address/codec, four early-clobber homes.
+        store_encoded_scalar, // Exact codec-selected write: preserved address/codec/value, three early-clobber homes.
+        compare_byte_sequences, // Byte-sequence content compare: four preserved inputs, three early-clobber scratch, one 0/1 result.
+        store,
+        load_indexed,
+        store_indexed,
+        compare_mem_i64,
+        compare_mem_i64_immediate,
+        add_mem_i64,
+        address_offset,
+        store64,
+        frame_address,
+        byte_literal_image_address, // PC-relative byte-literal image address when supported.
+        hosted_write_byte_i32,
+        save_floating_control,
+        restore_floating_control,
+        hosted_exit_process_i32,
+        copy_float64,
+        float32_to_bits,
+        float64_to_bits,
+        bits_to_float32,
+        bits_to_float64,
+        ieee_float_arithmetic, // Nearest-even IEEE arithmetic on general-register payloads.
+        ieee_float_directed_binary, // Explicit binary rounding with local control preservation.
+        ieee_float_directed_ternary,
+        ieee_float_directed_unary, // Explicit unary rounding with local control preservation.
+        ieee_float_unary, // Unary IEEE forms with one general-register input and one result.
+        ieee_float_conversion_control, // Unary IEEE integer conversions that clobber control state.
+        ieee_float_ternary,
+        float_result_trapping, // Post-call trapping IEEE adapter.
+        float_result_saturating, // Post-call saturating IEEE adapter.
+    ],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1230,4 +1265,322 @@ pub fn find_register_constraint_mut(
     key: RegisterConstraintKey,
 ) -> Option<&mut RegisterInstructionConstraint> {
     rows.iter_mut().find(|row| row.key == key)
+}
+
+/// Indexed view and unit lookup helper shared by target register-constraint
+/// catalog builders.
+pub struct ConstraintCatalogBuilder<'model> {
+    physical: &'model PhysicalRegisterModel,
+    view_index: Vec<(&'model str, usize)>,
+}
+
+impl<'model> ConstraintCatalogBuilder<'model> {
+    pub fn new(physical: &'model PhysicalRegisterModel) -> Self {
+        let mut view_index: Vec<(&'model str, usize)> = physical
+            .views
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.name.as_ref(), index))
+            .collect();
+        if !view_index.is_sorted_by_key(|&(name, _)| name) {
+            view_index.sort_unstable_by_key(|&(name, _)| name);
+        }
+        Self {
+            physical,
+            view_index,
+        }
+    }
+
+    pub fn view(&self, name: &str) -> &'model crate::RegisterView {
+        let position = self
+            .view_index
+            .binary_search_by_key(&name, |&(entry_name, _)| entry_name)
+            .unwrap_or_else(|_| {
+                panic!(
+                    "validated {:?} model must define {name}",
+                    self.physical.architecture
+                )
+            });
+        &self.physical.views[self.view_index[position].1]
+    }
+
+    pub fn units(&self, names: &[&str]) -> Vec<RegisterUnitId> {
+        crate::sorted_units(
+            names
+                .iter()
+                .flat_map(|name| self.view(name).units.iter().copied()),
+        )
+    }
+
+    pub fn fixed(
+        &self,
+        operand: u16,
+        access: RegisterOperandAccess,
+        name: &str,
+    ) -> RegisterOperandConstraint {
+        RegisterOperandConstraint::fixed(operand, access, self.view(name))
+    }
+
+    pub fn fixed_list(&self, uses: &[&str], defs: &[&str]) -> Vec<RegisterOperandConstraint> {
+        uses.iter()
+            .enumerate()
+            .map(|(index, name)| self.fixed(index as u16, RegisterOperandAccess::Use, name))
+            .chain(defs.iter().enumerate().map(|(index, name)| {
+                self.fixed(
+                    (uses.len() + index) as u16,
+                    RegisterOperandAccess::Def,
+                    name,
+                )
+            }))
+            .collect()
+    }
+
+    pub fn convention(&self, name: &str) -> &'model crate::PreservationConvention {
+        self.physical.convention_named(name).unwrap_or_else(|| {
+            panic!(
+                "validated {:?} model must define {name}",
+                self.physical.architecture
+            )
+        })
+    }
+
+    // Excludes implicit control defs and explicit `Def` return-register write units
+    // from `caller_saved` so catalog validation never sees a unit both defined and clobbered.
+    pub fn call_clobbers(
+        &self,
+        convention: &crate::PreservationConvention,
+        control_defs: &[RegisterUnitId],
+        defs: &[&str],
+    ) -> Vec<RegisterUnitId> {
+        let def_write_units: Vec<&[RegisterUnitId]> = defs
+            .iter()
+            .map(|name| self.view(name).write_units.as_slice())
+            .collect();
+        convention
+            .caller_saved
+            .iter()
+            .copied()
+            .filter(|unit| {
+                !control_defs.contains(unit)
+                    && !def_write_units
+                        .iter()
+                        .any(|write_units| write_units.contains(unit))
+            })
+            .collect()
+    }
+
+    pub fn row(
+        key: RegisterConstraintKey,
+        operands: Vec<RegisterOperandConstraint>,
+        implicit_uses: Vec<RegisterUnitId>,
+        implicit_defs: Vec<RegisterUnitId>,
+        clobbers: Vec<RegisterUnitId>,
+    ) -> RegisterInstructionConstraint {
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands,
+            implicit_uses,
+            implicit_defs,
+            clobbers,
+        }
+    }
+}
+
+pub fn finalize_register_constraints(constraints: &mut [RegisterInstructionConstraint]) {
+    if !constraints.is_sorted_by_key(|constraint| constraint.key) {
+        constraints.sort_by_key(|constraint| constraint.key);
+    }
+    for (index, constraint) in constraints.iter_mut().enumerate() {
+        constraint.id =
+            RegisterConstraintId(u16::try_from(index).expect("constraint roster fits u16"));
+    }
+}
+
+/// Resumes scanning `constraints` from `*cursor` before wrapping to the prefix,
+/// keeping ordered batch lookups linear without allocating a lookup map.
+pub fn find_constraint_index_cursor(
+    constraints: &[RegisterInstructionConstraint],
+    cursor: &mut usize,
+    key: RegisterConstraintKey,
+) -> Option<usize> {
+    let position = constraints[*cursor..]
+        .iter()
+        .position(|row| row.key == key)
+        .map(|offset| *cursor + offset)
+        .or_else(|| constraints[..*cursor].iter().position(|row| row.key == key))?;
+    *cursor = position + 1;
+    Some(position)
+}
+
+pub fn find_constraint_indices_cursor(
+    constraints: &[RegisterInstructionConstraint],
+    keys: &[RegisterConstraintKey],
+) -> Option<Vec<usize>> {
+    let mut indices = Vec::with_capacity(keys.len());
+    let mut cursor = 0usize;
+    for &key in keys {
+        indices.push(find_constraint_index_cursor(constraints, &mut cursor, key)?);
+    }
+    Some(indices)
+}
+
+#[macro_export]
+macro_rules! isa_instruction_keys {
+    (@assign $rows:ident, $name:ident) => {};
+    (@assign $rows:ident, $name:ident => $field:ident) => {
+        $rows.$field = Some($name);
+    };
+    (@assign $rows:ident, $name:ident => [$($field:ident),+ $(,)?]) => {
+        $($rows.$field = Some($name);)+
+    };
+    (
+        roster: $roster:ident,
+        apply_optional: $apply_optional:ident,
+        external: [ $($external:ident),+ $(,)? ],
+        instructions: {
+            $($name:ident = $id:literal $(=> $mapping:tt)?),+ $(,)?
+        }
+    ) => {
+        $(pub const $name: $crate::RegisterConstraintKey =
+            $crate::RegisterConstraintKey::instruction($id);)+
+
+        pub const $roster: [$crate::RegisterConstraintKey;
+            [ $($external,)+ $($name,)+ ].len()
+        ] = [ $($external,)+ $($name,)+ ];
+
+        pub(crate) fn $apply_optional(
+            rows: &mut $crate::TargetRegisterEnvironmentConstraintKeys,
+        ) {
+            $($crate::isa_instruction_keys!(@assign rows, $name $(=> $mapping)?);)+
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! isa_register_constraint_catalog_plumbing {
+    (
+        error: $error:ident,
+        semantic_variant: $semantic_variant:ident,
+        label: $label:literal,
+        architecture: $architecture:expr,
+        validated_model: $validated_model:path,
+        canonical_identity: $canonical_identity:path,
+        build: $build:path,
+        prepare: $prepare:ident,
+        canonical: $canonical:ident,
+        validate: $validate:ident,
+        catalog_for: $catalog_for:ident $(,)?
+    ) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $error {
+            PhysicalModelArchitectureMismatch,
+            NonCanonicalPhysicalModel,
+            Structural($crate::RegisterConstraintCatalogValidationError),
+            $semantic_variant($crate::RegisterConstraintKey),
+        }
+
+        impl std::fmt::Display for $error {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(
+                    formatter,
+                    "invalid {} register constraint catalog: {:?}",
+                    $label, self
+                )
+            }
+        }
+
+        impl std::error::Error for $error {}
+
+        fn check_canonical_catalog_model(
+            model: &$crate::ValidatedPhysicalRegisterModel,
+        ) -> Result<(), $error> {
+            if model.model().architecture != $architecture {
+                return Err($error::PhysicalModelArchitectureMismatch);
+            }
+            if model.identity() != $canonical_identity() {
+                return Err($error::NonCanonicalPhysicalModel);
+            }
+            Ok(())
+        }
+
+        pub fn $prepare(
+            model: &$crate::ValidatedPhysicalRegisterModel,
+        ) -> Result<$crate::PreparedRegisterConstraintCatalog, $error> {
+            check_canonical_catalog_model(model)?;
+            Ok($canonical().clone())
+        }
+
+        pub(crate) fn $canonical() -> &'static $crate::PreparedRegisterConstraintCatalog {
+            static CANONICAL: std::sync::OnceLock<$crate::PreparedRegisterConstraintCatalog> =
+                std::sync::OnceLock::new();
+            CANONICAL.get_or_init(|| {
+                $crate::produce_register_constraint_catalog($validated_model(), $build)
+            })
+        }
+
+        pub fn $validate(
+            catalog: $crate::RegisterConstraintCatalog,
+            model: &$crate::ValidatedPhysicalRegisterModel,
+        ) -> Result<$crate::PreparedRegisterConstraintCatalog, $error> {
+            check_canonical_catalog_model(model)?;
+            let validated = $crate::validate_register_constraint_catalog(catalog, model)
+                .map_err($error::Structural)?;
+            let canonical = $catalog_for(model);
+            if let Some(key) = $crate::canonical_row_mismatch(validated.catalog(), &canonical) {
+                return Err($error::$semantic_variant(key));
+            }
+            Ok(validated)
+        }
+
+        pub fn $catalog_for(
+            model: &$crate::ValidatedPhysicalRegisterModel,
+        ) -> std::borrow::Cow<'static, $crate::RegisterConstraintCatalog> {
+            if model.identity() == $canonical_identity() {
+                std::borrow::Cow::Borrowed($canonical().catalog())
+            } else {
+                std::borrow::Cow::Owned($build(model))
+            }
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! push_constraint_row_groups {
+    (@keys [$($key:expr),+ $(,)?]) => { &[$($key),+] };
+    (@keys $keys:expr) => { $keys };
+    (@opt_units $builder:expr,) => { Vec::new() };
+    (@opt_units $builder:expr, [$($unit:literal),* $(,)?]) => { $builder.units(&[$($unit),*]) };
+    (@opt_units $builder:expr, $units:expr) => { $builder.units($units) };
+    (
+        $out:expr, $builder:expr, $role_operands:path;
+        $(
+            $keys:tt => $roles:tt
+            $(, uses $uses:tt)?
+            $(, defs $defs:tt)?
+            $(, clobbers $clobbers:tt)?
+            ;
+        )+
+    ) => {{
+        $(
+            let keys: &[$crate::RegisterConstraintKey] =
+                $crate::push_constraint_row_groups!(@keys $keys);
+            let operands = $role_operands(&$roles);
+            let implicit_uses =
+                $crate::push_constraint_row_groups!(@opt_units $builder, $($uses)?);
+            let implicit_defs =
+                $crate::push_constraint_row_groups!(@opt_units $builder, $($defs)?);
+            let clobbers =
+                $crate::push_constraint_row_groups!(@opt_units $builder, $($clobbers)?);
+            for &key in keys {
+                $out.push($crate::ConstraintCatalogBuilder::row(
+                    key,
+                    operands.clone(),
+                    implicit_uses.clone(),
+                    implicit_defs.clone(),
+                    clobbers.clone(),
+                ));
+            }
+        )+
+    }};
 }

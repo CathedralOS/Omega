@@ -223,44 +223,25 @@ fn modrm_source_destination(modrm: u8, rex: u8) -> (u8, u8) {
     )
 }
 
+fn modrm_rm(modrm: u8, rex: u8) -> u8 {
+    (modrm & 7) | ((rex & 1) << 3)
+}
+
 pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), MalformedInstruction> {
     if let [0x48, 0x99, ..] = bytes {
         return Ok((DecodedInstruction::SignExtendDividend, 2));
     }
-    if let [0x74, displacement, ..] = bytes {
-        return Ok((
-            DecodedInstruction::JumpEqualShort {
-                displacement: *displacement as i8,
-            },
-            2,
-        ));
-    }
-    if let [0x75, displacement, ..] = bytes {
-        return Ok((
-            DecodedInstruction::JumpNotEqualShort {
-                displacement: *displacement as i8,
-            },
-            2,
-        ));
-    }
-    if let [0xeb, displacement, ..] = bytes {
-        return Ok((
-            DecodedInstruction::JumpShort {
-                displacement: *displacement as i8,
-            },
-            2,
-        ));
-    }
-    if let [opcode @ (0x71..=0x73), displacement, ..] = bytes {
+    if let [opcode @ (0x71..=0x75 | 0xeb), displacement, ..] = bytes {
         let displacement = *displacement as i8;
-        return Ok((
-            match *opcode {
-                0x71 => DecodedInstruction::JumpNoOverflowShort { displacement },
-                0x72 => DecodedInstruction::JumpBelowShort { displacement },
-                _ => DecodedInstruction::JumpAboveOrEqualShort { displacement },
-            },
-            2,
-        ));
+        let instruction = match *opcode {
+            0x71 => DecodedInstruction::JumpNoOverflowShort { displacement },
+            0x72 => DecodedInstruction::JumpBelowShort { displacement },
+            0x73 => DecodedInstruction::JumpAboveOrEqualShort { displacement },
+            0x74 => DecodedInstruction::JumpEqualShort { displacement },
+            0x75 => DecodedInstruction::JumpNotEqualShort { displacement },
+            _ => DecodedInstruction::JumpShort { displacement },
+        };
+        return Ok((instruction, 2));
     }
     if let [0x48, 0x3d, i0, i1, i2, i3, ..] = bytes {
         return Ok((
@@ -270,86 +251,39 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
             6,
         ));
     }
-    if let [rex, 0xc1, modrm, count, ..] = bytes
+    if let [rex, opcode @ (0xc1 | 0x83), modrm, immediate, ..] = bytes
         && rex & !1 == 0x48
-        && modrm & 0xf8 == 0xe8
     {
-        return Ok((
-            DecodedInstruction::ShiftRightLogicalImmediate {
-                destination: (modrm & 7) | ((rex & 1) << 3),
-                count: *count,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x83, modrm, immediate, ..] = bytes
-        && rex & !1 == 0x48
-        && modrm & 0xf8 == 0xf8
-    {
-        return Ok((
-            DecodedInstruction::CompareSignedImmediate8 {
-                register: (modrm & 7) | ((rex & 1) << 3),
-                immediate: *immediate as i8,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x0f, opcode, modrm, ..] = bytes
-        && rex & !0x05 == 0x48
-        && matches!(*opcode, 0x40 | 0x42 | 0x47 | 0x4c | 0x4f)
-        && modrm & 0xc0 == 0xc0
-    {
-        let source = (modrm & 7) | ((rex & 1) << 3);
-        let destination = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-        return Ok((
-            match opcode {
-                0x40 => DecodedInstruction::MoveOnOverflow {
-                    source,
-                    destination,
-                },
-                0x42 => DecodedInstruction::MoveOnBorrow {
-                    source,
-                    destination,
-                },
-                0x47 => DecodedInstruction::MoveOnAbove {
-                    source,
-                    destination,
-                },
-                0x4c => DecodedInstruction::MoveOnLess {
-                    source,
-                    destination,
-                },
-                _ => DecodedInstruction::MoveOnGreater {
-                    source,
-                    destination,
-                },
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x0f, 0xaf, modrm, ..] = bytes
-        && rex & !0x05 == 0x48
-        && modrm & 0xc0 == 0xc0
-    {
-        let (source, destination) = modrm_source_destination(*modrm, *rex);
-        return Ok((
-            DecodedInstruction::Multiply {
-                source,
-                destination,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0xc1, modrm, 63, ..] = bytes
-        && rex & !1 == 0x48
-        && modrm & 0xf8 == 0xf8
-    {
-        return Ok((
-            DecodedInstruction::ArithmeticShiftRight63 {
-                destination: (modrm & 7) | ((rex & 1) << 3),
-            },
-            4,
-        ));
+        let register = modrm_rm(*modrm, *rex);
+        match (*opcode, modrm & 0xf8, *immediate) {
+            (0xc1, 0xe8, count) => {
+                return Ok((
+                    DecodedInstruction::ShiftRightLogicalImmediate {
+                        destination: register,
+                        count,
+                    },
+                    4,
+                ));
+            }
+            (0xc1, 0xf8, 63) => {
+                return Ok((
+                    DecodedInstruction::ArithmeticShiftRight63 {
+                        destination: register,
+                    },
+                    4,
+                ));
+            }
+            (0x83, 0xf8, byte) => {
+                return Ok((
+                    DecodedInstruction::CompareSignedImmediate8 {
+                        register,
+                        immediate: byte as i8,
+                    },
+                    4,
+                ));
+            }
+            _ => {}
+        }
     }
     if let [rex, 0x0f, 0xba, modrm, 63, ..] = bytes
         && rex & !1 == 0x48
@@ -357,7 +291,7 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     {
         return Ok((
             DecodedInstruction::ComplementBit63 {
-                destination: (modrm & 7) | ((rex & 1) << 3),
+                destination: modrm_rm(*modrm, *rex),
             },
             5,
         ));
@@ -370,87 +304,87 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
         return Ok((
             DecodedInstruction::SetBoolean {
                 condition: opcode & 0x0f,
-                destination: (modrm & 7) | ((rex & 1) << 3),
+                destination: modrm_rm(*modrm, *rex),
             },
             4,
         ));
     }
-    if let [rex, 0x0f, 0xb6, modrm, ..] = bytes
-        && rex & !0x05 == 0x40
+    if let [rex, 0x0f, opcode, modrm, ..] = bytes
         && modrm & 0xc0 == 0xc0
     {
         let (source, destination) = modrm_source_destination(*modrm, *rex);
-        return Ok((
-            DecodedInstruction::ZeroExtendU8 {
+        let decoded = match (rex & !0x05, *opcode) {
+            (0x48, 0x40) => Some(DecodedInstruction::MoveOnOverflow {
                 source,
                 destination,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x0f, 0xb7, modrm, ..] = bytes
-        && rex & !0x05 == 0x40
-        && modrm & 0xc0 == 0xc0
-    {
-        let (source, destination) = modrm_source_destination(*modrm, *rex);
-        return Ok((
-            DecodedInstruction::ZeroExtendU16 {
+            }),
+            (0x48, 0x42) => Some(DecodedInstruction::MoveOnBorrow {
                 source,
                 destination,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x0f, 0xbe, modrm, ..] = bytes
-        && rex & !0x05 == 0x48
-        && modrm & 0xc0 == 0xc0
-    {
-        let (source, destination) = modrm_source_destination(*modrm, *rex);
-        return Ok((
-            DecodedInstruction::SignExtendI8 {
+            }),
+            (0x48, 0x47) => Some(DecodedInstruction::MoveOnAbove {
                 source,
                 destination,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x0f, 0xbf, modrm, ..] = bytes
-        && rex & !0x05 == 0x48
-        && modrm & 0xc0 == 0xc0
-    {
-        let (source, destination) = modrm_source_destination(*modrm, *rex);
-        return Ok((
-            DecodedInstruction::SignExtendI16 {
+            }),
+            (0x48, 0x4c) => Some(DecodedInstruction::MoveOnLess {
                 source,
                 destination,
-            },
-            4,
-        ));
-    }
-    if let [rex, 0x63, modrm, ..] = bytes
-        && rex & !0x05 == 0x48
-        && modrm & 0xc0 == 0xc0
-    {
-        let (source, destination) = modrm_source_destination(*modrm, *rex);
-        return Ok((
-            DecodedInstruction::SignExtendI32 {
+            }),
+            (0x48, 0x4f) => Some(DecodedInstruction::MoveOnGreater {
                 source,
                 destination,
-            },
-            3,
-        ));
+            }),
+            (0x48, 0xaf) => Some(DecodedInstruction::Multiply {
+                source,
+                destination,
+            }),
+            (0x40, 0xb6) => Some(DecodedInstruction::ZeroExtendU8 {
+                source,
+                destination,
+            }),
+            (0x40, 0xb7) => Some(DecodedInstruction::ZeroExtendU16 {
+                source,
+                destination,
+            }),
+            (0x48, 0xbe) => Some(DecodedInstruction::SignExtendI8 {
+                source,
+                destination,
+            }),
+            (0x48, 0xbf) => Some(DecodedInstruction::SignExtendI16 {
+                source,
+                destination,
+            }),
+            _ => None,
+        };
+        if let Some(instruction) = decoded {
+            return Ok((instruction, 4));
+        }
     }
-    if let [rex, 0x89, modrm, ..] = bytes
-        && rex & !0x05 == 0x40
+    if let [rex, opcode @ (0x63 | 0x89), modrm, ..] = bytes
         && modrm & 0xc0 == 0xc0
     {
-        return Ok((
-            DecodedInstruction::ZeroExtendU32 {
-                source: ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3),
-                destination: (modrm & 7) | ((rex & 1) << 3),
-            },
-            3,
-        ));
+        let (rm_register, reg_field) = modrm_source_destination(*modrm, *rex);
+        match (rex & !0x05, *opcode) {
+            (0x48, 0x63) => {
+                return Ok((
+                    DecodedInstruction::SignExtendI32 {
+                        source: rm_register,
+                        destination: reg_field,
+                    },
+                    3,
+                ));
+            }
+            (0x40, 0x89) => {
+                return Ok((
+                    DecodedInstruction::ZeroExtendU32 {
+                        source: reg_field,
+                        destination: rm_register,
+                    },
+                    3,
+                ));
+            }
+            _ => {}
+        }
     }
     if let [0xff, 0x25, d0, d1, d2, d3, ..] = bytes {
         return Ok((
@@ -472,22 +406,19 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     if bytes.first() == Some(&0xc3) {
         return Ok((DecodedInstruction::Return, 1));
     }
-    if let [opcode @ 0xb8..=0xbf, i0, i1, i2, i3, ..] = bytes {
+    if let Some((destination, immediate_bytes, length)) = match bytes {
+        [opcode @ 0xb8..=0xbf, i0, i1, i2, i3, ..] => Some((opcode & 7, [*i0, *i1, *i2, *i3], 5)),
+        [0x41, opcode @ 0xb8..=0xbf, i0, i1, i2, i3, ..] => {
+            Some(((opcode & 7) | 8, [*i0, *i1, *i2, *i3], 6))
+        }
+        _ => None,
+    } {
         return Ok((
             DecodedInstruction::Materialize {
-                destination: opcode & 7,
-                value: u64::from(u32::from_le_bytes([*i0, *i1, *i2, *i3])),
+                destination,
+                value: u64::from(u32::from_le_bytes(immediate_bytes)),
             },
-            5,
-        ));
-    }
-    if let [0x41, opcode @ 0xb8..=0xbf, i0, i1, i2, i3, ..] = bytes {
-        return Ok((
-            DecodedInstruction::Materialize {
-                destination: (opcode & 7) | 8,
-                value: u64::from(u32::from_le_bytes([*i0, *i1, *i2, *i3])),
-            },
-            6,
+            length,
         ));
     }
     if let Some(decoded) = decode_atomic(bytes) {
@@ -671,6 +602,39 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     ))
 }
 
+fn decode_atomic_disp0_memory(
+    bytes: &[u8],
+    modrm_offset: usize,
+    rex: u8,
+) -> Option<(u8, u8, usize)> {
+    let modrm = *bytes.get(modrm_offset)?;
+    if modrm >> 6 != 2 {
+        return None;
+    }
+    let (base, register) = modrm_source_destination(modrm, rex);
+    let mut cursor = modrm_offset + 1;
+    if modrm & 7 == 4 {
+        if bytes.get(cursor) != Some(&0x24) {
+            return None;
+        }
+        cursor += 1;
+    }
+    if !matches!(bytes.get(cursor..cursor + 4), Some(&[0, 0, 0, 0])) {
+        return None;
+    }
+    Some((register, base, cursor + 4))
+}
+
+fn atomic_operand_bits(operand_sized: bool, wide: bool) -> u16 {
+    if operand_sized {
+        16
+    } else if wide {
+        64
+    } else {
+        32
+    }
+}
+
 // Atomic memory forms always encode `[base + disp32]` with `mod == 2` and zero
 // `disp32` (plus SIB `0x24` when `base & 7 == 4`) so byte width is uniform across registers.
 fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
@@ -700,42 +664,14 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
         return None;
     }
     let opcode = *bytes.get(cursor)?;
+    let bits = atomic_operand_bits(operand_sized, wide);
     if opcode == 0x0f {
         let second = *bytes.get(cursor + 1)?;
         if second == 0xae {
             return (!operand_sized && !locked && !has_rex && bytes.get(cursor + 2) == Some(&0xf0))
                 .then_some((DecodedInstruction::MemoryFence, cursor + 3));
         }
-        cursor += 2;
-        let modrm = *bytes.get(cursor)?;
-        cursor += 1;
-        if modrm >> 6 != 2 {
-            return None;
-        }
-        let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-        let base = (modrm & 7) | ((rex & 1) << 3);
-        if modrm & 7 == 4 {
-            let sib = *bytes.get(cursor)?;
-            cursor += 1;
-            if sib != 0x24 {
-                return None;
-            }
-        }
-        if !matches!(bytes.get(cursor..cursor + 4), Some(&[0, 0, 0, 0])) {
-            return None;
-        }
-        cursor += 4;
-        let bits = |eight: bool| -> u16 {
-            if eight {
-                8
-            } else if operand_sized {
-                16
-            } else if wide {
-                64
-            } else {
-                32
-            }
-        };
+        let (register, base, end) = decode_atomic_disp0_memory(bytes, cursor + 2, rex)?;
         let instruction = match second {
             0xb6 if !locked && !operand_sized => DecodedInstruction::AtomicLoad {
                 destination: register,
@@ -757,7 +693,7 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
             0xb1 if locked => DecodedInstruction::AtomicLockedCompareExchange {
                 register,
                 base,
-                bits: bits(false),
+                bits,
             },
             0xc7 if locked && wide && !operand_sized && register == 1 => {
                 DecodedInstruction::AtomicLockedCompareExchangeWide { base }
@@ -772,11 +708,11 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
             0xc1 if locked => DecodedInstruction::AtomicLockedAdd {
                 register,
                 base,
-                bits: bits(false),
+                bits,
             },
             _ => return None,
         };
-        return Some((instruction, cursor));
+        return Some((instruction, end));
     }
     let modrm = *bytes.get(cursor + 1)?;
     match opcode {
@@ -791,8 +727,7 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
             if (is_8bit && operand_sized) || (wide && !is_8bit && !operand_sized) {
                 return None;
             }
-            let source = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-            let destination = (modrm & 7) | ((rex & 1) << 3);
+            let (destination, source) = modrm_source_destination(modrm, rex);
             if is_8bit && !has_rex && (source >= 4 || destination >= 4) {
                 return None;
             }
@@ -801,42 +736,13 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                     operation,
                     source,
                     destination,
-                    bits: if is_8bit {
-                        8
-                    } else if operand_sized {
-                        16
-                    } else {
-                        32
-                    },
+                    bits: if is_8bit { 8 } else { bits },
                 },
                 cursor + 2,
             ))
         }
         0x8b | 0x88 | 0x89 | 0x86 | 0x87 if !locked && modrm >> 6 == 2 => {
-            let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-            let base = (modrm & 7) | ((rex & 1) << 3);
-            let mut length = cursor + 2;
-            if modrm & 7 == 4 {
-                if bytes.get(length) != Some(&0x24) {
-                    return None;
-                }
-                length += 1;
-            }
-            if !matches!(bytes.get(length..length + 4), Some(&[0, 0, 0, 0])) {
-                return None;
-            }
-            length += 4;
-            let bits = |eight: bool| -> u16 {
-                if eight {
-                    8
-                } else if operand_sized {
-                    16
-                } else if wide {
-                    64
-                } else {
-                    32
-                }
-            };
+            let (register, base, end) = decode_atomic_disp0_memory(bytes, cursor + 1, rex)?;
             let instruction = match opcode {
                 0x8b if !operand_sized => DecodedInstruction::AtomicLoad {
                     destination: register,
@@ -853,7 +759,7 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 0x89 => DecodedInstruction::AtomicStore {
                     source: register,
                     base,
-                    bits: bits(false),
+                    bits,
                 },
                 0x86 if !operand_sized && (has_rex || register < 4) => {
                     DecodedInstruction::AtomicExchange {
@@ -865,11 +771,11 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 0x87 => DecodedInstruction::AtomicExchange {
                     register,
                     base,
-                    bits: bits(false),
+                    bits,
                 },
                 _ => return None,
             };
-            Some((instruction, length))
+            Some((instruction, end))
         }
         0xf6 | 0xf7
             if !locked
@@ -878,7 +784,7 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 && (modrm >> 3) & 7 == 3
                 && (opcode != 0xf6 || !operand_sized) =>
         {
-            let destination = (modrm & 7) | ((rex & 1) << 3);
+            let destination = modrm_rm(modrm, rex);
             if opcode == 0xf6 && !has_rex && destination >= 4 {
                 return None;
             }
