@@ -364,13 +364,14 @@ fn decode_vex_or_evex(
     lead: u8,
 ) -> Result<DecodedX86Insn, X86DecodeError> {
     *cursor += 1;
-    let (map, ext_r, ext_x, ext_b, vvvv, pp, is_evex) = match lead {
+    let (map, ext_r, ext_x, ext_b, vvvv, pp, vex_l, is_evex) = match lead {
         0xC5 => {
             let byte1 = take_byte(bytes, cursor)?;
             let ext_r = (!byte1 >> 7) & 1;
             let vvvv = (!byte1 >> 3) & 15;
+            let vex_l = (byte1 >> 2) & 1;
             let pp = byte1 & 3;
-            (1u8, ext_r, 0u8, 0u8, vvvv, pp, false)
+            (1u8, ext_r, 0u8, 0u8, vvvv, pp, vex_l, false)
         }
         0xC4 => {
             let byte1 = take_byte(bytes, cursor)?;
@@ -383,8 +384,9 @@ fn decode_vex_or_evex(
                 return Err(X86DecodeError::InvalidVexOrEvexPrefix);
             }
             let vvvv = (!byte2 >> 3) & 15;
+            let vex_l = (byte2 >> 2) & 1;
             let pp = byte2 & 3;
-            (map, ext_r, ext_x, ext_b, vvvv, pp, false)
+            (map, ext_r, ext_x, ext_b, vvvv, pp, vex_l, false)
         }
         0x62 => {
             let payload0 = take_byte(bytes, cursor)?;
@@ -402,22 +404,25 @@ fn decode_vex_or_evex(
             let ext_b = (!payload0 >> 5) & 1;
             let vvvv = ((!payload1 >> 3) & 15) | (((!payload2 >> 3) & 1) << 4);
             let pp = payload1 & 3;
-            (map, ext_r, ext_x, ext_b, vvvv, pp, true)
+            (map, ext_r, ext_x, ext_b, vvvv, pp, 0u8, true)
         }
         _ => return Err(X86DecodeError::InvalidVexOrEvexPrefix),
     };
 
     let opcode = take_byte(bytes, cursor)?;
 
-    // VZEROUPPER / VZEROALL (`C5 F8 77` / `C5 FC 77`) have no ModRM byte.
+    // VZEROUPPER (`vex_l == 0`, `C5 F8 77`) only clears upper YMM lanes (bits 128..255),
+    // preserving the Win64 callee-saved lower 128-bit XMM6..XMM15 lanes (`vec_writes = 0`).
+    // VZEROALL (`vex_l == 1`, `C5 FC 77`) clears all 16 XMM/YMM registers (`vec_writes = 0xFFFF`).
     if map == 1 && opcode == 0x77 && !is_evex {
+        let vec_writes = if vex_l == 0 { 0 } else { 0xFFFF };
         return finish_insn(
             *cursor,
             X86InsnKind::VectorOrFloat,
             0,
             0,
             0,
-            0xFFFF,
+            vec_writes,
             None,
             0,
             None,

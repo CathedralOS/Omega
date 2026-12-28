@@ -735,6 +735,10 @@ fn verify_x86_64_function(
     let register_abi = x86_register_abi(abi, psi_summary);
     let abi_callee_gpr = x86_abi_callee_saved_gpr_mask(register_abi);
     let abi_callee_vec = x86_abi_callee_saved_vec_mask(register_abi);
+    let tracked_callee_gpr =
+        abi_callee_gpr | (expected_callee_gpr & x86_abi_callee_saved_gpr_mask(abi));
+    let tracked_callee_vec =
+        abi_callee_vec | (expected_callee_vec & x86_abi_callee_saved_vec_mask(abi));
     let is_framed =
         function.committed_frame_bytes > 0 || expected_callee_gpr != 0 || expected_callee_vec != 0;
 
@@ -775,7 +779,7 @@ fn verify_x86_64_function(
         prologue_sp_delta += i64::from(insn.stack_delta);
         match insn.kind {
             X86InsnKind::Push { reg } => {
-                if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                if (tracked_callee_gpr & gpr_bit(reg)) != 0 {
                     prologue_saved_gpr |= gpr_bit(reg);
                 }
             }
@@ -798,10 +802,10 @@ fn verify_x86_64_function(
                     && let Some(reg) = mem.access_reg
                 {
                     if mem.is_vector {
-                        if (abi_callee_vec & vec_bit(reg)) != 0 {
+                        if (tracked_callee_vec & vec_bit(reg)) != 0 {
                             prologue_saved_vec |= vec_bit(reg);
                         }
-                    } else if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                    } else if (tracked_callee_gpr & gpr_bit(reg)) != 0 {
                         prologue_saved_gpr |= gpr_bit(reg);
                     }
                 }
@@ -1009,7 +1013,7 @@ fn verify_x86_64_function(
             epilogue_sp_delta += i64::from(insn.stack_delta);
             match insn.kind {
                 X86InsnKind::Pop { reg } => {
-                    if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                    if (tracked_callee_gpr & gpr_bit(reg)) != 0 {
                         epilogue_restored_gpr |= gpr_bit(reg);
                     }
                 }
@@ -1022,10 +1026,10 @@ fn verify_x86_64_function(
                         && let Some(reg) = mem.access_reg
                     {
                         if mem.is_vector {
-                            if (abi_callee_vec & vec_bit(reg)) != 0 {
+                            if (tracked_callee_vec & vec_bit(reg)) != 0 {
                                 epilogue_restored_vec |= vec_bit(reg);
                             }
-                        } else if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                        } else if (tracked_callee_gpr & gpr_bit(reg)) != 0 {
                             epilogue_restored_gpr |= gpr_bit(reg);
                         }
                     }
@@ -1375,11 +1379,39 @@ fn verify_x86_64_function(
     if !is_checked_assembly {
         let span_reg_effects = |span_index: usize| -> (u16, u16, u32, u32) {
             let target_span = op_spans[span_index];
-            let direct_abi = psi_summary
+            let direct_abi_from_op = psi_summary
                 .operation(target_span.psi_op_id)
                 .and_then(|operation| operation.direct_callee)
                 .and_then(|callee| psi_index.machine(callee))
-                .map_or(abi, |machine| x86_register_abi(abi, machine));
+                .map(|machine| x86_register_abi(abi, machine));
+            let resolve_rel_call_abi = |record: &DecodedX86Record| -> WitnessAbi {
+                if let Some(resolved) = direct_abi_from_op {
+                    return resolved;
+                }
+                if target_span.psi_op_id == 0
+                    && let Some(rel) = record.insn.rel_branch_target
+                {
+                    let target = i64::from(function.section_offset)
+                        + i64::from(record.offset)
+                        + i64::from(record.insn.len)
+                        + i64::from(rel);
+                    if let Ok(target_off) = u32::try_from(target) {
+                        for idx in 0..view.function_count() {
+                            if let Ok(callee_fn) = view.function(idx)
+                                && callee_fn.section_offset == target_off
+                            {
+                                if let Some(callee_id) = MachineId::new(callee_fn.machine_id)
+                                    && let Some(machine) = psi_index.machine(callee_id)
+                                {
+                                    return x86_register_abi(abi, machine);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                abi
+            };
             let Ok(first_record) =
                 decoded_insns.binary_search_by_key(&target_span.code_offset, |entry| entry.offset)
             else {
@@ -1400,7 +1432,7 @@ fn verify_x86_64_function(
                 match record.insn.kind {
                     X86InsnKind::CallRel | X86InsnKind::CallIndirect => {
                         let call_abi = if record.insn.kind == X86InsnKind::CallRel {
-                            direct_abi
+                            resolve_rel_call_abi(record)
                         } else {
                             abi
                         };
@@ -1419,7 +1451,7 @@ fn verify_x86_64_function(
                         if (target_span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0 =>
                     {
                         let tail_abi = if record.insn.kind == X86InsnKind::JumpRel {
-                            direct_abi
+                            resolve_rel_call_abi(record)
                         } else {
                             abi
                         };
