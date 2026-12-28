@@ -335,6 +335,12 @@ impl AssemblyTable {
         }
     }
 
+    pub(crate) fn shrink_to_fit_exact(&mut self) {
+        if let Some(arenas) = self.arenas.as_mut().and_then(std::sync::Arc::get_mut) {
+            arenas.shrink_to_fit_exact();
+        }
+    }
+
     pub(crate) fn adopt(&mut self, other: Self) {
         let other_current = other.current_generation;
         let other_first = other.first_generation;

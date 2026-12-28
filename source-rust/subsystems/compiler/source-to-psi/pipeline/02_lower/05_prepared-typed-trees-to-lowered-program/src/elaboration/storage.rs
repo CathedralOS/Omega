@@ -136,6 +136,9 @@ fn finish_storage_inner(
         },
         parallel,
     )?;
+    if module.machines.len() >= 256 {
+        worker_budget::purge_phase_memory();
+    }
     // Publish header claim contracts and compute conservative claim-walk flags
     // before storage planning so `storage_plan` fuses `claims::Mode::Publish`,
     // unmatched-sum detection, and displaced-store detection into one walk.

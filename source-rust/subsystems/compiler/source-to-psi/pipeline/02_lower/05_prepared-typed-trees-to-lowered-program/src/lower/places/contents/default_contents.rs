@@ -27,6 +27,7 @@ pub(in crate::lower) struct DefaultScratch {
     place_alias_offsets: Vec<u32>,
     place_alias_targets: Vec<Option<ExactPlaceId>>,
     propagated_demands: Vec<Option<ScalarType>>,
+    propagated_cases: Vec<Option<StructuralTypeId>>,
     pending_demand_slots: Vec<usize>,
 }
 
@@ -48,6 +49,7 @@ impl DefaultScratch {
         self.place_alias_offsets.clear();
         self.place_alias_targets.clear();
         self.propagated_demands.clear();
+        self.propagated_cases.clear();
         self.pending_demand_slots.clear();
     }
 }
@@ -254,10 +256,11 @@ impl Lowering<'_> {
             place_carriers,
             segments_buf,
             structural_path_buf,
-            edge_bases,
-            place_alias_offsets,
-            place_alias_targets,
+            edge_bases: _,
+            place_alias_offsets: _,
+            place_alias_targets: _,
             propagated_demands,
+            propagated_cases,
             pending_demand_slots,
         } = scratch;
         let mut fast_domain_ids: Vec<semantic_vocabulary::StructuralDomainId> = Vec::new();
@@ -266,12 +269,21 @@ impl Lowering<'_> {
             Self::try_collect_fast_declared_places(machine, index, default_observations)
         });
         let domains_owned;
+        let mut fast_projected_by_root: Vec<&[terminal_psi::StructuralPathQualification]> =
+            Vec::new();
         let requirements_opt = if let (Some(fast_places), Some(index)) =
             (&fast_declared, type_index)
         {
             // Fast path: all declared domains on `machine` have precomputed
-            // dense snapshot closures and zero wildcards. Process roots and
-            // concrete projected paths directly in exact `Declared::new` order.
+            // dense snapshot closures and zero wildcards. Seed whole-root
+            // invariants eagerly (roots already exist), and defer projected
+            // paths until an exact place at that path is actually interned.
+            let any_projected = fast_places
+                .iter()
+                .any(|entry| Some(entry.place) != result_root && !entry.projected.is_empty());
+            if any_projected {
+                fast_projected_by_root.resize(self.roots.len(), &[]);
+            }
             for entry in fast_places {
                 let root = entry.place;
                 if Some(root) == result_root {
@@ -280,6 +292,12 @@ impl Lowering<'_> {
                 let Some(&(_, root_type)) = self.roots.get(root) else {
                     continue;
                 };
+                if any_projected && !entry.projected.is_empty() {
+                    let root_slot = (root.get() - 1) as usize;
+                    if root_slot < fast_projected_by_root.len() {
+                        fast_projected_by_root[root_slot] = entry.projected;
+                    }
+                }
                 let type_obs = default_observations
                     .type_observations(entry.carrier)
                     .expect("validated dense carrier");
@@ -340,95 +358,8 @@ impl Lowering<'_> {
                         }
                     }
                 }
-                for (qual_index, qualified) in entry.projected.iter().enumerate() {
-                    if qualified
-                        .path
-                        .iter()
-                        .any(|step| matches!(step, StructuralPathSegment::Referent))
-                    {
-                        continue;
-                    }
-                    // Skip duplicate projected paths on the same root; the first
-                    // occurrence collects every declared domain at this path.
-                    if entry.projected[..qual_index]
-                        .iter()
-                        .any(|prev| prev.path == qualified.path)
-                    {
-                        continue;
-                    }
-                    let leaf = terminal_semantics::qualification_path_carrier(
-                        index,
-                        entry.carrier,
-                        &qualified.path,
-                    )
-                    .expect("validated projected carrier");
-                    let leaf_type_obs = default_observations
-                        .type_observations(leaf)
-                        .expect("validated projected leaf carrier");
-                    fast_domain_ids.clear();
-                    for peer in &entry.projected[qual_index..] {
-                        if peer.path == qualified.path {
-                            let closure = default_observations
-                                .domain_snapshot_closure_ids(peer.domain, leaf)
-                                .expect("validated projected domain closure");
-                            fast_domain_ids.extend_from_slice(closure);
-                        }
-                    }
-                    if fast_domain_ids.len() > 1
-                        && !fast_domain_ids.windows(2).all(|pair| pair[0] < pair[1])
-                    {
-                        if !fast_domain_ids.is_sorted() {
-                            fast_domain_ids.sort_unstable();
-                        }
-                        fast_domain_ids.dedup();
-                    }
-                    let any_domain_obs = fast_domain_ids.iter().any(|&id| {
-                        default_observations
-                            .domain_observations(id)
-                            .is_some_and(|obs| !obs.is_empty())
-                    });
-                    if leaf_type_obs.is_empty() && !any_domain_obs {
-                        continue;
-                    }
-                    let (selected, resolved) = terminal_semantics::canonical_static_projection(
-                        index,
-                        root_type,
-                        &qualified.path,
-                    )
-                    .ok_or_else(|| {
-                        self.internal("a default clause has no exact canonical storage path")
-                    })?;
-                    if resolved.id != leaf {
-                        return Err(self.internal("a default clause changed its actual carrier"));
-                    }
-                    let mut exact = self.exact_root(root)?;
-                    for segment in selected {
-                        exact = self.project(exact, projection(segment))?;
-                    }
-                    let slot = (exact.get() - 1) as usize;
-                    if slot >= seed_done.len() {
-                        seed_done.resize(slot + 1, false);
-                    }
-                    if !seed_done[slot] {
-                        seed_done[slot] = true;
-                        if !leaf_type_obs.is_empty() {
-                            self.name_default_observations(
-                                subject,
-                                exact,
-                                leaf_type_obs,
-                                prev_leaves,
-                            )?;
-                        }
-                        for &id in fast_domain_ids.iter() {
-                            if let Some(obs) = default_observations.domain_observations(id)
-                                && !obs.is_empty()
-                            {
-                                self.name_default_observations(subject, exact, obs, prev_leaves)?;
-                            }
-                        }
-                    }
-                }
             }
+            let _ = index;
             None
         } else {
             domains_owned =
@@ -442,9 +373,16 @@ impl Lowering<'_> {
                 .declared_snapshot_seeds()
                 .map_err(|error| self.internal(error.detail))?;
             for (root, path, carrier) in seeds {
+                if !path.is_empty() || Some(root) == result_root {
+                    continue;
+                }
                 let Some((_, root_type)) = self.roots.get(root) else {
                     continue;
                 };
+                if *root_type != carrier {
+                    return Err(self.internal("a default clause changed its actual carrier"));
+                }
+                let exact = self.exact_root(root)?;
                 let has_memberships = requirements.root_has_declared_memberships(root)
                     && requirements.has_declared_memberships(root, &path);
                 if !has_memberships
@@ -453,38 +391,6 @@ impl Lowering<'_> {
                     if obs.is_empty() {
                         continue;
                     }
-                    let exact = if path.is_empty() {
-                        if *root_type != carrier {
-                            return Err(
-                                self.internal("a default clause changed its actual carrier")
-                            );
-                        }
-                        self.exact_root(root)?
-                    } else {
-                        let (selected, resolved) = (match type_index {
-                            Some(index) => terminal_semantics::canonical_static_projection(
-                                index, *root_type, &path,
-                            ),
-                            None => terminal_semantics::canonical_static_projection(
-                                types.iter(),
-                                *root_type,
-                                &path,
-                            ),
-                        })
-                        .ok_or_else(|| {
-                            self.internal("a default clause has no exact canonical storage path")
-                        })?;
-                        if resolved.id != carrier {
-                            return Err(
-                                self.internal("a default clause changed its actual carrier")
-                            );
-                        }
-                        let mut exact = self.exact_root(root)?;
-                        for segment in selected {
-                            exact = self.project(exact, projection(segment))?;
-                        }
-                        exact
-                    };
                     let slot = (exact.get() - 1) as usize;
                     if slot >= seed_done.len() {
                         seed_done.resize(slot + 1, false);
@@ -540,34 +446,6 @@ impl Lowering<'_> {
                 {
                     continue;
                 }
-                let exact = if path.is_empty() {
-                    if *root_type != carrier {
-                        return Err(self.internal("a default clause changed its actual carrier"));
-                    }
-                    self.exact_root(root)?
-                } else {
-                    let (selected, resolved) = (match type_index {
-                        Some(index) => terminal_semantics::canonical_static_projection(
-                            index, *root_type, &path,
-                        ),
-                        None => terminal_semantics::canonical_static_projection(
-                            types.iter(),
-                            *root_type,
-                            &path,
-                        ),
-                    })
-                    .ok_or_else(|| {
-                        self.internal("a default clause has no exact canonical storage path")
-                    })?;
-                    if resolved.id != carrier {
-                        return Err(self.internal("a default clause changed its actual carrier"));
-                    }
-                    let mut exact = self.exact_root(root)?;
-                    for segment in selected {
-                        exact = self.project(exact, projection(segment))?;
-                    }
-                    exact
-                };
                 if all_fast {
                     let slot = (exact.get() - 1) as usize;
                     if slot >= seed_done.len() {
@@ -600,6 +478,57 @@ impl Lowering<'_> {
             Some(requirements)
         };
 
+        // `ensures` clauses on a structural result observe the actual returned
+        // storage at every `ReturnStructural` exit; seed those demands onto the
+        // returned roots so upstream joins (`BlockParameter`) and moves carry
+        // exact scalar/case snapshots without minting an entry snapshot on `result`.
+        if let Some(result_decl) = machine.result.structural()
+            && (!machine.contract.ensures.is_empty() || !result_decl.qualifications.is_empty())
+        {
+            let mut returned_sources: Vec<PlaceId> = Vec::new();
+            for block in &machine.blocks {
+                if let terminal_psi::Terminator::ReturnStructural { source, .. } = &block.terminator
+                    && !returned_sources.contains(source)
+                {
+                    returned_sources.push(*source);
+                }
+            }
+            for returned_source in returned_sources {
+                if self.roots.get(returned_source).is_none() {
+                    continue;
+                }
+                let actual = self.exact_root(returned_source)?;
+                for clause in &machine.contract.ensures {
+                    self.name_result_clause_contents(
+                        &clause.proposition,
+                        result_decl.place,
+                        actual,
+                        None,
+                    )?;
+                }
+                if !result_decl.qualifications.is_empty() {
+                    for &domain in &result_decl.qualifications {
+                        if let Some(closure) = default_observations
+                            .domain_snapshot_closure_ids(domain, result_decl.structural_type)
+                        {
+                            for &domain_id in closure {
+                                if let Some(obs) =
+                                    default_observations.domain_observations(domain_id)
+                                    && !obs.is_empty()
+                                {
+                                    self.name_default_observations(
+                                        subject,
+                                        actual,
+                                        obs,
+                                        prev_leaves,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let aliases = collect_alias_edges(machine, types, |place| {
             self.roots.get(place).map(|(_, ty)| *ty)
         });
@@ -608,13 +537,15 @@ impl Lowering<'_> {
         // Lazy per-edge base `project_chain(exact_root(edge.target_root), &edge.target_prefix)`
         // and flat per-place mapped-target table so descendant projections step in O(1)
         // (`self.project(parent_mapped, segment)`) instead of re-walking `lineage_into` + prefix.
-        edge_bases.resize(aliases.edges.len(), None);
-        let has_any_aliases = !aliases.is_empty();
         let type_subtree_needs_walk = |ty: StructuralTypeId, root: PlaceId| -> bool {
+            let root_has_fast_projected = fast_projected_by_root
+                .get((root.get() - 1) as usize)
+                .is_some_and(|slice| !slice.is_empty());
             type_tree_has_requires.get((ty.get() - 1) as usize).copied() != Some(false)
+                || root_has_fast_projected
                 || requirements_opt
                     .as_ref()
-                    .is_some_and(|req| req.root_has_wildcard_memberships(root))
+                    .is_some_and(|req| req.root_has_declared_memberships(root))
         };
         let mut next_place = 1usize;
         let mut saw_fixed_index_segment = false;
@@ -628,9 +559,6 @@ impl Lowering<'_> {
                 if place_roots.len() <= place_slot {
                     place_roots.resize(place_slot + 1, None);
                     place_carriers.resize(place_slot + 1, CarrierStep::None);
-                    if has_any_aliases {
-                        place_alias_offsets.resize(place_slot + 1, u32::MAX);
-                    }
                 }
                 let origin = self
                     .tables
@@ -787,153 +715,85 @@ impl Lowering<'_> {
                 if Some(root) == result_root {
                     continue;
                 }
-                let root_edge_range = aliases.edge_range(root);
-                let has_root_edges = !root_edge_range.is_empty();
                 let may_default =
                     root_may_have_defaults.get((root.get() - 1) as usize) != Some(&false);
-                if !has_root_edges && !may_default {
-                    continue;
-                }
-                let root_has_wildcard = may_default
-                    && matches!(carrier_step, CarrierStep::Structural(_))
-                    && requirements_opt
-                        .as_ref()
-                        .is_some_and(|req| req.root_has_wildcard_memberships(root));
-                if root_has_wildcard {
-                    let _ = self.lineage_into(exact, segments_buf)?;
-                }
-                if has_root_edges {
-                    let demanded = self
-                        .demanded_places
-                        .get((exact.get() - 1) as usize)
-                        .and_then(|row| row.content);
-                    let target_start = place_alias_targets.len();
-                    let edge_count = root_edge_range.len();
-                    let incremental_parent = match origin {
-                        PlaceOrigin::Root(_) => Some(None),
-                        PlaceOrigin::Projection { parent, segment } => {
-                            let parent_slot = (parent.get() - 1) as usize;
-                            let parent_offset = place_alias_offsets
-                                .get(parent_slot)
-                                .copied()
-                                .unwrap_or(u32::MAX);
-                            if parent_slot < place_slot && parent_offset != u32::MAX {
-                                let parent_is_root = matches!(
-                                    self.tables.places.get(parent).map(|row| row.origin),
-                                    Some(PlaceOrigin::Root(_))
-                                );
-                                Some(Some((parent_offset as usize, parent_is_root, segment)))
-                            } else {
-                                None
-                            }
-                        }
-                    };
-                    if incremental_parent.is_none() && !root_has_wildcard {
-                        let _ = self.lineage_into(exact, segments_buf)?;
-                    }
-                    if let Ok(offset_u32) = u32::try_from(target_start)
-                        && offset_u32 != u32::MAX
-                    {
-                        place_alias_offsets[place_slot] = offset_u32;
-                    }
-                    place_alias_targets.reserve(edge_count);
-                    for (local_index, edge_index) in root_edge_range.enumerate() {
-                        let edge = &aliases.edges[edge_index];
-                        if self.roots.get(edge.target_root).is_none() {
-                            place_alias_targets.push(None);
-                            continue;
-                        }
-                        let mapped = match incremental_parent {
-                            Some(None) => {
-                                // `exact` is `PlaceOrigin::Root(root)`: empty segment path.
-                                if edge.strip_referent {
-                                    None
-                                } else {
-                                    let base = match edge_bases[edge_index] {
-                                        Some(existing_base) => existing_base,
-                                        None => {
-                                            let mut place = self.exact_root(edge.target_root)?;
-                                            for &segment in &edge.target_prefix {
-                                                place = self.project(place, segment)?;
-                                            }
-                                            edge_bases[edge_index] = Some(place);
-                                            place
-                                        }
-                                    };
-                                    Some(base)
-                                }
-                            }
-                            Some(Some((parent_offset, parent_is_root, segment))) => {
-                                if edge.strip_referent && parent_is_root {
-                                    if segment == Segment::Referent {
-                                        let base = match edge_bases[edge_index] {
-                                            Some(existing_base) => existing_base,
-                                            None => {
-                                                let mut place =
-                                                    self.exact_root(edge.target_root)?;
-                                                for &prefix_segment in &edge.target_prefix {
-                                                    place = self.project(place, prefix_segment)?;
-                                                }
-                                                edge_bases[edge_index] = Some(place);
-                                                place
-                                            }
-                                        };
-                                        Some(base)
-                                    } else {
-                                        None
-                                    }
-                                } else if let Some(parent_mapped) =
-                                    place_alias_targets[parent_offset + local_index]
-                                {
-                                    Some(self.project(parent_mapped, segment)?)
-                                } else {
-                                    None
-                                }
-                            }
-                            None => {
-                                let tail = if edge.strip_referent {
-                                    segments_buf.split_first().and_then(|(first, rest)| {
-                                        (*first == Segment::Referent).then_some(rest)
-                                    })
-                                } else {
-                                    Some(&segments_buf[..])
-                                };
-                                match tail {
-                                    Some(tail) => {
-                                        let mut mapped = match edge_bases[edge_index] {
-                                            Some(existing_base) => existing_base,
-                                            None => {
-                                                let mut place =
-                                                    self.exact_root(edge.target_root)?;
-                                                for &prefix_segment in &edge.target_prefix {
-                                                    place = self.project(place, prefix_segment)?;
-                                                }
-                                                edge_bases[edge_index] = Some(place);
-                                                place
-                                            }
-                                        };
-                                        for &segment in tail {
-                                            mapped = self.project(mapped, segment)?;
-                                        }
-                                        Some(mapped)
-                                    }
-                                    None => None,
-                                }
-                            }
-                        };
-                        place_alias_targets.push(mapped);
-                        if let (Some(mapped), Some(scalar_type)) = (mapped, demanded) {
-                            self.initial_content(mapped, scalar_type)?;
-                        }
-                    }
-                }
                 if !may_default {
                     continue;
                 }
                 let CarrierStep::Structural(carrier) = carrier_step else {
                     continue;
                 };
-                let has_memberships = if root_has_wildcard {
+                let fast_projected = fast_projected_by_root
+                    .get((root.get() - 1) as usize)
+                    .copied()
+                    .unwrap_or(&[]);
+                let has_fast_projected =
+                    !fast_projected.is_empty() && !matches!(origin, PlaceOrigin::Root(_));
+                if has_fast_projected {
+                    let slot = (exact.get() - 1) as usize;
+                    let already_seeded = seed_done.get(slot).copied().unwrap_or(false);
+                    if !already_seeded {
+                        if slot >= seed_done.len() {
+                            seed_done.resize(slot + 1, false);
+                        }
+                        seed_done[slot] = true;
+                        if let Some(obs) = default_observations.type_observations(carrier)
+                            && !obs.is_empty()
+                        {
+                            self.name_default_observations(subject, exact, obs, prev_leaves)?;
+                        }
+                        if let Some(&(_, root_type)) = self.roots.get(root) {
+                            let _ = self.lineage_into(exact, segments_buf)?;
+                            if fast_projected
+                                .iter()
+                                .any(|qualified| qualified.path.len() == segments_buf.len())
+                                && segment_path_to_structural_carrier_into(
+                                    types,
+                                    root_type,
+                                    segments_buf,
+                                    structural_path_buf,
+                                )
+                                .is_some()
+                            {
+                                fast_domain_ids.clear();
+                                for qualified in fast_projected {
+                                    if qualified.path.as_ref() == structural_path_buf.as_slice()
+                                        && let Some(closure) = default_observations
+                                            .domain_snapshot_closure_ids(qualified.domain, carrier)
+                                    {
+                                        fast_domain_ids.extend_from_slice(closure);
+                                    }
+                                }
+                                if fast_domain_ids.len() > 1 {
+                                    if !fast_domain_ids.is_sorted() {
+                                        fast_domain_ids.sort_unstable();
+                                    }
+                                    fast_domain_ids.dedup();
+                                }
+                                for &id in fast_domain_ids.iter() {
+                                    if let Some(obs) = default_observations.domain_observations(id)
+                                        && !obs.is_empty()
+                                    {
+                                        self.name_default_observations(
+                                            subject,
+                                            exact,
+                                            obs,
+                                            prev_leaves,
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let root_has_declared = requirements_opt
+                    .as_ref()
+                    .is_some_and(|req| req.root_has_declared_memberships(root));
+                if root_has_declared {
+                    let _ = self.lineage_into(exact, segments_buf)?;
+                }
+                let has_memberships = if root_has_declared {
                     let Some(&(_, root_type)) = self.roots.get(root) else {
                         continue;
                     };
@@ -959,6 +819,10 @@ impl Lowering<'_> {
                     if !obs.is_empty() {
                         let slot = (exact.get() - 1) as usize;
                         if !seed_done.get(slot).copied().unwrap_or(false) {
+                            if slot >= seed_done.len() {
+                                seed_done.resize(slot + 1, false);
+                            }
+                            seed_done[slot] = true;
                             self.name_default_observations(subject, exact, obs, prev_leaves)?;
                         }
                     }
@@ -1021,101 +885,99 @@ impl Lowering<'_> {
             // an `initial_content` from an ancestor clause; forward newly demanded
             // scalar leaves across aliases too using the precomputed mapped targets.
             if !aliases.is_empty() {
-                if propagated_demands.len() < self.demanded_places.len() {
-                    propagated_demands.resize(self.demanded_places.len(), None);
+                let demand_len = self.demanded_places.len();
+                if propagated_demands.len() < demand_len {
+                    propagated_demands.resize(demand_len, None);
                 }
-                // Check newly appended demand slots plus any earlier slots that
-                // gained a demand since the last round.
-                let scan_end = self.demanded_places.len();
-                for slot in 0..scan_end {
-                    if let Some(scalar_type) = self.demanded_places[slot].content
-                        && propagated_demands[slot] != Some(scalar_type)
-                    {
+                if propagated_cases.len() < demand_len {
+                    propagated_cases.resize(demand_len, None);
+                }
+                for slot in 0..demand_len {
+                    let row = self.demanded_places[slot];
+                    let content_new =
+                        row.content.is_some() && propagated_demands[slot] != row.content;
+                    let case_new = row.case.is_some() && propagated_cases[slot] != row.case;
+                    if content_new || case_new {
                         pending_demand_slots.push(slot);
                     }
                 }
                 while let Some(slot) = pending_demand_slots.pop() {
-                    let Some(scalar_type) =
-                        self.demanded_places.get(slot).and_then(|row| row.content)
-                    else {
+                    let Some(row) = self.demanded_places.get(slot).copied() else {
                         continue;
                     };
                     if propagated_demands.len() <= slot {
                         propagated_demands.resize(slot + 1, None);
                     }
-                    if propagated_demands[slot] == Some(scalar_type) {
+                    if propagated_cases.len() <= slot {
+                        propagated_cases.resize(slot + 1, None);
+                    }
+                    let need_content = row
+                        .content
+                        .filter(|&ty| propagated_demands[slot] != Some(ty));
+                    let need_case = row.case.filter(|&ty| propagated_cases[slot] != Some(ty));
+                    if need_content.is_none() && need_case.is_none() {
                         continue;
                     }
-                    propagated_demands[slot] = Some(scalar_type);
-                    let alias_offset = place_alias_offsets.get(slot).copied().unwrap_or(u32::MAX);
-                    if alias_offset != u32::MAX
-                        && let Some(root) = place_roots.get(slot).copied().flatten()
-                    {
-                        let edge_count = aliases.edge_range(root).len();
-                        let start = alias_offset as usize;
-                        for target in &place_alias_targets[start..start + edge_count] {
-                            let Some(mapped) = *target else {
-                                continue;
-                            };
-                            let mapped_slot = (mapped.get() - 1) as usize;
-                            if self
+                    if let Some(ty) = need_content {
+                        propagated_demands[slot] = Some(ty);
+                    }
+                    if let Some(ty) = need_case {
+                        propagated_cases[slot] = Some(ty);
+                    }
+                    let exact = ExactPlaceId::new(slot as u64 + 1)
+                        .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+                    let root = match place_roots.get(slot).copied().flatten() {
+                        Some(known) => known,
+                        None => self.root_of(exact)?,
+                    };
+                    let root_edges = aliases.edges_for(root);
+                    if root_edges.is_empty() {
+                        continue;
+                    }
+                    let _ = self.lineage_into(exact, segments_buf)?;
+                    for edge in root_edges {
+                        if !segments_buf.starts_with(&edge.source_prefix) {
+                            continue;
+                        }
+                        if self.roots.get(edge.target_root).is_none() {
+                            continue;
+                        }
+                        let tail = &segments_buf[edge.source_prefix.len()..];
+                        let mut mapped = self.exact_root(edge.target_root)?;
+                        for &segment in edge.target_prefix.iter().chain(tail) {
+                            mapped = self.project(mapped, segment)?;
+                        }
+                        let mapped_slot = (mapped.get() - 1) as usize;
+                        let mut newly_demanded = false;
+                        if let Some(scalar_type) = need_content
+                            && self
                                 .demanded_places
                                 .get(mapped_slot)
-                                .and_then(|row| row.content)
+                                .and_then(|existing| existing.content)
                                 != Some(scalar_type)
-                            {
-                                self.initial_content(mapped, scalar_type)?;
-                                if propagated_demands.len() <= mapped_slot {
-                                    propagated_demands.resize(mapped_slot + 1, None);
-                                }
-                                if propagated_demands[mapped_slot] != Some(scalar_type) {
-                                    pending_demand_slots.push(mapped_slot);
-                                }
-                                progressed = true;
-                            }
+                        {
+                            self.initial_content(mapped, scalar_type)?;
+                            newly_demanded = true;
                         }
-                    } else if let Some(root) = place_roots.get(slot).copied().flatten() {
-                        let root_edges = aliases.edges_for(root);
-                        if !root_edges.is_empty() {
-                            let exact = ExactPlaceId::new(slot as u64 + 1).ok_or_else(|| {
-                                self.internal("a storage observation identity overflow")
-                            })?;
-                            let _ = self.lineage_into(exact, segments_buf)?;
-                            for edge in root_edges {
-                                let tail = if edge.strip_referent {
-                                    let Some((Segment::Referent, rest)) =
-                                        segments_buf.split_first()
-                                    else {
-                                        continue;
-                                    };
-                                    rest
-                                } else {
-                                    &segments_buf[..]
-                                };
-                                if self.roots.get(edge.target_root).is_none() {
-                                    continue;
-                                }
-                                let mut mapped = self.exact_root(edge.target_root)?;
-                                for &segment in edge.target_prefix.iter().chain(tail) {
-                                    mapped = self.project(mapped, segment)?;
-                                }
-                                let mapped_slot = (mapped.get() - 1) as usize;
-                                if self
-                                    .demanded_places
-                                    .get(mapped_slot)
-                                    .and_then(|row| row.content)
-                                    != Some(scalar_type)
-                                {
-                                    self.initial_content(mapped, scalar_type)?;
-                                    if propagated_demands.len() <= mapped_slot {
-                                        propagated_demands.resize(mapped_slot + 1, None);
-                                    }
-                                    if propagated_demands[mapped_slot] != Some(scalar_type) {
-                                        pending_demand_slots.push(mapped_slot);
-                                    }
-                                    progressed = true;
-                                }
+                        if let Some(sum_type) = need_case
+                            && self
+                                .demanded_places
+                                .get(mapped_slot)
+                                .and_then(|existing| existing.case)
+                                != Some(sum_type)
+                        {
+                            self.initial_case(mapped, sum_type)?;
+                            newly_demanded = true;
+                        }
+                        if newly_demanded {
+                            if propagated_demands.len() <= mapped_slot {
+                                propagated_demands.resize(mapped_slot + 1, None);
                             }
+                            if propagated_cases.len() <= mapped_slot {
+                                propagated_cases.resize(mapped_slot + 1, None);
+                            }
+                            pending_demand_slots.push(mapped_slot);
+                            progressed = true;
                         }
                     }
                 }

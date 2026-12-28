@@ -35,7 +35,7 @@ pub(crate) const MACHINE_WAVE: usize = 256;
 
 /// Upper bound for bottom-up call-graph analysis waves inside Stage 05 so
 /// callees summarize before callers while bounding adapted row residency.
-pub(crate) const ANALYSIS_WAVE: usize = 2048;
+pub(crate) const ANALYSIS_WAVE: usize = 1024;
 
 /// Upper bound for simultaneously resident speculative `Plan`/`ClaimsPlan`
 /// outputs in `plan_then_apply_speculative_outcomes` so Stage 05b peak memory

@@ -647,6 +647,27 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    /// Releases spare capacity in the backing item storage (and optional slot
+    /// metadata), freeing the allocation completely when the arena is empty.
+    pub fn shrink_to_fit_exact(&mut self) {
+        if self.items.is_empty() {
+            if self.items.capacity() != 0 {
+                self.items = Vec::new();
+            }
+        } else if self.items.capacity() > self.items.len() + self.items.len() / 16 {
+            self.items.shrink_to_fit();
+        }
+        if let Some(metadata) = self.slot_metadata.as_mut() {
+            if self.implicit_slot_metadata {
+                self.slot_metadata = None;
+            } else {
+                metadata.generations.shrink_to_fit();
+                metadata.occupied.shrink_to_fit();
+                metadata.free_indices.shrink_to_fit();
+            }
+        }
+    }
+
     #[inline(always)]
     fn append_fresh(&mut self, item: T) -> Handle<T> {
         self.bump_revision();

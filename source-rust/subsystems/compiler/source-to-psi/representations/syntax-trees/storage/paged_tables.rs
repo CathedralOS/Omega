@@ -43,6 +43,11 @@ macro_rules! paged_roster {
                 $( self.$nested.share_pages(); )*
             }
 
+            pub(crate) fn shrink_to_fit_exact(&mut self) {
+                $( self.$field.shrink_to_fit_exact(); )*
+                $( self.$nested.shrink_to_fit_exact(); )*
+            }
+
             #[inline]
             pub(crate) fn new_with_generation(generation: u32) -> Self {
                 Self {

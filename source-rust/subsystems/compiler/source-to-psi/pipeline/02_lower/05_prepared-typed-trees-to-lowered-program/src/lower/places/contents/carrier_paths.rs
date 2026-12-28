@@ -18,10 +18,6 @@ pub(super) fn find_type(
         .map(|position| &types[position])
 }
 
-pub(super) fn is_reference_type(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
-    find_type(types, id).is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. }))
-}
-
 /// Precomputes once per module whether each structural type (indexed by
 /// `id.get() - 1` when dense) or any transitively nested field/case/element
 /// declaration carries a non-empty `requires` clause.
@@ -460,30 +456,43 @@ pub(super) fn collect_alias_edges(
     let mut raw_edges: Vec<(usize, AliasEdge)> = Vec::new();
     let mut max_slot = 0usize;
     let mut push_edge = |place: PlaceId, edge: AliasEdge| {
+        if place == edge.target_root && edge.source_prefix == edge.target_prefix {
+            return;
+        }
         let slot = (place.get() - 1) as usize;
         if slot > max_slot {
             max_slot = slot;
         }
         raw_edges.push((slot, edge));
     };
+    let resolve_path = |root: PlaceId, path: &[StructuralPathSegment]| -> Option<Vec<Segment>> {
+        let root_ty = root_type_of(root)?;
+        structural_path_to_segments(types, root_ty, path)
+    };
+    let resolve_canonical_path = |path: &[CanonicalStructuralPathSegment]| -> Vec<Segment> {
+        path.iter()
+            .map(|segment| match *segment {
+                CanonicalStructuralPathSegment::Field(field) => Segment::Field(field),
+                CanonicalStructuralPathSegment::Case(case) => Segment::Case(case),
+                CanonicalStructuralPathSegment::FixedIndex(index) => Segment::FixedIndex(index),
+                CanonicalStructuralPathSegment::Referent => Segment::Referent,
+            })
+            .collect()
+    };
     for operation in machine.operations() {
-        let Some(result) = operation.result.structural() else {
-            continue;
-        };
         match &operation.kind {
             OperationKind::EstablishReference {
                 source,
                 storage: None,
             }
             | OperationKind::EstablishAccessReference { source, .. } => {
-                if let Some(root_ty) = root_type_of(source.place)
-                    && let Some(target_prefix) =
-                        structural_path_to_segments(types, root_ty, &source.path)
+                if let Some(result) = operation.result.structural()
+                    && let Some(target_prefix) = resolve_path(source.place, &source.path)
                 {
                     push_edge(
                         result.place,
                         AliasEdge {
-                            strip_referent: true,
+                            source_prefix: vec![Segment::Referent],
                             target_root: source.place,
                             target_prefix,
                         },
@@ -491,33 +500,22 @@ pub(super) fn collect_alias_edges(
                 }
             }
             OperationKind::UpgradeMutability { source }
-                if is_reference_type(types, result.structural_type) =>
-            {
-                if let Some(root_ty) = root_type_of(source.place)
-                    && let Some(target_prefix) =
-                        structural_path_to_segments(types, root_ty, &source.path)
+            | OperationKind::MoveStructuralValue { source } => {
+                if let Some(result) = operation.result.structural()
+                    && let Some(target_prefix) = resolve_path(source.place, &source.path)
                 {
                     push_edge(
-                        result.place,
+                        source.place,
                         AliasEdge {
-                            strip_referent: false,
-                            target_root: source.place,
-                            target_prefix,
+                            source_prefix: target_prefix.clone(),
+                            target_root: result.place,
+                            target_prefix: Vec::new(),
                         },
                     );
-                }
-            }
-            OperationKind::MoveStructuralValue { source }
-                if is_reference_type(types, result.structural_type) =>
-            {
-                if let Some(root_ty) = root_type_of(source.place)
-                    && let Some(target_prefix) =
-                        structural_path_to_segments(types, root_ty, &source.path)
-                {
                     push_edge(
                         result.place,
                         AliasEdge {
-                            strip_referent: false,
+                            source_prefix: Vec::new(),
                             target_root: source.place,
                             target_prefix,
                         },
@@ -528,10 +526,9 @@ pub(super) fn collect_alias_edges(
                 source,
                 path,
                 field,
-            } if is_reference_type(types, result.structural_type) => {
-                if let Some(root_ty) = root_type_of(*source)
-                    && let Some(mut target_prefix) =
-                        structural_path_to_segments(types, root_ty, path)
+            } => {
+                if let Some(result) = operation.result.structural()
+                    && let Some(mut target_prefix) = resolve_path(*source, path)
                 {
                     if let Some(field) = *field {
                         target_prefix.push(Segment::Field(field));
@@ -539,23 +536,143 @@ pub(super) fn collect_alias_edges(
                     push_edge(
                         result.place,
                         AliasEdge {
-                            strip_referent: false,
+                            source_prefix: Vec::new(),
                             target_root: *source,
                             target_prefix,
                         },
                     );
                 }
             }
+            OperationKind::StructuralLeafCopy { source, path } => {
+                if let Some(result) = operation.result.structural()
+                    && let Some(target_prefix) = resolve_path(*source, path)
+                {
+                    push_edge(
+                        result.place,
+                        AliasEdge {
+                            source_prefix: Vec::new(),
+                            target_root: *source,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::StructuralCaseLeafCopy { source, path } => {
+                if let Some(result) = operation.result.structural() {
+                    let target_prefix = resolve_canonical_path(path);
+                    push_edge(
+                        result.place,
+                        AliasEdge {
+                            source_prefix: Vec::new(),
+                            target_root: *source,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field,
+                value,
+                ..
+            } => {
+                if let Some(mut source_prefix) = resolve_path(*destination, path)
+                    && let Some(target_prefix) = resolve_path(value.place, &value.path)
+                {
+                    if let Some(field) = *field {
+                        source_prefix.push(Segment::Field(field));
+                    }
+                    push_edge(
+                        *destination,
+                        AliasEdge {
+                            source_prefix,
+                            target_root: value.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::EstablishRecord { fields } => {
+                if let Some(result) = operation.result.structural() {
+                    for initializer in fields {
+                        if let terminal_psi::RecordFieldValue::Structural(argument) =
+                            &initializer.value
+                            && let Some(target_prefix) =
+                                resolve_path(argument.place, &argument.path)
+                        {
+                            push_edge(
+                                result.place,
+                                AliasEdge {
+                                    source_prefix: vec![Segment::Field(initializer.field)],
+                                    target_root: argument.place,
+                                    target_prefix,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            OperationKind::EstablishStructuralArray { elements } => {
+                if let Some(result) = operation.result.structural() {
+                    for (index, element) in elements.iter().enumerate() {
+                        if let Some(target_prefix) = resolve_path(element.place, &element.path) {
+                            push_edge(
+                                result.place,
+                                AliasEdge {
+                                    source_prefix: vec![Segment::FixedIndex(index as u64)],
+                                    target_root: element.place,
+                                    target_prefix,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            OperationKind::EstablishStructuralCase {
+                result_case,
+                fields,
+            } => {
+                if let Some(result) = operation.result.structural() {
+                    for initializer in fields {
+                        if let terminal_psi::RecordFieldValue::Structural(argument) =
+                            &initializer.value
+                            && let Some(target_prefix) =
+                                resolve_path(argument.place, &argument.path)
+                        {
+                            push_edge(
+                                result.place,
+                                AliasEdge {
+                                    source_prefix: vec![
+                                        Segment::Case(*result_case),
+                                        Segment::Field(initializer.field),
+                                    ],
+                                    target_root: argument.place,
+                                    target_prefix,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
+    let result_place = machine.result.structural().map(|result| result.place);
     for block in &machine.blocks {
-        for ((_, destination), arguments) in block
-            .terminator
-            .successor_edges()
-            .into_iter()
-            .zip(block.terminator.successor_block_arguments())
+        if let terminal_psi::Terminator::ReturnStructural { source, .. } = &block.terminator
+            && let Some(result_root) = result_place
         {
+            push_edge(
+                result_root,
+                AliasEdge {
+                    source_prefix: Vec::new(),
+                    target_root: *source,
+                    target_prefix: Vec::new(),
+                },
+            );
+        }
+        for (_, destination, arguments) in block.terminator.successor_edge_transfers() {
             let Some(target) = machine
                 .blocks
                 .get((destination.get() - 1) as usize)
@@ -564,26 +681,21 @@ pub(super) fn collect_alias_edges(
                 continue;
             };
             for (argument, formal) in arguments.iter().zip(&target.structural_parameters) {
-                if formal.access == StructuralAccess::Owned
-                    && !is_reference_type(types, formal.structural_type)
-                {
-                    continue;
-                }
-                let Some(root_ty) = root_type_of(argument.place) else {
+                let Some(target_prefix) = resolve_path(argument.place, &argument.path) else {
                     continue;
                 };
-                let Some(target_prefix) =
-                    structural_path_to_segments(types, root_ty, &argument.path)
-                else {
-                    continue;
-                };
-                if argument.place == formal.place && target_prefix.is_empty() {
-                    continue;
-                }
+                push_edge(
+                    argument.place,
+                    AliasEdge {
+                        source_prefix: target_prefix.clone(),
+                        target_root: formal.place,
+                        target_prefix: Vec::new(),
+                    },
+                );
                 push_edge(
                     formal.place,
                     AliasEdge {
-                        strip_referent: false,
+                        source_prefix: Vec::new(),
                         target_root: argument.place,
                         target_prefix,
                     },

@@ -718,6 +718,12 @@ impl TypePreparation {
         }
     }
 
+    pub(crate) fn shrink_to_fit_exact(&mut self) {
+        if let Some(arenas) = self.arenas.as_mut().and_then(Arc::get_mut) {
+            arenas.shrink_to_fit_exact();
+        }
+    }
+
     #[inline]
     pub(crate) fn new_with_generation(generation: u32) -> Self {
         assert!(

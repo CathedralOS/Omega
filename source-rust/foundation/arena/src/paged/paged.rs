@@ -105,16 +105,28 @@ impl<T> ArenaPage<T> {
     }
 }
 
+impl<T: Default> ArenaPage<T> {
+    fn shrink_to_fit_exact(&mut self) {
+        if let Self::Owned(arena) = self {
+            arena.shrink_to_fit_exact();
+        }
+    }
+}
+
 impl<T: Default + Clone> ArenaPage<T> {
     fn share(&mut self) {
-        if matches!(self, Self::Owned(arena) if !arena.is_empty()) {
-            let Self::Owned(arena) = std::mem::replace(self, Self::Owned(Arena::default())) else {
-                unreachable!()
-            };
-            *self = Self::Shared {
-                arena: Arc::new(arena),
-                copy: Arena::clone,
-            };
+        if let Self::Owned(arena) = self {
+            arena.shrink_to_fit_exact();
+            if !arena.is_empty() {
+                let Self::Owned(arena) = std::mem::replace(self, Self::Owned(Arena::default()))
+                else {
+                    unreachable!()
+                };
+                *self = Self::Shared {
+                    arena: Arc::new(arena),
+                    copy: Arena::clone,
+                };
+            }
         }
     }
 }
@@ -283,6 +295,15 @@ impl<T: Default> PagedArenaSet<T> {
         self.first_generation = generation;
         self.current_generation = generation;
         Ok(())
+    }
+
+    pub fn shrink_to_fit_exact(&mut self) {
+        self.first_page.shrink_to_fit_exact();
+        for (_, page) in &mut self.additional_pages {
+            page.shrink_to_fit_exact();
+        }
+        self.additional_pages.shrink_to_fit();
+        self.page_positions.shrink_to_fit();
     }
 
     pub fn share_pages(&mut self)

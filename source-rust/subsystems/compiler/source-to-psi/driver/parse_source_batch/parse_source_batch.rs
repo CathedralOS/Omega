@@ -238,6 +238,7 @@ impl SourceInput {
             Layout::Independent => {
                 let pages =
                     batch::map_independent_pages(self.0, first_page, timings, |page, file| {
+                        page.shrink_to_fit_exact();
                         (std::mem::take(page), file)
                     })?;
                 for (incoming, file) in pages {
@@ -249,8 +250,20 @@ impl SourceInput {
                     records.push(file);
                 }
             }
+            Layout::ParallelLanes => {
+                let pages = batch::parse_parallel_lanes(self.0, first_page, timings)?;
+                for (incoming, files) in pages {
+                    if let Some(forest) = &mut staged {
+                        forest.adopt_page(incoming);
+                    } else {
+                        staged = Some(incoming);
+                    }
+                    records.extend(files);
+                }
+            }
             Layout::Shared => {
                 batch::for_each_page(self.0, first_page, layout, timings, |page, files| {
+                    page.shrink_to_fit_exact();
                     let incoming = std::mem::take(page);
                     if let Some(forest) = &mut staged {
                         forest.adopt_page(incoming);

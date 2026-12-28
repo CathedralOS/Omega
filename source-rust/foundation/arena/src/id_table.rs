@@ -177,6 +177,21 @@ impl<Id: NumericId, T> IdTable<Id, T> {
         self.values.shrink_to_fit();
     }
 
+    /// Moves the backing storage into a fresh exact-fit allocation on the
+    /// current thread, releasing spare capacity and any worker-thread allocator
+    /// pages pinned by the previous buffer.
+    pub fn rehome_exact(&mut self) {
+        if self.values.is_empty() {
+            if self.values.capacity() != 0 {
+                self.values = Vec::new();
+            }
+            return;
+        }
+        let mut moved = Vec::with_capacity(self.values.len());
+        moved.append(&mut self.values);
+        self.values = moved;
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
@@ -185,6 +200,11 @@ impl<Id: NumericId, T> IdTable<Id, T> {
     #[inline]
     pub fn values(&self) -> std::slice::Iter<'_, T> {
         self.values.iter()
+    }
+
+    #[inline]
+    pub fn values_mut(&mut self) -> &mut [T] {
+        &mut self.values
     }
 
     pub fn into_values(self) -> Vec<T> {
