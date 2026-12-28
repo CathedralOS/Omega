@@ -129,7 +129,7 @@ machine check_preconditions(
                                 verdict
                             )
                     };
-                    let condition_fail: u32 = |entry_guards_ext|::prove_entry_cond_orders(
+                    let cond_fail: u32 = |entry_guards_ext|::prove_entry_cond_orders(
                         program,
                         facts,
                         workspace,
@@ -140,9 +140,56 @@ machine check_preconditions(
                         index - 1,
                         callee_id
                     );
-                    match condition_fail != 0u32 {
-                        true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, condition_fail, 0),
-                        false -> {}
+                    match cond_fail != 0u32 {
+                        true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, cond_fail, 0),
+                        false -> {
+                            let elem_fail: u32 = |entry_guards_ext|::prove_param_element_comparisons(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                machine_idx,
+                                block,
+                                base,
+                                index - 1,
+                                callee_id
+                            );
+                            match elem_fail != 0u32 {
+                                true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, elem_fail, 0),
+                                false -> {
+                                    let bit_fail: u32 = |entry_guards_ext|::prove_param_bitwise_guards(
+                                        program,
+                                        workspace,
+                                        verdict,
+                                        machine_idx,
+                                        block,
+                                        base,
+                                        index - 1,
+                                        callee_id
+                                    );
+                                    match bit_fail != 0u32 {
+                                        true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bit_fail, 0),
+                                        false -> {
+                                            let neg_fail: u32 = |entry_guards_ext|::prove_param_negated_conjunctions(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                verdict,
+                                                machine_idx,
+                                                block,
+                                                base,
+                                                index - 1,
+                                                callee_id
+                                            );
+                                            match neg_fail != 0u32 {
+                                                true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, neg_fail, 0),
+                                                false -> {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

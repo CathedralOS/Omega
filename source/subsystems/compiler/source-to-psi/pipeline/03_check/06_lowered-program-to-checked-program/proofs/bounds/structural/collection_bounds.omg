@@ -3853,7 +3853,12 @@ machine covers(
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1);
                 let held: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
                     |lowered_program|::ScalarGuard::Window { start, buffer, count } ->
-                        start == offset.local && buffer != 0 && (collection == 0 || collection == buffer) && offset.delta <= (count as i128) - (width as i128),
+                        start == offset.local && buffer != 0 && (collection == 0 || collection == buffer || same_length_param(
+                            program,
+                            (caller as u64) -| 1u64,
+                            collection,
+                            buffer
+                        )) && offset.delta <= (count as i128) - (width as i128),
                     _ -> false
                 };
                 let next: u64 = match indexed {
@@ -3867,6 +3872,78 @@ machine covers(
             }
         };
         outcome
+    }
+
+    machine same_length_param(
+        program: @|lowered_program|::LoweredProgram,
+        owner: u64,
+        a: u32,
+        b: u32
+    ) -> bool8 {
+        let outcome: bool8 = match a == 0u32 || b == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+            true -> false,
+            false ->
+                match |lowered_program|::comparison_index_ready(program) {
+                    true ->
+                        walk_chain(program, a, b, |lowered_program|::first_comparison_for_owner(program, owner), |lowered_program|::MAX_PARAMETER_COMPARISONS),
+                    false -> walk_linear(program, owner, a, b, program.comparison_count)
+                }
+        };
+        outcome
+
+        machine pair_eq_len(
+            pair: |lowered_program|::ParameterComparison,
+            a: u32,
+            b: u32
+        ) -> bool8 {
+            pair.left_length && pair.right_length && (pair.relation in |lowered_program|::ParameterRelation::Equal) && ((pair.left == a && pair.right == b)
+                || (pair.left == b && pair.right == a))
+        }
+
+        machine walk_chain(
+            program: @|lowered_program|::LoweredProgram,
+            a: u32,
+            b: u32,
+            slot_one_based: u64,
+            fuel: u64
+        ) -> bool8
+            terminates by fuel
+        {
+            let outcome: bool8 = match slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+                true -> false,
+                false -> {
+                    let hit: bool8 = pair_eq_len(|lowered_program|::comparisons_at(program, slot_one_based - 1u64), a, b);
+                    match hit {
+                        true -> true,
+                        false -> walk_chain(program, a, b, |lowered_program|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine walk_linear(
+            program: @|lowered_program|::LoweredProgram,
+            owner: u64,
+            a: u32,
+            b: u32,
+            remaining: u64
+        ) -> bool8
+            requires remaining <= program.comparisons.length
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
+                    match pair.owner == owner && pair_eq_len(pair, a, b) {
+                        true -> true,
+                        false -> walk_linear(program, owner, a, b, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
     }
 }
 

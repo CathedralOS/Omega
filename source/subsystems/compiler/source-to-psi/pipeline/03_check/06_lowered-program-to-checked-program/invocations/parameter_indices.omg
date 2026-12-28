@@ -131,6 +131,14 @@ machine param_index_bound_holds(
                     let first: u64 = |lowered_program|::machines_at(program, owner).block_start as u64;
                     let slot: u64 = (block_idx as u64) -| (first + 1);
                     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, slot);
+                    let raw_lim: u64 = match block_dominators.positive.limit > block_dominators.negative.limit {
+                        true -> block_dominators.positive.limit,
+                        false -> block_dominators.negative.limit
+                    };
+                    let blim: u64 = match raw_lim <= workspace.branches.length {
+                        true -> raw_lim,
+                        false -> workspace.branches.length
+                    };
                     (block_idx as u64) > first && slot < workspace.dominators.length && |projection_bounds|::selected_element(
                         program,
                         @workspace.history,
@@ -139,7 +147,8 @@ machine param_index_bound_holds(
                         field_bound,
                         |check_workspace|::branches_slice(workspace),
                         @block_dominators.positive,
-                        |check_workspace|::dominators_at(workspace, slot).positive.limit
+                        @block_dominators.negative,
+                        blim
                     )
                 }
             }

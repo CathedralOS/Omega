@@ -2305,13 +2305,246 @@ machine compare_with_dominators(
                     source,
                     arg_val
                 );
-                match by_grows || by_sub_branch || by_join_grows || by_call_result {
+                let by_entry_rel: bool8 = !by_grows && !by_sub_branch && !by_join_grows && !by_call_result && same_upper && source.carrier == |types|::TYPE_U64
+                    && source.scale == 1u64 && source.offset == 0u64 && caller < 4294967295u64 && entry_relation_distance_decreases(
+                    program,
+                    verdict,
+                    (caller + 1u64) as u32,
+                    source,
+                    next_le_upper,
+                    arg_val
+                );
+                match by_grows || by_sub_branch || by_join_grows || by_call_result || by_entry_rel {
                     true -> Comparison::Decreasing,
                     false -> Comparison::Unknown
                 }
             }
         };
         outcome
+    }
+
+    // Discharge bounded-distance rank descent `upper - arg < upper - source.local`
+    // when caller's entry guards / parameter comparisons prove `arg > source.local`
+    // (either directly via `base > source.local`, or via exact `base + step` with
+    // `step >= 1` and `base >= source.local`) and `source.local < upper` (or `arg <= upper`).
+    machine entry_relation_distance_decreases(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checked|::CheckedProgramVerdict,
+        caller_id: u32,
+        source: Rank,
+        next_le_upper: bool8,
+        arg_val: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, arg_val);
+        let uid: u64 = unwrapped as u64;
+        let has_pos_dist: bool8 = source.positive_distance || next_le_upper || entry_proves_strict_lt_upper(
+            program,
+            caller_id,
+            source.local,
+            source.upper_local,
+            source.upper_is_length
+        );
+        let outcome: bool8 = match !has_pos_dist || uid == 0u64 || uid > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, uid - 1u64);
+                let direct_loc: u32 = |branch_bounds|::stable_local(program, arg_val);
+                let via_direct: bool8 = direct_loc != 0u32 && entry_proves_above_rank(program, caller_id, direct_loc, source.local, true);
+                let add_ok: bool8 = !via_direct && inst.op == |lowered_program|::OP_ADD && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64
+                    && (uid - 1u64) < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(verdict, uid - 1u64);
+                let left_loc: u32 = match add_ok {
+                    true -> |branch_bounds|::stable_local(program, inst.arg_a),
+                    false -> 0u32
+                };
+                let right_loc: u32 = match add_ok {
+                    true -> |branch_bounds|::stable_local(program, inst.arg_b),
+                    false -> 0u32
+                };
+                let via_add_l: bool8 = add_ok && left_loc != 0u32 && value_at_least_one(program, verdict, inst.arg_b) && (left_loc == source.local
+                    || entry_proves_above_rank(program, caller_id, left_loc, source.local, false));
+                let via_add_r: bool8 = add_ok && !via_add_l && right_loc != 0u32 && value_at_least_one(program, verdict, inst.arg_a) && (right_loc == source.local
+                    || entry_proves_above_rank(program, caller_id, right_loc, source.local, false));
+                via_direct || via_add_l || via_add_r
+            }
+        };
+        outcome
+
+        machine entry_proves_strict_lt_upper(
+            program: @|lowered_program|::LoweredProgram,
+            caller_id: u32,
+            rank_local: u32,
+            upper_local: u32,
+            upper_is_length: bool8
+        ) -> bool8 {
+            let glim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            let clim: u64 = match program.comparison_count <= program.comparisons.length {
+                true -> program.comparison_count,
+                false -> program.comparisons.length
+            };
+            scan_guards_lt(program, caller_id, rank_local, upper_local, upper_is_length, glim) || scan_cmps_lt(
+                program,
+                caller_id,
+                rank_local,
+                upper_local,
+                upper_is_length,
+                clim
+            )
+        }
+
+        machine scan_guards_lt(
+            program: @|lowered_program|::LoweredProgram,
+            caller_id: u32,
+            rank_local: u32,
+            upper_local: u32,
+            upper_is_length: bool8,
+            remaining: u64
+        ) -> bool8
+            requires remaining <= program.guards.length
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let g: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, remaining - 1u64);
+                    let hit: bool8 = g.machine_id == caller_id && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                        |lowered_program|::ScalarGuard::LengthBound { value, collection, strict } ->
+                            strict && upper_is_length && value.local == rank_local && value.field == 0u32 && !value.is_length && collection.local == upper_local
+                                && collection.field == 0u32 && !collection.is_length,
+                        |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                            delta >= 1u64 && value.local == rank_local && value.field == 0u32 && !value.is_length && upper.local == upper_local
+                                && upper.field == 0u32 && upper.is_length == upper_is_length,
+                        |lowered_program|::ScalarGuard::Window { start, buffer, count } ->
+                            count >= 1u64 && upper_is_length && start == rank_local && buffer == upper_local,
+                        _ -> false
+                    };
+                    match hit {
+                        true -> true,
+                        false -> scan_guards_lt(program, caller_id, rank_local, upper_local, upper_is_length, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_cmps_lt(
+            program: @|lowered_program|::LoweredProgram,
+            caller_id: u32,
+            rank_local: u32,
+            upper_local: u32,
+            upper_is_length: bool8,
+            remaining: u64
+        ) -> bool8
+            requires remaining <= program.comparisons.length
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let c: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
+                    let hit: bool8 = caller_id > 0u32 && c.owner == ((caller_id - 1u32) as u64) && c.carrier == |types|::TYPE_U64 && (c.relation in |lowered_program|::ParameterRelation::Less)
+                        && c.left == rank_local && !c.left_length && c.right == upper_local && c.right_length == upper_is_length;
+                    match hit {
+                        true -> true,
+                        false -> scan_cmps_lt(program, caller_id, rank_local, upper_local, upper_is_length, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine entry_proves_above_rank(
+            program: @|lowered_program|::LoweredProgram,
+            caller_id: u32,
+            cand_local: u32,
+            rank_local: u32,
+            strict: bool8
+        ) -> bool8 {
+            let glim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            let clim: u64 = match program.comparison_count <= program.comparisons.length {
+                true -> program.comparison_count,
+                false -> program.comparisons.length
+            };
+            scan_guards_above(program, caller_id, cand_local, rank_local, strict, glim) || scan_cmps_above(
+                program,
+                caller_id,
+                cand_local,
+                rank_local,
+                strict,
+                clim
+            )
+        }
+
+        machine scan_guards_above(
+            program: @|lowered_program|::LoweredProgram,
+            caller_id: u32,
+            cand_local: u32,
+            rank_local: u32,
+            strict: bool8,
+            remaining: u64
+        ) -> bool8
+            requires remaining <= program.guards.length
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let g: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, remaining - 1u64);
+                    let hit: bool8 = g.machine_id == caller_id && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                        |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
+                            equal && left_b.local == 0u32 && left_a.local == cand_local && left_a.field == 0u32 && !left_a.is_length && right.local == rank_local
+                                && right.field == 0u32 && !right.is_length && (!strict || right_const >= 1u64),
+                        |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                            value.local == rank_local && value.field == 0u32 && !value.is_length && upper.local == cand_local && upper.field == 0u32
+                                && !upper.is_length && (!strict || delta >= 1u64),
+                        |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                            !strict && upper_prefix == 0u32 && lower.local == rank_local && lower.field == 0u32 && !lower.is_length && upper.local == cand_local
+                                && upper.field == 0u32 && !upper.is_length,
+                        _ -> false
+                    };
+                    match hit {
+                        true -> true,
+                        false -> scan_guards_above(program, caller_id, cand_local, rank_local, strict, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_cmps_above(
+            program: @|lowered_program|::LoweredProgram,
+            caller_id: u32,
+            cand_local: u32,
+            rank_local: u32,
+            strict: bool8,
+            remaining: u64
+        ) -> bool8
+            requires remaining <= program.comparisons.length
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let c: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
+                    let is_lt: bool8 = c.relation in |lowered_program|::ParameterRelation::Less;
+                    let is_le: bool8 = c.relation in |lowered_program|::ParameterRelation::LessOrEqual;
+                    let is_eq: bool8 = c.relation in |lowered_program|::ParameterRelation::Equal;
+                    let hit: bool8 = caller_id > 0u32 && c.owner == ((caller_id - 1u32) as u64) && c.carrier == |types|::TYPE_U64 && !c.left_length
+                        && !c.right_length && ((c.left == rank_local && c.right == cand_local && (is_lt || (!strict && (is_le || is_eq)))) || (c.left == cand_local
+                        && c.right == rank_local && !strict && is_eq));
+                    match hit {
+                        true -> true,
+                        false -> scan_cmps_above(program, caller_id, cand_local, rank_local, strict, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine value_at_least_one(

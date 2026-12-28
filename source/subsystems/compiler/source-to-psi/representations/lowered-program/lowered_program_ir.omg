@@ -669,6 +669,50 @@ public data EntryCondOrder [copy] {
     strict: bool8;
 }
 
+public data ParamElementComparison [copy] {
+    owner: u64;
+    collection_local: u32;
+    index_local: u32;
+    field_offset: u32;
+    has_field: bool8;
+    equal: bool8;
+    rhs_local: u32;
+    rhs_const: i128;
+    carrier: u32;
+}
+
+public data ParamBitwiseGuard [copy] {
+    owner: u64;
+    lhs_local: u32;
+    rhs_local: u32;
+    rhs_const: u64;
+    expected: u64;
+    equal: bool8;
+    carrier: u32;
+}
+
+public const NEG_CONJ_ATOM_PARAM_CONST: u8 = 1u8;
+public const NEG_CONJ_ATOM_PARAM_PARAM: u8 = 2u8;
+public const NEG_CONJ_ATOM_LEN_SUB_CONST: u8 = 3u8;
+
+public data NegConjAtom [copy] {
+    kind: u8;
+    op: u8;
+    local: u32;
+    other_local: u32;
+    constant: u64;
+    carrier: u32;
+}
+
+public data ParamNegatedConjunction [copy] {
+    owner: u64;
+    atom_count: u8;
+    a0: NegConjAtom;
+    a1: NegConjAtom;
+    a2: NegConjAtom;
+    a3: NegConjAtom;
+}
+
 public const MAX_RESULT_LOWER_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data ResultLowerBound [copy] {
@@ -2074,6 +2118,12 @@ public data LoweredProgram [linear] {
     predicate_summary_count: u64;
     predicate_conjuncts: |dynamic_buffer|::DynamicBuffer<PredicateElementConjunct>;
     predicate_conjunct_count: u64;
+    param_element_comparisons: |dynamic_buffer|::DynamicBuffer<ParamElementComparison>;
+    param_element_comparison_count: u64;
+    param_bitwise_guards: |dynamic_buffer|::DynamicBuffer<ParamBitwiseGuard>;
+    param_bitwise_guard_count: u64;
+    param_negated_conjunctions: |dynamic_buffer|::DynamicBuffer<ParamNegatedConjunction>;
+    param_negated_conjunction_count: u64;
     comparison_index: ChainIndex;
     comparison_epoch: u16;
     comparison_indexed_count: u64;
@@ -2753,6 +2803,9 @@ data LoweredBuffersD [linear] {
     origin_suspension_bits: |dynamic_buffer|::DynamicBuffer<u64>;
     origin_initializers: |dynamic_buffer|::DynamicBuffer<u32>;
     args: |dynamic_buffer|::DynamicBuffer<u32>;
+    param_element_comparisons: |dynamic_buffer|::DynamicBuffer<ParamElementComparison>;
+    param_bitwise_guards: |dynamic_buffer|::DynamicBuffer<ParamBitwiseGuard>;
+    param_negated_conjunctions: |dynamic_buffer|::DynamicBuffer<ParamNegatedConjunction>;
 }
 
 data LoweredBuffersDOutcome {
@@ -2773,27 +2826,42 @@ machine allocate_lowered_buffers_d(
                 release_buffer_quad::<LoweredLocal, LoweredBlock, LoweredInst, OperationOrigin>(move core_quad);
                 LoweredBuffersDOutcome::Failed
             },
-            BufferTripleOutcome::Ok { triple as origin_and_args } -> {
-                let {
-                    first as locals,
-                    second as blocks,
-                    third as insts,
-                    fourth as origins
-                } = move core_quad;
-                let {
-                    first as origin_suspension_bits,
-                    second as origin_initializers,
-                    third as args
-                } = move origin_and_args;
-                LoweredBuffersDOutcome::Ok {
-                    group: LoweredBuffersD {
-                        locals: move locals,
-                        blocks: move blocks,
-                        insts: move insts,
-                        origins: move origins,
-                        origin_suspension_bits: move origin_suspension_bits,
-                        origin_initializers: move origin_initializers,
-                        args: move args
+            BufferTripleOutcome::Ok { triple as origin_and_args } -> match allocate_buffer_triple::<ParamElementComparison, ParamBitwiseGuard, ParamNegatedConjunction>() {
+                BufferTripleOutcome::Failed -> {
+                    release_buffer_triple::<u64, u32, u32>(move origin_and_args);
+                    release_buffer_quad::<LoweredLocal, LoweredBlock, LoweredInst, OperationOrigin>(move core_quad);
+                    LoweredBuffersDOutcome::Failed
+                },
+                BufferTripleOutcome::Ok { triple as contract_extras } -> {
+                    let {
+                        first as locals,
+                        second as blocks,
+                        third as insts,
+                        fourth as origins
+                    } = move core_quad;
+                    let {
+                        first as origin_suspension_bits,
+                        second as origin_initializers,
+                        third as args
+                    } = move origin_and_args;
+                    let {
+                        first as param_element_comparisons,
+                        second as param_bitwise_guards,
+                        third as param_negated_conjunctions
+                    } = move contract_extras;
+                    LoweredBuffersDOutcome::Ok {
+                        group: LoweredBuffersD {
+                            locals: move locals,
+                            blocks: move blocks,
+                            insts: move insts,
+                            origins: move origins,
+                            origin_suspension_bits: move origin_suspension_bits,
+                            origin_initializers: move origin_initializers,
+                            args: move args,
+                            param_element_comparisons: move param_element_comparisons,
+                            param_bitwise_guards: move param_bitwise_guards,
+                            param_negated_conjunctions: move param_negated_conjunctions
+                        }
                     }
                 }
             }
@@ -2944,7 +3012,10 @@ public machine lowered_program_create(
                                                         origins,
                                                         origin_suspension_bits,
                                                         origin_initializers,
-                                                        args
+                                                        args,
+                                                        param_element_comparisons,
+                                                        param_bitwise_guards,
+                                                        param_negated_conjunctions
                                                     } = move buffers_d;
                                                     LoweredProgramCreateOutcome::Ok {
                                                         program: LoweredProgram {
@@ -3000,6 +3071,9 @@ public machine lowered_program_create(
                                                             cpu_guards: move cpu_guards,
                                                             predicate_summaries: move predicate_summaries,
                                                             predicate_conjuncts: move predicate_conjuncts,
+                                                            param_element_comparisons: move param_element_comparisons,
+                                                            param_bitwise_guards: move param_bitwise_guards,
+                                                            param_negated_conjunctions: move param_negated_conjunctions,
                                                             result_upper_bounds: move result_upper_bounds,
                                                             result_sum_bounds: move result_sum_bounds,
                                                             result_bool_guards: move result_bool_guards,
@@ -3088,6 +3162,9 @@ public machine lowered_program_release(
         cpu_guards,
         predicate_summaries,
         predicate_conjuncts,
+        param_element_comparisons,
+        param_bitwise_guards,
+        param_negated_conjunctions,
         comparison_index,
         result_upper_bounds,
         result_sum_bounds,
@@ -3128,6 +3205,9 @@ public machine lowered_program_release(
     |dynamic_buffer|::release::<ResultSumBound>(move result_sum_bounds);
     |dynamic_buffer|::release::<ResultUpperBound>(move result_upper_bounds);
     chain_index_release(move comparison_index);
+    |dynamic_buffer|::release::<ParamNegatedConjunction>(move param_negated_conjunctions);
+    |dynamic_buffer|::release::<ParamBitwiseGuard>(move param_bitwise_guards);
+    |dynamic_buffer|::release::<ParamElementComparison>(move param_element_comparisons);
     |dynamic_buffer|::release::<PredicateElementConjunct>(move predicate_conjuncts);
     |dynamic_buffer|::release::<PredicateSummary>(move predicate_summaries);
     |dynamic_buffer|::release::<CpuFeatureGuard>(move cpu_guards);
@@ -5443,6 +5523,12 @@ machine init_lowered_program_with_extents(
     program.predicate_summary_count = 0u64;
     |dynamic_buffer|::clear::<PredicateElementConjunct>(@mutable program.predicate_conjuncts);
     program.predicate_conjunct_count = 0u64;
+    |dynamic_buffer|::clear::<ParamElementComparison>(@mutable program.param_element_comparisons);
+    program.param_element_comparison_count = 0u64;
+    |dynamic_buffer|::clear::<ParamBitwiseGuard>(@mutable program.param_bitwise_guards);
+    program.param_bitwise_guard_count = 0u64;
+    |dynamic_buffer|::clear::<ParamNegatedConjunction>(@mutable program.param_negated_conjunctions);
+    program.param_negated_conjunction_count = 0u64;
     chain_index_clear(@mutable program.comparison_index);
     program.comparison_epoch = next_epoch(program.comparison_epoch);
     program.comparison_indexed_count = 0u64;
@@ -9525,4 +9611,82 @@ public machine set_record_candidates_at(
     reaches |virtual_memory|::OsPageMemory
 {
     column_set_growing::<RecordCandidate>(@mutable program.record_candidates, slot, value)
+}
+
+public machine append_param_element_comparison(
+    program: @mutable LoweredProgram,
+    row: ParamElementComparison
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.param_element_comparison_count;
+    let written: bool8 = column_write_at_bounded::<ParamElementComparison>(@mutable program.param_element_comparisons, slot, 18446744073709551615u64, row);
+    match written {
+        true -> {
+            program.param_element_comparison_count = slot + 1u64;
+        },
+        false -> {}
+    };
+    written
+}
+
+public machine param_element_comparisons_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> ParamElementComparison
+    reaches none
+{
+    column_get::<ParamElementComparison>(@program.param_element_comparisons, slot)
+}
+
+public machine append_param_bitwise_guard(
+    program: @mutable LoweredProgram,
+    row: ParamBitwiseGuard
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.param_bitwise_guard_count;
+    let written: bool8 = column_write_at_bounded::<ParamBitwiseGuard>(@mutable program.param_bitwise_guards, slot, 18446744073709551615u64, row);
+    match written {
+        true -> {
+            program.param_bitwise_guard_count = slot + 1u64;
+        },
+        false -> {}
+    };
+    written
+}
+
+public machine param_bitwise_guards_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> ParamBitwiseGuard
+    reaches none
+{
+    column_get::<ParamBitwiseGuard>(@program.param_bitwise_guards, slot)
+}
+
+public machine append_param_negated_conjunction(
+    program: @mutable LoweredProgram,
+    row: ParamNegatedConjunction
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.param_negated_conjunction_count;
+    let written: bool8 = column_write_at_bounded::<ParamNegatedConjunction>(@mutable program.param_negated_conjunctions, slot, 18446744073709551615u64, row);
+    match written {
+        true -> {
+            program.param_negated_conjunction_count = slot + 1u64;
+        },
+        false -> {}
+    };
+    written
+}
+
+public machine param_negated_conjunctions_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> ParamNegatedConjunction
+    reaches none
+{
+    column_get::<ParamNegatedConjunction>(@program.param_negated_conjunctions, slot)
 }

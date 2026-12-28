@@ -357,8 +357,61 @@ machine comparison_extra_holds(
                             strict,
                             0u64,
                             limit
+                        )) || (!strict && loc_a != 0u32 && loc_b != 0u32 && scan_cg_add_vars(
+                            program,
+                            caller_machine_idx,
+                            loc_a,
+                            loc_b,
+                            r_loc,
+                            r_len,
+                            0u64,
+                            limit
                         ))
                     }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_cg_add_vars(
+        program: @|lowered_program|::LoweredProgram,
+        caller_machine_idx: u32,
+        loc_a: u32,
+        loc_b: u32,
+        r_loc: u32,
+        r_len: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.guards.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
+            true -> false,
+            false -> {
+                let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, index);
+                let hit: bool8 = group.machine_id == caller_machine_idx && match group.predicate {
+                    |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                        upper.field == 0u32 && upper.local == r_loc && upper.is_length == r_len && value.field == 0u32 && !value.is_length && lower.field == 0u32
+                            && !lower.is_length && ((value.local == loc_a && lower.local == loc_b) || (value.local == loc_b && lower.local == loc_a)),
+                    |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                        right_const == 0u64 && right.field == 0u32 && right.local == r_loc && right.is_length == r_len && left_a.field == 0u32
+                            && !left_a.is_length && left_b.field == 0u32 && !left_b.is_length && ((left_a.local == loc_a && left_b.local == loc_b)
+                            || (left_a.local == loc_b && left_b.local == loc_a)),
+                    |lowered_program|::ScalarGuard::Window { .. } -> false,
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::Ordered { .. } -> false,
+                    |lowered_program|::ScalarGuard::Alternative { .. } -> false,
+                    |lowered_program|::ScalarGuard::Affine { .. } -> false,
+                    |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lowered_program|::ScalarGuard::LengthBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
+                    |lowered_program|::ScalarGuard::NoWrap { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_cg_add_vars(program, caller_machine_idx, loc_a, loc_b, r_loc, r_len, index + 1u64, limit)
                 }
             }
         };
