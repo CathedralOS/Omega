@@ -21,7 +21,9 @@ public AppKitPointerCursor satisfies |api|::PointerCursor {
             |api|::Cursor::Move -> |cocoa|::SystemCursor::ClosedHand,
             |api|::Cursor::NoDrop -> |cocoa|::SystemCursor::OperationNotAllowed,
             |api|::Cursor::ResizeHorizontal -> |cocoa|::SystemCursor::ResizeLeftRight,
-            |api|::Cursor::ResizeVertical -> |cocoa|::SystemCursor::ResizeUpDown
+            |api|::Cursor::ResizeVertical -> |cocoa|::SystemCursor::ResizeUpDown,
+            |api|::Cursor::ResizeNorthWestSouthEast -> |cocoa|::SystemCursor::ResizeLeftRight,
+            |api|::Cursor::ResizeNorthEastSouthWest -> |cocoa|::SystemCursor::ResizeLeftRight
         };
         window.backend == 4 && !window.hidden && window.handle != 0 && |cocoa|::set_cursor(window.mac.cursor_class, shape)
     }

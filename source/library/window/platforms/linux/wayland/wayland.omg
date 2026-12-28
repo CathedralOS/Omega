@@ -476,7 +476,9 @@ public machine set_cursor(
         |api|::Cursor::Move -> 13,
         |api|::Cursor::NoDrop -> 14,
         |api|::Cursor::ResizeHorizontal -> 26,
-        |api|::Cursor::ResizeVertical -> 27
+        |api|::Cursor::ResizeVertical -> 27,
+        |api|::Cursor::ResizeNorthWestSouthEast -> 29,
+        |api|::Cursor::ResizeNorthEastSouthWest -> 28
     };
     let outcome: bool8 = match {
         window.backend != 1 || !window.pointer_inside || window.pointer_id == 0 || window.wayland_cursor.manager_global == 0 -> false,

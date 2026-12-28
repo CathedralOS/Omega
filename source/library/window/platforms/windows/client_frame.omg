@@ -1,0 +1,120 @@
+use {system}/window/platforms/windows/gui_host.omg as win;
+use {system}/window/platforms/windows/gui.omg;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+// SUBCLASSPROC on Win64. There is no retained application pointer. User32
+// may reenter this procedure during a move, resize or activation change.
+public boundary trait SubclassProcedure {
+    machine handle_message(
+        window: u64,
+        message: u32,
+        word: u64,
+        parameter: u64,
+        identifier: u64,
+        context: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+}
+
+public boundary trait Subclass {
+    machine install<const Entry: SubclassProcedure::handle_message>(
+        window: u64,
+        native callback procedure from Entry,
+        identifier: u64,
+        context: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine remove<const Entry: SubclassProcedure::handle_message>(
+        window: u64,
+        native callback procedure from Entry,
+        identifier: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine validate(
+        window: u64,
+        rectangle: u64
+    ) -> i32
+        requires rectangle == 0
+        reaches |presentation|::WindowManagement;
+
+    machine clip_work_area(
+        result: u64,
+        bounds: u64,
+        work: @|win|::WindowsRectangle
+    ) -> i32
+        requires result != 0 && result == bounds
+        reaches |presentation|::WindowManagement;
+
+    machine forward(
+        window: u64,
+        message: u32,
+        word: u64,
+        parameter: u64
+    ) -> u64
+        reaches |presentation|::WindowEventDispatch;
+}
+
+public ClientFrame satisfies SubclassProcedure {
+    machine handle_message(
+        window: u64,
+        message: u32,
+        word: u64,
+        parameter: u64,
+        identifier: u64,
+        context: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch
+    {
+        // WM_NCCALCSIZE starts with the proposed window rectangle in both
+        // forms of lParam. Keep the caption style for system animations but
+        // give the application the whole restored window. Maximized outer
+        // bounds include an invisible border outside the monitor work area.
+        match message == 0x0083 && parameter != 0 && |gui|::WindowsGuiIo::is_zoomed(window) != 0 {
+            true -> {
+                let monitor: u64 = |gui|::WindowsGuiIo::monitor_from_window(window, 2);
+                mutable info: |gui|::MonitorInfo = |gui|::MonitorInfo { size: |gui|::MONITOR_INFO_SIZE, .. };
+                match monitor != 0 && |gui|::WindowsGuiIo::get_monitor_info(monitor, @mutable info) != 0 {
+                    true -> {
+                        _ = Subclass::clip_work_area(parameter, parameter, @info.work);
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        // The host reports WM_PAINT as REDRAW. STATIC would fill newly
+        // exposed pixels white and draw the window title over the frame.
+        match message == 0x000F {
+            true -> {
+                _ = Subclass::validate(window, 0);
+            },
+            false -> {}
+        };
+        transition {
+            message == 0x0083 || message == 0x0085 || message == 0x000F -> 0,
+            message == 0x0014 -> 1, // WM_ERASEBKGND
+            // WM_NCACTIVATE still updates activation. Pass -1 to skip painting.
+            message == 0x0086 -> Subclass::forward(window, message, word, 0xFFFF_FFFF_FFFF_FFFF),
+            _ -> Subclass::forward(window, message, word, parameter)
+        }
+    }
+}
+
+public machine configure_client(
+    handle: u64,
+    width: i32,
+    height: i32
+) -> bool8 {
+    let installed: bool8 = Subclass::install::<ClientFrame::handle_message>(handle, 1, 0) != 0;
+    // Replace the adjusted outer size with the requested client size.
+    // SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE.
+    installed && |gui|::WindowsGuiIo::set_window_pos(handle, 0, 0, 0, width, height, 0x36) != 0
+}
+
+public machine remove_client(
+    handle: u64
+) {
+    _ = Subclass::remove::<ClientFrame::handle_message>(handle, 1);
+}

@@ -1,5 +1,7 @@
 use {system}/window/desktop.omg;
 use platforms/windows/windows.omg;
+use platforms/windows/client_frame.omg;
+use {omega}/language/core/process/external_binding.omg as native;
 use platforms/darwin/darwin.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
@@ -51,6 +53,76 @@ machine build(
     |import_bindings|::configure(builder);
     Build::select_provider::<|window|::WindowHost, |linux|::LinuxWindowHost>(builder, linux_x86_64);
     Build::select_provider::<|window|::WindowHost, |linux|::LinuxWindowHost>(builder, linux_arm64);
+    Build::bind_native::<|client_frame|::Subclass::install < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "SetWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::remove < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "RemoveWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::forward>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "DefSubclassProc" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::install < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "SetWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::remove < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "RemoveWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::forward>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "DefSubclassProc" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::validate>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ValidateRect" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::clip_work_area>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IntersectRect" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::validate>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ValidateRect" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::clip_work_area>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IntersectRect" }
+        }
+    );
     Build::select_provider::<|window|::WindowHost, |windows|::Win32WindowHost>(builder, windows_arm64);
     Build::select_provider::<|window|::WindowHost, |windows|::Win32WindowHost>(builder, windows_x86_64);
     Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_arm64);
