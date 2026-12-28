@@ -1,6 +1,6 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as rules;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/source_syntax.omg;
 
 public trait DispatchPolicyTests {
     machine run()
@@ -21,16 +21,16 @@ machine check(
 }
 
 machine inspect_dispatch(
-    page: @mutable |syntax|::ParsedText,
+    page: @mutable |source_syntax|::ParsedText,
     text: @[u8]
 ) -> |rules|::Kind
     crashes? Trap
 {
-    |syntax|::parsed_text_reset(page);
-    let parsed: |syntax|::ParseResult = |syntax|::parse_text(text, page);
+    |source_syntax|::parsed_text_reset(page);
+    let parsed: |source_syntax|::ParseResult = |source_syntax|::parse_text(text, page);
     let kind: |rules|::Kind = match parsed {
-        |syntax|::ParseResult::Complete -> |rules|::Kind::Clean,
-        |syntax|::ParseResult::Parse { error } ->
+        |source_syntax|::ParseResult::Complete -> |rules|::Kind::Clean,
+        |source_syntax|::ParseResult::Parse { error } ->
             match error.reason {
                 |expected|::Reason::DispatchRule { kind as rejected } -> rejected,
                 _ -> |rules|::Kind::Storage
@@ -44,13 +44,13 @@ public machine test_terminal_dispatch_policy()
     satisfies DispatchPolicyTests::run
     crashes? Trap
 {
-    let created: |syntax|::ParsedTextCreateOutcome = |syntax|::parsed_text_create();
+    let created: |source_syntax|::ParsedTextCreateOutcome = |source_syntax|::parsed_text_create();
     match created {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
+        |source_syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            mutable page: |syntax|::ParsedText = move parsed;
+        |source_syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
+            mutable page: |source_syntax|::ParsedText = move parsed;
             check(inspect_dispatch(@mutable page, "machine m() {}") in |rules|::Kind::Clean);
             check(inspect_dispatch(@mutable page, "machine m() { transition x { _ -> f() } machine child() { 1 } }") in |rules|::Kind::Clean);
             check(inspect_dispatch(@mutable page, "machine m() { transition x { _ -> {} } let y: u32 = 1; y }") in |rules|::Kind::Nonterminal);
@@ -76,7 +76,7 @@ public machine test_terminal_dispatch_policy()
             check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> x + y } }") in |rules|::Kind::Clean);
             let selected: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
             check(|rules|::check_operands(@page.roots.tables, @selected[..]).kind in |rules|::Kind::Operator);
-            |syntax|::parsed_text_release(move page);
+            |source_syntax|::parsed_text_release(move page);
         }
     };
 }

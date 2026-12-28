@@ -2,7 +2,7 @@
 // admitted bytes, including the trivia that the cursor steps over.
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {psi_tokens}/compact.omg as tokens;
-use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_token_input}/token_input.omg;
 use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 
@@ -28,12 +28,12 @@ machine check(
 machine lex(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream
-) -> |input|::ParserCursor
+) -> |token_input|::ParserCursor
     crashes? Trap
 {
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(result.status == |lexer|::OK);
-    |input|::cursor_new(stream, 42u32)
+    |token_input|::cursor_new(stream, 42u32)
 }
 
 machine check_member(
@@ -55,64 +55,64 @@ machine parse_package(
 ) -> |namespaces|::PackageResult
     crashes? Trap
 {
-    let head: |input|::ParserCursor = lex(source, stream);
-    let path: |input|::ParserCursor = |input|::cursor_advance(stream, head);
+    let head: |token_input|::ParserCursor = lex(source, stream);
+    let path: |token_input|::ParserCursor = |token_input|::cursor_advance(stream, head);
     |namespaces|::parse_package_declaration(stream, path, 7u32, members, used, 3u32)
+}
+
+machine create_token_stream(
+) -> |tokens|::CompactTokenStream
+    crashes? Trap
+{
+    let outcome: |tokens|::CompactTokenStreamCreateOutcome = |tokens|::compact_token_stream_create();
+    let token_stream: |tokens|::CompactTokenStream = match outcome {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream } -> move stream
+    };
+    move token_stream
 }
 
 public machine test_package_path_members_and_remaining_input()
     satisfies NamespaceTests::run
     crashes? Trap
 {
-    match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
-            crash Trap;
+    mutable stream: |tokens|::CompactTokenStream = create_token_stream();
+    mutable members: [|identifiers|::Identifier; 5];
+    let original: |namespaces|::PackageResult = parse_package("package foundation;", @mutable stream, @mutable members[..], 0);
+    let used: u32 = match original {
+        |namespaces|::PackageResult::Parsed { declaration, rest } -> {
+            check(declaration.path.start.arena_index == 1 && rest.pos == rest.end);
+            declaration.path.count
         },
-        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
-            mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|identifiers|::Identifier; 5];
-            let original: |namespaces|::PackageResult = parse_package("package foundation;", @mutable stream, @mutable members[..], 0);
-            let used: u32 = match original {
-                |namespaces|::PackageResult::Parsed { declaration, rest } -> {
-                    check(declaration.path.start.arena_index == 1 && rest.pos == rest.end);
-                    declaration.path.count
-                },
-                _ -> {
-                    crash Trap;
-                }
-            };
-            check(used == 1);
-            reject("package graphics.", @mutable stream, @mutable members[..], used, 17, 17);
-            reject("package graphics::self;", @mutable stream, @mutable members[..], used, 18, 22);
-            reject("package graphics.color:: /* gap */ ;", @mutable stream, @mutable members[..], used, 35, 36);
-            let source: @[u8] = "package graphics /* gap */ . public :: palette; package layout";
-            match parse_package(source, @mutable stream, @mutable members[..], used) {
-                |namespaces|::PackageResult::Parsed { declaration, rest } -> {
-                    check(declaration.path.start.arena_index == 2u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 3u32);
-                    check_member(members[0], 8u64, 18u64);
-                    check_member(members[1], 8u64, 16u64);
-                    check_member(members[2], 29u64, 35u64);
-                    check_member(members[3], 39u64, 46u64);
-                    check(rest.pos == 15u64);
-                    let second_path: |input|::ParserCursor = |input|::cursor_advance(@stream, rest);
-                    let second: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(
-                        @stream,
-                        second_path,
-                        7u32,
-                        @mutable members[..],
-                        4u32,
-                        3u32
-                    );
-                    check_last(second);
-                    check_member(members[4], 56u64, 62u64);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            };
-            |tokens|::compact_token_stream_release(move stream);
+        _ -> {
+            crash Trap;
         }
     };
+    check(used == 1);
+    reject("package graphics.", @mutable stream, @mutable members[..], used, 17, 17);
+    reject("package graphics::self;", @mutable stream, @mutable members[..], used, 18, 22);
+    reject("package graphics.color:: /* gap */ ;", @mutable stream, @mutable members[..], used, 35, 36);
+    let source: @[u8] = "package graphics /* gap */ . public :: palette; package layout";
+    match parse_package(source, @mutable stream, @mutable members[..], used) {
+        |namespaces|::PackageResult::Parsed { declaration, rest } -> {
+            check(declaration.path.start.arena_index == 2u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 3u32);
+            check_member(members[0], 8u64, 18u64);
+            check_member(members[1], 8u64, 16u64);
+            check_member(members[2], 29u64, 35u64);
+            check_member(members[3], 39u64, 46u64);
+            check(rest.pos == 15u64);
+            let second_path: |token_input|::ParserCursor = |token_input|::cursor_advance(@stream, rest);
+            let second: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(@stream, second_path, 7u32, @mutable members[..], 4u32, 3u32);
+            check_last(second);
+            check_member(members[4], 56u64, 62u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    |tokens|::compact_token_stream_release(move stream);
 }
 
 machine check_last(
@@ -124,9 +124,7 @@ machine check_last(
         |namespaces|::PackageResult::Parsed { declaration, rest } -> {
             check(declaration.path.start.arena_index == 5u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 1u32 && rest.pos == rest.end);
         },
-        _ -> {
-            crash Trap;
-        }
+        _ -> check(false)
     };
 }
 
@@ -145,9 +143,7 @@ machine reject(
             check(refusal.source_span.source_id == 42u32 && refusal.source_span.start == start && refusal.source_span.end == end);
             check(refusal.found_eof == (start == end));
         },
-        _ -> {
-            crash Trap;
-        }
+        _ -> check(false)
     };
 }
 
@@ -155,21 +151,14 @@ public machine test_missing_members_and_page_capacity()
     satisfies NamespaceTests::run
     crashes? Trap
 {
-    match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+    mutable stream: |tokens|::CompactTokenStream = create_token_stream();
+    mutable members: [|identifiers|::Identifier; 1];
+    reject("package ;", @mutable stream, @mutable members[..], 0, 8, 9);
+    match parse_package("package graphics.palette", @mutable stream, @mutable members[..], 0) {
+        |namespaces|::PackageResult::Full -> {},
+        _ -> {
             crash Trap;
-        },
-        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
-            mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|identifiers|::Identifier; 1];
-            reject("package ;", @mutable stream, @mutable members[..], 0, 8, 9);
-            match parse_package("package graphics.palette", @mutable stream, @mutable members[..], 0) {
-                |namespaces|::PackageResult::Full -> {},
-                _ -> {
-                    crash Trap;
-                }
-            };
-            |tokens|::compact_token_stream_release(move stream);
         }
     };
+    |tokens|::compact_token_stream_release(move stream);
 }
