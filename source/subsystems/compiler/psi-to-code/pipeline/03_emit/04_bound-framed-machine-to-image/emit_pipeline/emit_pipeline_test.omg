@@ -10591,3 +10591,181 @@ public machine test_live_emit_x86_cfg_liveness_twins(
     let opt_loop: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
     require_ok(base_loop.admitted && opt_loop.admitted && opt_loop.text_byte_length == base_loop.text_byte_length);
 }
+
+public machine test_streamed_wave_order_emit_and_sort_rejects_duplicates(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // Verify O(1) append + O(N log N) sort_functions_by_machine_id on reversed wave order
+    // and fail-closed rejection on duplicate machine IDs.
+    mutable rows: [|physical|::PhysicalStackFunction; 4];
+    mutable offs: [u32; 4];
+    require_ok(|hosted_stack|::append_function(@mutable rows[..], @mutable offs[..], 0u64, |physical|::PhysicalStackFunction { machine_id: 30u64,.. }, 0u64));
+    require_ok(|hosted_stack|::append_function(@mutable rows[..], @mutable offs[..], 1u64, |physical|::PhysicalStackFunction { machine_id: 10u64,.. }, 64u64));
+    require_ok(|hosted_stack|::append_function(@mutable rows[..], @mutable offs[..], 2u64, |physical|::PhysicalStackFunction { machine_id: 20u64,.. }, 128u64));
+    require_ok(|hosted_stack|::sort_functions_by_machine_id(@mutable rows[..], @mutable offs[..], 3u64));
+    require_ok(rows[0u64].machine_id == 10u64 && offs[0u64] == 64u32);
+    require_ok(rows[1u64].machine_id == 20u64 && offs[1u64] == 128u32);
+    require_ok(rows[2u64].machine_id == 30u64 && offs[2u64] == 0u32);
+
+    // Duplicate machine_id must fail closed.
+    require_ok(|hosted_stack|::append_function(@mutable rows[..], @mutable offs[..], 3u64, |physical|::PhysicalStackFunction { machine_id: 20u64,.. }, 192u64));
+    require_ok(!|hosted_stack|::sort_functions_by_machine_id(@mutable rows[..], @mutable offs[..], 4u64));
+
+    // Stream two functions in reverse machine_id order (callee id=2 first, caller id=1 second)
+    // on Windows x64 (capturing PE unwind spans!) and link into a valid PE64 image.
+    let sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+    match |hosted|::create_hosted_storage(true) {
+        |hosted|::HostedStorageOutcome::Failed -> {
+            require_ok(false);
+        },
+        |hosted|::HostedStorageOutcome::Ok { storage as raw_storage } -> {
+            mutable storage: |hosted|::HostedStorage = move raw_storage;
+            // Function 0 streamed: callee machine_id=2 (returns constant 42)
+            seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+            bufs.bound.entry_machine_id = 1u64;
+            bufs.bound.function_count = 1u64;
+            bufs.bound.block_count = 1u64;
+            bufs.bound.instruction_count = 1u64;
+            bufs.bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+                machine_id: 2u64,
+                entry_block_id: 1u64,
+                blocks_start: 0u64,
+                blocks_len: 1u64,
+                frame_size_bytes: 32u64,
+                ..
+            };
+            bufs.bf_blocks[0] = bound_block(1u64, 0u64, 1u64);
+            bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+                opcode: |machine_forms|::OP_MOV_IMM64,
+                register_class: |machine_forms|::REG_CLASS_GPR64,
+                destination_preg: 0u8,
+                source_left_preg: |bound_ir|::PHYS_REG_NONE,
+                source_right_preg: |bound_ir|::PHYS_REG_NONE,
+                immediate_value: 42u64,
+                ..
+            };
+            bufs.bf_terminators[0] = return_register(0u8);
+            let e0: |emitter|::EmittedNativeImage = |emitter|::emit_streamed_function_with_storage(
+                @mutable storage,
+                @mutable bufs.workspace.text_bytes[..],
+                @bufs.bound,
+                @bufs.bf_functions[..],
+                @bufs.bf_parameter_moves[..],
+                @bufs.bf_blocks[..],
+                @bufs.bf_instructions[..],
+                @bufs.bf_terminators[..],
+                @bufs.bf_trapping[..],
+                @bufs.bf_arg_rows[..],
+                |target_profile_mod|::PROFILE_WINDOWS_X64,
+                sel,
+                @mutable bufs.workspace.state,
+                @mutable bufs.workspace.functions[..],
+                @mutable bufs.workspace.function_offsets[..],
+                @mutable bufs.workspace.slot_calls[..],
+                @mutable bufs.workspace.call_patch_offsets[..],
+                @mutable bufs.workspace.calls[..],
+                @mutable bufs.workspace.nodes[..],
+                @mutable bufs.workspace.stack[..],
+                @mutable bufs.workspace.path[..],
+                @mutable bufs.workspace.contributors[..],
+                @mutable bufs.workspace.block_ids[..],
+                @mutable bufs.workspace.block_offsets[..],
+                @mutable bufs.workspace.patch_text_offsets[..],
+                @mutable bufs.workspace.patch_target_blocks[..],
+                @mutable bufs.workspace.patch_kinds[..],
+                @mutable bufs.workspace.patch_cond_codes[..],
+                @mutable bufs.workspace.flags_dead_after_cache[..],
+                @mutable bufs.image_output[..],
+                0u64,
+                2u64
+            );
+            require_ok(e0.admitted && e0.text_byte_length > 0u64);
+
+            // Function 1 streamed: entry caller machine_id=1 calling machine_id=2
+            bufs.bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+                machine_id: 1u64,
+                entry_block_id: 1u64,
+                blocks_start: 0u64,
+                blocks_len: 1u64,
+                frame_size_bytes: 32u64,
+                has_calls: true,
+                ..
+            };
+            bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+                opcode: |machine_forms|::OP_CALL_DIRECT,
+                register_class: |machine_forms|::REG_CLASS_GPR64,
+                destination_preg: 0u8,
+                call_target_id: 2u64,
+                ..
+            };
+            let e1: |emitter|::EmittedNativeImage = |emitter|::emit_streamed_function_with_storage(
+                @mutable storage,
+                @mutable bufs.workspace.text_bytes[..],
+                @bufs.bound,
+                @bufs.bf_functions[..],
+                @bufs.bf_parameter_moves[..],
+                @bufs.bf_blocks[..],
+                @bufs.bf_instructions[..],
+                @bufs.bf_terminators[..],
+                @bufs.bf_trapping[..],
+                @bufs.bf_arg_rows[..],
+                |target_profile_mod|::PROFILE_WINDOWS_X64,
+                sel,
+                @mutable bufs.workspace.state,
+                @mutable bufs.workspace.functions[..],
+                @mutable bufs.workspace.function_offsets[..],
+                @mutable bufs.workspace.slot_calls[..],
+                @mutable bufs.workspace.call_patch_offsets[..],
+                @mutable bufs.workspace.calls[..],
+                @mutable bufs.workspace.nodes[..],
+                @mutable bufs.workspace.stack[..],
+                @mutable bufs.workspace.path[..],
+                @mutable bufs.workspace.contributors[..],
+                @mutable bufs.workspace.block_ids[..],
+                @mutable bufs.workspace.block_offsets[..],
+                @mutable bufs.workspace.patch_text_offsets[..],
+                @mutable bufs.workspace.patch_target_blocks[..],
+                @mutable bufs.workspace.patch_kinds[..],
+                @mutable bufs.workspace.patch_cond_codes[..],
+                @mutable bufs.workspace.flags_dead_after_cache[..],
+                @mutable bufs.image_output[..],
+                1u64,
+                2u64
+            );
+            require_ok(e1.admitted && e1.text_byte_length > e0.text_byte_length);
+
+            let unwind: |hosted|::HostedUnwindTables = |hosted|::finish_hosted_encode_storage(move storage);
+            let linked: |emitter|::EmittedNativeImage = |emitter|::link_streamed_image_with_storage(
+                @unwind,
+                @mutable bufs.workspace.text_bytes[..],
+                e1.text_byte_length,
+                2u64,
+                e1.encoded_instruction_count,
+                1u64,
+                @bufs.bound.external_imports,
+                |target_profile_mod|::PROFILE_WINDOWS_X64,
+                @mutable bufs.workspace.state,
+                @mutable bufs.workspace.functions[..],
+                @mutable bufs.workspace.function_offsets[..],
+                @bufs.workspace.slot_calls[..],
+                @bufs.workspace.call_patch_offsets[..],
+                @bufs.workspace.calls[..],
+                bufs.workspace.state.call_patch_count,
+                bufs.workspace.state.slot_call_count,
+                @mutable bufs.workspace.nodes[..],
+                @mutable bufs.workspace.stack[..],
+                @mutable bufs.workspace.path[..],
+                @mutable bufs.workspace.contributors[..],
+                @mutable bufs.workspace.signature_scratch[..],
+                @mutable bufs.workspace.container_scratch[..],
+                @mutable bufs.image_output[..]
+            );
+            |hosted|::release_hosted_unwind_tables(move unwind);
+            require_ok(linked.admitted && linked.status == |emitter|::EMIT_OK && linked.image_byte_length > 64u64);
+            require_ok(bufs.workspace.functions[0].machine_id == 1u64 && bufs.workspace.functions[1].machine_id == 2u64);
+        }
+    };
+}

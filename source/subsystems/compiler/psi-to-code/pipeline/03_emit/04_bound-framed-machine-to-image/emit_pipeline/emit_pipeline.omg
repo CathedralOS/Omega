@@ -843,3 +843,162 @@ public machine emit_into_mapped_slice(
             )
     }
 }
+
+// Hosted Tier 3 single-function streaming encoder: encodes one bound function
+// at `emit_seq` in wave order, appends its `(frame, text_offset)` in O(1),
+// captures PE unwind spans in ascending text-offset order, and does not link.
+public machine emit_streamed_function_with_storage(
+    storage: @mutable |hosted_image|::HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    image_output: @mutable [u8],
+    emit_seq: u64,
+    total_fns: u64
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+{
+    workspace.selections = selections;
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    let outcome: EmittedNativeImage = match {
+        !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, emit_seq, selected_profile),
+        !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, emit_seq, selected_profile),
+        bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, emit_seq, selected_profile),
+        !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::emit_streamed_function_raw(
+                storage,
+                @mutable text_store[..hosted_capacity],
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                flags_dead_after_cache,
+                image_output,
+                emit_seq,
+                total_fns
+            )
+    };
+    outcome
+}
+
+// Hosted Tier 3 streamed image linker: sorts wave-emitted `(functions, offsets)`
+// by `machine_id` in O(N log N), patches cross-function calls, verifies physical
+// stack demand, and emits the container with retained PE unwind tables.
+public machine link_streamed_image_with_storage(
+    unwind: @|hosted_image|::HostedUnwindTables,
+    text_store: @mutable [u8],
+    text_len: u64,
+    total_fns: u64,
+    encoded_count: u64,
+    entry_machine_id: u64,
+    external_imports: @|publication|::ExternalImportTable,
+    selected_profile: u8,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    call_patch_count: u64,
+    slot_call_count: u64,
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    let outcome: EmittedNativeImage = match {
+        !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
+        !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::link_streamed_hosted_image(
+                unwind,
+                @mutable text_store[..hosted_capacity],
+                text_len,
+                total_fns,
+                encoded_count,
+                entry_machine_id,
+                external_imports,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                call_patch_count,
+                slot_call_count,
+                nodes,
+                stack,
+                path,
+                contributors,
+                signature_scratch,
+                container_scratch,
+                image_output
+            )
+    };
+    outcome
+}

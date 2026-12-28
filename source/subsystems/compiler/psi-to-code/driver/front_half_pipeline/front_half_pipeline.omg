@@ -7,6 +7,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 //   Stage 02 (`01_select/02`: `rewrite_selected_pipeline`)
 //     -> transformed `SelectedInstructionProgram`
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {admit_native_pipeline}/admit_pipeline.omg as stage00_admit;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
@@ -144,6 +145,196 @@ public machine validate_input_for_batches(
     |stage00_admit|::validate_input_for_batches(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, abstract_batch)
 }
 
+// Hosted Tier 3 single-function front-half streaming: admits exactly one target
+// function at slot 0 plus its bounded small inlineable callees, selects slot 0,
+// and rewrites the single selected function in place.
+public machine run_streamed_function_with_buffers(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    target_function: u64,
+    sorted_fn_ids: @[u64],
+    sorted_fn_indices: @[u32],
+    selections: |selections|::OptimizationSelections,
+    abstract_batch: @mutable |abstract_ir|::AbstractBatchProgram,
+    out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    out_scalar_type_bytes: @mutable [u8],
+    selected_out: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    workspace: @mutable FrontHalfWorkspace,
+    bufs: @mutable FrontHalfBuffers
+) -> FrontHalfPipelineResult
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+{
+    selected_out.admitted = false;
+    selected_out.function_count = 0u64;
+    selected_out.block_count = 0u64;
+    selected_out.instruction_count = 0u64;
+    let allow_inlining: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+    let admitted: |stage00_admit|::SingleFunctionAdmitResult = |stage00_admit|::admit_single_function_with_inlines(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        target_function,
+        allow_inlining,
+        sorted_fn_ids,
+        sorted_fn_indices,
+        abstract_batch,
+        out_functions,
+        out_blocks,
+        out_terminators,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_facts,
+        out_scalar_type_bytes
+    );
+    let outcome: FrontHalfPipelineResult = match admitted.status != |abstract_ir|::ADMIT_OK {
+        true -> {
+            abstract_batch.admitted = false;
+            FrontHalfPipelineResult {
+                admitted: false,
+                failed_stage: FRONT_HALF_STAGE_ADMIT,
+                status_code: admitted.status,
+                refusal_site: abstract_batch.refusal_site,
+                ..
+            }
+        },
+        false -> {
+            let callee_count: u64 = match input.function_count <= ad_fns.length {
+                true -> input.function_count,
+                false -> ad_fns.length
+            };
+            let select_status: u32 = |select_storage|::select_single_function_with_buffers(
+                carriers,
+                abstract_batch,
+                @out_functions[..],
+                @out_blocks[..],
+                @out_terminators[..],
+                @out_operations[..],
+                @out_bindings[..],
+                @out_arguments[..],
+                @out_facts[..],
+                @out_scalar_type_bytes[..],
+                @ad_fns[..callee_count],
+                @input.scalar_types,
+                ad_types,
+                selections,
+                selected_out,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                @mutable workspace.selection,
+                @mutable bufs.select_bufs
+            );
+            match select_status != |selected_ir|::SELECT_OK {
+                true -> {
+                    selected_out.admitted = false;
+                    FrontHalfPipelineResult {
+                        admitted: false,
+                        failed_stage: FRONT_HALF_STAGE_SELECT,
+                        status_code: select_status,
+                        refusal_site: selected_out.refusal_site,
+                        abstract_operation_count: admitted.target_operation_count,
+                        ..
+                    }
+                },
+                false -> {
+                    let selected_count: u64 = selected_out.instruction_count;
+                    let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_buffers(
+                        selected_out,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        selections,
+                        @mutable workspace.rewrite,
+                        @mutable bufs.rewrite_bufs
+                    );
+                    match rewrite_status != |selected_ir|::REWRITE_OK {
+                        true -> {
+                            selected_out.admitted = false;
+                            FrontHalfPipelineResult {
+                                admitted: false,
+                                failed_stage: FRONT_HALF_STAGE_REWRITE,
+                                status_code: rewrite_status,
+                                refusal_site: selected_out.refusal_site,
+                                abstract_operation_count: admitted.target_operation_count,
+                                selected_instruction_count: selected_count,
+                                shifted_alu_fusions: selected_out.shifted_alu_fusions,
+                                branch_fusions: selected_out.branch_fusions,
+                                immediate_folds: selected_out.immediate_folds,
+                                strength_reductions: selected_out.strength_reductions,
+                                address_mode_folds: selected_out.address_mode_folds,
+                                redundant_copies_removed: selected_out.redundant_copies_removed,
+                                slp_lane_matches: selected_out.slp_lane_matches,
+                                published_flag_units: selected_out.published_flag_units
+                            }
+                        },
+                        false ->
+                            FrontHalfPipelineResult {
+                                admitted: true,
+                                failed_stage: FRONT_HALF_STAGE_NONE,
+                                status_code: |selected_ir|::REWRITE_OK,
+                                refusal_site: 0u64,
+                                abstract_operation_count: admitted.target_operation_count,
+                                selected_instruction_count: selected_count,
+                                shifted_alu_fusions: selected_out.shifted_alu_fusions,
+                                branch_fusions: selected_out.branch_fusions,
+                                immediate_folds: selected_out.immediate_folds,
+                                strength_reductions: selected_out.strength_reductions,
+                                address_mode_folds: selected_out.address_mode_folds,
+                                redundant_copies_removed: selected_out.redundant_copies_removed,
+                                slp_lane_matches: selected_out.slp_lane_matches,
+                                published_flag_units: selected_out.published_flag_units
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine run_batch_with_buffers(
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -156,8 +347,6 @@ public machine run_batch_with_buffers(
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
     first: u64,
-    local_function: u64,
-    stream: bool8,
     limit: u64,
     selections: |selections|::OptimizationSelections,
     abstract_batch: @mutable |abstract_ir|::AbstractBatchProgram,
@@ -189,42 +378,32 @@ public machine run_batch_with_buffers(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    // Admit a contiguous range once. Hosted selection borrows one function
-    // at a time from its frozen rows. Alpha consumes the entire range.
     selected_out.admitted = false;
     selected_out.function_count = 0u64;
     selected_out.block_count = 0u64;
     selected_out.instruction_count = 0u64;
-    let admit_status: u32 = match local_function == 0u64 {
-        true ->
-            |stage00_admit|::admit_batch(
-                input,
-                ad_types,
-                ad_bindings,
-                ad_args,
-                ad_ev_idx,
-                ad_ev_rows,
-                ad_fns,
-                ad_blks,
-                ad_ops,
-                first,
-                limit,
-                abstract_batch,
-                out_functions,
-                out_blocks,
-                out_terminators,
-                out_operations,
-                out_arguments,
-                out_bindings,
-                out_facts,
-                out_scalar_type_bytes
-            ),
-        false ->
-            match abstract_batch.admitted && first <= limit && limit - first == abstract_batch.function_count && local_function < abstract_batch.function_count {
-                true -> |abstract_ir|::ADMIT_OK,
-                false -> |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN
-            }
-    };
+    let admit_status: u32 = |stage00_admit|::admit_batch(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        first,
+        limit,
+        abstract_batch,
+        out_functions,
+        out_blocks,
+        out_terminators,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_facts,
+        out_scalar_type_bytes
+    );
     let outcome: FrontHalfPipelineResult = match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_batch.admitted = false;
@@ -244,8 +423,6 @@ public machine run_batch_with_buffers(
             let select_status: u32 = |select_storage|::select_batch_with_buffers(
                 carriers,
                 abstract_batch,
-                local_function,
-                stream,
                 @out_functions[..],
                 @out_blocks[..],
                 @out_terminators[..],
@@ -405,8 +582,6 @@ public machine run_batch_with_workspace(
                 ad_blks,
                 ad_ops,
                 first,
-                0u64,
-                false,
                 limit,
                 selections,
                 abstract_batch,

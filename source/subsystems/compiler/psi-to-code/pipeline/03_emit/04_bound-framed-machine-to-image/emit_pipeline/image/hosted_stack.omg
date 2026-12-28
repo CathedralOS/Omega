@@ -229,3 +229,151 @@ public machine verify_exported_root_stack_supply(
     };
     outcome
 }
+
+// Append a completed function frame and its text offset in O(1) during
+// wave-ordered streaming. Call `sort_functions_by_machine_id` once at link time.
+public machine append_function(
+    rows: @mutable [|physical|::PhysicalStackFunction],
+    offsets: @mutable [u32],
+    count: u64,
+    row: |physical|::PhysicalStackFunction,
+    offset: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        count >= rows.length || count >= offsets.length || offset > 4294967295u64 -> false,
+        _ -> {
+            rows[count] = row;
+            offsets[count] = offset as u32;
+            true
+        }
+    };
+    outcome
+}
+
+// Sort `(rows[0..count], offsets[0..count])` in ascending `machine_id` order
+// via O(N log N) in-place heapsort and verify strictly increasing IDs
+// (failing closed on duplicate machine IDs or out-of-bounds count).
+public machine sort_functions_by_machine_id(
+    rows: @mutable [|physical|::PhysicalStackFunction],
+    offsets: @mutable [u32],
+    count: u64
+) -> bool8 {
+    let outcome: bool8 = match count > rows.length || count > offsets.length {
+        true -> false,
+        false -> {
+            match count > 1u64 {
+                true -> {
+                    build_heap(rows, offsets, count, count / 2u64);
+                    drain_heap(rows, offsets, count - 1u64);
+                },
+                false -> {}
+            };
+            strictly_increasing(@rows[..], count, 0u64)
+        }
+    };
+    outcome
+
+    machine sift_down(
+        rows: @mutable [|physical|::PhysicalStackFunction],
+        offsets: @mutable [u32],
+        heap_len: u64,
+        root_index: u64,
+        budget: u64
+    )
+        requires heap_len <= rows.length && heap_len <= offsets.length && root_index <= heap_len
+        terminates by budget
+    {
+        match budget > 0u64 && root_index < heap_len {
+            false -> {},
+            true -> {
+                let left_child: u64 = match root_index < 4611686018427387903u64 {
+                    true -> root_index * 2u64 + 1u64,
+                    false -> heap_len
+                };
+                match left_child < heap_len {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && rows[right_child].machine_id > rows[left_child].machine_id {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match rows[best_child].machine_id > rows[root_index].machine_id {
+                            false -> {},
+                            true -> {
+                                let tmp_row: |physical|::PhysicalStackFunction = rows[root_index];
+                                let tmp_off: u32 = offsets[root_index];
+                                rows[root_index] = rows[best_child];
+                                offsets[root_index] = offsets[best_child];
+                                rows[best_child] = tmp_row;
+                                offsets[best_child] = tmp_off;
+                                sift_down(rows, offsets, heap_len, best_child, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine build_heap(
+        rows: @mutable [|physical|::PhysicalStackFunction],
+        offsets: @mutable [u32],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= rows.length && heap_len <= offsets.length && remaining <= heap_len
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let pos: u64 = remaining - 1u64;
+                sift_down(rows, offsets, heap_len, pos, 64u64);
+                build_heap(rows, offsets, heap_len, pos)
+            }
+        };
+    }
+
+    machine drain_heap(
+        rows: @mutable [|physical|::PhysicalStackFunction],
+        offsets: @mutable [u32],
+        end_pos: u64
+    )
+        requires end_pos < rows.length && end_pos < offsets.length
+        terminates by end_pos
+    {
+        match end_pos > 0u64 {
+            false -> {},
+            true -> {
+                let top_row: |physical|::PhysicalStackFunction = rows[0u64];
+                let top_off: u32 = offsets[0u64];
+                rows[0u64] = rows[end_pos];
+                offsets[0u64] = offsets[end_pos];
+                rows[end_pos] = top_row;
+                offsets[end_pos] = top_off;
+                sift_down(rows, offsets, end_pos, 0u64, 64u64);
+                drain_heap(rows, offsets, end_pos - 1u64)
+            }
+        };
+    }
+
+    machine strictly_increasing(
+        rows: @[|physical|::PhysicalStackFunction],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= rows.length && index <= count
+        terminates by count - index
+    {
+        let result: bool8 = match index < count {
+            false -> true,
+            true ->
+                match index == 0u64 || rows[index].machine_id > rows[index - 1u64].machine_id {
+                    false -> false,
+                    true -> strictly_increasing(rows, count, index + 1u64)
+                }
+        };
+        result
+    }
+}

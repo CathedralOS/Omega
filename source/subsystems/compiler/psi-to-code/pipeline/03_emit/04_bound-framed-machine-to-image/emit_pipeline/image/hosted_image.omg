@@ -108,7 +108,8 @@ machine emit_hosted_image(
         first,
         total,
         false,
-        first == 0u64
+        first == 0u64,
+        false
     )
 }
 
@@ -198,6 +199,7 @@ machine emit_single_function_raw(
                 function_slot,
                 total_functions,
                 true,
+                false,
                 false
             );
             release_hosted_storage(move storage);
@@ -494,7 +496,9 @@ machine finish_hosted_image_batch(
             ),
         false -> {
             match stop_after_encode {
-                true ->
+                true -> {
+                    workspace.pending_length = after_functions.text_len;
+                    workspace.pending_encoded = after_functions.encoded_count;
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
                         status: |pipeline|::EMIT_OK,
@@ -504,7 +508,8 @@ machine finish_hosted_image_batch(
                         encoded_instruction_count: after_functions.encoded_count,
                         text_byte_length: after_functions.text_len,
                         ..
-                    },
+                    }
+                },
                 false -> {
                     match bound.function_count < total - first {
                         true -> {
@@ -796,6 +801,239 @@ public machine release_hosted_storage(
     release_block_storage(move blocks);
 }
 
+// PE unwind tables retained across the release of per-function encode scratch
+// so linking and container emission do not overlap with Stage 00..04 encode slabs.
+public data HostedUnwindTables [linear] {
+    spans: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PeFunctionUnwindSpan>;
+    prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public machine finish_hosted_encode_storage(
+    storage: HostedStorage
+) -> HostedUnwindTables
+    reaches |virtual_memory|::OsPageMemory
+{
+    let HostedStorage {
+        blocks,
+        flag_events,
+        spans,
+        prologues,
+        epilogues,
+        offsets,
+        capture_unwind as _
+    } = move storage;
+    |dynamic_buffer|::release::<u8>(move flag_events);
+    release_block_storage(move blocks);
+    HostedUnwindTables {
+        spans: move spans,
+        prologues: move prologues,
+        epilogues: move epilogues,
+        offsets: move offsets
+    }
+}
+
+public machine release_hosted_unwind_tables(
+    tables: HostedUnwindTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let HostedUnwindTables { spans, prologues, epilogues, offsets } = move tables;
+    |dynamic_buffer|::release::<u32>(move offsets);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+    |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+}
+
+machine emit_streamed_function_raw(
+    storage: @mutable HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_condition_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    image_output: @mutable [u8],
+    emit_seq: u64,
+    total_functions: u64
+) -> |pipeline|::EmittedNativeImage
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable dummy_sig: [u8; 1] = [0u8];
+    mutable dummy_container: [u8; 1] = [0u8];
+    emit_hosted_image_impl(
+        storage,
+        text_store,
+        bound,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
+        bf_trapping,
+        bound_argument_rows,
+        selected_profile,
+        workspace,
+        functions,
+        function_offsets,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        nodes,
+        stack,
+        path,
+        contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_condition_codes,
+        flags_dead_after_cache,
+        @mutable dummy_sig[..],
+        @mutable dummy_container[..],
+        image_output,
+        emit_seq,
+        total_functions,
+        true,
+        emit_seq == 0u64,
+        true
+    )
+}
+
+machine link_streamed_hosted_image(
+    unwind: @HostedUnwindTables,
+    text_store: @mutable [u8],
+    text_length: u64,
+    total_functions: u64,
+    encoded_count: u64,
+    entry_machine_id: u64,
+    external_imports: @|publication|::ExternalImportTable,
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    call_patch_count: u64,
+    slot_call_count: u64,
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+        selected_profile,
+        |target_profile_mod|::target_linux_x64()
+    );
+    let outcome: |pipeline|::EmittedNativeImage = match text_length == 0u64 || text_length > text_store.length || total_functions == 0u64 || total_functions > functions.length
+            || total_functions > function_offsets.length || total_functions > nodes.length || total_functions > stack.length || total_functions > path.length
+            || total_functions > contributors.length || call_patch_count > call_patch_offsets.length || call_patch_count > calls.length || slot_call_count > slot_calls.length {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, total_functions, selected_profile),
+        false ->
+            match !|hosted_stack|::sort_functions_by_machine_id(functions, function_offsets, total_functions) {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, total_functions, selected_profile),
+                false -> {
+                    workspace.call_patch_count = call_patch_count;
+                    workspace.slot_call_count = slot_call_count;
+                    let calls_ok: bool8 = |patches|::apply_call_patches(
+                        @mutable text_store[..text_length],
+                        workspace,
+                        @functions[..total_functions],
+                        @function_offsets[..total_functions],
+                        call_patch_offsets,
+                        calls,
+                        total_functions,
+                        native_target.architecture
+                    );
+                    let entry_offset: u64 = |patches|::find_function_text_offset(
+                        @functions[..total_functions],
+                        @function_offsets[..total_functions],
+                        total_functions,
+                        entry_machine_id
+                    );
+                    let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+                        @functions[..],
+                        calls,
+                        nodes,
+                        stack,
+                        path,
+                        contributors,
+                        total_functions,
+                        call_patch_count,
+                        entry_machine_id,
+                        selected_profile,
+                        text_store,
+                        text_length,
+                        entry_offset
+                    );
+                    match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
+                            || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
+                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
+                        false ->
+                            |container|::emit_container_with_unwind(
+                                @functions[..total_functions],
+                                @function_offsets[..total_functions],
+                                slot_calls,
+                                external_imports,
+                                text_store,
+                                selected_profile,
+                                native_target,
+                                encoded_count,
+                                entry.length,
+                                entry.offset,
+                                entry.reserve,
+                                workspace,
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@unwind.spans),
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
+                                |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
+                                signature_scratch,
+                                container_scratch,
+                                image_output
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 data UnwindCursor [copy] {
     valid: bool8;
     prologue: u64;
@@ -902,7 +1140,8 @@ machine emit_hosted_image_impl(
     first: u64,
     total: u64,
     stop_after_encode: bool8,
-    reset_counters: bool8
+    reset_counters: bool8,
+    append_unsorted: bool8
 ) -> |pipeline|::EmittedNativeImage
     requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
@@ -948,7 +1187,7 @@ machine emit_hosted_image_impl(
                         text_len: workspace.pending_length,
                         encoded_count: workspace.pending_encoded
                     };
-                    let capture_pe_unwind: bool8 = storage.capture_unwind && !stop_after_encode && native_target.object_format == |target_profile_mod|::FMT_COFF;
+                    let capture_pe_unwind: bool8 = storage.capture_unwind && native_target.object_format == |target_profile_mod|::FMT_COFF;
                     let steps: UnwindCursor = unwind_cursor(|dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@storage.spans), first);
                     let event_count: u64 = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                         true -> bound.instruction_count,
@@ -1001,7 +1240,8 @@ machine emit_hosted_image_impl(
                                 |dynamic_buffer|::as_mut_slice::<|pe_unwind|::FrameProtocolStep>(@mutable storage.epilogues),
                                 steps.epilogue,
                                 |dynamic_buffer|::as_mut_slice::<u32>(@mutable storage.offsets),
-                                steps.offsets
+                                steps.offsets,
+                                append_unsorted
                             );
                             finish_hosted_image_batch(
                                 text_store,
@@ -1076,7 +1316,8 @@ machine emit_hosted_image_impl(
         epi_steps: @mutable [|pe_unwind|::FrameProtocolStep],
         epi_step_position: u64,
         epi_offs: @mutable [u32],
-        epi_offset_position: u64
+        epi_offset_position: u64,
+        append_unsorted: bool8
     ) -> |text|::EncodeCursor
         requires function_index <= function_count
             && function_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
@@ -1319,13 +1560,25 @@ machine emit_hosted_image_impl(
                                                     epi_offset_position,
                                                     epi_cursor
                                                 );
-                                                match !patched_ok || !span_ok || !|hosted_stack|::insert_function(
-                                                        functions,
-                                                        function_offsets,
-                                                        base + function_index,
-                                                        ws.current_frame,
-                                                        cursor.text_len
-                                                    ) {
+                                                let recorded_fn_ok: bool8 = match append_unsorted {
+                                                    true ->
+                                                        |hosted_stack|::append_function(
+                                                            functions,
+                                                            function_offsets,
+                                                            base + function_index,
+                                                            ws.current_frame,
+                                                            cursor.text_len
+                                                        ),
+                                                    false ->
+                                                        |hosted_stack|::insert_function(
+                                                            functions,
+                                                            function_offsets,
+                                                            base + function_index,
+                                                            ws.current_frame,
+                                                            cursor.text_len
+                                                        )
+                                                };
+                                                match !patched_ok || !span_ok || !recorded_fn_ok {
                                                     true ->
                                                         |text|::EncodeCursor {
                                                             status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
@@ -1372,7 +1625,8 @@ machine emit_hosted_image_impl(
                                                             epi_steps,
                                                             next_epi_step_position,
                                                             epi_offs,
-                                                            epi_cursor.count
+                                                            epi_cursor.count,
+                                                            append_unsorted
                                                         )
                                                 }
                                             }

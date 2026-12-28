@@ -3528,3 +3528,1228 @@ public machine admit_native_inputs_to_abstract_operations(
     };
     outcome
 }
+
+public data SingleFunctionAdmitResult [copy] {
+    status: u32;
+    target_operation_count: u64;
+    admitted_function_count: u64;
+}
+
+data InlineCandidateDemand [copy] {
+    blocks: u64;
+    operations: u64;
+    arguments: u64;
+    bindings: u64;
+    type_bytes: u64;
+    valid: bool8;
+}
+
+const STREAM_INLINE_MAX_SLOTS: u64 = 16u64;
+const STREAM_INLINE_MAX_DEPTH: u64 = 4u64;
+const STREAM_INLINE_MAX_BLOCKS: u64 = 4u64;
+const STREAM_INLINE_MAX_OPS: u64 = 32u64;
+
+machine lookup_sorted_admitted_callee(
+    sorted_fn_ids: @[u64],
+    sorted_fn_indices: @[u32],
+    function_limit: u64,
+    wanted_machine_id: u64
+) -> u64
+    requires function_limit <= sorted_fn_ids.length && function_limit <= sorted_fn_indices.length
+    ensures result <= function_limit
+{
+    let found_pos: u64 = match {
+        wanted_machine_id > 0u64 && wanted_machine_id <= function_limit && sorted_fn_ids[wanted_machine_id - 1u64] == wanted_machine_id ->
+            wanted_machine_id - 1u64,
+        wanted_machine_id < function_limit && sorted_fn_ids[wanted_machine_id] == wanted_machine_id -> wanted_machine_id,
+        _ -> binary_search_u64(sorted_fn_ids, wanted_machine_id, 0u64, function_limit)
+    };
+    let outcome: u64 = match found_pos < function_limit {
+        false -> function_limit,
+        true -> {
+            let mapped: u64 = sorted_fn_indices[found_pos] as u64;
+            match mapped < function_limit {
+                true -> mapped,
+                false -> function_limit
+            }
+        }
+    };
+    outcome
+
+    machine binary_search_u64(
+        ids: @[u64],
+        wanted: u64,
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> u64
+        requires lower_bound <= upper_bound && upper_bound <= ids.length
+        ensures result <= upper_bound
+        terminates by upper_bound - lower_bound
+    {
+        let outcome: u64 = match lower_bound < upper_bound {
+            false -> upper_bound,
+            true -> {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let mid_id: u64 = ids[midpoint];
+                match {
+                    mid_id == wanted -> midpoint,
+                    mid_id < wanted -> binary_search_u64(ids, wanted, midpoint + 1u64, upper_bound),
+                    _ -> binary_search_u64(ids, wanted, lower_bound, midpoint)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine measure_inline_candidate(
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    function_index: u64,
+    block_limit: u64,
+    operation_limit: u64
+) -> InlineCandidateDemand
+    requires function_index < admitted_functions.length && block_limit <= admitted_blocks.length && operation_limit <= admitted_operations.length
+{
+    let invalid: InlineCandidateDemand = InlineCandidateDemand { valid: false, .. };
+    let fn_row: |abstract_ir|::AdmittedFunctionInput = admitted_functions[function_index];
+    let blocks_start: u64 = fn_row.blocks_start;
+    let blocks_len: u64 = fn_row.blocks_len;
+    let outcome: InlineCandidateDemand = match blocks_len == 0u64 || blocks_len > STREAM_INLINE_MAX_BLOCKS || blocks_start >= block_limit || blocks_len > block_limit - blocks_start {
+        true -> invalid,
+        false -> {
+            let type_bytes: u64 = (fn_row.parameter_types.count as u64) +| (fn_row.result_fields.count as u64);
+            scan_candidate_blocks(
+                admitted_blocks,
+                admitted_operations,
+                blocks_start,
+                blocks_start + blocks_len,
+                operation_limit,
+                InlineCandidateDemand {
+                    blocks: blocks_len,
+                    operations: 0u64,
+                    arguments: 0u64,
+                    bindings: 0u64,
+                    type_bytes: type_bytes,
+                    valid: true
+                }
+            )
+        }
+    };
+    outcome
+
+    machine scan_candidate_ops(
+        admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+        op_cursor: u64,
+        op_end: u64,
+        args_acc: u64
+    ) -> u64
+        requires op_cursor <= op_end && op_end <= admitted_operations.length
+        terminates by op_end - op_cursor
+    {
+        let result: u64 = match op_cursor < op_end {
+            false -> args_acc,
+            true -> scan_candidate_ops(admitted_operations, op_cursor + 1u64, op_end, args_acc +| (admitted_operations[op_cursor].arguments.count as u64))
+        };
+        result
+    }
+
+    machine scan_candidate_blocks(
+        admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+        admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+        block_cursor: u64,
+        block_end: u64,
+        op_limit: u64,
+        acc: InlineCandidateDemand
+    ) -> InlineCandidateDemand
+        requires block_cursor <= block_end && block_end <= admitted_blocks.length && op_limit <= admitted_operations.length
+        terminates by block_end - block_cursor
+    {
+        let result: InlineCandidateDemand = match !acc.valid || block_cursor >= block_end {
+            true -> acc,
+            false -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @admitted_blocks[block_cursor];
+                let op_start: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let next_ops: u64 = acc.operations +| op_len;
+                let op_end: u64 = op_start +| op_len;
+                match op_start > op_limit || op_len > op_limit - op_start || op_end < op_start || op_end > admitted_operations.length || next_ops > STREAM_INLINE_MAX_OPS {
+                    true -> InlineCandidateDemand { valid: false, .. },
+                    false -> {
+                        let edge_binds: u64 = (blk.scalar_edges.taken.count as u64) +| (blk.scalar_edges.other.count as u64);
+                        let ret_args: u64 = blk.returned_fields.count as u64;
+                        let call_args: u64 = scan_candidate_ops(admitted_operations, op_start, op_end, acc.arguments +| ret_args);
+                        scan_candidate_blocks(
+                            admitted_blocks,
+                            admitted_operations,
+                            block_cursor + 1u64,
+                            block_end,
+                            op_limit,
+                            InlineCandidateDemand {
+                                blocks: acc.blocks,
+                                operations: next_ops,
+                                arguments: call_args,
+                                bindings: acc.bindings +| edge_binds,
+                                type_bytes: acc.type_bytes,
+                                valid: true
+                            }
+                        )
+                    }
+                }
+            }
+        };
+        result
+    }
+}
+
+machine emit_single_admitted_function(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    scope_arch: u8,
+    function_cursor: u64,
+    destination_function: u64,
+    block_limit: u64,
+    operation_limit: u64,
+    out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    out_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+    out_scalar_type_bytes: @mutable [u8],
+    state: @mutable AdmitState
+) -> u32
+    requires function_cursor < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match destination_function >= out_functions.length {
+        true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+        false -> {
+            let fn_input: |abstract_ir|::AdmittedFunctionInput = ad_fns[function_cursor];
+            let header_status: u32 = validate_function_header(@input.scalar_types, ad_types, @fn_input, scope_arch, function_cursor, state);
+            match header_status != |abstract_ir|::ADMIT_OK {
+                true -> header_status,
+                false -> {
+                    let blocks_start: u64 = fn_input.blocks_start;
+                    let blocks_length: u64 = fn_input.blocks_len;
+                    let destination_blocks_start: u64 = state.block_count;
+                    match blocks_length > 0u64 && blocks_start < block_limit && blocks_length <= block_limit - blocks_start {
+                        false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
+                        true -> {
+                            let blocks_end: u64 = blocks_start + blocks_length;
+                            match blocks_are_contiguous(
+                                    input,
+                                    ad_types,
+                                    ad_bindings,
+                                    ad_args,
+                                    ad_ev_idx,
+                                    ad_ev_rows,
+                                    ad_fns,
+                                    ad_blks,
+                                    ad_ops,
+                                    blocks_start,
+                                    blocks_end
+                                ) {
+                                true -> {
+                                    let empty_slots: [|direct_probe|::DirectProbeSlotU64U32; 0] = [];
+                                    let lookup: BlockLookup = BlockLookup {
+                                        contiguous: true,
+                                        dest_base: destination_blocks_start,
+                                        count: blocks_length,
+                                        start_id: ad_blks[blocks_start].block_id,
+                                        probe_header: |direct_probe|::DirectProbeHeader { .. }
+                                    };
+                                    emit_function_with_lookup(
+                                        input,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        function_cursor,
+                                        destination_function,
+                                        blocks_start,
+                                        destination_blocks_start,
+                                        blocks_length,
+                                        lookup,
+                                        @empty_slots[..],
+                                        block_limit,
+                                        operation_limit,
+                                        out_functions,
+                                        out_blocks,
+                                        out_terminators,
+                                        out_operations,
+                                        out_arguments,
+                                        out_bindings,
+                                        out_facts,
+                                        out_scalar_types,
+                                        out_scalar_type_bytes,
+                                        false,
+                                        state
+                                    )
+                                },
+                                false ->
+                                    emit_indexed_single_function(
+                                        input,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        function_cursor,
+                                        destination_function,
+                                        blocks_start,
+                                        destination_blocks_start,
+                                        blocks_length,
+                                        blocks_end,
+                                        block_limit,
+                                        operation_limit,
+                                        out_functions,
+                                        out_blocks,
+                                        out_terminators,
+                                        out_operations,
+                                        out_arguments,
+                                        out_bindings,
+                                        out_facts,
+                                        out_scalar_types,
+                                        out_scalar_type_bytes,
+                                        state
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine emit_indexed_single_function(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        function_cursor: u64,
+        destination_function: u64,
+        blocks_start: u64,
+        destination_blocks_start: u64,
+        blocks_length: u64,
+        blocks_end: u64,
+        block_limit: u64,
+        operation_limit: u64,
+        out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        out_arguments: @mutable [u32],
+        out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        out_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+        out_scalar_type_bytes: @mutable [u8],
+        state: @mutable AdmitState
+    ) -> u32
+        requires function_cursor < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && destination_function < out_functions.length
+            && blocks_length > 0u64
+            && blocks_start < block_limit
+            && blocks_length <= block_limit - blocks_start
+            && blocks_end == blocks_start + blocks_length
+            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match blocks_length <= SMALL_PROBE_LIMIT {
+            true -> {
+                mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: SMALL_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                match !index_blocks(
+                        input,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        @mutable header,
+                        @mutable slots[..],
+                        blocks_start,
+                        blocks_start,
+                        blocks_end
+                    ) {
+                    true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
+                    false -> {
+                        let lookup: BlockLookup = BlockLookup {
+                            contiguous: false,
+                            dest_base: destination_blocks_start,
+                            count: blocks_length,
+                            start_id: 0u64,
+                            probe_header: header
+                        };
+                        emit_function_with_lookup(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            function_cursor,
+                            destination_function,
+                            blocks_start,
+                            destination_blocks_start,
+                            blocks_length,
+                            lookup,
+                            @slots[..],
+                            block_limit,
+                            operation_limit,
+                            out_functions,
+                            out_blocks,
+                            out_terminators,
+                            out_operations,
+                            out_arguments,
+                            out_bindings,
+                            out_facts,
+                            out_scalar_types,
+                            out_scalar_type_bytes,
+                            false,
+                            state
+                        )
+                    }
+                }
+            },
+            false ->
+                match blocks_length > |abstract_ir|::MAX_BATCH_BLOCKS {
+                    true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+                    false ->
+                        match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(BATCH_PROBE_SLOTS) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                                mutable slot_buf: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                                let slot_slice: @mutable [|direct_probe|::DirectProbeSlotU64U32] = |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slot_buf);
+                                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader {
+                                    slot_count: BATCH_PROBE_SLOTS,
+                                    len: 0u64,
+                                    epoch: 1u32
+                                };
+                                let status: u32 = match !index_blocks(
+                                        input,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        @mutable header,
+                                        @mutable slot_slice[..BATCH_PROBE_SLOTS],
+                                        blocks_start,
+                                        blocks_start,
+                                        blocks_end
+                                    ) {
+                                    true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
+                                    false -> {
+                                        let lookup: BlockLookup = BlockLookup {
+                                            contiguous: false,
+                                            dest_base: destination_blocks_start,
+                                            count: blocks_length,
+                                            start_id: 0u64,
+                                            probe_header: header
+                                        };
+                                        emit_function_with_lookup(
+                                            input,
+                                            ad_types,
+                                            ad_bindings,
+                                            ad_args,
+                                            ad_ev_idx,
+                                            ad_ev_rows,
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            function_cursor,
+                                            destination_function,
+                                            blocks_start,
+                                            destination_blocks_start,
+                                            blocks_length,
+                                            lookup,
+                                            @slot_slice[..BATCH_PROBE_SLOTS],
+                                            block_limit,
+                                            operation_limit,
+                                            out_functions,
+                                            out_blocks,
+                                            out_terminators,
+                                            out_operations,
+                                            out_arguments,
+                                            out_bindings,
+                                            out_facts,
+                                            out_scalar_types,
+                                            out_scalar_type_bytes,
+                                            false,
+                                            state
+                                        )
+                                    }
+                                };
+                                |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slot_buf);
+                                status
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+// Lower exactly one target function at slot 0 plus its bounded small acyclic
+// direct callees (up to depth 4, <= 4 blocks, <= 32 ops, <= 16 total slots)
+// from anywhere in the program so per-function streaming preserves cross-wave
+// inlining without 128-function declaration-order batching.
+public machine admit_single_function_with_inlines(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    target_function: u64,
+    allow_inlining: bool8,
+    sorted_fn_ids: @[u64],
+    sorted_fn_indices: @[u32],
+    out_batch: @mutable |abstract_ir|::AbstractBatchProgram,
+    out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    out_scalar_type_bytes: @mutable [u8]
+) -> SingleFunctionAdmitResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SingleFunctionAdmitResult = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+        true -> SingleFunctionAdmitResult {
+                status: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                target_operation_count: 0u64,
+                admitted_function_count: 0u64
+            },
+        false -> {
+            mutable state: AdmitState;
+            state.entry = out_batch.entry;
+            let function_limit: u64 = input.function_count;
+            let block_limit: u64 = input.block_count;
+            let operation_limit: u64 = input.operation_count;
+            let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
+            let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
+            let result: SingleFunctionAdmitResult = match {
+                function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
+                    SingleFunctionAdmitResult {
+                        status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+                        target_operation_count: 0u64,
+                        admitted_function_count: 0u64
+                    },
+                target_function >= function_limit || function_limit > sorted_fn_ids.length || function_limit > sorted_fn_indices.length ->
+                    SingleFunctionAdmitResult {
+                        status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, target_function),
+                        target_operation_count: 0u64,
+                        admitted_function_count: 0u64
+                    },
+                scope_arch == 255u8 || policy_arch == 255u8 ->
+                    SingleFunctionAdmitResult {
+                        status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0u64),
+                        target_operation_count: 0u64,
+                        admitted_function_count: 0u64
+                    },
+                _ -> {
+                    let header_ready: bool8 = out_batch.entry_machine_id == input.entry_machine_id && out_batch.target_arch == input.target_arch
+                        && out_batch.literals.count == input.literals.count;
+                    let entry_status: u32 = match header_ready {
+                        true -> {
+                            out_batch.scalar_types.count = 0u64;
+                            state.fact_count = 0u64;
+                            state.binding_count = 0u64;
+                            state.argument_count = 0u64;
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false ->
+                            admit_entry(
+                                input,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                policy_arch,
+                                @mutable out_batch.scalar_types,
+                                @mutable state
+                            )
+                    };
+                    match entry_status != |abstract_ir|::ADMIT_OK {
+                        true -> SingleFunctionAdmitResult {
+                                status: entry_status,
+                                target_operation_count: 0u64,
+                                admitted_function_count: 0u64
+                            },
+                        false -> {
+                            let target_status: u32 = emit_single_admitted_function(
+                                input,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                scope_arch,
+                                target_function,
+                                0u64,
+                                block_limit,
+                                operation_limit,
+                                out_functions,
+                                out_blocks,
+                                out_terminators,
+                                out_operations,
+                                out_arguments,
+                                out_bindings,
+                                out_facts,
+                                @mutable out_batch.scalar_types,
+                                out_scalar_type_bytes,
+                                @mutable state
+                            );
+                            match target_status != |abstract_ir|::ADMIT_OK {
+                                true -> SingleFunctionAdmitResult {
+                                        status: target_status,
+                                        target_operation_count: 0u64,
+                                        admitted_function_count: 0u64
+                                    },
+                                false -> {
+                                    let target_op_count: u64 = state.operation_count;
+                                    mutable queue_fns: [u64; 16];
+                                    mutable queue_depths: [u64; 16];
+                                    queue_fns[0u64] = target_function;
+                                    queue_depths[0u64] = 0u64;
+                                    mutable admitted_count: u64 = 1u64;
+                                    let inline_status: u32 = match allow_inlining && out_functions.length > 1u64 {
+                                        false -> |abstract_ir|::ADMIT_OK,
+                                        true ->
+                                            admit_inline_bfs(
+                                                input,
+                                                ad_types,
+                                                ad_bindings,
+                                                ad_args,
+                                                ad_ev_idx,
+                                                ad_ev_rows,
+                                                ad_fns,
+                                                ad_blks,
+                                                ad_ops,
+                                                scope_arch,
+                                                function_limit,
+                                                block_limit,
+                                                operation_limit,
+                                                sorted_fn_ids,
+                                                sorted_fn_indices,
+                                                @mutable queue_fns[..],
+                                                @mutable queue_depths[..],
+                                                0u64,
+                                                @mutable admitted_count,
+                                                out_functions,
+                                                out_blocks,
+                                                out_terminators,
+                                                out_operations,
+                                                out_arguments,
+                                                out_bindings,
+                                                out_facts,
+                                                @mutable out_batch.scalar_types,
+                                                out_scalar_type_bytes,
+                                                @mutable state
+                                            )
+                                    };
+                                    let fact_count: u64 = state.fact_count;
+                                    match {
+                                        inline_status != |abstract_ir|::ADMIT_OK ->
+                                            SingleFunctionAdmitResult {
+                                                status: inline_status,
+                                                target_operation_count: target_op_count,
+                                                admitted_function_count: admitted_count
+                                            },
+                                        fact_count > out_facts.length ->
+                                            SingleFunctionAdmitResult {
+                                                status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, fact_count),
+                                                target_operation_count: target_op_count,
+                                                admitted_function_count: admitted_count
+                                            },
+                                        |proof|::order_accepted_facts(@mutable out_facts[..fact_count]) != |proof|::ATTACH_OK ->
+                                            SingleFunctionAdmitResult {
+                                                status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, input.entry_machine_id),
+                                                target_operation_count: target_op_count,
+                                                admitted_function_count: admitted_count
+                                            },
+                                        _ -> {
+                                            state.admitted = true;
+                                            state.refusal_code = |abstract_ir|::ADMIT_OK;
+                                            state.refusal_site = 0u64;
+                                            match header_ready {
+                                                true -> {},
+                                                false -> {
+                                                    out_batch.target_arch = input.target_arch;
+                                                    out_batch.entry_machine_id = input.entry_machine_id;
+                                                    |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
+                                                    |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
+                                                    out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
+                                                }
+                                            };
+                                            state.function_count = admitted_count;
+                                            state.literal_count = out_batch.literals.count;
+                                            SingleFunctionAdmitResult {
+                                                status: |abstract_ir|::ADMIT_OK,
+                                                target_operation_count: target_op_count,
+                                                admitted_function_count: admitted_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            sync_to_batch(state, out_batch);
+            result
+        }
+    };
+    outcome
+
+    machine queue_contains_fn(
+        queue_fns: @[u64],
+        queue_len: u64,
+        candidate: u64,
+        scan_index: u64
+    ) -> bool8
+        requires queue_len <= queue_fns.length && scan_index <= queue_len
+        terminates by queue_len - scan_index
+    {
+        let result: bool8 = match scan_index < queue_len {
+            false -> false,
+            true ->
+                match queue_fns[scan_index] == candidate {
+                    true -> true,
+                    false -> queue_contains_fn(queue_fns, queue_len, candidate, scan_index + 1u64)
+                }
+        };
+        result
+    }
+
+    machine candidate_fits_headroom(
+        demand: InlineCandidateDemand,
+        state: @AdmitState,
+        out_scalar_types: @|abstract_ir|::ScalarTypePool,
+        out_blocks_len: u64,
+        out_terminators_len: u64,
+        out_operations_len: u64,
+        out_arguments_len: u64,
+        out_bindings_len: u64,
+        out_facts_len: u64,
+        out_type_bytes_len: u64
+    ) -> bool8 {
+        demand.valid && state.block_count <= out_blocks_len && demand.blocks <= out_blocks_len - state.block_count && state.block_count <= out_terminators_len
+            && demand.blocks <= out_terminators_len - state.block_count && state.operation_count <= out_operations_len && demand.operations <= out_operations_len - state.operation_count
+            && state.argument_count <= out_arguments_len && demand.arguments <= out_arguments_len - state.argument_count && state.binding_count <= out_bindings_len
+            && demand.bindings <= out_bindings_len - state.binding_count && state.fact_count <= out_facts_len && demand.operations <= out_facts_len - state.fact_count
+            && out_scalar_types.count <= out_type_bytes_len && demand.type_bytes <= out_type_bytes_len - out_scalar_types.count
+    }
+
+    machine scan_inline_ops(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        scope_arch: u8,
+        function_limit: u64,
+        block_limit: u64,
+        operation_limit: u64,
+        sorted_fn_ids: @[u64],
+        sorted_fn_indices: @[u32],
+        queue_fns: @mutable [u64],
+        queue_depths: @mutable [u64],
+        next_depth: u64,
+        admitted_count: @mutable u64,
+        op_cursor: u64,
+        op_end: u64,
+        out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        out_arguments: @mutable [u32],
+        out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        out_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+        out_scalar_type_bytes: @mutable [u8],
+        state: @mutable AdmitState
+    ) -> u32
+        requires op_cursor <= op_end
+            && op_end <= operation_limit
+            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && function_limit <= sorted_fn_ids.length
+            && function_limit <= sorted_fn_indices.length
+            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && queue_fns.length == STREAM_INLINE_MAX_SLOTS
+            && queue_depths.length == STREAM_INLINE_MAX_SLOTS
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        terminates by op_end - op_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let current_count: u64 = $admitted_count;
+        let outcome: u32 = match op_cursor >= op_end || current_count >= STREAM_INLINE_MAX_SLOTS || current_count >= out_functions.length {
+            true -> |abstract_ir|::ADMIT_OK,
+            false -> {
+                let operation: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_cursor];
+                let step_status: u32 = match operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                    false -> |abstract_ir|::ADMIT_OK,
+                    true -> {
+                        let callee_idx: u64 = lookup_sorted_admitted_callee(sorted_fn_ids, sorted_fn_indices, function_limit, operation.call_target_id);
+                        match callee_idx < function_limit && !queue_contains_fn(@queue_fns[..], current_count, callee_idx, 0u64) {
+                            false -> |abstract_ir|::ADMIT_OK,
+                            true -> {
+                                let demand: InlineCandidateDemand = measure_inline_candidate(ad_fns, ad_blks, ad_ops, callee_idx, block_limit, operation_limit);
+                                match candidate_fits_headroom(
+                                        demand,
+                                        state,
+                                        out_scalar_types,
+                                        out_blocks.length,
+                                        out_terminators.length,
+                                        out_operations.length,
+                                        out_arguments.length,
+                                        out_bindings.length,
+                                        out_facts.length,
+                                        out_scalar_type_bytes.length
+                                    ) {
+                                    false -> |abstract_ir|::ADMIT_OK,
+                                    true -> {
+                                        let emit_status: u32 = emit_single_admitted_function(
+                                            input,
+                                            ad_types,
+                                            ad_bindings,
+                                            ad_args,
+                                            ad_ev_idx,
+                                            ad_ev_rows,
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            scope_arch,
+                                            callee_idx,
+                                            current_count,
+                                            block_limit,
+                                            operation_limit,
+                                            out_functions,
+                                            out_blocks,
+                                            out_terminators,
+                                            out_operations,
+                                            out_arguments,
+                                            out_bindings,
+                                            out_facts,
+                                            out_scalar_types,
+                                            out_scalar_type_bytes,
+                                            state
+                                        );
+                                        match emit_status == |abstract_ir|::ADMIT_OK {
+                                            true -> {
+                                                queue_fns[current_count] = callee_idx;
+                                                queue_depths[current_count] = next_depth;
+                                                $admitted_count = current_count + 1u64;
+                                                |abstract_ir|::ADMIT_OK
+                                            },
+                                            false -> emit_status
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_status != |abstract_ir|::ADMIT_OK {
+                    true -> step_status,
+                    false ->
+                        scan_inline_ops(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            scope_arch,
+                            function_limit,
+                            block_limit,
+                            operation_limit,
+                            sorted_fn_ids,
+                            sorted_fn_indices,
+                            queue_fns,
+                            queue_depths,
+                            next_depth,
+                            admitted_count,
+                            op_cursor + 1u64,
+                            op_end,
+                            out_functions,
+                            out_blocks,
+                            out_terminators,
+                            out_operations,
+                            out_arguments,
+                            out_bindings,
+                            out_facts,
+                            out_scalar_types,
+                            out_scalar_type_bytes,
+                            state
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_inline_blocks(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        scope_arch: u8,
+        function_limit: u64,
+        block_limit: u64,
+        operation_limit: u64,
+        sorted_fn_ids: @[u64],
+        sorted_fn_indices: @[u32],
+        queue_fns: @mutable [u64],
+        queue_depths: @mutable [u64],
+        next_depth: u64,
+        admitted_count: @mutable u64,
+        block_cursor: u64,
+        block_end: u64,
+        out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        out_arguments: @mutable [u32],
+        out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        out_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+        out_scalar_type_bytes: @mutable [u8],
+        state: @mutable AdmitState
+    ) -> u32
+        requires block_cursor <= block_end
+            && block_end <= block_limit
+            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && function_limit <= sorted_fn_ids.length
+            && function_limit <= sorted_fn_indices.length
+            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && queue_fns.length == STREAM_INLINE_MAX_SLOTS
+            && queue_depths.length == STREAM_INLINE_MAX_SLOTS
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        terminates by block_end - block_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let current_count: u64 = $admitted_count;
+        let outcome: u32 = match block_cursor >= block_end || current_count >= STREAM_INLINE_MAX_SLOTS || current_count >= out_functions.length {
+            true -> |abstract_ir|::ADMIT_OK,
+            false -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[block_cursor];
+                let op_start: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let step_status: u32 = match op_start <= operation_limit && op_len <= operation_limit - op_start {
+                    false -> |abstract_ir|::ADMIT_OK,
+                    true ->
+                        scan_inline_ops(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            scope_arch,
+                            function_limit,
+                            block_limit,
+                            operation_limit,
+                            sorted_fn_ids,
+                            sorted_fn_indices,
+                            queue_fns,
+                            queue_depths,
+                            next_depth,
+                            admitted_count,
+                            op_start,
+                            op_start + op_len,
+                            out_functions,
+                            out_blocks,
+                            out_terminators,
+                            out_operations,
+                            out_arguments,
+                            out_bindings,
+                            out_facts,
+                            out_scalar_types,
+                            out_scalar_type_bytes,
+                            state
+                        )
+                };
+                match step_status != |abstract_ir|::ADMIT_OK {
+                    true -> step_status,
+                    false ->
+                        scan_inline_blocks(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            scope_arch,
+                            function_limit,
+                            block_limit,
+                            operation_limit,
+                            sorted_fn_ids,
+                            sorted_fn_indices,
+                            queue_fns,
+                            queue_depths,
+                            next_depth,
+                            admitted_count,
+                            block_cursor + 1u64,
+                            block_end,
+                            out_functions,
+                            out_blocks,
+                            out_terminators,
+                            out_operations,
+                            out_arguments,
+                            out_bindings,
+                            out_facts,
+                            out_scalar_types,
+                            out_scalar_type_bytes,
+                            state
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine admit_inline_bfs(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        scope_arch: u8,
+        function_limit: u64,
+        block_limit: u64,
+        operation_limit: u64,
+        sorted_fn_ids: @[u64],
+        sorted_fn_indices: @[u32],
+        queue_fns: @mutable [u64],
+        queue_depths: @mutable [u64],
+        head_index: u64,
+        admitted_count: @mutable u64,
+        out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        out_arguments: @mutable [u32],
+        out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        out_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+        out_scalar_type_bytes: @mutable [u8],
+        state: @mutable AdmitState
+    ) -> u32
+        requires head_index <= STREAM_INLINE_MAX_SLOTS
+            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && function_limit <= sorted_fn_ids.length
+            && function_limit <= sorted_fn_indices.length
+            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && queue_fns.length == STREAM_INLINE_MAX_SLOTS
+            && queue_depths.length == STREAM_INLINE_MAX_SLOTS
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        terminates by STREAM_INLINE_MAX_SLOTS - head_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let current_count: u64 = $admitted_count;
+        let outcome: u32 = match head_index >= STREAM_INLINE_MAX_SLOTS || head_index >= current_count || current_count >= STREAM_INLINE_MAX_SLOTS
+                || current_count >= out_functions.length {
+            true -> |abstract_ir|::ADMIT_OK,
+            false -> {
+                let depth: u64 = queue_depths[head_index];
+                let step_status: u32 = match depth >= STREAM_INLINE_MAX_DEPTH {
+                    true -> |abstract_ir|::ADMIT_OK,
+                    false -> {
+                        let owner_idx: u64 = queue_fns[head_index];
+                        match owner_idx < function_limit {
+                            false -> |abstract_ir|::ADMIT_OK,
+                            true -> {
+                                let owner_fn: |abstract_ir|::AdmittedFunctionInput = ad_fns[owner_idx];
+                                let b_start: u64 = owner_fn.blocks_start;
+                                let b_len: u64 = owner_fn.blocks_len;
+                                match b_start <= block_limit && b_len <= block_limit - b_start {
+                                    false -> |abstract_ir|::ADMIT_OK,
+                                    true ->
+                                        scan_inline_blocks(
+                                            input,
+                                            ad_types,
+                                            ad_bindings,
+                                            ad_args,
+                                            ad_ev_idx,
+                                            ad_ev_rows,
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            scope_arch,
+                                            function_limit,
+                                            block_limit,
+                                            operation_limit,
+                                            sorted_fn_ids,
+                                            sorted_fn_indices,
+                                            queue_fns,
+                                            queue_depths,
+                                            depth + 1u64,
+                                            admitted_count,
+                                            b_start,
+                                            b_start + b_len,
+                                            out_functions,
+                                            out_blocks,
+                                            out_terminators,
+                                            out_operations,
+                                            out_arguments,
+                                            out_bindings,
+                                            out_facts,
+                                            out_scalar_types,
+                                            out_scalar_type_bytes,
+                                            state
+                                        )
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_status != |abstract_ir|::ADMIT_OK {
+                    true -> step_status,
+                    false ->
+                        admit_inline_bfs(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            scope_arch,
+                            function_limit,
+                            block_limit,
+                            operation_limit,
+                            sorted_fn_ids,
+                            sorted_fn_indices,
+                            queue_fns,
+                            queue_depths,
+                            head_index + 1u64,
+                            admitted_count,
+                            out_functions,
+                            out_blocks,
+                            out_terminators,
+                            out_operations,
+                            out_arguments,
+                            out_bindings,
+                            out_facts,
+                            out_scalar_types,
+                            out_scalar_type_bytes,
+                            state
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
