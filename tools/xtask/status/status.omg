@@ -6,12 +6,8 @@ use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/discovery.omg;
-use {xtask_samples}/foundation/byte_text.omg as legacy_byte_text;
-use {xtask_samples}/foundation/page_arena.omg;
-use {xtask_samples}/foundation/repository.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
@@ -110,70 +106,6 @@ machine close_host_slots(
     |report_pack|::host_summary_close(move macos_x86_64);
     |report_pack|::host_summary_close(move windows_x86_64);
     |report_pack|::host_summary_close(move windows_arm64);
-}
-
-machine legacy_arena_view<'arena>(
-    arena: @'arena |page_arena|::PageArena
-) -> @'arena [u8]
-    reaches none
-{
-    let backing: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-    let used_length: u64 = |byte_buffer|::min_u64(arena.used_bytes, backing.length);
-    @backing[0..used_length]
-}
-
-machine convert_legacy_text_list(
-    legacy_list: @|page_arena|::TextList
-) -> |text_list|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let total_entries: u64 = |page_arena|::text_list_count(legacy_list);
-    mutable converted: |text_list|::TextList = |text_list|::text_list_create();
-    copy_entry_step(legacy_list, 0u64, total_entries, @mutable converted);
-    move converted
-
-    machine copy_entry_step(
-        source_list: @|page_arena|::TextList,
-        entry_index: u64,
-        total_entries: u64,
-        destination: @mutable |text_list|::TextList
-    )
-        requires entry_index <= total_entries
-        terminates by total_entries - entry_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        match entry_index >= total_entries {
-            true -> {},
-            false -> {
-                let backing: @[u8] = |pages|::as_slice::<u8>(@source_list.payload.run);
-                let item_span: |legacy_byte_text|::ByteSpan = |page_arena|::text_list_item_span(source_list, entry_index, backing.length);
-                let item_end: u64 = |byte_buffer|::min_u64(item_span.end, backing.length);
-                let item_start: u64 = |byte_buffer|::min_u64(item_span.start, item_end);
-                |text_list|::text_list_append(destination, @backing[item_start..item_end]);
-            }
-        };
-        transition entry_index >= total_entries {
-            true -> {},
-            false -> copy_entry_step(source_list, entry_index + 1u64, total_entries, destination)
-        }
-    }
-}
-
-machine open_legacy_empty_text_list(
-) -> |page_arena|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let opened: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    transition move opened {
-        |page_arena|::TextListOpenOutcome::Failed -> {
-            crash Abort;
-        },
-        |page_arena|::TextListOpenOutcome::Ready { list } -> move list
-    }
 }
 
 public machine emit_status_pack_usage_stderr()
@@ -491,7 +423,7 @@ public machine parse_status_pack_options_from(
 }
 
 public machine run_status_pack_cli(
-    arguments: @|page_arena|::TextList
+    arguments: @|text_list|::TextList
 ) -> u8
     blocks?
     terminates?
@@ -503,7 +435,7 @@ public machine run_status_pack_cli(
 }
 
 public machine run_status_pack_from(
-    arguments: @|page_arena|::TextList,
+    arguments: @|text_list|::TextList,
     start_position: u64
 ) -> u8
     blocks?
@@ -512,9 +444,7 @@ public machine run_status_pack_from(
     crashes? Trap
     crashes? Abort
 {
-    let shared_arguments: |text_list|::TextList = convert_legacy_text_list(arguments);
-    let parsed: StatusParseOutcome = parse_status_pack_options_from(@shared_arguments, start_position);
-    |text_list|::text_list_release(move shared_arguments);
+    let parsed: StatusParseOutcome = parse_status_pack_options_from(arguments, start_position);
     let outcome: u8 = match move parsed {
         StatusParseOutcome::Help -> {
             emit_status_pack_usage_stderr();
@@ -541,15 +471,15 @@ public machine run_status_pack_from(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: u8 = match blocks? |repository|::find_repo_root() {
-            |repository|::RepoRootOutcome::NotFound -> {
+        let outcome: u8 = match blocks? |process|::find_repo_root() {
+            |process|::RepoRootOutcome::NotFound -> {
                 status_pack_options_close(move options);
                 |stderr|::ErrorConsole::write_line("status-pack: cannot locate Omega repository root");
                 1u8
             },
-            |repository|::RepoRootOutcome::Found { root_path } -> {
-                let exit_code: u8 = blocks? pack_inside_repository(legacy_arena_view(@root_path), @options);
-                |page_arena|::arena_close(move root_path);
+            |process|::RepoRootOutcome::Ok { root_path } -> {
+                let exit_code: u8 = blocks? pack_inside_repository(|byte_buffer|::buffer_as_bytes(@root_path), @options);
+                |byte_buffer|::buffer_release(move root_path);
                 status_pack_options_close(move options);
                 exit_code
             }
@@ -568,21 +498,13 @@ public machine run_status_pack_from(
         crashes? Abort
     {
         let empty_environment: [@[u8]; 0] = [];
-        let captured: |process|::CommandResult = match blocks? |repository|::discover_tool_path("git") {
-            |page_arena|::ArenaOpenOutcome::Failed ->
-                blocks? |process|::run_captured_command("git", git_arguments, repo_root, @empty_environment[..], |process|::DEFAULT_GIT_TIMEOUT_MS),
-            |page_arena|::ArenaOpenOutcome::Ready { arena as git_tool_arena } -> {
-                let resolved_capture: |process|::CommandResult = blocks? |process|::run_captured_command(
-                    legacy_arena_view(@git_tool_arena),
-                    git_arguments,
-                    repo_root,
-                    @empty_environment[..],
-                    |process|::DEFAULT_GIT_TIMEOUT_MS
-                );
-                |page_arena|::arena_close(move git_tool_arena);
-                move resolved_capture
-            }
-        };
+        let captured: |process|::CommandResult = blocks? |process|::run_captured_command(
+            "git",
+            git_arguments,
+            repo_root,
+            @empty_environment[..],
+            |process|::DEFAULT_GIT_TIMEOUT_MS
+        );
         let spawned_ok: bool8 = captured.spawned;
         let command_ok: bool8 = |process|::command_result_succeeded(@captured);
         let outcome: GitCheckOutcome = match !spawned_ok {
@@ -808,29 +730,27 @@ public machine run_status_pack_from(
         crashes? Trap
         crashes? Abort
     {
-        let empty_filters: |page_arena|::TextList = open_legacy_empty_text_list();
-        let discovery_outcome: |discovery|::SampleDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory(
+        let empty_filters: |text_list|::TextList = |text_list|::text_list_create();
+        let discovery_outcome: |discovery|::SharedDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory_shared(
             samples_directory,
             repo_root,
             @empty_filters,
             false
         );
-        |page_arena|::text_list_close(move empty_filters);
+        |text_list|::text_list_release(move empty_filters);
         let outcome: u8 = match move discovery_outcome {
-            |discovery|::SampleDiscoveryOutcome::Failed -> {
+            |discovery|::SharedDiscoveryOutcome::Failed -> {
                 |stderr|::ErrorConsole::write_line("status-pack: failed to discover repository sample inventory");
                 1u8
             },
-            |discovery|::SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
-                |page_arena|::arena_close(move unmatched_paths);
+            |discovery|::SharedDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
+                |byte_buffer|::buffer_release(move unmatched_paths);
                 |stderr|::ErrorConsole::write_line("status-pack: unmatched exact sample path");
                 1u8
             },
-            |discovery|::SampleDiscoveryOutcome::Ready { inventory } -> {
-                let canonical_samples: |text_list|::TextList = convert_legacy_text_list(@inventory.rel_paths);
-                |discovery|::sample_inventory_close(move inventory);
-                let exit_code: u8 = blocks? collect_reports_and_write(options, head_sha, clean_revision, features_json_slice, @canonical_samples);
-                |text_list|::text_list_release(move canonical_samples);
+            |discovery|::SharedDiscoveryOutcome::Ready { inventory } -> {
+                let exit_code: u8 = blocks? collect_reports_and_write(options, head_sha, clean_revision, features_json_slice, @inventory.rel_paths);
+                |discovery|::shared_sample_inventory_release(move inventory);
                 exit_code
             }
         };

@@ -1,4 +1,3 @@
-use foundation/host_io.omg as legacy_host_io;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/filesystem/filesystem.omg;
@@ -300,16 +299,16 @@ machine stream_directory_tree_into(
                     true -> true,
                     false -> {
                         let full_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(current_directory, entry_name);
-                        let stat_result: |legacy_host_io|::FileStatInfo = blocks? |legacy_host_io|::symlink_stat(|byte_buffer|::buffer_as_bytes(@full_path));
+                        let stat_result: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(|byte_buffer|::buffer_as_bytes(@full_path));
                         |byte_buffer|::buffer_release(move full_path);
                         let relative_entry: |byte_buffer|::ByteBuffer = match relative_subdirectory.length == 0u64 {
                             true -> |byte_buffer|::buffer_from_bytes(entry_name),
                             false -> |byte_buffer|::buffer_join3(relative_subdirectory, "/", entry_name)
                         };
                         let recorded_ok: bool8 = match stat_result {
-                            |legacy_host_io|::FileStatInfo::Missing -> true,
-                            |legacy_host_io|::FileStatInfo::Error { kind as _ } -> false,
-                            |legacy_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
+                            |host_io|::FileStatInfo::Missing -> true,
+                            |host_io|::FileStatInfo::Error { kind as _ } -> false,
+                            |host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                                 match kind {
                                     |filesystem|::FileKind::Directory -> {
                                         |text_list|::text_list_append(directory_queue, |byte_buffer|::buffer_as_bytes(@relative_entry));

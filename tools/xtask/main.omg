@@ -23,8 +23,8 @@ use {xtask_release_bundle}/release_bundle.omg;
 use {xtask_rules}/audit_diff.omg;
 use {xtask_rules}/dynamic_storage.omg;
 use {xtask_rules}/mod.omg as rules_mod;
-use {xtask_samples}/foundation/page_arena.omg as x5_arena;
 use {xtask_samples}/samples.omg;
+use {xtask_shared}/text_list.omg as shared_text_list;
 use {xtask_status}/status.omg;
 use {xtask_vm}/vm.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
@@ -49,42 +49,34 @@ public machine usage_text(
 machine convert_args_tail_to_text_list(
     source_args: @|string_list|::DynamicStringList,
     start_index: u64
-) -> |x5_arena|::TextListOpenOutcome
+) -> |shared_text_list|::TextList
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
     terminates?
 {
-    let outcome: |x5_arena|::TextListOpenOutcome = match |x5_arena|::text_list_open() {
-        |x5_arena|::TextListOpenOutcome::Failed -> |x5_arena|::TextListOpenOutcome::Failed,
-        |x5_arena|::TextListOpenOutcome::Ready { list as initial_list } -> push_x5_step(source_args, start_index, move initial_list)
-    };
-    outcome
+    mutable collected: |shared_text_list|::TextList = |shared_text_list|::text_list_create();
+    append_tail_step(source_args, start_index, @mutable collected);
+    move collected
 
-    machine push_x5_step(
+    machine append_tail_step(
         source_args: @|string_list|::DynamicStringList,
         entry_index: u64,
-        target: |x5_arena|::TextList
-    ) -> |x5_arena|::TextListOpenOutcome
+        destination: @mutable |shared_text_list|::TextList
+    )
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates?
     {
-        let outcome: |x5_arena|::TextListOpenOutcome = match entry_index < source_args.count {
-            false -> |x5_arena|::TextListOpenOutcome::Ready { list: move target },
-            true -> {
-                let item: @[u8] = |string_list|::list_get(source_args, entry_index);
-                match |x5_arena|::text_list_push(move target, item) {
-                    |x5_arena|::TextListOutcome::Failed { list as kept } -> {
-                        |x5_arena|::text_list_close(move kept);
-                        |x5_arena|::TextListOpenOutcome::Failed
-                    },
-                    |x5_arena|::TextListOutcome::Ready { list as updated_list } -> push_x5_step(source_args, entry_index +| 1u64, move updated_list)
-                }
-            }
+        match entry_index < source_args.count {
+            false -> {},
+            true -> |shared_text_list|::text_list_append(destination, |string_list|::list_get(source_args, entry_index))
         };
-        outcome
+        transition entry_index < source_args.count {
+            false -> {},
+            true -> append_tail_step(source_args, entry_index +| 1u64, destination)
+        }
     }
 }
 
@@ -98,25 +90,17 @@ machine dispatch_x5_subcommand(
     crashes? Abort
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |core_wait|::WaitWake + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match convert_args_tail_to_text_list(arguments, 1u64) {
-        |x5_arena|::TextListOpenOutcome::Failed -> {
-            |stderr|::ErrorConsole::write_line("xtask: out of memory collecting arguments");
-            2
-        },
-        |x5_arena|::TextListOpenOutcome::Ready { list as x5_args } -> {
-            let exit_code: i32 = match subcommand_kind {
-                0u64 -> blocks? |samples|::run_sample_gate_cli(@x5_args),
-                1u64 -> (blocks? |status|::run_status_pack_from(@x5_args, 0u64)) as i32,
-                2u64 -> blocks? |qualify|::run_qualify_cli(@x5_args),
-                3u64 -> blocks? |bench|::run_bench_cli(@x5_args),
-                4u64 -> (blocks? |release_bundle|::run_subcommand_args(@x5_args, 0u64)) as i32,
-                _ -> blocks? |vm|::run_vm_cli(@x5_args)
-            };
-            |x5_arena|::text_list_close(move x5_args);
-            exit_code
-        }
+    let x5_args: |shared_text_list|::TextList = convert_args_tail_to_text_list(arguments, 1u64);
+    let exit_code: i32 = match subcommand_kind {
+        0u64 -> blocks? |samples|::run_sample_gate_cli(@x5_args),
+        1u64 -> (blocks? |status|::run_status_pack_from(@x5_args, 0u64)) as i32,
+        2u64 -> blocks? |qualify|::run_qualify_cli(@x5_args),
+        3u64 -> blocks? |bench|::run_bench_cli(@x5_args),
+        4u64 -> (blocks? |release_bundle|::run_subcommand_args(@x5_args, 0u64)) as i32,
+        _ -> blocks? |vm|::run_vm_cli(@x5_args)
     };
-    outcome
+    |shared_text_list|::text_list_release(move x5_args);
+    exit_code
 }
 
 machine convert_args_tail_to_dyn_list(

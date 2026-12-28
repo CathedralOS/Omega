@@ -1,4 +1,3 @@
-use foundation/page_arena.omg as legacy_page_arena;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -612,6 +611,22 @@ machine skip_limits(
     outcome
 }
 
+public machine discover_wasmtime(
+    is_windows: bool8
+) -> |host_io|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    let found: |samples_runtime|::BufferLookup = blocks? discover_wasmtime_buffer(is_windows);
+    transition move found {
+        |samples_runtime|::BufferLookup::Missing -> |host_io|::BufferLookup::Missing,
+        |samples_runtime|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value }
+    }
+}
+
 public machine discover_wasmtime_buffer(
     is_windows: bool8
 ) -> |samples_runtime|::BufferLookup
@@ -764,23 +779,6 @@ public machine discover_wasmtime_buffer(
     }
 }
 
-// Legacy `ArenaOpenOutcome` compatibility wrapper preserved for `tools/xtask/qualify/qualify.omg`.
-public machine discover_wasmtime(
-    is_windows: bool8
-) -> |legacy_page_arena|::ArenaOpenOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    let outcome: |legacy_page_arena|::ArenaOpenOutcome = match blocks? discover_wasmtime_buffer(is_windows) {
-        |samples_runtime|::BufferLookup::Missing -> |legacy_page_arena|::ArenaOpenOutcome::Failed,
-        |samples_runtime|::BufferLookup::Found { value } -> |samples_runtime|::buffer_into_arena_open(move value)
-    };
-    move outcome
-}
-
 public machine run_wasm_artifact(
     artifact_path: @[u8],
     scratch_directory: @[u8],
@@ -856,7 +854,7 @@ public machine run_wasm_artifact(
     ) -> WasmRunOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {

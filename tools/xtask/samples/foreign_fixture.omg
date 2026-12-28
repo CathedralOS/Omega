@@ -1,5 +1,3 @@
-use foundation/host_io.omg as legacy_host_io;
-use foundation/page_arena.omg as legacy_page_arena;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -17,7 +15,6 @@ use {xtask_shared}/text_list.omg;
 
 // Host foreign-fixture preparation, C shared library compilation, `spec_fixture_prepare`
 // integration, `ldconfig -p` Linux ALSA resolution, and before/after SHA-256 tamper checks.
-// External signatures are preserved verbatim for `tools/xtask/qualify/{optimizer,producer_pin}.omg`.
 
 public data HostFixtureKind [copy] {
     case ArrayDivision;
@@ -33,12 +30,12 @@ public data HostFixtureKind [copy] {
     case Unknown;
 }
 
-public data PreparedFixture {
+public data PreparedFixture [linear] {
     active: bool8;
-    host_binary: |legacy_page_arena|::PageArena;
-    host_sha256: |legacy_page_arena|::PageArena;
-    library_paths: |legacy_page_arena|::TextList;
-    library_sha256s: |legacy_page_arena|::TextList;
+    host_binary: |byte_buffer|::ByteBuffer;
+    host_sha256: |byte_buffer|::ByteBuffer;
+    library_paths: |text_list|::TextList;
+    library_sha256s: |text_list|::TextList;
     allows_memset: bool8;
     allows_host_audio: bool8;
     scratch_filesystem: bool8;
@@ -47,34 +44,41 @@ public data PreparedFixture {
 
 public data PreparedLibraryOutcome {
     case Failed;
-    case Ready(library_path: |legacy_page_arena|::PageArena, sha256_hex: |legacy_page_arena|::PageArena);
+    case Ready(library_path: |byte_buffer|::ByteBuffer, sha256_hex: |byte_buffer|::ByteBuffer);
 }
 
 public machine prepared_fixture_close(
     fixture: PreparedFixture
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
 {
-    |legacy_page_arena|::arena_close(move fixture.host_binary);
-    |legacy_page_arena|::arena_close(move fixture.host_sha256);
-    |legacy_page_arena|::text_list_close(move fixture.library_paths);
-    |legacy_page_arena|::text_list_close(move fixture.library_sha256s);
+    let PreparedFixture {
+        active as _,
+        host_binary,
+        host_sha256,
+        library_paths,
+        library_sha256s,
+        allows_memset as _,
+        allows_host_audio as _,
+        scratch_filesystem as _,
+        retained_native_image as _
+    } = move fixture;
+    |byte_buffer|::buffer_release(move host_binary);
+    |byte_buffer|::buffer_release(move host_sha256);
+    |text_list|::text_list_release(move library_paths);
+    |text_list|::text_list_release(move library_sha256s);
 }
 
 public machine prepared_library_outcome_close(
     outcome: PreparedLibraryOutcome
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
 {
     match move outcome {
         PreparedLibraryOutcome::Failed -> {},
         PreparedLibraryOutcome::Ready { library_path, sha256_hex } -> {
-            |legacy_page_arena|::arena_close(move library_path);
-            |legacy_page_arena|::arena_close(move sha256_hex);
+            |byte_buffer|::buffer_release(move library_path);
+            |byte_buffer|::buffer_release(move sha256_hex);
         }
     };
 }
@@ -120,21 +124,6 @@ public machine fixture_family_path_slice(
     }
 }
 
-public machine push_fixture_family_path(
-    arena: |legacy_page_arena|::PageArena,
-    kind: HostFixtureKind
-) -> |legacy_page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let path_slice: @[u8] = fixture_family_path_slice(kind);
-    transition path_slice.length == 0u64 {
-        true -> |legacy_page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-        false -> |legacy_page_arena|::arena_push_slice(move arena, path_slice)
-    }
-}
-
 public machine prepare_spec_stem_slice(
     kind: HostFixtureKind
 ) -> @[u8]
@@ -155,21 +144,6 @@ public machine prepare_spec_stem_slice(
     }
 }
 
-public machine push_prepare_spec_stem(
-    arena: |legacy_page_arena|::PageArena,
-    kind: HostFixtureKind
-) -> |legacy_page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let stem_slice: @[u8] = prepare_spec_stem_slice(kind);
-    transition stem_slice.length == 0u64 {
-        true -> |legacy_page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-        false -> |legacy_page_arena|::arena_push_slice(move arena, stem_slice)
-    }
-}
-
 public machine prepare_spec_define_slice(
     kind: HostFixtureKind
 ) -> @[u8]
@@ -187,21 +161,6 @@ public machine prepare_spec_define_slice(
         HostFixtureKind::Memset -> "",
         HostFixtureKind::RetainedNativeImage -> "",
         HostFixtureKind::Unknown -> ""
-    }
-}
-
-public machine push_prepare_spec_define(
-    arena: |legacy_page_arena|::PageArena,
-    kind: HostFixtureKind
-) -> |legacy_page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let define_slice: @[u8] = prepare_spec_define_slice(kind);
-    transition define_slice.length == 0u64 {
-        true -> |legacy_page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-        false -> |legacy_page_arena|::arena_push_slice(move arena, define_slice)
     }
 }
 
@@ -261,16 +220,6 @@ public machine strip_windows_verbatim_prefix_buffer(
     move stripped
 }
 
-public machine strip_windows_verbatim_prefix_arena(
-    path: @[u8]
-) -> |legacy_page_arena|::ArenaOpenOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    |samples_runtime|::buffer_into_arena_open(strip_windows_verbatim_prefix_buffer(path))
-}
-
 public machine file_sha256_hex_buffer(
     path: @[u8]
 ) -> |samples_runtime|::BufferLookup
@@ -291,43 +240,17 @@ public machine file_sha256_hex_buffer(
     move outcome
 }
 
-public machine file_sha256_hex_arena(
-    path: @[u8]
-) -> |legacy_page_arena|::ArenaOpenOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let outcome: |legacy_page_arena|::ArenaOpenOutcome = match blocks? file_sha256_hex_buffer(path) {
-        |samples_runtime|::BufferLookup::Missing -> |legacy_page_arena|::ArenaOpenOutcome::Failed,
-        |samples_runtime|::BufferLookup::Found { value } -> |samples_runtime|::buffer_into_arena_open(move value)
-    };
-    move outcome
-}
-
 machine wrap_library_outcome(
     library_path: @[u8],
     sha256_hex: @[u8]
 ) -> PreparedLibraryOutcome
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
-    let outcome: PreparedLibraryOutcome = match |samples_runtime|::bytes_to_arena_open(library_path) {
-        |legacy_page_arena|::ArenaOpenOutcome::Failed -> PreparedLibraryOutcome::Failed,
-        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena as library_arena } ->
-            match |samples_runtime|::bytes_to_arena_open(sha256_hex) {
-                |legacy_page_arena|::ArenaOpenOutcome::Failed -> {
-                    |legacy_page_arena|::arena_close(move library_arena);
-                    PreparedLibraryOutcome::Failed
-                },
-                |legacy_page_arena|::ArenaOpenOutcome::Ready { arena as sha_arena } ->
-                    PreparedLibraryOutcome::Ready { library_path: move library_arena, sha256_hex: move sha_arena }
-            }
-    };
-    move outcome
+    PreparedLibraryOutcome::Ready {
+        library_path: |byte_buffer|::buffer_from_bytes(library_path),
+        sha256_hex: |byte_buffer|::buffer_from_bytes(sha256_hex)
+    }
 }
 
 public machine verify_prepared_fixture(
@@ -339,10 +262,10 @@ public machine verify_prepared_fixture(
     crashes? Trap
     crashes? Abort
 {
-    let host_slice: @[u8] = |samples_runtime|::arena_bytes(@fixture.host_binary);
-    let expected_host_sha: @[u8] = |samples_runtime|::arena_bytes(@fixture.host_sha256);
+    let host_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@fixture.host_binary);
+    let expected_host_sha: @[u8] = |byte_buffer|::buffer_as_bytes(@fixture.host_sha256);
     let host_ok: bool8 = host_slice.length > 0u64 && blocks? file_matches_sha256(host_slice, expected_host_sha);
-    let library_count: u64 = |legacy_page_arena|::text_list_count(@fixture.library_paths);
+    let library_count: u64 = |text_list|::text_list_count(@fixture.library_paths);
     transition !host_ok {
         true -> false,
         false -> blocks? verify_libraries(fixture, 0u64, library_count)
@@ -383,8 +306,8 @@ public machine verify_prepared_fixture(
         let matched: bool8 = match at_end {
             true -> true,
             false -> {
-                let library_path: @[u8] = |samples_runtime|::legacy_list_item(@fixture.library_paths, position);
-                let expected_sha: @[u8] = |samples_runtime|::legacy_list_item(@fixture.library_sha256s, position);
+                let library_path: @[u8] = |text_list|::text_list_at(@fixture.library_paths, position);
+                let expected_sha: @[u8] = |text_list|::text_list_at(@fixture.library_sha256s, position);
                 blocks? file_matches_sha256(library_path, expected_sha)
             }
         };
@@ -405,7 +328,7 @@ public machine build_spec_fixture_prepare(
     library_root: @[u8],
     out_build_dir: @[u8],
     is_windows: bool8
-) -> |legacy_page_arena|::ArenaOpenOutcome
+) -> |host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -435,8 +358,8 @@ public machine build_spec_fixture_prepare(
     |text_list|::text_list_release(move environment);
     let succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
     |samples_runtime|::process_outcome_release(move captured);
-    let outcome: |legacy_page_arena|::ArenaOpenOutcome = match !succeeded {
-        true -> |legacy_page_arena|::ArenaOpenOutcome::Failed,
+    let outcome: |host_io|::BufferLookup = match !succeeded {
+        true -> |host_io|::BufferLookup::Missing,
         false -> {
             let binary_name: @[u8] = match is_windows {
                 true -> "spec_fixture_prepare.exe",
@@ -445,10 +368,10 @@ public machine build_spec_fixture_prepare(
             let candidate_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(out_build_dir, binary_name);
             let exists: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@candidate_path));
             match exists {
-                true -> |samples_runtime|::buffer_into_arena_open(move candidate_path),
+                true -> |host_io|::BufferLookup::Found { value: move candidate_path },
                 false -> {
                     |byte_buffer|::buffer_release(move candidate_path);
-                    |legacy_page_arena|::ArenaOpenOutcome::Failed
+                    |host_io|::BufferLookup::Missing
                 }
             }
         }
@@ -458,7 +381,7 @@ public machine build_spec_fixture_prepare(
 
 public machine resolve_c_compiler(
     is_windows: bool8
-) -> |legacy_page_arena|::ArenaOpenOutcome
+) -> |host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
@@ -480,11 +403,10 @@ public machine resolve_c_compiler(
             move picked
         }
     };
-    let outcome: |legacy_page_arena|::ArenaOpenOutcome = match move resolved {
-        |samples_runtime|::BufferLookup::Missing -> |legacy_page_arena|::ArenaOpenOutcome::Failed,
-        |samples_runtime|::BufferLookup::Found { value } -> |samples_runtime|::buffer_into_arena_open(move value)
-    };
-    move outcome
+    transition move resolved {
+        |samples_runtime|::BufferLookup::Missing -> |host_io|::BufferLookup::Missing,
+        |samples_runtime|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value }
+    }
 
     machine resolve_candidate(
         candidate: @[u8],
@@ -978,7 +900,7 @@ public machine run_prepare_fixture(
                         prepared_library_failed()
                     },
                     |samples_runtime|::BufferLookup::Found { value as directory_canonical } -> {
-                        let same_parent: bool8 = |legacy_host_io|::path_has_parent_dir(
+                        let same_parent: bool8 = |host_io|::path_has_parent_dir(
                             |byte_buffer|::buffer_as_bytes(@library_canonical),
                             |byte_buffer|::buffer_as_bytes(@directory_canonical)
                         );
@@ -1011,7 +933,7 @@ public machine append_loader_env(
     crashes? Trap
     crashes? Abort
 {
-    let library_count: u64 = |legacy_page_arena|::text_list_count(@fixture.library_paths);
+    let library_count: u64 = |text_list|::text_list_count(@fixture.library_paths);
     match library_count == 0u64 {
         true -> {},
         false -> {
@@ -1045,7 +967,7 @@ public machine append_loader_env(
 
     machine append_parent_directories(
         destination: @mutable |byte_buffer|::ByteBuffer,
-        library_paths: @|legacy_page_arena|::TextList,
+        library_paths: @|text_list|::TextList,
         position: u64,
         total: u64,
         separator_byte: u8
@@ -1062,7 +984,7 @@ public machine append_loader_env(
                     true -> |byte_buffer|::buffer_append_byte(destination, separator_byte),
                     false -> {}
                 };
-                let full_path: @[u8] = |samples_runtime|::legacy_list_item(library_paths, position);
+                let full_path: @[u8] = |text_list|::text_list_at(library_paths, position);
                 let slash: u64 = find_last_slash(full_path, full_path.length);
                 match slash < full_path.length {
                     true -> |byte_buffer|::buffer_append_bytes(destination, @full_path[0..slash]),

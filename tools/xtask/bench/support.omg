@@ -2601,7 +2601,7 @@ public machine run_text_list_captured(
 ) -> |shared_process|::CommandResult
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort
 {
@@ -2634,7 +2634,7 @@ public machine run_text_list_captured(
         requires arg_count <= 127u64, env_count <= 64u64
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort
     {
@@ -2653,7 +2653,7 @@ public machine run_text_list_captured_timed(
 ) -> TimedCommandResult
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort
 {
@@ -2728,7 +2728,7 @@ public machine run_text_list_inherited(
 ) -> InheritRunOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch
+    reaches |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
@@ -2743,7 +2743,7 @@ public machine run_text_list_inherited(
     ) -> InheritRunOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch
+        reaches |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
     {
         let outcome: InheritRunOutcome = match move spawned {
             |console_process|::SpawnOutcome::Error { kind } -> InheritRunOutcome::SpawnFailed { kind: kind },
@@ -2776,7 +2776,7 @@ public machine run_text_list_inherited(
         requires arg_count <= 127u64, env_count <= 64u64
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch
+        reaches |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
     {
         let arg_slots: [@[u8]; 128] = build_views_128(arguments);
         let env_slots: [@[u8]; 64] = build_views_64(environment);

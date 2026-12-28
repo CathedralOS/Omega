@@ -8,9 +8,6 @@ use darwin_exit.omg;
 use discovery.omg;
 use file_outputs.omg;
 use foreign_fixture.omg;
-use foundation/host_io.omg as legacy_host_io;
-use foundation/page_arena.omg as legacy_page_arena;
-use foundation/repository.omg as legacy_repository;
 use hosted.omg;
 use native_report.omg;
 use process_exit.omg;
@@ -28,6 +25,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/sha256.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -61,14 +59,7 @@ public data CliCommand [copy] {
     case RunSaved;
 }
 
-// External compatibility outcome (imported by `tools/xtask/qualify/optimizer.omg`).
-public data SampleOutcome {
-    case AllocationFailed;
-    case Failed(message: |legacy_page_arena|::PageArena);
-    case Ready(state: |legacy_page_arena|::PageArena);
-}
-
-// Abort-on-OOM internal outcome backed by `{xtask_shared}/byte_buffer.omg`.
+// Outcome backed by `{xtask_shared}/byte_buffer.omg`.
 public data SharedSampleOutcome {
     case Failed(message: |byte_buffer|::ByteBuffer);
     case Ready(state: |byte_buffer|::ByteBuffer);
@@ -205,20 +196,6 @@ data ManifestScanState [copy] {
 }
 
 // --- Public lifecycle helpers ---
-
-public machine sample_outcome_close(
-    outcome: SampleOutcome
-)
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition move outcome {
-        SampleOutcome::AllocationFailed -> {},
-        SampleOutcome::Failed { message } -> |legacy_page_arena|::arena_close(move message),
-        SampleOutcome::Ready { state } -> |legacy_page_arena|::arena_close(move state)
-    }
-}
 
 public machine shared_sample_outcome_release(
     outcome: SharedSampleOutcome
@@ -452,62 +429,29 @@ machine resolve_exact_host_target_buffer(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |byte_buffer|::ByteBuffer = match blocks? |legacy_repository|::detect_host_target_exact() {
-        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-            let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|samples_runtime|::arena_bytes(@arena));
-            |legacy_page_arena|::arena_close(move arena);
-            move copied
-        },
-        |legacy_page_arena|::ArenaOpenOutcome::Failed ->
-            match |legacy_repository|::detect_host_target() {
-                |legacy_repository|::HostTarget::LinuxX86_64 -> |byte_buffer|::buffer_from_bytes("linux_x86_64"),
-                |legacy_repository|::HostTarget::LinuxArm64 -> |byte_buffer|::buffer_from_bytes("linux_arm64"),
-                |legacy_repository|::HostTarget::MacOsArm64 -> |byte_buffer|::buffer_from_bytes("macos_arm64"),
-                |legacy_repository|::HostTarget::MacOsX86_64 -> |byte_buffer|::buffer_from_bytes("macos_x86_64"),
-                |legacy_repository|::HostTarget::WindowsX86_64 -> |byte_buffer|::buffer_from_bytes("windows_x86_64"),
-                |legacy_repository|::HostTarget::WindowsArm64 -> |byte_buffer|::buffer_from_bytes("windows_arm64")
-            }
-    };
-    move outcome
+    let exact: |host_io|::BufferLookup = blocks? |process|::detect_host_target_exact();
+    let fallback_name: @[u8] = |process|::host_target_name(|process|::detect_host_target());
+    transition move exact {
+        |host_io|::BufferLookup::Found { value } -> move value,
+        |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_from_bytes(fallback_name)
+    }
 }
 
 machine create_empty_prepared_fixture(
 ) -> |foreign_fixture|::PreparedFixture
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
-    let host_binary: |legacy_page_arena|::PageArena = open_empty_legacy_arena_or_abort();
-    let host_sha256: |legacy_page_arena|::PageArena = open_empty_legacy_arena_or_abort();
-    let empty_shared: |text_list|::TextList = |text_list|::text_list_create();
-    let library_paths: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@empty_shared);
-    let library_sha256s: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@empty_shared);
-    |text_list|::text_list_release(move empty_shared);
     |foreign_fixture|::PreparedFixture {
         active: false,
-        host_binary: move host_binary,
-        host_sha256: move host_sha256,
-        library_paths: move library_paths,
-        library_sha256s: move library_sha256s,
+        host_binary: |byte_buffer|::buffer_create(64u64),
+        host_sha256: |byte_buffer|::buffer_create(64u64),
+        library_paths: |text_list|::text_list_create(),
+        library_sha256s: |text_list|::text_list_create(),
         allows_memset: false,
         allows_host_audio: false,
         retained_native_image: false,
         scratch_filesystem: false
-    }
-
-    machine open_empty_legacy_arena_or_abort(
-    ) -> |legacy_page_arena|::PageArena
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let opened: |legacy_page_arena|::ArenaOpenOutcome = |legacy_page_arena|::open_arena(64u64);
-        transition move opened {
-            |legacy_page_arena|::ArenaOpenOutcome::Failed -> {
-                crash Abort;
-            },
-            |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> move arena
-        }
     }
 }
 
@@ -2990,106 +2934,6 @@ public machine verify_single_sample_shared(
     }
 }
 
-// External compatibility entrypoint imported by `tools/xtask/qualify/optimizer.omg`.
-public machine verify_single_sample_full(
-    omega_bin: @[u8],
-    peer_bin: @[u8],
-    observer_bin: @[u8],
-    library_root: @[u8],
-    worker_threads: u64,
-    repo_root: @[u8],
-    sample_directory: @[u8],
-    relative_path: @[u8],
-    role: @[u8],
-    entry_name: @[u8],
-    has_build: bool8,
-    has_manifest: bool8,
-    has_fixture: bool8,
-    fixture_reference: @|foreign_fixture|::PreparedFixture,
-    target_name: @[u8],
-    gate_mode: GateMode,
-    evidence_directory: @[u8]
-) -> SampleOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    let shared_outcome: SharedSampleOutcome = blocks? verify_single_sample_shared(
-        omega_bin,
-        peer_bin,
-        observer_bin,
-        library_root,
-        worker_threads,
-        repo_root,
-        sample_directory,
-        relative_path,
-        role,
-        entry_name,
-        has_build,
-        has_manifest,
-        has_fixture,
-        fixture_reference,
-        target_name,
-        gate_mode,
-        evidence_directory
-    );
-    let legacy_outcome: SampleOutcome = match move shared_outcome {
-        SharedSampleOutcome::Failed { message } ->
-            match |samples_runtime|::buffer_into_arena_open(move message) {
-                |legacy_page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
-                |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> SampleOutcome::Failed { message: move arena }
-            },
-        SharedSampleOutcome::Ready { state } ->
-            match |samples_runtime|::buffer_into_arena_open(move state) {
-                |legacy_page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
-                |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> SampleOutcome::Ready { state: move arena }
-            }
-    };
-    move legacy_outcome
-}
-
-public machine verify_single_sample(
-    omega_bin: @[u8],
-    library_root: @[u8],
-    sample_directory: @[u8],
-    relative_path: @[u8],
-    role: @[u8],
-    target_name: @[u8],
-    gate_mode: GateMode,
-    evidence_directory: @[u8]
-) -> SampleOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    let empty_fixture: |foreign_fixture|::PreparedFixture = create_empty_prepared_fixture();
-    let sample_outcome: SampleOutcome = blocks? verify_single_sample_full(
-        omega_bin,
-        "",
-        omega_bin,
-        library_root,
-        1u64,
-        ".",
-        sample_directory,
-        relative_path,
-        role,
-        "main.omg",
-        false,
-        false,
-        false,
-        @empty_fixture,
-        target_name,
-        gate_mode,
-        evidence_directory
-    );
-    |foreign_fixture|::prepared_fixture_close(move empty_fixture);
-    move sample_outcome
-}
-
 // --- Phase orchestration ---
 
 machine run_verified_sample_in_evidence(
@@ -3844,7 +3688,7 @@ machine run_plain_check_with_peer(
 ) -> SharedSampleOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -3897,7 +3741,7 @@ machine run_plain_check(
 ) -> SharedSampleOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -3916,7 +3760,7 @@ machine run_plain_check_verdict(
 ) -> CheckVerdictOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -4014,7 +3858,7 @@ machine build_no_oracle_native(
 ) -> SharedSampleOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -4100,7 +3944,7 @@ machine verify_negative_or_incomplete(
 ) -> SharedSampleOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -4151,7 +3995,7 @@ machine verify_negative_single_verdict(
 ) -> CheckVerdictOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -4528,7 +4372,7 @@ machine settle_review(
     ) -> |samples_runtime|::ProcessOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -4904,7 +4748,7 @@ machine check_native_rejection_match(
 ) -> SharedSampleOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -5051,7 +4895,7 @@ machine capture_saved_command(
 ) -> |samples_runtime|::ProcessOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -5402,7 +5246,7 @@ machine verify_saved_psi_inspection(
     ) -> |samples_runtime|::ProcessOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -5428,7 +5272,7 @@ machine verify_saved_psi_inspection(
     ) -> bool8
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -5713,7 +5557,7 @@ machine verify_saved_psi_inspection(
     ) -> SharedSampleOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -5792,18 +5636,18 @@ machine verify_saved_psi_inspection(
 // --- Foreign fixture helpers ---
 
 machine join_library_names_buffer(
-    paths: @|legacy_page_arena|::TextList,
+    paths: @|text_list|::TextList,
     separator: u8
 ) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
     mutable output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(256u64);
-    loop_names(paths, 0u64, |legacy_page_arena|::text_list_count(paths), separator, @mutable output);
+    loop_names(paths, 0u64, |text_list|::text_list_count(paths), separator, @mutable output);
     move output
 
     machine loop_names(
-        paths: @|legacy_page_arena|::TextList,
+        paths: @|text_list|::TextList,
         position: u64,
         total: u64,
         separator: u8,
@@ -5817,7 +5661,7 @@ machine join_library_names_buffer(
         match position >= total {
             true -> {},
             false -> {
-                let path_slice: @[u8] = |samples_runtime|::legacy_list_item(paths, position);
+                let path_slice: @[u8] = |text_list|::text_list_at(paths, position);
                 let forward_separator: u64 = |byte_buffer|::rfind_byte(path_slice, 47u8);
                 let backslash_separator: u64 = |byte_buffer|::rfind_byte(path_slice, 92u8);
                 let separator_offset: u64 = match forward_separator < path_slice.length && backslash_separator < path_slice.length {
@@ -6780,7 +6624,7 @@ machine compare_native_and_psi(
                     },
                     |samples_runtime|::BufferLookup::Found { value as canonical_artifact } -> {
                         let artifact_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@canonical_artifact);
-                        let valid_location: bool8 = blocks? |host_io|::path_is_file(artifact_slice) && |legacy_host_io|::path_is_inside_directory(
+                        let valid_location: bool8 = blocks? |host_io|::path_is_file(artifact_slice) && |host_io|::path_is_inside_directory(
                             artifact_slice,
                             |byte_buffer|::buffer_as_bytes(@canonical_build_dir)
                         );
@@ -7348,7 +7192,7 @@ machine compare_native_and_psi(
                                 create_observation_record(true, "test host does not implement the selected run options"),
                             FixturePsiArgvOutcome::Ready { list as argv } -> {
                                 let executable_buffer: |byte_buffer|::ByteBuffer = match has_fixture {
-                                    true -> |byte_buffer|::buffer_from_bytes(|samples_runtime|::arena_bytes(@fixture_reference.host_binary)),
+                                    true -> |byte_buffer|::buffer_from_bytes(|byte_buffer|::buffer_as_bytes(@fixture_reference.host_binary)),
                                     false -> |byte_buffer|::buffer_from_bytes(compiler_bin)
                                 };
                                 let run_capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
@@ -8546,14 +8390,12 @@ public machine verify_fixture_host_fail_closed_paths(
 
     let base_fixture: |foreign_fixture|::PreparedFixture = create_empty_prepared_fixture();
     let lib_paths_shared: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "/tmp/libfixture.so");
-    let lib_paths_legacy: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@lib_paths_shared);
-    |text_list|::text_list_release(move lib_paths_shared);
-    |legacy_page_arena|::text_list_close(move base_fixture.library_paths);
+    |text_list|::text_list_release(move base_fixture.library_paths);
     let prepared_fixture: |foreign_fixture|::PreparedFixture = |foreign_fixture|::PreparedFixture {
         active: true,
         host_binary: move base_fixture.host_binary,
         host_sha256: move base_fixture.host_sha256,
-        library_paths: move lib_paths_legacy,
+        library_paths: move lib_paths_shared,
         library_sha256s: move base_fixture.library_sha256s,
         allows_memset: false,
         allows_host_audio: false,

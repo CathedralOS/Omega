@@ -3,7 +3,6 @@ use cache.omg;
 use darwin_exit.omg;
 use discovery.omg;
 use file_outputs.omg;
-use foundation/tests.omg as foundation_tests;
 use hosted.omg;
 use native_report.omg;
 use process_exit.omg;
@@ -25,17 +24,6 @@ public trait SampleGateTests {
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort;
-}
-
-public machine test_foundation_self_checks()
-    satisfies SampleGateTests::run
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let foundation_passed: bool8 = |foundation_tests|::run_native_self_checks();
-    assert_true(foundation_passed);
 }
 
 public machine test_file_outputs_safety()

@@ -29,7 +29,7 @@ machine build(
         Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
     ];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../tools/xtask/samples" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../tools/xtask/shared" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi" }), @services[8..9]);
     _ = |dependency|::add(

@@ -6,9 +6,7 @@ use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/page_arena.omg as legacy_arena;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
@@ -151,78 +149,6 @@ machine emit_vm_usage_stderr()
     reaches |process_authority|::StandardError
 {
     |stderr|::ErrorConsole::write_line(vm_usage_text());
-}
-
-// --- Boundary conversion from legacy `{xtask_samples}/foundation/page_arena::TextList` ---
-
-machine convert_legacy_arguments(
-    legacy_arguments: @|legacy_arena|::TextList
-) -> |text_list|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let offset_full: @[u8] = |pages|::as_slice::<u8>(@legacy_arguments.offsets.run);
-    let offset_used: u64 = |byte_buffer|::min_u64(legacy_arguments.offsets.used_bytes, offset_full.length);
-    let offset_table: @[u8] = @offset_full[0..offset_used];
-    let payload_full: @[u8] = |pages|::as_slice::<u8>(@legacy_arguments.payload.run);
-    let payload_used: u64 = |byte_buffer|::min_u64(legacy_arguments.payload.used_bytes, payload_full.length);
-    let payload_table: @[u8] = @payload_full[0..payload_used];
-    mutable converted: |text_list|::TextList = |text_list|::text_list_create();
-    step_copy_legacy(offset_table, payload_table, 0u64, legacy_arguments.entry_count, @mutable converted);
-    move converted
-
-    machine read_u64_le_at(
-        bytes: @[u8],
-        byte_offset: u64
-    ) -> u64
-        requires bytes.length >= 8u64 && byte_offset <= bytes.length - 8u64
-        reaches none
-    {
-        (bytes[byte_offset] as u64) | ((bytes[byte_offset + 1u64] as u64) << 8u64) | ((bytes[byte_offset + 2u64] as u64) << 16u64) | ((bytes[byte_offset + 3u64] as u64) << 24u64) | ((bytes[byte_offset + 4u64] as u64) << 32u64) | ((bytes[byte_offset + 5u64] as u64) << 40u64) | ((bytes[byte_offset + 6u64] as u64) << 48u64) | ((bytes[byte_offset + 7u64] as u64) << 56u64)
-    }
-
-    machine step_copy_legacy(
-        offset_table: @[u8],
-        payload_table: @[u8],
-        record_offset: u64,
-        remaining: u64,
-        destination: @mutable |text_list|::TextList
-    )
-        requires record_offset <= offset_table.length
-        terminates by remaining
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        match remaining > 0u64 {
-            false -> {},
-            true ->
-                match offset_table.length >= 16u64 {
-                    false -> {},
-                    true ->
-                        match record_offset <= offset_table.length - 16u64 {
-                            false -> {},
-                            true -> {
-                                let start_offset: u64 = read_u64_le_at(offset_table, record_offset);
-                                let item_length: u64 = read_u64_le_at(offset_table, record_offset + 8u64);
-                                match start_offset <= payload_table.length {
-                                    false -> |text_list|::text_list_append(destination, ""),
-                                    true ->
-                                        match item_length <= payload_table.length - start_offset {
-                                            true -> |text_list|::text_list_append(destination, @payload_table[start_offset..(start_offset + item_length)]),
-                                            false -> |text_list|::text_list_append(destination, "")
-                                        }
-                                };
-                            }
-                        }
-                }
-        };
-        transition {
-            remaining == 0u64 -> {},
-            offset_table.length < 16u64 -> {},
-            record_offset > offset_table.length - 16u64 -> {},
-            _ -> step_copy_legacy(offset_table, payload_table, record_offset + 16u64, remaining - 1u64, destination)
-        }
-    }
 }
 
 // --- Top-level `xtask vm` CLI argument parser ---
@@ -840,7 +766,7 @@ public machine build_command_job_body(
 // --- Top-level CLI entry point (`tools/xtask/main.omg` boundary) ---
 
 public machine run_vm_cli(
-    arguments: @|legacy_arena|::TextList
+    arguments: @|text_list|::TextList
 ) -> i32
     blocks?
     terminates?
@@ -848,9 +774,7 @@ public machine run_vm_cli(
     crashes? Trap
     crashes? Abort
 {
-    let shared_arguments: |text_list|::TextList = convert_legacy_arguments(arguments);
-    let parsed: VmParseOutcome = parse_vm_arguments(@shared_arguments);
-    |text_list|::text_list_release(move shared_arguments);
+    let parsed: VmParseOutcome = parse_vm_arguments(arguments);
     let exit_code: i32 = match parsed.ok {
         false -> {
             emit_vm_usage_stderr();

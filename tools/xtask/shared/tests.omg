@@ -8,9 +8,11 @@ use byte_buffer.omg;
 use host_io.omg;
 use json_codec.omg;
 use optimization_inventory.omg;
+use process.omg;
 use sha256.omg;
 use text_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait SharedPureTests {
@@ -334,4 +336,152 @@ public machine test_host_io_roundtrip_and_recursive_walk()
     require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@omega_files, 0u64), "walk_root/alpha.omg"));
     require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@omega_files, 1u64), "walk_root/sub/nested/beta.omg"));
     |text_list|::text_list_release(move omega_files);
+}
+
+public machine test_path_prefixes_containment_and_uname_classification()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_true(|host_io|::absolute_root_prefix_length("/usr/bin/git") == 1u64);
+    require_true(|host_io|::absolute_root_prefix_length("C:\\Windows\\System32") == 3u64);
+    require_true(|host_io|::absolute_root_prefix_length("D:/work/omega") == 3u64);
+    require_true(|host_io|::absolute_root_prefix_length("\\\\?\\C:\\repo") == 7u64);
+    require_true(|host_io|::absolute_root_prefix_length("\\\\server\\share\\dir") == 14u64);
+    require_true(|host_io|::absolute_root_prefix_length("\\\\?\\UNC\\server\\share\\dir") == 20u64);
+    require_true(|host_io|::absolute_root_prefix_length("relative/path") == 0u64);
+    require_true(|host_io|::is_absolute_prefix("/tmp/omega"));
+    require_true(!|host_io|::is_absolute_prefix("tools/xtask"));
+
+    require_true(|host_io|::path_has_parent_dir("/repo/samples/a.omg", "/repo/samples"));
+    require_true(!|host_io|::path_has_parent_dir("/repo/samples/a.omg", "/repo"));
+    require_true(!|host_io|::path_has_parent_dir("bare.omg", ""));
+
+    require_true(|host_io|::path_is_inside_directory("/repo/samples/a.omg", "/repo/samples"));
+    require_true(|host_io|::path_is_inside_directory("/repo/samples/a.omg", "/repo/samples/"));
+    require_true(!|host_io|::path_is_inside_directory("/repo/samples_extra/a.omg", "/repo/samples"));
+    require_true(!|host_io|::path_is_inside_directory("/repo/samples", "/repo/samples"));
+
+    require_true(!|process|::has_path_separator("git"));
+    require_true(|process|::has_path_separator("./git"));
+    require_true(|process|::has_path_separator("dir\\git.exe"));
+
+    require_true(|byte_buffer|::bytes_equal(|process|::host_target_name(|process|::HostTarget::LinuxX86_64), "linux_x86_64"));
+    require_true(|byte_buffer|::bytes_equal(|process|::host_target_name(|process|::HostTarget::MacOsArm64), "macos_arm64"));
+    require_true(|process|::host_target_is_windows(|process|::HostTarget::WindowsX86_64));
+    require_true(!|process|::host_target_is_windows(|process|::HostTarget::LinuxArm64));
+
+    let linux_x64: bool8 = match |process|::classify_uname_output(true, 0u32, false, false, "Linux x86_64\n") {
+        |process|::UnameClassifyOutcome::Resolved { target } ->
+            match target {
+                |process|::HostTarget::LinuxX86_64 -> true,
+                _ -> false
+            },
+        |process|::UnameClassifyOutcome::Fallback -> false
+    };
+    let darwin_arm: bool8 = match |process|::classify_uname_output(true, 0u32, false, false, "Darwin arm64\n") {
+        |process|::UnameClassifyOutcome::Resolved { target } ->
+            match target {
+                |process|::HostTarget::MacOsArm64 -> true,
+                _ -> false
+            },
+        |process|::UnameClassifyOutcome::Fallback -> false
+    };
+    let failed_uname: bool8 = match |process|::classify_uname_output(true, 1u32, false, false, "Linux x86_64\n") {
+        |process|::UnameClassifyOutcome::Fallback -> true,
+        |process|::UnameClassifyOutcome::Resolved { target as _ } -> false
+    };
+    require_true(linux_x64 && darwin_arm && failed_uname);
+}
+
+public machine test_exclusive_create_symlink_stat_and_path_list_lookup()
+    satisfies SharedHostTests::run
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    require_true(blocks? |host_io|::ensure_directory("path_probe/win_a"));
+    require_true(blocks? |host_io|::ensure_directory("path_probe/win_b"));
+    require_true(blocks? |host_io|::ensure_directory("path_probe/posix_bin"));
+
+    require_true(blocks? |host_io|::create_new_file_exact("path_probe/win_a/demo.cmd", "@echo ok\r\n"));
+    require_true(!blocks? |host_io|::create_new_file_exact("path_probe/win_a/demo.cmd", "duplicate"));
+    require_true(blocks? |host_io|::create_new_file_exact("path_probe/win_b/tool.exe", "MZ"));
+    require_true(blocks? |host_io|::create_new_file_exact("path_probe/posix_bin/plain_tool", "#!/bin/sh\n"));
+
+    let stat_ok: bool8 = match blocks? |host_io|::symlink_stat("path_probe/win_b/tool.exe") {
+        |host_io|::FileStatInfo::Ok { kind, byte_count } ->
+            match kind {
+                |filesystem|::FileKind::File -> byte_count == 2u64,
+                _ -> false
+            },
+        |host_io|::FileStatInfo::Missing -> false,
+        |host_io|::FileStatInfo::Error { kind as _ } -> false
+    };
+    let stat_missing: bool8 = match blocks? |host_io|::symlink_stat("path_probe/absent_entry") {
+        |host_io|::FileStatInfo::Missing -> true,
+        |host_io|::FileStatInfo::Ok { kind as _, byte_count as _ } -> false,
+        |host_io|::FileStatInfo::Error { kind as _ } -> false
+    };
+    let canonical_ok: bool8 = match blocks? |host_io|::canonicalize_path(".") {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
+            let non_empty: bool8 = !|byte_buffer|::buffer_is_empty(@value);
+            |byte_buffer|::buffer_release(move value);
+            non_empty
+        }
+    };
+    require_true(stat_ok && stat_missing && canonical_ok);
+
+    let win_path: @[u8] = ";\"path_probe/win_a\";;path_probe/win_b;";
+    let win_demo_ok: bool8 = match blocks? |process|::resolve_tool_in_path_list("demo", win_path, ".EXE;.CMD;.cmd", true) {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "path_probe/win_a/demo.cmd");
+            |byte_buffer|::buffer_release(move value);
+            matched
+        }
+    };
+    let win_tool_ok: bool8 = match blocks? |process|::resolve_tool_in_path_list("tool", win_path, ".exe;.cmd", true) {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "path_probe/win_b/tool.exe");
+            |byte_buffer|::buffer_release(move value);
+            matched
+        }
+    };
+    let win_explicit_ext_ok: bool8 = match blocks? |process|::resolve_tool_in_path_list("tool.exe", win_path, ".exe;.cmd", true) {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "path_probe/win_b/tool.exe");
+            |byte_buffer|::buffer_release(move value);
+            matched
+        }
+    };
+    let win_missing_ok: bool8 = match blocks? |process|::resolve_tool_in_path_list("missing_tool", win_path, ".exe;.cmd", true) {
+        |host_io|::BufferLookup::Missing -> true,
+        |host_io|::BufferLookup::Found { value } -> {
+            |byte_buffer|::buffer_release(move value);
+            false
+        }
+    };
+    let posix_non_exec_rejected: bool8 = match blocks? |process|::resolve_tool_in_path_list("plain_tool", ":path_probe/posix_bin:", "", false) {
+        |host_io|::BufferLookup::Missing -> true,
+        |host_io|::BufferLookup::Found { value } -> {
+            |byte_buffer|::buffer_release(move value);
+            false
+        }
+    };
+    let posix_missing_ok: bool8 = match blocks? |process|::resolve_tool_in_path_list("absent_tool", "path_probe/posix_bin:path_probe/win_a", "", false) {
+        |host_io|::BufferLookup::Missing -> true,
+        |host_io|::BufferLookup::Found { value } -> {
+            |byte_buffer|::buffer_release(move value);
+            false
+        }
+    };
+    require_true(win_demo_ok && win_tool_ok && win_explicit_ext_ok && win_missing_ok && posix_non_exec_rejected && posix_missing_ok);
 }

@@ -1,5 +1,4 @@
 use darwin_exit.omg;
-use foundation/host_io.omg as legacy_host_io;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
@@ -398,7 +397,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match blocks? |legacy_host_io|::create_new_file_exact(record_path, "") {
+        let outcome: bool8 = match blocks? |host_io|::create_new_file_exact(record_path, "") {
             false -> false,
             true -> blocks? run_observed_child(executable_path, record_path)
         };

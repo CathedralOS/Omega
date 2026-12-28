@@ -9,15 +9,11 @@ use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg as legacy_byte_text;
-use {xtask_samples}/foundation/page_arena.omg;
-use {xtask_samples}/foundation/process_runner.omg;
-use {xtask_samples}/foundation/repository.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg as shared_process;
 use {xtask_shared}/sha256.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -677,204 +673,17 @@ public machine write_process_logs(
     json_ok
 }
 
-// --- Centralized abort-on-OOM bridges to `{xtask_samples}/foundation` ---
+// --- Shared process, PATH lookup, and repository discovery helpers ---
 
-public machine copy_page_arena_to_buffer(
-    arena: @|page_arena|::PageArena
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let full_slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-    let used_length: u64 = |byte_buffer|::min_u64(arena.used_bytes, full_slice.length);
-    |byte_buffer|::buffer_from_bytes(@full_slice[0..used_length])
-}
-
-public machine page_arena_to_buffer_and_close(
-    arena: |page_arena|::PageArena
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let copied: |byte_buffer|::ByteBuffer = copy_page_arena_to_buffer(@arena);
-    |page_arena|::arena_close(move arena);
-    move copied
-}
-
-public machine page_arena_open_to_optional(
-    outcome: |page_arena|::ArenaOpenOutcome
+public machine buffer_lookup_to_optional(
+    lookup: |shared_host_io|::BufferLookup
 ) -> OptionalBuffer
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
-    let converted: OptionalBuffer = match move outcome {
-        |page_arena|::ArenaOpenOutcome::Failed -> optional_buffer_missing(),
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> optional_buffer_ok(page_arena_to_buffer_and_close(move arena))
-    };
-    move converted
-}
-
-public machine open_page_arena_or_abort(
-    initial_capacity: u64
-) -> |page_arena|::PageArena
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let opened: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(|byte_buffer|::max_u64(initial_capacity, 1u64));
-    transition move opened {
-        |page_arena|::ArenaOpenOutcome::Failed -> {
-            crash Abort;
-        },
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> move arena
-    }
-}
-
-public machine unwrap_page_arena_grow_or_abort(
-    outcome: |page_arena|::ArenaGrowOutcome
-) -> |page_arena|::PageArena
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let unwrapped: |page_arena|::PageArena = match move outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena } -> {
-            |page_arena|::arena_close(move arena);
-            crash Abort;
-        },
-        |page_arena|::ArenaGrowOutcome::Ready { arena } -> move arena
-    };
-    move unwrapped
-}
-
-public machine bytes_to_page_arena(
-    source_bytes: @[u8]
-) -> |page_arena|::PageArena
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let opened: |page_arena|::PageArena = open_page_arena_or_abort(|byte_buffer|::max_u64(source_bytes.length, 1u64));
-    unwrap_page_arena_grow_or_abort(|page_arena|::arena_push_slice(move opened, source_bytes))
-}
-
-public machine open_page_text_list_or_abort(
-) -> |page_arena|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let opened: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    transition move opened {
-        |page_arena|::TextListOpenOutcome::Failed -> {
-            crash Abort;
-        },
-        |page_arena|::TextListOpenOutcome::Ready { list } -> move list
-    }
-}
-
-public machine push_page_text_list_or_abort(
-    list: |page_arena|::TextList,
-    item: @[u8]
-) -> |page_arena|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let updated: |page_arena|::TextList = match |page_arena|::text_list_push(move list, item) {
-        |page_arena|::TextListOutcome::Failed { list as kept } -> {
-            |page_arena|::text_list_close(move kept);
-            crash Abort;
-        },
-        |page_arena|::TextListOutcome::Ready { list as ready } -> move ready
-    };
-    move updated
-}
-
-public machine legacy_text_list_item_copy(
-    source_list: @|page_arena|::TextList,
-    slot_index: u64
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let backing: @[u8] = |pages|::as_slice::<u8>(@source_list.payload.run);
-    let item_span: |legacy_byte_text|::ByteSpan = |page_arena|::text_list_item_span(source_list, slot_index, backing.length);
-    let safe_end: u64 = |byte_buffer|::min_u64(item_span.end, backing.length);
-    let safe_start: u64 = |byte_buffer|::min_u64(item_span.start, safe_end);
-    |byte_buffer|::buffer_from_bytes(@backing[safe_start..safe_end])
-}
-
-public machine legacy_text_list_to_shared(
-    source_list: @|page_arena|::TextList
-) -> |text_list|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    mutable converted: |text_list|::TextList = |text_list|::text_list_create();
-    copy_legacy_entries(source_list, @mutable converted, 0u64, |page_arena|::text_list_count(source_list));
-    move converted
-
-    machine copy_legacy_entries(
-        source: @|page_arena|::TextList,
-        destination: @mutable |text_list|::TextList,
-        entry_index: u64,
-        total_count: u64
-    )
-        requires entry_index <= total_count
-        terminates by total_count - entry_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        match entry_index >= total_count {
-            true -> {},
-            false -> {
-                let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
-                let item_span: |legacy_byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, entry_index, backing.length);
-                let safe_end: u64 = |byte_buffer|::min_u64(item_span.end, backing.length);
-                let safe_start: u64 = |byte_buffer|::min_u64(item_span.start, safe_end);
-                |text_list|::text_list_append(destination, @backing[safe_start..safe_end]);
-            }
-        };
-        transition entry_index >= total_count {
-            true -> {},
-            false -> copy_legacy_entries(source, destination, entry_index + 1u64, total_count)
-        }
-    }
-}
-
-public machine shared_text_list_to_legacy(
-    source_list: @|text_list|::TextList
-) -> |page_arena|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let empty_legacy: |page_arena|::TextList = open_page_text_list_or_abort();
-    copy_shared_entries(source_list, move empty_legacy, 0u64, |text_list|::text_list_count(source_list))
-
-    machine copy_shared_entries(
-        source: @|text_list|::TextList,
-        accumulated: |page_arena|::TextList,
-        entry_index: u64,
-        total_count: u64
-    ) -> |page_arena|::TextList
-        requires entry_index <= total_count
-        terminates by total_count - entry_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let outcome: |page_arena|::TextList = match entry_index >= total_count {
-            true -> move accumulated,
-            false -> {
-                let pushed: |page_arena|::TextList = push_page_text_list_or_abort(move accumulated, |text_list|::text_list_at(source, entry_index));
-                copy_shared_entries(source, move pushed, entry_index + 1u64, total_count)
-            }
-        };
-        move outcome
+    transition move lookup {
+        |shared_host_io|::BufferLookup::Missing -> optional_buffer_missing(),
+        |shared_host_io|::BufferLookup::Found { value } -> optional_buffer_ok(move value)
     }
 }
 
@@ -887,51 +696,38 @@ public machine run_captured_process(
 ) -> CapturedProcess
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let legacy_arguments: |page_arena|::TextList = shared_text_list_to_legacy(arguments);
-    let legacy_environment: |page_arena|::TextList = shared_text_list_to_legacy(environment);
-    let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+    let capture: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
         executable_path,
-        @legacy_arguments,
+        arguments,
         working_directory,
-        @legacy_environment,
+        environment,
         "",
         wall_timeout_ms,
         0u32
     );
-    |page_arena|::text_list_close(move legacy_arguments);
-    |page_arena|::text_list_close(move legacy_environment);
-    let outcome: CapturedProcess = match move capture {
-        |process_runner|::CommandCapture::Failed { kind as _ } ->
-            CapturedProcess {
-                spawned: false,
-                timed_out: false,
-                exited: false,
-                exit_code: 1u32,
-                stdout_bytes: |byte_buffer|::buffer_create(0u64),
-                stderr_bytes: |byte_buffer|::buffer_create(0u64)
-            },
-        |process_runner|::CommandCapture::Completed { result } -> {
-            let stdout_copy: |byte_buffer|::ByteBuffer = copy_page_arena_to_buffer(@result.stdout_arena);
-            let stderr_copy: |byte_buffer|::ByteBuffer = copy_page_arena_to_buffer(@result.stderr_arena);
-            let timed_out: bool8 = result.timed_out;
-            let exited: bool8 = result.exited;
-            let exit_code: u32 = result.exit_code;
-            |process_runner|::completed_capture_close(move result);
-            CapturedProcess {
-                spawned: true,
-                timed_out: timed_out,
-                exited: exited,
-                exit_code: exit_code,
-                stdout_bytes: move stdout_copy,
-                stderr_bytes: move stderr_copy
-            }
-        }
-    };
-    move outcome
+    let |shared_process|::ProcessCapture {
+        spawned,
+        timed_out,
+        exited,
+        signaled as _,
+        exit_code,
+        signal_number as _,
+        error_kind as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move capture;
+    CapturedProcess {
+        spawned: spawned,
+        timed_out: timed_out,
+        exited: exited,
+        exit_code: exit_code,
+        stdout_bytes: move stdout_bytes,
+        stderr_bytes: move stderr_bytes
+    }
 }
 
 public machine resolve_tool_on_path(
@@ -943,7 +739,7 @@ public machine resolve_tool_on_path(
     crashes? Trap
     crashes? Abort
 {
-    page_arena_open_to_optional(blocks? |repository|::discover_tool_path(tool_name))
+    buffer_lookup_to_optional(blocks? |shared_process|::discover_tool_path(tool_name))
 }
 
 public machine detect_host_target_buffer(
@@ -954,7 +750,7 @@ public machine detect_host_target_buffer(
     crashes? Trap
     crashes? Abort
 {
-    page_arena_open_to_optional(blocks? |repository|::detect_host_target_exact())
+    buffer_lookup_to_optional(blocks? |shared_process|::detect_host_target_exact())
 }
 
 public machine discover_repository_root_buffer(
@@ -965,11 +761,11 @@ public machine discover_repository_root_buffer(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OptionalBuffer = match blocks? |repository|::find_repo_root() {
-        |repository|::RepoRootOutcome::NotFound -> optional_buffer_missing(),
-        |repository|::RepoRootOutcome::Found { root_path } -> optional_buffer_ok(page_arena_to_buffer_and_close(move root_path))
-    };
-    move outcome
+    let found: |shared_process|::RepoRootOutcome = blocks? |shared_process|::find_repo_root();
+    transition move found {
+        |shared_process|::RepoRootOutcome::NotFound -> optional_buffer_missing(),
+        |shared_process|::RepoRootOutcome::Ok { root_path } -> optional_buffer_ok(move root_path)
+    }
 }
 
 public machine discover_omega_binary_buffer(
@@ -982,86 +778,7 @@ public machine discover_omega_binary_buffer(
     crashes? Trap
     crashes? Abort
 {
-    page_arena_open_to_optional(blocks? |repository|::discover_omega_binary(repository_root, is_windows))
-}
-
-// --- Compatibility shims for unmigrated `tools/xtask/bench/` callers ---
-// Unused within `xtask_qualify`; safe to remove once `xtask_bench` migrates onto `{xtask_shared}`.
-
-public machine push_arena_slice_checked(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    slice: @[u8]
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition move outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_slice(move ready, slice)
-    }
-}
-
-public machine push_arena_u64_checked(
-    outcome: |page_arena|::ArenaGrowOutcome,
-    number_value: u64
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition move outcome {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_u64_decimal(move ready, number_value)
-    }
-}
-
-public machine push_list_step(
-    state: |page_arena|::TextListOutcome,
-    text: @[u8]
-) -> |page_arena|::TextListOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    transition move state {
-        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
-        |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::text_list_push(move ready, text)
-    }
-}
-
-public machine ensure_directory_path(
-    directory_path: @[u8]
-) -> bool8
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
-{
-    blocks? |shared_host_io|::ensure_directory(directory_path)
-}
-
-public machine path_exists_any(
-    candidate_path: @[u8]
-) -> bool8
-    blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery
-{
-    blocks? |shared_host_io|::path_exists(candidate_path)
-}
-
-public machine write_rel_file(
-    base_directory: @[u8],
-    relative_name: @[u8],
-    contents: @|page_arena|::PageArena
-) -> bool8
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let full_slice: @[u8] = |pages|::as_slice::<u8>(@contents.run);
-    let used_length: u64 = |byte_buffer|::min_u64(contents.used_bytes, full_slice.length);
-    blocks? write_relative_file(base_directory, relative_name, @full_slice[0..used_length])
+    buffer_lookup_to_optional(blocks? |shared_process|::discover_omega_binary(repository_root, is_windows))
 }
 
 // --- Deterministic arithmetic fixture generator and report verifier ---
