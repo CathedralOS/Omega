@@ -14,7 +14,7 @@ use {psi_wire_block_wire}/block_wire.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
-machine path_has_fixed_index(
+public machine path_has_fixed_index(
     path: @|projection|::Projection,
     segment_index: u64
 ) -> bool8
@@ -23,7 +23,7 @@ machine path_has_fixed_index(
 {
     transition {
         segment_index >= path.count || segment_index >= path.segments.length -> false,
-        path.segments[segment_index].tag == |declaration|::SEG_FIXED_INDEX -> true,
+        path.segments[segment_index].tag == |declaration|::SEG_FIXED_INDEX || path.segments[segment_index].tag == |declaration|::SEG_RUNTIME_INDEX -> true,
         _ -> path_has_fixed_index(path, segment_index + 1u64)
     }
 }

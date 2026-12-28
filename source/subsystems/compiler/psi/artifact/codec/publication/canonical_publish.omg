@@ -4605,7 +4605,8 @@ machine push_projected_read(
     {
         transition {
             cursor == limit -> false,
-            segments[cursor].tag == |places|::SEG_FIXED_INDEX -> true,
+            segments[cursor].tag == |places|::SEG_FIXED_INDEX || (segments[cursor].tag == |places|::SEG_RUNTIME_INDEX && segments[cursor].u64_a != 0 && segments[cursor].u64_b != 0) ->
+                true,
             _ -> has_fixed_index(segments, cursor + 1u64, limit)
         }
     }
