@@ -1,6 +1,8 @@
 // Provides canonical domain-separated BLAKE3 digest encodings for structural paths, sum layouts, port effects, boundary settlements, ABI placements, relocations, and evidence gaps.
 
 pub(crate) use crate::NormalizedForeignCallbackRelocation;
+use crate::digest_encoder::DomainDigestEncoder;
+use crate::physical::NativePhysicalEvidenceGapSubject;
 use machine_code::{BoundaryExecutionRecord, PortEffectRecord};
 use native_object::{RelocationOrigin, relocation_kind_tag};
 use semantic_vocabulary::{IntegerSign, ScalarType};
@@ -9,56 +11,107 @@ use target_vocabulary::{
     BoundaryRealization, CallSiteOwner, CompilerBuiltinExecution, CompletionClaimSource,
 };
 
-use crate::physical::NativePhysicalEvidenceGapSubject;
+pub(crate) trait DigestLe {
+    fn write_le(self, digest: &mut DomainDigestEncoder);
+}
 
-pub(crate) fn hash_structural_path(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    path: &[terminal_psi::StructuralPathSegment],
-) {
-    digest.u64(path.len() as u64);
-    for segment in path {
-        match segment {
-            terminal_psi::StructuralPathSegment::AllElements => digest.byte(10),
-            terminal_psi::StructuralPathSegment::RepresentationView {
-                structural_type,
-                stored_scalar,
-            } => {
-                digest.byte(8);
-                digest.raw(&structural_type.get().to_le_bytes());
-                digest.byte(u8::from(stored_scalar.is_some()));
-                if let Some(scalar) = stored_scalar {
-                    hash_scalar_type(digest, *scalar);
+macro_rules! impl_digest_le {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl DigestLe for $ty {
+                #[inline]
+                fn write_le(self, digest: &mut DomainDigestEncoder) {
+                    digest.raw(&self.to_le_bytes());
                 }
             }
-            terminal_psi::StructuralPathSegment::Case(case) => {
-                digest.byte(7);
-                digest.raw(&case.get().to_le_bytes());
-            }
-            terminal_psi::StructuralPathSegment::Referent => digest.byte(3),
-            terminal_psi::StructuralPathSegment::FixedRange { start, end } => {
-                digest.byte(4);
-                digest.raw(&start.to_le_bytes());
-                digest.raw(&end.to_le_bytes());
-            }
-            terminal_psi::StructuralPathSegment::Field(identity) => {
-                digest.byte(1);
-                digest.raw(&identity.0.to_le_bytes());
-            }
-            terminal_psi::StructuralPathSegment::FixedIndex(index) => {
-                digest.byte(2);
-                digest.raw(&index.to_le_bytes());
-            }
-            terminal_psi::StructuralPathSegment::RuntimeIndex { index, obligation } => {
-                digest.byte(5);
-                digest.raw(&index.get().to_le_bytes());
-                digest.raw(&obligation.get().to_le_bytes());
+        )*
+    };
+}
+
+impl_digest_le!(u16, u32, u64, i32, i64, u128, i128);
+
+pub(crate) trait DigestEncoderExt {
+    fn le(&mut self, value: impl DigestLe);
+    fn slice<T>(&mut self, items: &[T], hash_item: impl FnMut(&mut DomainDigestEncoder, &T));
+    fn optional<T>(
+        &mut self,
+        value: Option<T>,
+        hash_value: impl FnOnce(&mut DomainDigestEncoder, T),
+    );
+}
+
+impl DigestEncoderExt for DomainDigestEncoder {
+    #[inline]
+    fn le(&mut self, value: impl DigestLe) {
+        value.write_le(self);
+    }
+
+    #[inline]
+    fn slice<T>(&mut self, items: &[T], mut hash_item: impl FnMut(&mut DomainDigestEncoder, &T)) {
+        self.len(items.len());
+        for item in items {
+            hash_item(self, item);
+        }
+    }
+
+    #[inline]
+    fn optional<T>(
+        &mut self,
+        value: Option<T>,
+        hash_value: impl FnOnce(&mut DomainDigestEncoder, T),
+    ) {
+        match value {
+            None => self.byte(0),
+            Some(inner) => {
+                self.byte(1);
+                hash_value(self, inner);
             }
         }
     }
 }
 
+pub(crate) fn hash_structural_path(
+    digest: &mut DomainDigestEncoder,
+    path: &[terminal_psi::StructuralPathSegment],
+) {
+    digest.slice(path, |digest, segment| match segment {
+        terminal_psi::StructuralPathSegment::AllElements => digest.byte(10),
+        terminal_psi::StructuralPathSegment::RepresentationView {
+            structural_type,
+            stored_scalar,
+        } => {
+            digest.byte(8);
+            digest.le(structural_type.get());
+            digest.optional(*stored_scalar, hash_scalar_type);
+        }
+        terminal_psi::StructuralPathSegment::Case(case) => {
+            digest.byte(7);
+            digest.le(case.get());
+        }
+        terminal_psi::StructuralPathSegment::Referent => digest.byte(3),
+        terminal_psi::StructuralPathSegment::FixedRange { start, end } => {
+            digest.byte(4);
+            digest.le(*start);
+            digest.le(*end);
+        }
+        terminal_psi::StructuralPathSegment::Field(identity) => {
+            digest.byte(1);
+            digest.le(identity.0);
+        }
+        terminal_psi::StructuralPathSegment::FixedIndex(index) => {
+            digest.byte(2);
+            digest.le(*index);
+        }
+        terminal_psi::StructuralPathSegment::RuntimeIndex { index, obligation } => {
+            digest.byte(5);
+            digest.le(index.get());
+            digest.le(obligation.get());
+        }
+    });
+}
+
 pub(crate) fn hash_sum_layout(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     layout: &calling_conventions::ConventionalSumLayout,
 ) {
     hash_integer_shape(digest, layout.shape);
@@ -72,49 +125,38 @@ pub(crate) fn hash_sum_layout(
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => 1,
     });
     if let Some(tags) = &layout.case_tag_values {
-        digest.u64(tags.len() as u64);
-        for tag in tags {
-            digest.u64(*tag);
-        }
+        digest.slice(tags, |digest, tag| digest.u64(*tag));
     }
-    digest.raw(&layout.tag_byte_offset.to_le_bytes());
+    digest.le(layout.tag_byte_offset);
     hash_integer_shape(digest, layout.tag_shape);
     hash_packed_fields(digest, &layout.common_fields);
-    digest.raw(&layout.payload_byte_offset.to_le_bytes());
-    digest.u64(layout.cases.len() as u64);
-    for case in &layout.cases {
+    digest.le(layout.payload_byte_offset);
+    digest.slice(&layout.cases, |digest, case| {
         hash_packed_fields(digest, &case.fields);
-    }
+    });
 }
 
 fn hash_packed_fields(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     fields: &[calling_conventions::PackedFieldLayout],
 ) {
-    digest.u64(fields.len() as u64);
-    for field in fields {
-        digest.raw(&field.byte_offset.to_le_bytes());
+    digest.slice(fields, |digest, field| {
+        digest.le(field.byte_offset);
         hash_integer_shape(digest, field.shape);
-    }
+    });
 }
 
-fn hash_integer_shape(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    shape: calling_conventions::ValueShape,
-) {
+fn hash_integer_shape(digest: &mut DomainDigestEncoder, shape: calling_conventions::ValueShape) {
     debug_assert_eq!(shape.class, calling_conventions::ValueClass::Integer);
     digest.byte(1);
-    digest.raw(&shape.byte_size.to_le_bytes());
-    digest.raw(&shape.alignment.to_le_bytes());
+    digest.le(shape.byte_size);
+    digest.le(shape.alignment);
 }
 
-pub(crate) fn hash_port_effect_record(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    effect: &PortEffectRecord,
-) {
-    digest.raw(&effect.psi_operation.get().to_le_bytes());
-    digest.raw(&effect.service.get().to_le_bytes());
-    digest.raw(&effect.port.to_le_bytes());
+pub(crate) fn hash_port_effect_record(digest: &mut DomainDigestEncoder, effect: &PortEffectRecord) {
+    digest.le(effect.psi_operation.get());
+    digest.le(effect.service.get());
+    digest.le(effect.port);
     digest.byte(effect.value);
     digest.len(effect.operation_ordinal);
     digest.len(effect.code_offset);
@@ -122,11 +164,11 @@ pub(crate) fn hash_port_effect_record(
 }
 
 pub(crate) fn hash_boundary_settlement_record(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     settlement: &machine_code::BoundarySettlementRecord,
 ) -> Result<(), &'static str> {
     hash_invocation_site(digest, settlement.invocation_site);
-    digest.raw(&settlement.boundary.get().to_le_bytes());
+    digest.le(settlement.boundary.get());
     match settlement.execution {
         BoundaryExecutionRecord::NativeBinding(native) => {
             digest.byte(3);
@@ -158,29 +200,24 @@ pub(crate) fn hash_boundary_settlement_record(
         }
     }
     hash_boundary_realization(digest, &settlement.realization);
-    digest.len(settlement.scalar_arguments.len());
-    for argument in settlement.scalar_arguments.iter() {
-        digest.raw(&argument.source_value.get().to_le_bytes());
+    digest.slice(&settlement.scalar_arguments, |digest, argument| {
+        digest.le(argument.source_value.get());
         hash_scalar_type(digest, argument.scalar_type);
         hash_integer_value(digest, argument.immediate);
         hash_machine_register(digest, argument.destination);
-    }
-    digest.len(settlement.runtime_scalar_arguments.len());
-    for argument in settlement.runtime_scalar_arguments.iter() {
-        digest.raw(&argument.parameter_index.to_le_bytes());
+    });
+    digest.slice(&settlement.runtime_scalar_arguments, |digest, argument| {
+        digest.le(argument.parameter_index);
         hash_internal_scalar_argument_source(digest, &argument.source);
         hash_value_placement(digest, &argument.placement);
         digest.len(argument.code_offset);
         digest.len(argument.byte_count);
-    }
-    digest.len(settlement.arguments.len());
-    for argument in settlement.arguments.iter() {
-        hash_structural_argument(digest, argument);
-    }
+    });
+    digest.slice(&settlement.arguments, hash_structural_argument);
     digest.len(settlement.byte_sequence_arguments.len());
     for custody in settlement.byte_sequence_arguments.iter() {
         hash_structural_argument(digest, &custody.argument);
-        digest.raw(&custody.literal_operation.get().to_le_bytes());
+        digest.le(custody.literal_operation.get());
         let declaration = terminal_codec::encode_structural_type_declaration(
             &custody.structural_type,
         )
@@ -192,23 +229,21 @@ pub(crate) fn hash_boundary_settlement_record(
         digest.len(custody.data_offset);
         digest.len(custody.data_byte_count);
     }
-    digest.len(settlement.completion_claim_sources.len());
-    for source in settlement.completion_claim_sources.iter() {
-        hash_claim_source(digest, source);
-    }
-    digest.len(settlement.completion_receipts.len());
-    for receipt in settlement.completion_receipts.iter() {
-        digest.raw(&receipt.claim.get().to_le_bytes());
-        digest.raw(&receipt.argument_index.to_le_bytes());
+    digest.slice(&settlement.completion_claim_sources, hash_claim_source);
+    digest.slice(&settlement.completion_receipts, |digest, receipt| {
+        digest.le(receipt.claim.get());
+        digest.le(receipt.argument_index);
         hash_structural_path(digest, &receipt.path);
-    }
-    digest.len(settlement.completion_provider_custody.len());
-    for binding in settlement.completion_provider_custody.iter() {
-        hash_claim_source(digest, &binding.source);
-        digest.raw(&binding.receipt.claim.get().to_le_bytes());
-        digest.raw(&binding.receipt.argument_index.to_le_bytes());
-        hash_provider_execution_record(digest, &binding.provider_execution);
-    }
+    });
+    digest.slice(
+        &settlement.completion_provider_custody,
+        |digest, binding| {
+            hash_claim_source(digest, &binding.source);
+            digest.le(binding.receipt.claim.get());
+            digest.le(binding.receipt.argument_index);
+            hash_provider_execution_record(digest, &binding.provider_execution);
+        },
+    );
     hash_boundary_result_record(digest, &settlement.native_result)?;
     digest.len(settlement.operation_ordinal);
     digest.len(settlement.code_offset);
@@ -252,10 +287,7 @@ const fn float_format_tag(format: semantic_vocabulary::IeeeFloatFormat) -> u8 {
     }
 }
 
-fn hash_boundary_realization(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    realization: &BoundaryRealization,
-) {
+fn hash_boundary_realization(digest: &mut DomainDigestEncoder, realization: &BoundaryRealization) {
     match realization {
         BoundaryRealization::StaticInterrupt {
             boundary,
@@ -263,12 +295,12 @@ fn hash_boundary_realization(
         } => {
             // Tag 12 is retired; this matches the target-vocabulary encoder.
             digest.byte(13);
-            digest.raw(&boundary.get().to_le_bytes());
+            digest.le(boundary.get());
             digest.byte(operation.code());
         }
         BoundaryRealization::AccessLifecycle { boundary } => {
             digest.byte(11);
-            digest.raw(&boundary.get().to_le_bytes());
+            digest.le(boundary.get());
         }
         BoundaryRealization::CoreResident(operation) => {
             digest.byte(20);
@@ -276,8 +308,8 @@ fn hash_boundary_realization(
         }
         BoundaryRealization::CoreResidentPinnedFieldMut { owner, field } => {
             digest.byte(21);
-            digest.raw(&owner.get().to_le_bytes());
-            digest.raw(&field.get().to_le_bytes());
+            digest.le(owner.get());
+            digest.le(field.get());
         }
         BoundaryRealization::CoreEach(operation) => {
             digest.byte(22);
@@ -296,15 +328,15 @@ fn hash_boundary_realization(
         }
         BoundaryRealization::MetadataOnlyPort(realization) => {
             digest.byte(1);
-            digest.raw(&realization.effect_operation.get().to_le_bytes());
-            digest.raw(&realization.service.get().to_le_bytes());
-            digest.raw(&realization.port.to_le_bytes());
+            digest.le(realization.effect_operation.get());
+            digest.le(realization.service.get());
+            digest.le(realization.port);
             digest.byte(realization.value);
         }
         BoundaryRealization::DirectPortReadU8(realization) => {
             digest.byte(2);
-            digest.raw(&realization.service.get().to_le_bytes());
-            digest.raw(&realization.port.to_le_bytes());
+            digest.le(realization.service.get());
+            digest.le(realization.port);
         }
         BoundaryRealization::LinuxWriteLine(_) => digest.byte(3),
         BoundaryRealization::ClaimCompletionOnly(_) => digest.byte(4),
@@ -322,17 +354,17 @@ fn hash_boundary_realization(
 }
 
 fn hash_boundary_result_record(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     result: &machine_code::BoundaryResultRecord,
 ) -> Result<(), &'static str> {
     match result {
         machine_code::BoundaryResultRecord::Unit => digest.byte(0),
         machine_code::BoundaryResultRecord::Scalar(result) => {
             digest.byte(1);
-            digest.raw(&result.value.get().to_le_bytes());
+            digest.le(result.value.get());
             hash_scalar_type(digest, result.scalar_type);
             hash_value_placement(digest, &result.placement);
-            digest.raw(&result.return_edge.get().to_le_bytes());
+            digest.le(result.return_edge.get());
         }
         machine_code::BoundaryResultRecord::Structural(result) => {
             digest.byte(2);
@@ -345,43 +377,39 @@ fn hash_boundary_result_record(
 }
 
 pub(super) fn hash_boundary_structural_result(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     result: &machine_code::BoundaryStructuralResultRecord,
 ) -> Result<(), terminal_codec::CodecError> {
-    digest.raw(&result.defining_operation.get().to_le_bytes());
-    digest.raw(&result.result.place.get().to_le_bytes());
-    digest.raw(&result.result.structural_type.get().to_le_bytes());
+    digest.le(result.defining_operation.get());
+    digest.le(result.result.place.get());
+    digest.le(result.result.structural_type.get());
     digest.byte(structural_multiplicity_tag(result.result.multiplicity));
     hash_qualifications(
         digest,
         &result.result.qualifications,
         &result.result.projected_qualifications,
     );
-    digest.u64(result.result.claims.len() as u64);
-    for claim in &result.result.claims {
-        digest.raw(&claim.claim.get().to_le_bytes());
+    digest.slice(&result.result.claims, |digest, claim| {
+        digest.le(claim.claim.get());
         hash_structural_path(digest, &claim.path);
-    }
+    });
     let declaration = terminal_codec::encode_structural_type_declaration(&result.declaration)?;
     digest.bytes(&declaration);
     hash_sum_layout(digest, &result.layout);
-    digest.raw(&result.home_byte_offset.to_le_bytes());
+    digest.le(result.home_byte_offset);
     Ok(())
 }
 
-fn hash_scalar_type(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    scalar_type: ScalarType,
-) {
+fn hash_scalar_type(digest: &mut DomainDigestEncoder, scalar_type: ScalarType) {
     match scalar_type {
         ScalarType::Callable(contract) => {
             digest.byte(4);
-            digest.raw(&contract.get().to_le_bytes());
+            digest.le(contract.get());
         }
         ScalarType::Boolean => digest.byte(1),
         ScalarType::BooleanBits(width) => {
             digest.byte(5);
-            digest.raw(&width.bits().to_le_bytes());
+            digest.le(width.bits());
         }
         ScalarType::Integer(integer) => {
             digest.byte(2);
@@ -406,140 +434,111 @@ fn hash_scalar_type(
     }
 }
 
-fn hash_integer_value(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    value: semantic_vocabulary::IntegerValue,
-) {
+fn hash_integer_value(digest: &mut DomainDigestEncoder, value: semantic_vocabulary::IntegerValue) {
     match value {
         semantic_vocabulary::IntegerValue::Signed(value) => {
             digest.byte(1);
-            digest.raw(&value.to_le_bytes());
+            digest.le(value);
         }
         semantic_vocabulary::IntegerValue::Unsigned(value) => {
             digest.byte(2);
-            digest.raw(&value.to_le_bytes());
+            digest.le(value);
         }
     }
 }
 
 fn hash_machine_register(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     register: calling_conventions::MachineRegister,
 ) {
-    pub(crate) use calling_conventions::MachineRegister;
-    match register {
-        MachineRegister::X86Rax => digest.byte(1),
-        MachineRegister::X86Rcx => digest.byte(2),
-        MachineRegister::X86Rdx => digest.byte(3),
-        MachineRegister::X86Rbx => digest.byte(4),
-        MachineRegister::X86Rsp => digest.byte(5),
-        MachineRegister::X86Rbp => digest.byte(6),
-        MachineRegister::X86Rsi => digest.byte(7),
-        MachineRegister::X86Rdi => digest.byte(8),
-        MachineRegister::X86R8 => digest.byte(9),
-        MachineRegister::X86R9 => digest.byte(10),
-        MachineRegister::X86R10 => digest.byte(11),
-        MachineRegister::X86R11 => digest.byte(12),
-        MachineRegister::X86R12 => digest.byte(13),
-        MachineRegister::X86R13 => digest.byte(14),
-        MachineRegister::X86R14 => digest.byte(15),
-        MachineRegister::X86R15 => digest.byte(16),
-        MachineRegister::X86Xmm(index) => {
-            digest.byte(17);
-            digest.byte(index);
-        }
-        MachineRegister::Aarch64X(index) => {
-            digest.byte(18);
-            digest.byte(index);
-        }
-        MachineRegister::Aarch64V(index) => {
-            digest.byte(19);
-            digest.byte(index);
-        }
-        MachineRegister::Alpha(index) => {
-            digest.byte(20);
-            digest.byte(index);
-        }
-        MachineRegister::RiscvX(index) => {
-            digest.byte(21);
-            digest.byte(index);
-        }
-        MachineRegister::RiscvF(index) => {
-            digest.byte(22);
-            digest.byte(index);
-        }
+    use calling_conventions::MachineRegister;
+    let (tag, indexed) = match register {
+        MachineRegister::X86Rax => (1, None),
+        MachineRegister::X86Rcx => (2, None),
+        MachineRegister::X86Rdx => (3, None),
+        MachineRegister::X86Rbx => (4, None),
+        MachineRegister::X86Rsp => (5, None),
+        MachineRegister::X86Rbp => (6, None),
+        MachineRegister::X86Rsi => (7, None),
+        MachineRegister::X86Rdi => (8, None),
+        MachineRegister::X86R8 => (9, None),
+        MachineRegister::X86R9 => (10, None),
+        MachineRegister::X86R10 => (11, None),
+        MachineRegister::X86R11 => (12, None),
+        MachineRegister::X86R12 => (13, None),
+        MachineRegister::X86R13 => (14, None),
+        MachineRegister::X86R14 => (15, None),
+        MachineRegister::X86R15 => (16, None),
+        MachineRegister::X86Xmm(index) => (17, Some(index)),
+        MachineRegister::Aarch64X(index) => (18, Some(index)),
+        MachineRegister::Aarch64V(index) => (19, Some(index)),
+        MachineRegister::Alpha(index) => (20, Some(index)),
+        MachineRegister::RiscvX(index) => (21, Some(index)),
+        MachineRegister::RiscvF(index) => (22, Some(index)),
+    };
+    digest.byte(tag);
+    if let Some(index) = indexed {
+        digest.byte(index);
     }
 }
 
 fn hash_value_placement(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     placement: &calling_conventions::ValuePlacement,
 ) {
     hash_value_shape(digest, placement.shape);
-    digest.len(placement.locations.len());
-    for location in &placement.locations {
-        match location {
-            calling_conventions::ValueLocation::Register {
-                register,
-                value_byte_offset,
-                byte_size,
-            } => {
-                digest.byte(1);
-                hash_machine_register(digest, *register);
-                digest.raw(&value_byte_offset.to_le_bytes());
-                digest.raw(&byte_size.to_le_bytes());
-            }
-            calling_conventions::ValueLocation::Stack {
-                stack_byte_offset,
-                value_byte_offset,
-                byte_size,
-                alignment,
-            } => {
-                digest.byte(2);
-                digest.raw(&stack_byte_offset.to_le_bytes());
-                digest.raw(&value_byte_offset.to_le_bytes());
-                digest.raw(&byte_size.to_le_bytes());
-                digest.raw(&alignment.to_le_bytes());
-            }
-            calling_conventions::ValueLocation::Indirect {
-                pointer,
-                copy_stack_byte_offset,
-                byte_size,
-                alignment,
-            } => {
-                digest.byte(3);
-                match pointer {
-                    calling_conventions::IndirectPointerLocation::Register(register) => {
-                        digest.byte(1);
-                        hash_machine_register(digest, *register);
-                    }
-                    calling_conventions::IndirectPointerLocation::Stack {
-                        stack_byte_offset,
-                        alignment,
-                    } => {
-                        digest.byte(2);
-                        digest.raw(&stack_byte_offset.to_le_bytes());
-                        digest.raw(&alignment.to_le_bytes());
-                    }
-                }
-                match copy_stack_byte_offset {
-                    None => digest.byte(0),
-                    Some(offset) => {
-                        digest.byte(1);
-                        digest.raw(&offset.to_le_bytes());
-                    }
-                }
-                digest.raw(&byte_size.to_le_bytes());
-                digest.raw(&alignment.to_le_bytes());
-            }
+    digest.slice(&placement.locations, |digest, location| match location {
+        calling_conventions::ValueLocation::Register {
+            register,
+            value_byte_offset,
+            byte_size,
+        } => {
+            digest.byte(1);
+            hash_machine_register(digest, *register);
+            digest.le(*value_byte_offset);
+            digest.le(*byte_size);
         }
-    }
+        calling_conventions::ValueLocation::Stack {
+            stack_byte_offset,
+            value_byte_offset,
+            byte_size,
+            alignment,
+        } => {
+            digest.byte(2);
+            digest.le(*stack_byte_offset);
+            digest.le(*value_byte_offset);
+            digest.le(*byte_size);
+            digest.le(*alignment);
+        }
+        calling_conventions::ValueLocation::Indirect {
+            pointer,
+            copy_stack_byte_offset,
+            byte_size,
+            alignment,
+        } => {
+            digest.byte(3);
+            match pointer {
+                calling_conventions::IndirectPointerLocation::Register(register) => {
+                    digest.byte(1);
+                    hash_machine_register(digest, *register);
+                }
+                calling_conventions::IndirectPointerLocation::Stack {
+                    stack_byte_offset,
+                    alignment,
+                } => {
+                    digest.byte(2);
+                    digest.le(*stack_byte_offset);
+                    digest.le(*alignment);
+                }
+            }
+            digest.optional(*copy_stack_byte_offset, |digest, offset| digest.le(offset));
+            digest.le(*byte_size);
+            digest.le(*alignment);
+        }
+    });
 }
 
-fn hash_value_shape(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    shape: calling_conventions::ValueShape,
-) {
+fn hash_value_shape(digest: &mut DomainDigestEncoder, shape: calling_conventions::ValueShape) {
     match shape.class {
         calling_conventions::ValueClass::Integer => digest.byte(1),
         calling_conventions::ValueClass::IntegerAggregate => digest.byte(7),
@@ -561,26 +560,26 @@ fn hash_value_shape(
             }
         }
     }
-    digest.raw(&shape.byte_size.to_le_bytes());
-    digest.raw(&shape.alignment.to_le_bytes());
+    digest.le(shape.byte_size);
+    digest.le(shape.alignment);
 }
 
 pub(crate) fn hash_structural_argument(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     argument: &terminal_psi::StructuralArgument,
 ) {
-    digest.raw(&argument.place.get().to_le_bytes());
+    digest.le(argument.place.get());
     digest.byte(structural_access_tag(argument.access));
     hash_structural_path(digest, &argument.path);
 }
 
 pub(crate) fn hash_structural_parameter_declaration(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     parameter: &terminal_psi::StructuralParameterDeclaration,
 ) {
-    digest.raw(&parameter.place.get().to_le_bytes());
-    digest.raw(&parameter.position.to_le_bytes());
-    digest.raw(&parameter.structural_type.get().to_le_bytes());
+    digest.le(parameter.place.get());
+    digest.le(parameter.position);
+    digest.le(parameter.structural_type.get());
     digest.byte(structural_multiplicity_tag(parameter.multiplicity));
     digest.byte(structural_access_tag(parameter.access));
     hash_qualifications(
@@ -608,83 +607,59 @@ fn structural_access_tag(access: terminal_psi::StructuralAccess) -> u8 {
 }
 
 fn hash_qualifications(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     qualifications: &[semantic_vocabulary::StructuralDomainId],
     projected: &[terminal_psi::StructuralPathQualification],
 ) {
-    digest.len(qualifications.len());
-    for domain in qualifications {
-        digest.raw(&domain.get().to_le_bytes());
-    }
-    digest.len(projected.len());
-    for qualification in projected {
+    digest.slice(qualifications, |digest, domain| digest.le(domain.get()));
+    digest.slice(projected, |digest, qualification| {
         hash_structural_path(digest, &qualification.path);
-        digest.raw(&qualification.domain.get().to_le_bytes());
-    }
+        digest.le(qualification.domain.get());
+    });
 }
 
-pub(super) fn hash_claim_source(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    source: &CompletionClaimSource,
-) {
-    digest.raw(&source.claim.get().to_le_bytes());
-    match &source.entry {
-        None => digest.byte(0),
-        Some(entry) => {
-            digest.byte(1);
-            digest.raw(&entry.claim.get().to_le_bytes());
-            digest.raw(&entry.input.get().to_le_bytes());
-            hash_structural_path(digest, &entry.path);
-        }
-    }
-    match &source.content {
-        None => digest.byte(0),
-        Some(content) => {
-            digest.byte(1);
-            digest.raw(&content.claim.get().to_le_bytes());
-            digest.byte(match content.input.version {
-                semantic_vocabulary::ContentPlaceVersion::Entry => 1,
-                semantic_vocabulary::ContentPlaceVersion::Current => 2,
+pub(super) fn hash_claim_source(digest: &mut DomainDigestEncoder, source: &CompletionClaimSource) {
+    digest.le(source.claim.get());
+    digest.optional(source.entry.as_ref(), |digest, entry| {
+        digest.le(entry.claim.get());
+        digest.le(entry.input.get());
+        hash_structural_path(digest, &entry.path);
+    });
+    digest.optional(source.content.as_ref(), |digest, content| {
+        digest.le(content.claim.get());
+        digest.byte(match content.input.version {
+            semantic_vocabulary::ContentPlaceVersion::Entry => 1,
+            semantic_vocabulary::ContentPlaceVersion::Current => 2,
+        });
+        digest.le(content.input.root.get());
+        digest.slice(&content.input.segments, |digest, segment| match segment {
+            semantic_vocabulary::ContentPlaceSegment::Case(identity) => {
+                digest.byte(1);
+                digest.string(identity);
+            }
+            semantic_vocabulary::ContentPlaceSegment::Field(identity) => {
+                digest.byte(2);
+                digest.string(identity);
+            }
+            semantic_vocabulary::ContentPlaceSegment::FixedIndex(index) => {
+                digest.byte(3);
+                digest.le(*index);
+            }
+        });
+        digest.slice(&content.projections, |digest, projection| {
+            digest.le(projection.projection.domain.get());
+            digest.le(projection.projection.projection_report_fingerprint);
+            digest.byte(match projection.algebra.kind {
+                semantic_vocabulary::ContentAlgebraKind::IntervalSet => 1,
+                semantic_vocabulary::ContentAlgebraKind::Quantity => 2,
             });
-            digest.raw(&content.input.root.get().to_le_bytes());
-            digest.len(content.input.segments.len());
-            for segment in &content.input.segments {
-                match segment {
-                    semantic_vocabulary::ContentPlaceSegment::Case(identity) => {
-                        digest.byte(1);
-                        digest.bytes(identity.as_bytes());
-                    }
-                    semantic_vocabulary::ContentPlaceSegment::Field(identity) => {
-                        digest.byte(2);
-                        digest.bytes(identity.as_bytes());
-                    }
-                    semantic_vocabulary::ContentPlaceSegment::FixedIndex(index) => {
-                        digest.byte(3);
-                        digest.raw(&index.to_le_bytes());
-                    }
-                }
-            }
-            digest.len(content.projections.len());
-            for projection in &content.projections {
-                digest.raw(&projection.projection.domain.get().to_le_bytes());
-                digest.raw(
-                    &projection
-                        .projection
-                        .projection_report_fingerprint
-                        .to_le_bytes(),
-                );
-                digest.byte(match projection.algebra.kind {
-                    semantic_vocabulary::ContentAlgebraKind::IntervalSet => 1,
-                    semantic_vocabulary::ContentAlgebraKind::Quantity => 2,
-                });
-                digest.bytes(projection.algebra.parameter.as_bytes());
-            }
-        }
-    }
+            digest.string(&projection.algebra.parameter);
+        });
+    });
 }
 
 pub(super) fn hash_internal_scalar_argument_source(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     source: &machine_code::InternalUnitScalarArgumentSourceRecord,
 ) {
     match source {
@@ -694,8 +669,8 @@ pub(super) fn hash_internal_scalar_argument_source(
             ..
         } => {
             digest.byte(6);
-            digest.raw(&source_value.get().to_le_bytes());
-            digest.raw(&instruction.0.to_le_bytes());
+            digest.le(source_value.get());
+            digest.le(instruction.0);
         }
         machine_code::InternalUnitScalarArgumentSourceRecord::SelectedCall {
             source_value,
@@ -703,8 +678,8 @@ pub(super) fn hash_internal_scalar_argument_source(
             ..
         } => {
             digest.byte(5);
-            digest.raw(&source_value.get().to_le_bytes());
-            digest.raw(&instruction.0.to_le_bytes());
+            digest.le(source_value.get());
+            digest.le(instruction.0);
         }
         machine_code::InternalUnitScalarArgumentSourceRecord::SelectedBoundary {
             source_value,
@@ -713,9 +688,9 @@ pub(super) fn hash_internal_scalar_argument_source(
             ..
         } => {
             digest.byte(4);
-            digest.raw(&source_value.get().to_le_bytes());
-            digest.raw(&instruction.0.to_le_bytes());
-            digest.raw(&scratch_byte_offset.to_le_bytes());
+            digest.le(source_value.get());
+            digest.le(instruction.0);
+            digest.le(*scratch_byte_offset);
         }
         machine_code::InternalUnitScalarArgumentSourceRecord::Parameter {
             parameter_index,
@@ -723,8 +698,8 @@ pub(super) fn hash_internal_scalar_argument_source(
             ..
         } => {
             digest.byte(0);
-            digest.raw(&parameter_index.to_le_bytes());
-            digest.raw(&source_value.get().to_le_bytes());
+            digest.le(*parameter_index);
+            digest.le(source_value.get());
         }
         machine_code::InternalUnitScalarArgumentSourceRecord::IntegerImmediate {
             defining_operation,
@@ -733,15 +708,11 @@ pub(super) fn hash_internal_scalar_argument_source(
             ..
         } => {
             digest.byte(1);
-            digest.raw(&defining_operation.get().to_le_bytes());
-            digest.raw(&source_value.get().to_le_bytes());
+            digest.le(defining_operation.get());
+            digest.le(source_value.get());
             match value {
-                semantic_vocabulary::IntegerValue::Signed(value) => {
-                    digest.raw(&value.to_le_bytes())
-                }
-                semantic_vocabulary::IntegerValue::Unsigned(value) => {
-                    digest.raw(&value.to_le_bytes())
-                }
+                semantic_vocabulary::IntegerValue::Signed(value) => digest.le(*value),
+                semantic_vocabulary::IntegerValue::Unsigned(value) => digest.le(*value),
             }
         }
         machine_code::InternalUnitScalarArgumentSourceRecord::BooleanImmediate {
@@ -751,63 +722,56 @@ pub(super) fn hash_internal_scalar_argument_source(
             definition_ordinal,
         } => {
             digest.byte(3);
-            digest.raw(&defining_operation.get().to_le_bytes());
-            digest.raw(&source_value.get().to_le_bytes());
-            digest.byte(u8::from(*value));
-            digest.raw(
-                &u64::try_from(*definition_ordinal)
-                    .expect("validated definition ordinal is u64-representable")
-                    .to_le_bytes(),
+            digest.le(defining_operation.get());
+            digest.le(source_value.get());
+            digest.bool(*value);
+            digest.u64(
+                u64::try_from(*definition_ordinal)
+                    .expect("validated definition ordinal is u64-representable"),
             );
         }
         machine_code::InternalUnitScalarArgumentSourceRecord::Home(home) => {
             digest.byte(2);
-            digest.raw(&home.defining_operation.get().to_le_bytes());
-            digest.raw(&home.source_value.get().to_le_bytes());
-            digest.raw(&home.byte_offset.to_le_bytes());
+            digest.le(home.defining_operation.get());
+            digest.le(home.source_value.get());
+            digest.le(home.byte_offset);
         }
     }
 }
 
-pub(crate) fn hash_target(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    target: NativeTarget,
-) {
+pub(crate) fn hash_target(digest: &mut DomainDigestEncoder, target: NativeTarget) {
     digest.raw(&target.wire_identity_bytes());
 }
 
 pub(crate) fn hash_object_symbol(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     symbol: native_object::ObjectSymbolHandle,
 ) {
-    digest.byte(u8::from(symbol.is_valid()));
+    digest.bool(symbol.is_valid());
     digest.u64(u64::from(symbol.arena_index()));
     digest.u64(u64::from(symbol.generation()));
 }
 
 pub(crate) fn hash_machine_function_identity(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     identity: function_identity::MachineFunctionIdentity,
 ) {
     digest.raw(&identity.to_bytes());
 }
 
 pub(crate) fn hash_callback_relocation(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     relocation: NormalizedForeignCallbackRelocation,
 ) {
     hash_object_symbol(digest, relocation.object_symbol());
     hash_relocation_origin(digest, relocation.origin());
     digest.len(relocation.offset());
     digest.len(relocation.byte_width());
-    digest.raw(&relocation.addend().to_le_bytes());
+    digest.le(relocation.addend());
     digest.byte(relocation_kind_tag(relocation.kind()));
 }
 
-pub(crate) fn hash_relocation_origin(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    origin: RelocationOrigin,
-) {
+pub(crate) fn hash_relocation_origin(digest: &mut DomainDigestEncoder, origin: RelocationOrigin) {
     hash_object_symbol(digest, origin.symbol_handle());
     let (tag, coordinate) = match origin {
         RelocationOrigin::Instruction {
@@ -821,32 +785,29 @@ pub(crate) fn hash_relocation_origin(
         RelocationOrigin::Materialization { .. } => (4, 0),
     };
     digest.byte(tag);
-    digest.raw(&coordinate.to_le_bytes());
+    digest.u64(coordinate);
 }
 
-pub(crate) fn hash_call_site_owner(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    owner: &CallSiteOwner,
-) {
+pub(crate) fn hash_call_site_owner(digest: &mut DomainDigestEncoder, owner: &CallSiteOwner) {
     match owner {
         CallSiteOwner::Operation(operation) => {
             digest.byte(1);
-            digest.raw(&operation.get().to_le_bytes());
-            digest.raw(&0_u32.to_le_bytes());
+            digest.le(operation.get());
+            digest.u32(0);
         }
         CallSiteOwner::InvokeNoNormal(edge) => {
             digest.byte(4);
-            digest.raw(&edge.get().to_le_bytes());
-            digest.raw(&0_u32.to_le_bytes());
+            digest.le(edge.get());
+            digest.u32(0);
         }
         CallSiteOwner::ExternalCompletion(edge) => {
             digest.byte(3);
-            digest.raw(&edge.get().to_le_bytes());
-            digest.raw(&0_u32.to_le_bytes());
+            digest.le(edge.get());
+            digest.u32(0);
         }
         CallSiteOwner::Installation { operation, role } => {
             digest.byte(5);
-            digest.raw(&operation.get().to_le_bytes());
+            digest.le(operation.get());
             digest.byte(match role {
                 target_vocabulary::InstallationCallRole::Validate => 0,
                 target_vocabulary::InstallationCallRole::Work => 1,
@@ -857,8 +818,8 @@ pub(crate) fn hash_call_site_owner(
             action_ordinal,
         } => {
             digest.byte(2);
-            digest.raw(&edge.get().to_le_bytes());
-            digest.raw(&action_ordinal.to_le_bytes());
+            digest.le(edge.get());
+            digest.le(*action_ordinal);
         }
     }
 }
@@ -866,9 +827,7 @@ pub(crate) fn hash_call_site_owner(
 pub(crate) fn physical_evidence_gap_identity(
     subject: &NativePhysicalEvidenceGapSubject,
 ) -> [u8; 32] {
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.native-physical-evidence-gap.blake3.v1\0",
-    );
+    let mut digest = DomainDigestEncoder::new(b"omega.native-physical-evidence-gap.blake3.v1\0");
     match subject {
         NativePhysicalEvidenceGapSubject::UncoveredPrivateFunction { function } => {
             digest.byte(8);
@@ -876,7 +835,7 @@ pub(crate) fn physical_evidence_gap_identity(
         }
         NativePhysicalEvidenceGapSubject::ForeignCallSiteOwner { machine, owner } => {
             digest.byte(2);
-            digest.raw(&machine.get().to_le_bytes());
+            digest.le(machine.get());
             hash_call_site_owner(&mut digest, owner);
         }
         NativePhysicalEvidenceGapSubject::UnsupportedSettlementRealization { occurrence } => {
@@ -906,7 +865,7 @@ pub(crate) fn physical_evidence_gap_identity(
             byte_count,
         } => {
             digest.byte(7);
-            digest.raw(&machine.get().to_le_bytes());
+            digest.le(machine.get());
             hash_port_effect_record(
                 &mut digest,
                 &PortEffectRecord {
@@ -934,7 +893,7 @@ mod tag_tests;
 /// mechanisms return their same-stack contribution so each caller can append
 /// the contribution fields its own identity covers.
 pub(crate) fn hash_normalized_foreign_mechanism<'a>(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     mechanism: &'a target_vocabulary::NormalizedForeignCallMechanism,
 ) -> Option<&'a provider_stack_contribution::AdmittedSameStackContribution> {
     use target_vocabulary::NormalizedForeignCallMechanism as Mechanism;
@@ -954,7 +913,7 @@ pub(crate) fn hash_normalized_foreign_mechanism<'a>(
             digest.byte(6);
             digest.byte(import.tag());
             digest.raw(selected_plan);
-            digest.bytes(requirement_identity.as_bytes());
+            digest.string(requirement_identity);
             None
         }
         Mechanism::BuildImport {
@@ -967,7 +926,7 @@ pub(crate) fn hash_normalized_foreign_mechanism<'a>(
             digest.raw(&locator.identity_digest().as_bytes());
             digest.raw(&stack.commitment());
             digest.raw(receipt);
-            digest.bytes(requirement_identity.as_bytes());
+            digest.string(requirement_identity);
             None
         }
         Mechanism::Table {
@@ -978,10 +937,10 @@ pub(crate) fn hash_normalized_foreign_mechanism<'a>(
             source,
         } => {
             digest.byte(3);
-            digest.bytes(target.target_name().as_bytes());
-            digest.raw(&byte_offset.to_le_bytes());
-            digest.raw(&table_operand.to_le_bytes());
-            digest.byte(u8::from(*dispatch_only));
+            digest.string(target.target_name());
+            digest.le(*byte_offset);
+            digest.le(*table_operand);
+            digest.bool(*dispatch_only);
             digest.raw(&source.commitment());
             None
         }
@@ -1002,23 +961,23 @@ pub(crate) fn hash_normalized_foreign_mechanism<'a>(
         } => {
             digest.byte(4);
             digest.raw(locator.identity_digest());
-            digest.raw(&provider.vocabulary_marker.get().to_le_bytes());
+            digest.le(provider.vocabulary_marker.get());
             digest.raw(provider.program_fingerprint.as_bytes());
-            digest.raw(&candidate.get().to_le_bytes());
+            digest.le(candidate.get());
             digest.raw(application_commitment);
             Some(same_stack_contribution)
         }
         Mechanism::SystemCall(kernel) => {
             digest.byte(2);
-            digest.bytes(kernel.target.target_name().as_bytes());
-            digest.raw(&kernel.number.to_le_bytes());
+            digest.string(kernel.target.target_name());
+            digest.le(kernel.number);
             match kernel.execution {
                 target_vocabulary::NormalizedForeignExecution::ProviderPlan {
                     report,
                     commitment,
                 } => {
                     digest.byte(0);
-                    digest.raw(&report.to_le_bytes());
+                    digest.le(report);
                     digest.raw(&commitment);
                 }
                 target_vocabulary::NormalizedForeignExecution::NativeBinding(binding) => {
@@ -1026,7 +985,7 @@ pub(crate) fn hash_normalized_foreign_mechanism<'a>(
                     digest.raw(&binding);
                 }
             }
-            digest.bytes(kernel.requirement_identity.as_bytes());
+            digest.string(&kernel.requirement_identity);
             None
         }
     }
@@ -1034,7 +993,7 @@ pub(crate) fn hash_normalized_foreign_mechanism<'a>(
 
 /// Hashes the five provider report coordinates in their canonical order.
 pub(crate) fn hash_provider_execution_record(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     record: &machine_code::ProviderExecutionRecord,
 ) {
     for coordinate in [
@@ -1049,29 +1008,29 @@ pub(crate) fn hash_provider_execution_record(
 }
 
 pub(crate) fn hash_invocation_site(
-    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     site: semantic_vocabulary::InvocationSite,
 ) {
     match site {
         semantic_vocabulary::InvocationSite::Operation(operation) => {
             digest.byte(0);
-            digest.raw(&operation.get().to_le_bytes());
+            digest.le(operation.get());
         }
         semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
             digest.byte(1);
-            digest.raw(&edge.get().to_le_bytes());
+            digest.le(edge.get());
         }
         semantic_vocabulary::InvocationSite::InvokeNoNormal(edge) => {
             digest.byte(2);
-            digest.raw(&edge.get().to_le_bytes());
+            digest.le(edge.get());
         }
         semantic_vocabulary::InvocationSite::Cleanup {
             edge,
             action_ordinal,
         } => {
             digest.byte(3);
-            digest.raw(&edge.get().to_le_bytes());
-            digest.raw(&action_ordinal.to_le_bytes());
+            digest.le(edge.get());
+            digest.le(action_ordinal);
         }
     }
 }

@@ -30,10 +30,9 @@ impl PeIsa {
         match (target.object_format, target.architecture) {
             (ObjectFormat::Coff, Architecture::X86_64) => Ok(Self::X86_64),
             (ObjectFormat::Coff, Architecture::Aarch64) => Ok(Self::Aarch64),
-            _ => Err(
-                Diagnostic::error("PE emission received a non-COFF image target")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
-            ),
+            _ => Err(crate::pe_error(
+                "PE emission received a non-COFF image target",
+            )),
         }
     }
 
@@ -73,16 +72,14 @@ pub(crate) fn install_import_thunks(
     let mut seen_handles = arena::HandleSet::with_capacity(image.symbol_table.imports.len());
     for (_, import) in image.symbol_table.imports.iter() {
         if !image.symbol_table.symbols.is_valid(import.symbol_handle) {
-            return Err(
-                Diagnostic::error("PE final image import names an invalid symbol handle")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
-            );
+            return Err(crate::pe_error(
+                "PE final image import names an invalid symbol handle",
+            ));
         }
         if !seen_handles.insert(import.symbol_handle) {
-            return Err(Diagnostic::error(
+            return Err(crate::pe_error(
                 "PE final image retains duplicate import rows for one symbol handle",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            ));
         }
         let symbol = image.symbol_table.symbols.get(import.symbol_handle);
         if symbol.kind != SymbolKind::Import
@@ -90,11 +87,10 @@ pub(crate) fn install_import_thunks(
             || symbol.offset != 0
             || symbol.size != 0
         {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::pe_error(format!(
                 "PE import `{}` is not an unresolved zero-width import symbol",
                 symbol.name
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            )));
         }
     }
 
@@ -117,10 +113,10 @@ pub(crate) fn install_import_thunks(
                     || locator.target().native_target() != image.target
                     || matches!(subsystem, 10..=12)
                 {
-                    return Err(Diagnostic::error(format!(
+                    return Err(crate::pe_error(format!(
                         "normalized foreign locator 0x{:x} is not applicable to this PE image target",
                         locator.identity_digest(),
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                    )));
                 }
                 match locator.locator() {
                     ForeignLocatorCandidate::PeByName { library, export } => {
@@ -129,24 +125,20 @@ pub(crate) fn install_import_thunks(
                     ForeignLocatorCandidate::PeByOrdinal { library, ordinal } => {
                         (library.clone(), PeImportLookup::ByOrdinal(*ordinal))
                     }
-                    ForeignLocatorCandidate::ElfVersioned { .. } => {
-                        return Err(Diagnostic::error(format!(
-                            "versioned ELF foreign locator 0x{:x} cannot be emitted in a PE import table",
+                    ForeignLocatorCandidate::ElfVersioned { .. }
+                    | ForeignLocatorCandidate::MachODylibSymbol { .. }
+                    | ForeignLocatorCandidate::WasmImport { .. } => {
+                        let foreign_kind = match locator.locator() {
+                            ForeignLocatorCandidate::ElfVersioned { .. } => "versioned ELF",
+                            ForeignLocatorCandidate::MachODylibSymbol { .. } => "Mach-O",
+                            ForeignLocatorCandidate::WasmImport { .. } => "WebAssembly",
+                            ForeignLocatorCandidate::PeByName { .. }
+                            | ForeignLocatorCandidate::PeByOrdinal { .. } => unreachable!(),
+                        };
+                        return Err(crate::pe_error(format!(
+                            "{foreign_kind} foreign locator 0x{:x} cannot be emitted in a PE import table",
                             locator.identity_digest(),
-                        )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
-                    }
-                    ForeignLocatorCandidate::MachODylibSymbol { .. } => {
-                        return Err(Diagnostic::error(format!(
-                            "Mach-O foreign locator 0x{:x} cannot be emitted in a PE import table",
-                            locator.identity_digest(),
-                        ))
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
-                    }
-                    ForeignLocatorCandidate::WasmImport { .. } => {
-                        return Err(Diagnostic::error(format!(
-                            "WebAssembly foreign locator 0x{:x} cannot be emitted in a PE import table",
-                            locator.identity_digest(),
-                        )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                        )));
                     }
                 }
             }
@@ -159,10 +151,9 @@ pub(crate) fn install_import_thunks(
                     || component.target().native_target() != image.target
                     || matches!(subsystem, 10..=12)
                 {
-                    return Err(Diagnostic::error(
+                    return Err(crate::pe_error(
                         "component locator is not applicable to this PE image target",
-                    )
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                    ));
                 }
                 (
                     component.image_filename().into_bytes(),
@@ -170,24 +161,21 @@ pub(crate) fn install_import_thunks(
                 )
             }
             FinalImageImportPlan::None => {
-                return Err(Diagnostic::error(format!(
+                return Err(crate::pe_error(format!(
                     "PE import symbol `{symbol}` has no retained physical import plan"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                )));
             }
         };
         if library.is_empty() || library.contains(&0) {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::pe_error(format!(
                 "PE import `{symbol}` has an invalid library byte coordinate"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            )));
         }
         if matches!(&lookup, PeImportLookup::ByName(export) if export.is_empty() || export.contains(&0))
         {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::pe_error(format!(
                 "PE import `{symbol}` has an invalid export byte coordinate"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            )));
         }
         prepared.push(PreparedPeImport {
             symbol_handle,
@@ -223,10 +211,9 @@ pub(crate) struct PeImportTable {
 }
 
 fn pe_import_overflow(what: &str) -> Diagnostic {
-    Diagnostic::error(format!(
+    crate::pe_error(format!(
         "PE import table {what} exceeds 32-bit PE address space"
     ))
-    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
 }
 
 fn checked_import_rva(rdata_rva: u32, offset: usize, what: &str) -> Result<u32, Diagnostic> {

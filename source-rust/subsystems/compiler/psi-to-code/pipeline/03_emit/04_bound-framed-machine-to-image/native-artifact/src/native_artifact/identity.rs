@@ -6,7 +6,8 @@ use super::{
 };
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::physical::derivation::hashing::{
-    hash_call_site_owner, hash_normalized_foreign_mechanism, hash_provider_execution_record,
+    DigestEncoderExt, hash_call_site_owner, hash_normalized_foreign_mechanism,
+    hash_provider_execution_record,
 };
 use terminal_authority_receipts::{
     TerminalAuthorityPermissionPolicyIdentity, TerminalAuthorityPolicyIdentity,
@@ -46,78 +47,20 @@ pub(super) struct NativeArtifactIdentityFields<'a> {
     pub(super) physical_evidence_scope: &'a NativePhysicalEvidenceScope,
 }
 
-struct ParallelDigestEncoder {
-    hasher: wire::crypto::blake3::Hasher,
-    byte_count: usize,
-}
-
-impl ParallelDigestEncoder {
-    fn new(domain: &[u8]) -> Self {
-        let mut hasher = wire::crypto::blake3::Hasher::new();
-        if !domain.is_empty() {
-            hasher.update(domain);
-        }
-        Self {
-            hasher,
-            byte_count: domain.len(),
-        }
-    }
-
-    #[inline]
-    fn raw(&mut self, bytes: &[u8]) {
-        if !bytes.is_empty() {
-            self.hasher.update(bytes);
-            self.byte_count += bytes.len();
-        }
-    }
-
-    #[inline]
-    fn byte(&mut self, value: u8) {
-        self.raw(&[value]);
-    }
-
-    #[inline]
-    fn len(&mut self, field_length: usize) {
-        self.raw(&(field_length as u64).to_le_bytes());
-    }
-
-    #[inline]
-    fn u64(&mut self, value: u64) {
-        self.raw(&value.to_le_bytes());
-    }
-
-    #[inline]
-    fn bytes(&mut self, bytes: &[u8]) {
-        self.len(bytes.len());
-        self.raw(bytes);
-    }
-
-    fn bytes_parallel(&mut self, bytes: &[u8]) {
-        self.len(bytes.len());
-        self.raw(bytes);
-    }
-
-    #[inline]
-    fn finish(self) -> [u8; 32] {
-        self.hasher.finalize().into()
-    }
-}
-
 pub(super) fn derive_native_artifact_identity(
     fields: NativeArtifactIdentityFields<'_>,
 ) -> NativeArtifactIdentity {
     // @Volatile: version tag `v20` and field order must stay in sync with replay callers.
-    let mut digest = ParallelDigestEncoder::new(NATIVE_ARTIFACT_IDENTITY_DOMAIN);
+    let mut digest = DomainDigestEncoder::new(NATIVE_ARTIFACT_IDENTITY_DOMAIN);
     digest.raw(&fields.terminal_artifact_identity);
     hash_physical_entry_requirements(&mut digest, fields.physical_entry_requirements);
-    digest.u64(fields.installation_assumptions.len() as u64);
-    for row in fields.installation_assumptions {
+    digest.slice(&fields.installation_assumptions, |digest, row| {
         digest.byte(row.condition_tag());
         digest.raw(row.psi().program_fingerprint.as_bytes());
-        digest.raw(&row.psi().vocabulary_marker.get().to_le_bytes());
-        digest.bytes(row.profile().identity().as_str().as_bytes());
-        digest.raw(&row.entry().get().to_le_bytes());
-        digest.raw(&row.installation().get().to_le_bytes());
+        digest.le(row.psi().vocabulary_marker.get());
+        digest.string(row.profile().identity().as_str());
+        digest.le(row.entry().get());
+        digest.le(row.installation().get());
         match row {
             installation_conditions::InstallationEnvironmentAssumption::Bootstrap(row) => {
                 match row.interval {
@@ -140,61 +83,43 @@ pub(super) fn derive_native_artifact_identity(
             }
         }
         digest.raw(row.environment_description_sha256());
-        digest.bytes(row.source_provenance().as_bytes());
-        digest.bytes(row.caller_provenance().as_bytes());
-    }
+        digest.string(row.source_provenance());
+        digest.string(row.caller_provenance());
+    });
     digest.raw(&fields.target.wire_identity_bytes());
-    digest.bytes_parallel(fields.object_text_bytes);
-    digest.bytes_parallel(fields.image_bytes);
-    digest.bytes_parallel(fields.final_text_bytes);
-    match fields.image_subsystem {
-        None => digest.raw(&[0]),
-        Some(subsystem) => {
-            digest.raw(&[1]);
-            digest.raw(&subsystem.to_le_bytes());
-        }
-    }
-    digest.bytes(fields.output_file_name.as_bytes());
-    digest.bytes(fields.output_format.as_bytes());
-    digest.raw(&[1]);
+    digest.bytes(fields.object_text_bytes);
+    digest.bytes(fields.image_bytes);
+    digest.bytes(fields.final_text_bytes);
+    digest.optional(fields.image_subsystem, |digest, subsystem| {
+        digest.u16(subsystem);
+    });
+    digest.string(fields.output_file_name);
+    digest.string(fields.output_format);
+    digest.byte(1);
     for count in fields.output_counts {
         digest.len(count);
     }
-    digest.raw(
-        &fields
-            .callback_placement_identity_report_fingerprint
-            .to_le_bytes(),
-    );
+    digest.u64(fields.callback_placement_identity_report_fingerprint);
     digest.raw(&fields.final_image_symbol_digest);
     digest.raw(&fields.executable_region_inventory_digest);
-    digest.raw(
-        &fields
-            .executable_region_inventory_report_fingerprint
-            .to_le_bytes(),
-    );
+    digest.u64(fields.executable_region_inventory_report_fingerprint);
     digest.raw(&fields.selected_provider_closure_digest);
     digest.raw(&fields.native_supply_digest);
     digest.raw(&fields.foreign_call_custody_digest);
-    digest.len(fields.selected_provider_plans.len());
-    for plan in fields.selected_provider_plans {
-        digest.raw(&plan.report_identity().to_le_bytes());
+    digest.slice(fields.selected_provider_plans, |digest, plan| {
+        digest.le(plan.report_identity());
         digest.raw(plan.plan_digest().as_bytes());
-        digest.len(plan.requirement_identities().len());
-        for requirement in plan.requirement_identities() {
-            digest.bytes(requirement.as_bytes());
-        }
-        digest.len(plan.external_requirement_applications().len());
+        digest.strings(plan.requirement_identities());
         let identities = plan.identities();
-        for row in plan.external_requirement_applications() {
-            digest.raw(&row.provider_plan_report_identity.to_le_bytes());
+        digest.slice(plan.external_requirement_applications(), |digest, row| {
+            digest.le(row.provider_plan_report_identity);
             digest.raw(row.provider_plan_digest.as_bytes());
-            hash_identity_text(&mut digest, identities, row.selected_requirement_identity);
-            hash_identity_text(&mut digest, identities, row.requirement_identity);
-        }
-    }
-    digest.len(fields.provider_executions.len());
-    for execution in fields.provider_executions {
-        digest.bytes(execution.requirement_identity.as_bytes());
+            hash_identity_text(digest, identities, row.selected_requirement_identity);
+            hash_identity_text(digest, identities, row.requirement_identity);
+        });
+    });
+    digest.slice(fields.provider_executions, |digest, execution| {
+        digest.string(&execution.requirement_identity);
         for report_coordinate in [
             execution.provider_plan_report_identity,
             execution.provider_execution_report_identity,
@@ -202,31 +127,25 @@ pub(super) fn derive_native_artifact_identity(
             execution.normalized_root_report_identity,
             execution.boundary_contract_report_fingerprint,
         ] {
-            digest.raw(&report_coordinate.to_le_bytes());
+            digest.u64(report_coordinate);
         }
-    }
-    digest.raw(
-        &fields
-            .terminal_authority_policy_identity
-            .version()
-            .to_le_bytes(),
-    );
+    });
+    digest.le(fields.terminal_authority_policy_identity.version());
     digest.raw(&fields.terminal_authority_policy_identity.commitment());
-    match fields.terminal_authority_permission_policy_identity {
-        None => digest.raw(&[0]),
-        Some(permission_policy_identity) => {
-            digest.raw(&[1]);
-            digest.raw(&permission_policy_identity.version().to_le_bytes());
+    digest.optional(
+        fields.terminal_authority_permission_policy_identity,
+        |digest, permission_policy_identity| {
+            digest.le(permission_policy_identity.version());
             digest.raw(&permission_policy_identity.commitment());
-        }
-    }
+        },
+    );
     digest.raw(&fields.terminal_authority_closure_review_identity);
     hash_optional_digest(&mut digest, fields.boundary_application_coverage_identity);
     match fields.physical_evidence_scope {
-        NativePhysicalEvidenceScope::Unavailable => digest.raw(&[0]),
-        NativePhysicalEvidenceScope::UnoptimizedCompleteBoundaryEvidence => digest.raw(&[1]),
+        NativePhysicalEvidenceScope::Unavailable => digest.byte(0),
+        NativePhysicalEvidenceScope::UnoptimizedCompleteBoundaryEvidence => digest.byte(1),
         NativePhysicalEvidenceScope::ValidatedOptimizedProjection(scope) => {
-            digest.raw(&[2]);
+            digest.byte(2);
             digest.raw(scope.identity());
         }
     }
@@ -238,10 +157,10 @@ pub(super) fn foreign_call_custody_digest(calls: &[image_emission::ObjectForeign
     digest.len(calls.len());
     let mut activation_bytes = Vec::new();
     for call in calls {
-        digest.raw(&call.machine.get().to_le_bytes());
+        digest.le(call.machine.get());
         hash_call_site_owner(&mut digest, &call.owner);
         digest.len(call.text_offset);
-        digest.raw(&call.caller_live_bytes.to_le_bytes());
+        digest.le(call.caller_live_bytes);
         match call.provider_execution {
             machine_code::ExternalExecutionRecord::FixedActivation(binding) => {
                 digest.byte(3);
@@ -272,133 +191,113 @@ pub(super) fn foreign_call_custody_digest(calls: &[image_emission::ObjectForeign
         else {
             continue;
         };
-        digest.raw(
-            &contribution
-                .report_identity()
-                .normalized_identity()
-                .to_le_bytes(),
-        );
+        digest.le(contribution.report_identity().normalized_identity());
         digest.raw(&contribution.commitment().as_bytes());
-        digest.raw(&contribution.provider_plan_report_identity().to_le_bytes());
+        digest.le(contribution.provider_plan_report_identity());
         digest.raw(&contribution.provider_plan_commitment().as_bytes());
-        digest.raw(&contribution.requirement_identity().0.to_le_bytes());
-        digest.raw(&contribution.receipt().normalized_identity().to_le_bytes());
-        digest.raw(&contribution.bytes().to_le_bytes());
-        digest.raw(&contribution.alignment().to_le_bytes());
+        digest.le(contribution.requirement_identity().0);
+        digest.le(contribution.receipt().normalized_identity());
+        digest.le(contribution.bytes());
+        digest.le(contribution.alignment());
     }
     digest.finish()
 }
 
 fn hash_identity_text(
-    digest: &mut ParallelDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     identities: &terminal_psi::TerminalIdentityTable,
     identity: terminal_psi::TerminalIdentityIndex,
 ) {
-    digest.bytes(identities.text(identity).unwrap_or_default().as_bytes());
+    digest.string(identities.text(identity).unwrap_or_default());
 }
 
 fn hash_floating_control(
     digest: &mut DomainDigestEncoder,
     control: Option<machine_code::ForeignCallFloatingControlRecord>,
 ) {
-    match control {
-        None => digest.raw(&[0]),
-        Some(control) => {
-            digest.raw(&[1]);
-            digest.raw(&control.target.wire_identity_bytes());
-            digest.raw(&control.saved_slot_byte_offset.to_le_bytes());
-            for value in [
-                control.save_offset,
-                control.save_byte_count,
-                control.restore_offset,
-                control.restore_byte_count,
-            ] {
-                digest.len(value);
-            }
+    digest.optional(control, |digest, control| {
+        digest.raw(&control.target.wire_identity_bytes());
+        digest.le(control.saved_slot_byte_offset);
+        for value in [
+            control.save_offset,
+            control.save_byte_count,
+            control.restore_offset,
+            control.restore_byte_count,
+        ] {
+            digest.len(value);
         }
-    }
+    });
 }
 
-fn hash_optional_digest(digest: &mut ParallelDigestEncoder, value: Option<[u8; 32]>) {
-    match value {
-        None => digest.raw(&[0]),
-        Some(value) => {
-            digest.raw(&[1]);
-            digest.raw(&value);
-        }
-    }
+fn hash_optional_digest(digest: &mut DomainDigestEncoder, value: Option<[u8; 32]>) {
+    digest.optional(value, |digest, value| digest.raw(&value));
 }
 
 fn hash_physical_entry_requirements(
-    digest: &mut ParallelDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     requirement: Option<&image_emission::PhysicalEntryRequirements>,
 ) {
-    let Some(row) = requirement else {
+    digest.optional(requirement, |digest, row| {
         digest.byte(0);
-        return;
-    };
-    digest.byte(1);
-    digest.byte(0);
-    digest.raw(&row.psi().vocabulary_marker.get().to_le_bytes());
-    digest.raw(row.psi().program_fingerprint.as_bytes());
-    digest.raw(&row.target().wire_identity_bytes());
-    digest.raw(&row.semantic_entry().get().to_le_bytes());
-    digest.raw(&row.adapter().get().to_le_bytes());
-    let contract = row.contract();
-    digest.bytes(contract.target_slot().owner.identity().as_str().as_bytes());
-    digest.bytes(contract.target_package().manifest_identity().as_bytes());
-    digest.raw(contract.target_package_source_digest().as_bytes());
-    hash_identity_text(
-        digest,
-        contract.identities(),
-        contract.requirement_identity(),
-    );
-    digest.u64(contract.parameter_type_identities().len() as u64);
-    for identity in contract.parameter_type_identities() {
-        hash_identity_text(digest, contract.identities(), *identity);
-    }
-    hash_identity_text(
-        digest,
-        contract.identities(),
-        contract.result_type_identity(),
-    );
-    let mut plan_bytes = Vec::with_capacity(64);
-    target_vocabulary::encode_call_plan(&mut plan_bytes, &contract.boundary_entry_plan().call);
-    calling_conventions::encode_state_plan_identity(
-        &mut plan_bytes,
-        &contract.boundary_entry_plan().state,
-    );
-    digest.bytes(&plan_bytes);
-    hash_optional_digest(
-        digest,
-        contract
-            .guaranteed_entry_stack()
-            .map(|row| *row.compatibility_commitment()),
-    );
-    hash_physical_entry_stack(digest, row.stack());
-    let storage = row.retained_storage();
-    for value in [
-        storage.retained_start_offset,
-        storage.saved_state_offset,
-        storage.stack_offset,
-        storage.stack_byte_count,
-        storage.end_offset,
-    ] {
-        digest.u64(value);
-    }
-    digest.u64(row.installed_scopes().len() as u64);
-    for (machine, operation) in row.installed_scopes() {
-        digest.raw(&machine.get().to_le_bytes());
-        digest.raw(&operation.get().to_le_bytes());
-    }
-    digest.byte(match row.installed_cpu() {
-        None => 0,
-        Some(image_emission::InstalledPhysicalCpuRequirement::X86LongModeCpl0WithoutCet) => 1,
+        digest.le(row.psi().vocabulary_marker.get());
+        digest.raw(row.psi().program_fingerprint.as_bytes());
+        digest.raw(&row.target().wire_identity_bytes());
+        digest.le(row.semantic_entry().get());
+        digest.le(row.adapter().get());
+        let contract = row.contract();
+        digest.string(contract.target_slot().owner.identity().as_str());
+        digest.string(contract.target_package().manifest_identity());
+        digest.raw(contract.target_package_source_digest().as_bytes());
+        hash_identity_text(
+            digest,
+            contract.identities(),
+            contract.requirement_identity(),
+        );
+        digest.slice(contract.parameter_type_identities(), |digest, identity| {
+            hash_identity_text(digest, contract.identities(), *identity);
+        });
+        hash_identity_text(
+            digest,
+            contract.identities(),
+            contract.result_type_identity(),
+        );
+        let mut plan_bytes = Vec::with_capacity(64);
+        target_vocabulary::encode_call_plan(&mut plan_bytes, &contract.boundary_entry_plan().call);
+        calling_conventions::encode_state_plan_identity(
+            &mut plan_bytes,
+            &contract.boundary_entry_plan().state,
+        );
+        digest.bytes(&plan_bytes);
+        hash_optional_digest(
+            digest,
+            contract
+                .guaranteed_entry_stack()
+                .map(|row| *row.compatibility_commitment()),
+        );
+        hash_physical_entry_stack(digest, row.stack());
+        let storage = row.retained_storage();
+        for value in [
+            storage.retained_start_offset,
+            storage.saved_state_offset,
+            storage.stack_offset,
+            storage.stack_byte_count,
+            storage.end_offset,
+        ] {
+            digest.u64(value);
+        }
+        digest.slice(row.installed_scopes(), |digest, (machine, operation)| {
+            digest.le(machine.get());
+            digest.le(operation.get());
+        });
+        digest.byte(match row.installed_cpu() {
+            None => 0,
+            Some(image_emission::InstalledPhysicalCpuRequirement::X86LongModeCpl0WithoutCet) => 1,
+        });
     });
 }
 
 fn hash_physical_entry_stack(
-    digest: &mut ParallelDigestEncoder,
+    digest: &mut DomainDigestEncoder,
     requirement: image_emission::PhysicalEntryStackRequirement,
 ) {
     match requirement {
@@ -444,14 +343,18 @@ mod parallel_digest_tests {
             serial.raw(b"tail");
             let expected = serial.finish();
 
-            let mut parallel = ParallelDigestEncoder::new(domain);
-            parallel.raw(&prefix);
-            parallel.bytes_parallel(&payload_a);
-            parallel.raw(b"mid");
-            parallel.bytes_parallel(&payload_b);
-            parallel.bytes_parallel(&payload_c);
-            parallel.raw(b"tail");
-            let actual = parallel.finish();
+            let mut reference = wire::crypto::blake3::Hasher::new();
+            reference.update(domain);
+            reference.update(&prefix);
+            reference.update(&(payload_a.len() as u64).to_le_bytes());
+            reference.update(&payload_a);
+            reference.update(b"mid");
+            reference.update(&(payload_b.len() as u64).to_le_bytes());
+            reference.update(&payload_b);
+            reference.update(&(payload_c.len() as u64).to_le_bytes());
+            reference.update(&payload_c);
+            reference.update(b"tail");
+            let actual: [u8; 32] = reference.finalize().into();
 
             assert_eq!(actual, expected, "mismatch at prefix_len={prefix_len}");
         }

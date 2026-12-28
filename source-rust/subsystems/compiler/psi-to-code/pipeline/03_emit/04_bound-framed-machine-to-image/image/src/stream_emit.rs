@@ -242,10 +242,8 @@ impl OutputBuffer {
 
     /// Record a deferred 32-bit little-endian patch at `patch_offset`.
     pub fn record_u32_patch(&mut self, patch_offset: usize, value: u32) -> Result<(), Diagnostic> {
-        let offset = u32::try_from(patch_offset).map_err(|_| {
-            Diagnostic::error("OutputBuffer u32 fixup offset exceeds 4 GiB")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })?;
+        let offset = u32::try_from(patch_offset)
+            .map_err(|_| crate::layout_error("OutputBuffer u32 fixup offset exceeds 4 GiB"))?;
         self.fixups.push(Fixup {
             patch_offset: offset,
             target_id: value,
@@ -258,14 +256,10 @@ impl OutputBuffer {
 
     /// Record a deferred 64-bit little-endian patch at `patch_offset`.
     pub fn record_u64_patch(&mut self, patch_offset: usize, value: u64) -> Result<(), Diagnostic> {
-        let offset = u32::try_from(patch_offset).map_err(|_| {
-            Diagnostic::error("OutputBuffer u64 fixup offset exceeds 4 GiB")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })?;
-        let target_id = u32::try_from(self.targets.len()).map_err(|_| {
-            Diagnostic::error("OutputBuffer fixup target table exceeds u32::MAX")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })?;
+        let offset = u32::try_from(patch_offset)
+            .map_err(|_| crate::layout_error("OutputBuffer u64 fixup offset exceeds 4 GiB"))?;
+        let target_id = u32::try_from(self.targets.len())
+            .map_err(|_| crate::layout_error("OutputBuffer fixup target table exceeds u32::MAX"))?;
         self.targets.push(value);
         self.fixups.push(Fixup {
             patch_offset: offset,
@@ -341,22 +335,18 @@ impl OutputBuffer {
             .get(target_id as usize)
             .copied()
             .ok_or_else(|| {
-                Diagnostic::error(format!(
+                crate::layout_error(format!(
                     "{output_name} fixup target index {target_id} is out of bounds"
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })
     }
 
     #[inline]
     pub fn into_image_bytes(self) -> Result<ImageBytes, Diagnostic> {
         if self.written != self.capacity() {
-            return Err(
-                Diagnostic::error("image writer did not fill the planned file extent")
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ),
-            );
+            return Err(crate::layout_error(
+                "image writer did not fill the planned file extent",
+            ));
         }
         Ok(ImageBytes::mapped(self.mapping))
     }
@@ -393,40 +383,45 @@ pub fn relocate_sections(
         }) else {
             let symbol_name = final_image_symbol_name(image, relocation.symbol_handle);
             if final_image_imports_symbol(image, relocation.symbol_handle) {
-                return Err(Diagnostic::error(format!(
-                        "{output_name} cannot import `{symbol_name}` yet; use syscalls or add dynamic binding"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ));
+                return Err(crate::layout_error(format!(
+                    "{output_name} cannot import `{symbol_name}` yet; use syscalls or add dynamic binding"
+                )));
             }
-
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "{output_name} relocation references unknown symbol `{symbol_name}`"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         };
 
         let relocation_target = symbol_address
             .checked_add_signed(relocation.addend)
             .ok_or_else(|| {
-                Diagnostic::error(format!(
+                crate::layout_error(format!(
                     "{output_name} {isa} relocation target overflows after addend {}",
                     relocation.addend
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
 
         if let Some(kind_architecture) = kind_architecture(relocation.kind)
             && kind_architecture != architecture
         {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "{output_name} {isa} image received {} relocation",
                 architecture_name(kind_architecture)
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
 
+        let text_section = (
+            layout.text_address,
+            text_file_offset,
+            image.memory.text.len(),
+            ".text",
+        );
+        let data_section = (
+            layout.data_address,
+            data_file_offset,
+            image.memory.data.len(),
+            ".data",
+        );
         let (section_address, section_file_offset, section_len, section_name) = match relocation
             .kind
         {
@@ -434,72 +429,28 @@ pub fn relocate_sections(
             | RelocationKind::Aarch64PageOffset12
             | RelocationKind::Aarch64Branch26 => {
                 if relocation.section != FinalImageSection::Text {
-                    return Err(Diagnostic::error(format!(
+                    return Err(crate::layout_error(format!(
                         "{output_name} {isa} instruction relocation targets non-text section {:?}",
                         relocation.section
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ));
+                    )));
                 }
-                (
-                    layout.text_address,
-                    text_file_offset,
-                    image.memory.text.len(),
-                    ".text",
-                )
+                text_section
             }
-            RelocationKind::Absolute64 => match relocation.section {
-                FinalImageSection::Text => (
-                    layout.text_address,
-                    text_file_offset,
-                    image.memory.text.len(),
-                    ".text",
-                ),
-                FinalImageSection::Data => (
-                    layout.data_address,
-                    data_file_offset,
-                    image.memory.data.len(),
-                    ".data",
-                ),
-                section @ (FinalImageSection::Bss | FinalImageSection::None) => {
-                    return Err(Diagnostic::error(format!(
-                            "{output_name} {isa} absolute relocation targets non-materialized section {section:?}"
-                        ))
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        ));
-                }
-            },
-            RelocationKind::X86_64Relative32 => {
-                if layout.section_address(relocation.section).is_none() {
-                    return Err(Diagnostic::error(format!(
+            RelocationKind::Absolute64 | RelocationKind::X86_64Relative32 => {
+                let is_relative = relocation.kind == RelocationKind::X86_64Relative32;
+                if is_relative && layout.section_address(relocation.section).is_none() {
+                    return Err(crate::layout_error(format!(
                         "{output_name} {isa} relative relocation has no section"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ));
+                    )));
                 }
                 match relocation.section {
-                    FinalImageSection::Text => (
-                        layout.text_address,
-                        text_file_offset,
-                        image.memory.text.len(),
-                        ".text",
-                    ),
-                    FinalImageSection::Data => (
-                        layout.data_address,
-                        data_file_offset,
-                        image.memory.data.len(),
-                        ".data",
-                    ),
+                    FinalImageSection::Text => text_section,
+                    FinalImageSection::Data => data_section,
                     section @ (FinalImageSection::Bss | FinalImageSection::None) => {
-                        return Err(Diagnostic::error(format!(
-                                "{output_name} {isa} relative relocation targets non-materialized section {section:?}"
-                            ))
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                            ));
+                        let label = if is_relative { "relative" } else { "absolute" };
+                        return Err(crate::layout_error(format!(
+                            "{output_name} {isa} {label} relocation targets non-materialized section {section:?}"
+                        )));
                     }
                 }
             }
@@ -511,26 +462,23 @@ pub fn relocate_sections(
             .checked_add(patch_width)
             .is_none_or(|end| end > section_len)
         {
-            return Err(Diagnostic::error(format!(
-                    "{output_name} {isa} relocation at {section_name} offset {}+{patch_width} exceeds section length {section_len}",
-                    relocation.offset
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            return Err(crate::layout_error(format!(
+                "{output_name} {isa} relocation at {section_name} offset {}+{patch_width} exceeds section length {section_len}",
+                relocation.offset
+            )));
         }
 
         let patch_offset_usize = section_file_offset
             .checked_add(relocation.offset)
             .ok_or_else(|| {
-                Diagnostic::error(format!(
+                crate::layout_error(format!(
                     "{output_name} {isa} relocation patch offset overflows"
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         let patch_offset = u32::try_from(patch_offset_usize).map_err(|_| {
-            Diagnostic::error(format!(
+            crate::layout_error(format!(
                 "{output_name} {isa} relocation patch offset exceeds 4 GiB"
             ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         })?;
         patch_field(
             bytes,
@@ -543,6 +491,39 @@ pub fn relocate_sections(
         )?;
     }
     Ok(())
+}
+
+fn require_fixup_architecture(
+    actual: Architecture,
+    expected: Architecture,
+    output_name: &str,
+    isa: &str,
+) -> Result<(), Diagnostic> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(crate::layout_error(format!(
+            "{output_name} {isa} image received {} relocation",
+            architecture_name(expected)
+        )))
+    }
+}
+
+fn checked_section_offset(
+    patch_offset: usize,
+    section_file_offset: usize,
+    output_name: &str,
+    isa: &str,
+    label: &str,
+) -> Result<u64, Diagnostic> {
+    patch_offset
+        .checked_sub(section_file_offset)
+        .map(|offset| offset as u64)
+        .ok_or_else(|| {
+            crate::layout_error(format!(
+                "{output_name} {isa} {label} relocation precedes section start"
+            ))
+        })
 }
 
 #[inline]
@@ -564,69 +545,44 @@ fn patch_field(
             patch_bytes::write_u64(bytes, patch_offset, target, isa)?;
         }
         FixupKind::X86_64Relative32 => {
-            if architecture != Architecture::X86_64 {
-                return Err(Diagnostic::error(format!(
-                    "{output_name} {isa} image received x86_64 relocation"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
-            }
-
-            let section_offset = patch_offset
-                .checked_sub(section_file_offset)
-                .ok_or_else(|| {
-                    Diagnostic::error(format!(
-                        "{output_name} {isa} relative relocation precedes section start"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })? as u64;
+            require_fixup_architecture(architecture, Architecture::X86_64, output_name, isa)?;
+            let section_offset = checked_section_offset(
+                patch_offset,
+                section_file_offset,
+                output_name,
+                isa,
+                "relative",
+            )?;
             let relocation_address = section_address
                 .checked_add(section_offset)
                 .and_then(|address| address.checked_add(4))
                 .ok_or_else(|| {
-                    Diagnostic::error(format!(
+                    crate::layout_error(format!(
                         "{output_name} {isa} relative relocation origin overflows"
                     ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
                 })?;
             let delta = i128::from(target) - i128::from(relocation_address);
             let value = i32::try_from(delta).map_err(|_| {
-                Diagnostic::error(format!(
+                crate::layout_error(format!(
                     "{output_name} {isa} relative relocation is out of range: {delta} byte(s)"
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
             patch_bytes::write_i32(bytes, patch_offset, value, isa)?;
         }
         FixupKind::Aarch64Page21 => {
-            if architecture != Architecture::Aarch64 {
-                return Err(Diagnostic::error(format!(
-                    "{output_name} {isa} image received AArch64 relocation"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
-            }
-
-            let section_offset = patch_offset
-                .checked_sub(section_file_offset)
-                .ok_or_else(|| {
-                    Diagnostic::error(format!(
-                        "{output_name} {isa} ADRP relocation precedes section start"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })? as u64;
+            require_fixup_architecture(architecture, Architecture::Aarch64, output_name, isa)?;
+            let section_offset = checked_section_offset(
+                patch_offset,
+                section_file_offset,
+                output_name,
+                isa,
+                "ADRP",
+            )?;
             let instruction_address =
                 section_address.checked_add(section_offset).ok_or_else(|| {
-                    Diagnostic::error(format!(
+                    crate::layout_error(format!(
                         "{output_name} {isa} ADRP instruction address overflows"
                     ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
                 })?;
             patch_aarch64_adrp(
                 bytes,
@@ -638,51 +594,30 @@ fn patch_field(
             )?;
         }
         FixupKind::Aarch64PageOffset12 => {
-            if architecture != Architecture::Aarch64 {
-                return Err(Diagnostic::error(format!(
-                    "{output_name} {isa} image received AArch64 relocation"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
-            }
-
-            let section_offset = patch_offset
-                .checked_sub(section_file_offset)
-                .ok_or_else(|| {
-                    Diagnostic::error(format!(
-                        "{output_name} {isa} page-offset relocation precedes section start"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })? as u64;
+            require_fixup_architecture(architecture, Architecture::Aarch64, output_name, isa)?;
+            let section_offset = checked_section_offset(
+                patch_offset,
+                section_file_offset,
+                output_name,
+                isa,
+                "page-offset",
+            )?;
             patch_aarch64_add_page_offset(bytes, patch_offset, section_offset, target, isa)?;
         }
         FixupKind::Aarch64Branch26 => {
-            if architecture != Architecture::Aarch64 {
-                return Err(Diagnostic::error(format!(
-                    "{output_name} {isa} image received AArch64 relocation"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
-            }
-
-            let section_offset = patch_offset
-                .checked_sub(section_file_offset)
-                .ok_or_else(|| {
-                    Diagnostic::error(format!(
-                        "{output_name} {isa} branch relocation precedes section start"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })? as u64;
+            require_fixup_architecture(architecture, Architecture::Aarch64, output_name, isa)?;
+            let section_offset = checked_section_offset(
+                patch_offset,
+                section_file_offset,
+                output_name,
+                isa,
+                "branch",
+            )?;
             let instruction_address =
                 section_address.checked_add(section_offset).ok_or_else(|| {
-                    Diagnostic::error(format!(
+                    crate::layout_error(format!(
                         "{output_name} {isa} branch instruction address overflows"
                     ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
                 })?;
             patch_aarch64_branch26(
                 bytes,
@@ -724,59 +659,103 @@ mod tests {
         assert_eq!(original, copied);
     }
 
-    #[test]
-    fn output_buffer_single_pass_matches_apply_relocations_x86_64_and_aarch64() {
-        // 1. x86-64: Relative32 + Absolute64 + PatchU32Le + PatchU64Le without reallocation.
-        let target = NativeTarget::linux_x64();
-        let mut image = FinalImage::with_capacity(
+    fn test_image(target: NativeTarget, text: Vec<u8>, data: Vec<u8>) -> FinalImage {
+        FinalImage::with_capacity(
             target,
             FinalImageMemory {
-                text: vec![0xe8, 0, 0, 0, 0, 0xc3, 0x90, 0x90],
-                data: vec![0; 16],
+                text,
+                data,
                 bss_size: 0,
                 bss_alignment: 8,
             },
             Handle::invalid(),
             2,
             0,
-            2,
+            3,
+        )
+    }
+
+    fn add_symbol(
+        image: &mut FinalImage,
+        name: &str,
+        section: FinalImageSection,
+        offset: usize,
+        size: usize,
+        kind: SymbolKind,
+    ) -> crate::FinalImageSymbolHandle {
+        image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: name.into(),
+            section,
+            offset,
+            size,
+            kind,
+        })
+    }
+
+    fn add_relocation(
+        image: &mut FinalImage,
+        section: FinalImageSection,
+        offset: usize,
+        byte_width: usize,
+        symbol_handle: crate::FinalImageSymbolHandle,
+        addend: i64,
+        kind: RelocationKind,
+    ) {
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section,
+                offset,
+                byte_width,
+                symbol_handle,
+                addend,
+                kind,
+            });
+    }
+
+    #[test]
+    fn output_buffer_single_pass_matches_apply_relocations_x86_64_and_aarch64() {
+        // 1. x86-64: Relative32 + Absolute64 + PatchU32Le + PatchU64Le without reallocation.
+        let mut image = test_image(
+            NativeTarget::linux_x64(),
+            vec![0xe8, 0, 0, 0, 0, 0xc3, 0x90, 0x90],
+            vec![0; 16],
         );
-        let callee = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "callee".into(),
-            section: FinalImageSection::Text,
-            offset: 6,
-            size: 2,
-            kind: SymbolKind::Function,
-        });
-        let data_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "global".into(),
-            section: FinalImageSection::Data,
-            offset: 8,
-            size: 8,
-            kind: SymbolKind::Object,
-        });
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                offset: 1,
-                byte_width: 4,
-                symbol_handle: callee,
-                addend: 0,
-                kind: RelocationKind::X86_64Relative32,
-            });
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Data,
-                offset: 0,
-                byte_width: 8,
-                symbol_handle: data_sym,
-                addend: 4,
-                kind: RelocationKind::Absolute64,
-            });
+        let callee = add_symbol(
+            &mut image,
+            "callee",
+            FinalImageSection::Text,
+            6,
+            2,
+            SymbolKind::Function,
+        );
+        let data_sym = add_symbol(
+            &mut image,
+            "global",
+            FinalImageSection::Data,
+            8,
+            8,
+            SymbolKind::Object,
+        );
+        add_relocation(
+            &mut image,
+            FinalImageSection::Text,
+            1,
+            4,
+            callee,
+            0,
+            RelocationKind::X86_64Relative32,
+        );
+        add_relocation(
+            &mut image,
+            FinalImageSection::Data,
+            0,
+            8,
+            data_sym,
+            4,
+            RelocationKind::Absolute64,
+        );
         let layout = FinalImageLayout {
             text_address: 0x40_1000,
             data_address: 0x40_2000,
@@ -831,72 +810,54 @@ mod tests {
         );
 
         // 2. AArch64: ADRP + ADD pageoff12 + BL branch26 parity.
-        let arm_target = NativeTarget::linux_arm64();
-        let mut arm_text = Vec::with_capacity(16);
-        arm_text.extend_from_slice(&0x9000_0000u32.to_le_bytes());
-        arm_text.extend_from_slice(&0x9100_0000u32.to_le_bytes());
-        arm_text.extend_from_slice(&0x9400_0000u32.to_le_bytes());
-        arm_text.extend_from_slice(&0xd65f_03c0u32.to_le_bytes());
-        let mut arm_image = FinalImage::with_capacity(
-            arm_target,
-            FinalImageMemory {
-                text: arm_text,
-                data: vec![0; 16],
-                bss_size: 0,
-                bss_alignment: 8,
-            },
-            Handle::invalid(),
-            2,
-            0,
-            3,
+        let arm_text: Vec<u8> = [0x9000_0000u32, 0x9100_0000, 0x9400_0000, 0xd65f_03c0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let mut arm_image = test_image(NativeTarget::linux_arm64(), arm_text, vec![0; 16]);
+        let arm_fn = add_symbol(
+            &mut arm_image,
+            "arm_callee",
+            FinalImageSection::Text,
+            12,
+            4,
+            SymbolKind::Function,
         );
-        let arm_fn = arm_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "arm_callee".into(),
-            section: FinalImageSection::Text,
-            offset: 12,
-            size: 4,
-            kind: SymbolKind::Function,
-        });
-        let arm_data = arm_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "arm_data".into(),
-            section: FinalImageSection::Data,
-            offset: 0,
-            size: 16,
-            kind: SymbolKind::Object,
-        });
-        arm_image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                offset: 0,
-                byte_width: 4,
-                symbol_handle: arm_data,
-                addend: 0x345,
-                kind: RelocationKind::Aarch64Page21,
-            });
-        arm_image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                offset: 4,
-                byte_width: 4,
-                symbol_handle: arm_data,
-                addend: 0x345,
-                kind: RelocationKind::Aarch64PageOffset12,
-            });
-        arm_image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                offset: 8,
-                byte_width: 4,
-                symbol_handle: arm_fn,
-                addend: 0,
-                kind: RelocationKind::Aarch64Branch26,
-            });
+        let arm_data = add_symbol(
+            &mut arm_image,
+            "arm_data",
+            FinalImageSection::Data,
+            0,
+            16,
+            SymbolKind::Object,
+        );
+        add_relocation(
+            &mut arm_image,
+            FinalImageSection::Text,
+            0,
+            4,
+            arm_data,
+            0x345,
+            RelocationKind::Aarch64Page21,
+        );
+        add_relocation(
+            &mut arm_image,
+            FinalImageSection::Text,
+            4,
+            4,
+            arm_data,
+            0x345,
+            RelocationKind::Aarch64PageOffset12,
+        );
+        add_relocation(
+            &mut arm_image,
+            FinalImageSection::Text,
+            8,
+            4,
+            arm_fn,
+            0,
+            RelocationKind::Aarch64Branch26,
+        );
         let arm_layout = FinalImageLayout {
             text_address: 0x1_0000_4000,
             data_address: 0x1_0000_8000,
@@ -953,37 +914,28 @@ mod tests {
             bss_address: 0x40_3000,
         };
         let make_image = |text_len: usize, data_len: usize, section, offset, kind, byte_width| {
-            let mut image = FinalImage::with_capacity(
+            let mut image = test_image(
                 NativeTarget::linux_x64(),
-                FinalImageMemory {
-                    text: vec![0x90; text_len],
-                    data: vec![0xaa; data_len],
-                    bss_size: 0,
-                    bss_alignment: 8,
-                },
-                Handle::invalid(),
-                1,
-                0,
-                1,
+                vec![0x90; text_len],
+                vec![0xaa; data_len],
             );
-            let target_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-                name: "target".into(),
-                section: FinalImageSection::Text,
-                offset: 0,
-                size: 4,
-                kind: SymbolKind::Function,
-            });
-            image
-                .relocation_table
-                .relocations
-                .insert(FinalImageRelocation {
-                    section,
-                    offset,
-                    byte_width,
-                    symbol_handle: target_symbol,
-                    addend: 0,
-                    kind,
-                });
+            let target_symbol = add_symbol(
+                &mut image,
+                "target",
+                FinalImageSection::Text,
+                0,
+                4,
+                SymbolKind::Function,
+            );
+            add_relocation(
+                &mut image,
+                section,
+                offset,
+                byte_width,
+                target_symbol,
+                0,
+                kind,
+            );
             image
         };
 
@@ -1012,58 +964,48 @@ mod tests {
             .expect("apply valid fixup");
         assert_eq!(&buffer.as_bytes()[8..16], &[0xaa; 8]);
 
-        // Negative: .text relocation straddling into adjacent .data bytes must fail closed.
-        let straddling_text = make_image(
-            8,
-            8,
-            FinalImageSection::Text,
-            6,
-            RelocationKind::X86_64Relative32,
-            4,
-        );
-        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
-        buffer.write_bytes(&straddling_text.memory.text);
-        buffer.write_bytes(&straddling_text.memory.data);
-        assert!(
-            buffer
-                .relocate(&straddling_text, &layout, 0, 8, "straddle")
-                .is_err()
-        );
-        assert_eq!(&buffer.as_bytes()[8..16], &[0xaa; 8]);
-
-        // Negative: .text relocation starting past .text inside .data must fail closed.
-        let spillover_text = make_image(
-            8,
-            8,
-            FinalImageSection::Text,
-            8,
-            RelocationKind::X86_64Relative32,
-            4,
-        );
-        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
-        buffer.write_bytes(&spillover_text.memory.text);
-        buffer.write_bytes(&spillover_text.memory.data);
-        assert!(
-            buffer
-                .relocate(&spillover_text, &layout, 0, 8, "spillover")
-                .is_err()
-        );
-
-        // Negative: .data relocation when .data is empty must fail closed even if container bytes follow.
-        let empty_data = make_image(
-            8,
-            0,
-            FinalImageSection::Data,
-            0,
-            RelocationKind::Absolute64,
-            8,
-        );
-        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
-        buffer.write_zeros(16);
-        assert!(
-            buffer
-                .relocate(&empty_data, &layout, 0, 8, "empty-data")
-                .is_err()
-        );
+        // Negative: .text relocation straddling or spilling into .data, or .data relocation on empty .data, must fail closed.
+        for (data_len, section, offset, kind, byte_width, label, check_tail) in [
+            (
+                8,
+                FinalImageSection::Text,
+                6,
+                RelocationKind::X86_64Relative32,
+                4,
+                "straddle",
+                true,
+            ),
+            (
+                8,
+                FinalImageSection::Text,
+                8,
+                RelocationKind::X86_64Relative32,
+                4,
+                "spillover",
+                false,
+            ),
+            (
+                0,
+                FinalImageSection::Data,
+                0,
+                RelocationKind::Absolute64,
+                8,
+                "empty-data",
+                false,
+            ),
+        ] {
+            let rejected = make_image(8, data_len, section, offset, kind, byte_width);
+            let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
+            if data_len == 0 {
+                buffer.write_zeros(16);
+            } else {
+                buffer.write_bytes(&rejected.memory.text);
+                buffer.write_bytes(&rejected.memory.data);
+            }
+            assert!(buffer.relocate(&rejected, &layout, 0, 8, label).is_err());
+            if check_tail {
+                assert_eq!(&buffer.as_bytes()[8..16], &[0xaa; 8]);
+            }
+        }
     }
 }

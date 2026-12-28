@@ -40,6 +40,26 @@ use target_vocabulary::{
 };
 use terminal_psi::TerminalPsiIdentity;
 
+macro_rules! copied_accessors {
+    ($($vis:vis $name:ident : $ty:ty),* $(,)?) => {
+        $(
+            $vis const fn $name(&self) -> $ty {
+                self.$name
+            }
+        )*
+    };
+}
+
+macro_rules! ref_accessors {
+    ($($vis:vis $name:ident : $ty:ty),* $(,)?) => {
+        $(
+            $vis const fn $name(&self) -> &$ty {
+                &self.$name
+            }
+        )*
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeByteSpan {
     offset: usize, // Byte offset within the owning function, object `.text`, or final image.
@@ -76,32 +96,17 @@ pub struct OptimizedBoundaryOccurrence {
 }
 
 impl OptimizedBoundaryOccurrence {
-    pub const fn terminal(&self) -> TerminalPsiIdentity {
-        self.terminal
-    }
-
-    pub const fn machine(&self) -> MachineId {
-        self.machine
+    copied_accessors! {
+        pub terminal: TerminalPsiIdentity,
+        pub machine: MachineId,
+        pub invocation_site: semantic_vocabulary::InvocationSite,
+        pub boundary: BoundaryMachineId,
+        pub operation_ordinal: usize,
+        pub identity: OptimizedBoundaryOccurrenceIdentity,
     }
 
     pub const fn operation(&self) -> Option<OperationId> {
         self.invocation_site.operation()
-    }
-
-    pub const fn invocation_site(&self) -> semantic_vocabulary::InvocationSite {
-        self.invocation_site
-    }
-
-    pub const fn boundary(&self) -> BoundaryMachineId {
-        self.boundary
-    }
-
-    pub const fn operation_ordinal(&self) -> usize {
-        self.operation_ordinal
-    }
-
-    pub const fn identity(&self) -> OptimizedBoundaryOccurrenceIdentity {
-        self.identity
     }
 
     pub fn label(&self) -> String {
@@ -122,20 +127,11 @@ pub struct OptimizedOperatorOccurrence {
 }
 
 impl OptimizedOperatorOccurrence {
-    pub const fn machine(&self) -> MachineId {
-        self.machine
-    }
-
-    pub const fn operation(&self) -> OperationId {
-        self.operation
-    }
-
-    pub const fn operation_ordinal(&self) -> usize {
-        self.operation_ordinal
-    }
-
-    pub const fn identity(&self) -> OptimizedOperatorOccurrenceIdentity {
-        self.identity
+    copied_accessors! {
+        pub machine: MachineId,
+        pub operation: OperationId,
+        pub operation_ordinal: usize,
+        pub identity: OptimizedOperatorOccurrenceIdentity,
     }
 }
 
@@ -148,8 +144,9 @@ pub struct NativeOptimizationProjection {
 }
 
 impl NativeOptimizationProjection {
-    pub const fn terminal(&self) -> TerminalPsiIdentity {
-        self.terminal
+    copied_accessors! {
+        pub terminal: TerminalPsiIdentity,
+        pub identity: NativeOptimizationProjectionIdentity,
     }
 
     pub(crate) fn boundary_occurrences(&self) -> &[OptimizedBoundaryOccurrence] {
@@ -158,10 +155,6 @@ impl NativeOptimizationProjection {
 
     pub(crate) fn operator_occurrences(&self) -> &[OptimizedOperatorOccurrence] {
         &self.operator_occurrences
-    }
-
-    pub const fn identity(&self) -> NativeOptimizationProjectionIdentity {
-        self.identity
     }
 }
 
@@ -176,16 +169,10 @@ pub struct ValidatedOptimizedNativePhysicalEvidenceScope {
 }
 
 impl ValidatedOptimizedNativePhysicalEvidenceScope {
-    pub const fn projection(&self) -> &NativeOptimizationProjection {
-        &self.projection
-    }
-
-    pub const fn identity(&self) -> &[u8; 32] {
-        &self.identity
-    }
-
-    const fn boundary_application_coverage(&self) -> &[u8; 32] {
-        &self.boundary_application_coverage
+    ref_accessors! {
+        pub projection: NativeOptimizationProjection,
+        pub identity: [u8; 32],
+        boundary_application_coverage: [u8; 32],
     }
 
     const fn fragment_publication(
@@ -275,8 +262,8 @@ pub(crate) enum BoundaryInternalCallCustody {
 }
 
 impl BoundaryTraitSettlement {
-    pub const fn identity(&self) -> &[u8; 32] {
-        &self.identity
+    ref_accessors! {
+        pub identity: [u8; 32],
     }
 }
 
@@ -364,24 +351,14 @@ pub struct NormalizedForeignCallbackRelocation {
     kind: native_object::RelocationKind,
 }
 
-macro_rules! copied_accessors {
-    ($($name:ident : $ty:ty),* $(,)?) => {
-        $(
-            pub const fn $name(&self) -> $ty {
-                self.$name
-            }
-        )*
-    };
-}
-
 impl NormalizedForeignCallbackRelocation {
     copied_accessors! {
-        object_symbol: native_object::ObjectSymbolHandle,
-        origin: native_object::RelocationOrigin,
-        offset: usize,
-        byte_width: usize,
-        addend: i64,
-        kind: native_object::RelocationKind,
+        pub object_symbol: native_object::ObjectSymbolHandle,
+        pub origin: native_object::RelocationOrigin,
+        pub offset: usize,
+        pub byte_width: usize,
+        pub addend: i64,
+        pub kind: native_object::RelocationKind,
     }
 }
 
@@ -402,79 +379,43 @@ pub struct NormalizedForeignCallImportField {
 }
 
 impl NormalizedForeignCallImportField {
-    pub const fn locator_identity(&self) -> &[u8; 32] {
-        &self.locator_identity
+    ref_accessors! {
+        pub locator_identity: [u8; 32],
+        pub boundary_plan_identity: [u8; 32],
+        pub final_image_symbol_identity: [u8; 32],
     }
 
-    pub const fn boundary_plan_identity(&self) -> &[u8; 32] {
-        &self.boundary_plan_identity
-    }
-
-    pub const fn caller(&self) -> MachineId {
-        self.caller
-    }
-
-    pub const fn invocation_site(&self) -> semantic_vocabulary::InvocationSite {
-        self.invocation_site
-    }
-
-    pub const fn boundary(&self) -> BoundaryMachineId {
-        self.boundary
-    }
-
-    pub const fn ordinal(&self) -> u32 {
-        self.ordinal
-    }
-
-    pub const fn object_symbol(&self) -> native_object::ObjectLocalSymbolId {
-        self.object_symbol
-    }
-
-    pub const fn offset(&self) -> usize {
-        self.offset
-    }
-
-    pub const fn byte_width(&self) -> usize {
-        self.byte_width
-    }
-
-    pub const fn addend(&self) -> i64 {
-        self.addend
-    }
-
-    pub const fn kind(&self) -> native_object::RelocationKind {
-        self.kind
-    }
-
-    pub const fn final_image_symbol_identity(&self) -> &[u8; 32] {
-        &self.final_image_symbol_identity
+    copied_accessors! {
+        pub caller: MachineId,
+        pub invocation_site: semantic_vocabulary::InvocationSite,
+        pub boundary: BoundaryMachineId,
+        pub ordinal: u32,
+        pub object_symbol: native_object::ObjectLocalSymbolId,
+        pub offset: usize,
+        pub byte_width: usize,
+        pub addend: i64,
+        pub kind: native_object::RelocationKind,
     }
 }
 
 impl NormalizedForeignCallRelocation {
-    pub const fn locator_identity(&self) -> &[u8; 32] {
-        &self.locator_identity
-    }
-
-    pub const fn boundary_plan_identity(&self) -> &[u8; 32] {
-        &self.boundary_plan_identity
+    ref_accessors! {
+        pub locator_identity: [u8; 32],
+        pub boundary_plan_identity: [u8; 32],
+        pub final_image_symbol_identity: [u8; 32],
     }
 
     copied_accessors! {
-        object_symbol: native_object::ObjectSymbolHandle,
-        origin: native_object::RelocationOrigin,
-        offset: usize,
-        byte_width: usize,
-        addend: i64,
-        kind: native_object::RelocationKind,
+        pub object_symbol: native_object::ObjectSymbolHandle,
+        pub origin: native_object::RelocationOrigin,
+        pub offset: usize,
+        pub byte_width: usize,
+        pub addend: i64,
+        pub kind: native_object::RelocationKind,
     }
 
     pub fn callbacks(&self) -> &[NormalizedForeignCallbackRelocations] {
         &self.callbacks
-    }
-
-    pub const fn final_image_symbol_identity(&self) -> &[u8; 32] {
-        &self.final_image_symbol_identity
     }
 }
 
@@ -559,20 +500,20 @@ pub struct PrivatePhysicalEvidence {
 }
 
 impl PrivatePhysicalEvidence {
-    pub const fn function(&self) -> function_identity::MachineFunctionIdentity {
-        self.function
+    copied_accessors! {
+        pub function: function_identity::MachineFunctionIdentity,
+        pub text_offset: usize,
     }
-    pub const fn text_offset(&self) -> usize {
-        self.text_offset
-    }
-    pub const fn evidence(&self) -> &NativePhysicalEvidence {
-        &self.evidence
+
+    ref_accessors! {
+        pub evidence: NativePhysicalEvidence,
     }
 }
 
 impl NativePhysicalEvidence {
-    pub const fn projection(&self) -> &NativeOptimizationProjection {
-        &self.projection
+    ref_accessors! {
+        pub projection: NativeOptimizationProjection,
+        pub identity: [u8; 32],
     }
 
     pub fn children(&self) -> &[NativePhysicalChild] {
@@ -581,10 +522,6 @@ impl NativePhysicalEvidence {
 
     pub fn private_functions(&self) -> &[PrivatePhysicalEvidence] {
         &self.private_functions
-    }
-
-    pub const fn identity(&self) -> &[u8; 32] {
-        &self.identity
     }
 }
 
@@ -643,14 +580,18 @@ pub struct NativePhysicalEvidenceGap {
 }
 
 impl NativePhysicalEvidenceGap {
-    pub const fn subject(&self) -> NativePhysicalEvidenceGapSubject {
-        self.subject
+    copied_accessors! {
+        pub subject: NativePhysicalEvidenceGapSubject,
+    }
+
+    ref_accessors! {
+        pub identity: [u8; 32],
     }
 
     pub const fn occurrence(&self) -> Option<NativePhysicalOccurrence> {
         match self.subject {
-            NativePhysicalEvidenceGapSubject::UncoveredPrivateFunction { .. } => None,
-            NativePhysicalEvidenceGapSubject::ForeignCallSiteOwner { .. }
+            NativePhysicalEvidenceGapSubject::UncoveredPrivateFunction { .. }
+            | NativePhysicalEvidenceGapSubject::ForeignCallSiteOwner { .. }
             | NativePhysicalEvidenceGapSubject::UnownedPortEffect { .. } => None,
             NativePhysicalEvidenceGapSubject::UnsupportedSettlementRealization { occurrence }
             | NativePhysicalEvidenceGapSubject::UnsupportedNormalizedForeignCall { occurrence }
@@ -661,10 +602,6 @@ impl NativePhysicalEvidenceGap {
                 Some(NativePhysicalOccurrence::Operator(occurrence.identity()))
             }
         }
-    }
-
-    pub const fn identity(&self) -> &[u8; 32] {
-        &self.identity
     }
 }
 

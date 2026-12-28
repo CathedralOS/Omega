@@ -66,18 +66,17 @@ fn next_section_rva(start: u32, size: usize, section: &str) -> Result<u32, Diagn
         .and_then(|size| start.checked_add(size))
         .and_then(|end| end.checked_next_multiple_of(SECTION_ALIGNMENT as u32))
         .ok_or_else(|| {
-            Diagnostic::error(format!(
+            crate::pe_error(format!(
                 "PE `{section}` of {size} bytes at RVA {start:#x} exceeds the 32-bit PE address space"
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            ))
         })
 }
 
 pub(crate) fn rdata_rva_after_text(image: &FinalImage) -> Result<u32, Diagnostic> {
     if image.memory.text.is_empty() {
-        return Err(
-            Diagnostic::error("PE image cannot emit an empty .text section")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
-        );
+        return Err(crate::pe_error(
+            "PE image cannot emit an empty .text section",
+        ));
     }
     next_section_rva(TEXT_RVA, image.memory.text.len(), ".text")
 }
@@ -86,10 +85,9 @@ fn checked_file_aligned_size(size: usize, section: &str) -> Result<usize, Diagno
     size.checked_next_multiple_of(FILE_ALIGNMENT)
         .filter(|&aligned| u32::try_from(aligned).is_ok())
         .ok_or_else(|| {
-            Diagnostic::error(format!(
+            crate::pe_error(format!(
                 "PE `{section}` raw size of {size} bytes exceeds the 32-bit PE file range"
             ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
         })
 }
 
@@ -98,10 +96,9 @@ fn checked_raw_offset(start: usize, size: usize, section: &str) -> Result<usize,
         .checked_add(size)
         .filter(|&end| u32::try_from(end).is_ok())
         .ok_or_else(|| {
-            Diagnostic::error(format!(
+            crate::pe_error(format!(
                 "PE `{section}` raw file offset exceeds the 32-bit PE file range"
             ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
         })
 }
 
@@ -110,17 +107,15 @@ pub(crate) fn plan_pe_sections(
     rdata_virtual_size: usize,
 ) -> Result<PeSections, Diagnostic> {
     if !image.memory.bss_alignment.is_power_of_two() {
-        return Err(
-            Diagnostic::error("PE BSS alignment must be a nonzero power of two")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
-        );
+        return Err(crate::pe_error(
+            "PE BSS alignment must be a nonzero power of two",
+        ));
     }
     if image.memory.bss_size > 0 && image.memory.bss_alignment > SECTION_ALIGNMENT {
-        return Err(Diagnostic::error(format!(
+        return Err(crate::pe_error(format!(
             "PE BSS alignment {} exceeds PE section alignment {SECTION_ALIGNMENT}",
             image.memory.bss_alignment
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+        )));
     }
     let text_virtual_size = image.memory.text.len();
     let rdata_rva = rdata_rva_after_text(image)?;

@@ -114,31 +114,31 @@ impl NativeArtifactValidationError {
 pub(crate) fn boundary_application_coverage_identity(
     coverage: Option<&TerminalBoundaryApplicationCoverage>,
 ) -> Option<[u8; 32]> {
+    use crate::physical::derivation::hashing::DigestEncoderExt;
     let coverage = coverage?;
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(CUSTODY_IDENTITY_DOMAIN);
-    digest.len(coverage.references().len());
-    for reference in coverage.references() {
-        digest.raw(&reference.terminal().vocabulary_marker.get().to_le_bytes());
+    digest.slice(coverage.references(), |digest, reference| {
+        digest.le(reference.terminal().vocabulary_marker.get());
         digest.raw(reference.terminal().program_fingerprint.as_bytes());
-        digest.raw(&reference.terminal_operation().get().to_le_bytes());
+        digest.le(reference.terminal_operation().get());
         digest.raw(reference.coverage().as_bytes());
-    }
-    let applications = coverage.opaque_applications();
-    digest.len(applications.rows().len());
-    for application in applications.rows() {
-        digest.raw(&application.requirement_identity.0.to_le_bytes());
-        digest.string(&application.abi.requirement_identity);
-        digest.string(&application.abi.declaring_application);
-        digest.len(application.abi.operands.len());
-        for operand in &application.abi.operands {
-            digest.raw(&operand.ordinal.to_le_bytes());
-            digest.byte(operand.kind as u8);
-            digest.string(&operand.identity);
-        }
-        digest.raw(&application.shape_root.to_le_bytes());
-        digest.raw(&application.application_report_fingerprint.to_le_bytes());
-        digest.raw(&application.selected_application_commitment);
-    }
+    });
+    digest.slice(
+        coverage.opaque_applications().rows(),
+        |digest, application| {
+            digest.le(application.requirement_identity.0);
+            digest.string(&application.abi.requirement_identity);
+            digest.string(&application.abi.declaring_application);
+            digest.slice(&application.abi.operands, |digest, operand| {
+                digest.le(operand.ordinal);
+                digest.byte(operand.kind as u8);
+                digest.string(&operand.identity);
+            });
+            digest.le(application.shape_root);
+            digest.le(application.application_report_fingerprint);
+            digest.raw(&application.selected_application_commitment);
+        },
+    );
     Some(digest.finish())
 }
 
@@ -235,6 +235,35 @@ impl ProgramImageInput {
     }
 }
 
+fn layout_diagnostic(message: String) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+    ]
+}
+
+fn check_verbatim_slice(
+    machine: semantic_vocabulary::MachineId,
+    pre_link_text: &[u8],
+    final_text_bytes: &[u8],
+    start: usize,
+    end: usize,
+) -> Result<(), Vec<Diagnostic>> {
+    if start < end && pre_link_text[start..end] != final_text_bytes[start..end] {
+        let offset = start
+            + pre_link_text[start..end]
+                .iter()
+                .zip(&final_text_bytes[start..end])
+                .position(|(before, after)| before != after)
+                .unwrap_or(0);
+        return Err(layout_diagnostic(format!(
+            "post-link verbatim verification failed for machine {machine:?}: non-relocated byte at .text offset {offset:#x} drifted from {:#04x} to {:#04x}",
+            pre_link_text[offset], final_text_bytes[offset]
+        )));
+    }
+    Ok(())
+}
+
 fn verify_post_link_verbatim_functions(
     object: &image_emission::ObjectArtifact,
     final_text_bytes: &[u8],
@@ -265,24 +294,18 @@ fn verify_post_link_verbatim_functions(
         }
         let start = function.text_offset;
         let Some(end) = start.checked_add(function.byte_count) else {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "post-link verbatim verification overflowed bounds for machine {:?}",
-                    function.machine
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
-            ]);
+            return Err(layout_diagnostic(format!(
+                "post-link verbatim verification overflowed bounds for machine {:?}",
+                function.machine
+            )));
         };
         if end > pre_link_text.len() || end > final_text_bytes.len() {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "post-link verbatim verification: machine {:?} span [{start}..{end}) exceeds .text length (pre-link {}, post-link {})",
-                    function.machine,
-                    pre_link_text.len(),
-                    final_text_bytes.len()
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
-            ]);
+            return Err(layout_diagnostic(format!(
+                "post-link verbatim verification: machine {:?} span [{start}..{end}) exceeds .text length (pre-link {}, post-link {})",
+                function.machine,
+                pre_link_text.len(),
+                final_text_bytes.len()
+            )));
         }
         let mut cursor = start;
         for &(rel_start, rel_end) in &text_relocations {
@@ -292,39 +315,22 @@ fn verify_post_link_verbatim_functions(
             if rel_start >= end {
                 break;
             }
-            let check_end = rel_start.min(end);
-            if pre_link_text[cursor..check_end] != final_text_bytes[cursor..check_end] {
-                let offset = cursor
-                    + pre_link_text[cursor..check_end]
-                        .iter()
-                        .zip(&final_text_bytes[cursor..check_end])
-                        .position(|(before, after)| before != after)
-                        .unwrap_or(0);
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "post-link verbatim verification failed for machine {:?}: non-relocated byte at .text offset {offset:#x} drifted from {:#04x} to {:#04x}",
-                        function.machine, pre_link_text[offset], final_text_bytes[offset]
-                    ))
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
-                ]);
-            }
+            check_verbatim_slice(
+                function.machine,
+                pre_link_text,
+                final_text_bytes,
+                cursor,
+                rel_start.min(end),
+            )?;
             cursor = rel_end.min(end);
         }
-        if cursor < end && pre_link_text[cursor..end] != final_text_bytes[cursor..end] {
-            let offset = cursor
-                + pre_link_text[cursor..end]
-                    .iter()
-                    .zip(&final_text_bytes[cursor..end])
-                    .position(|(before, after)| before != after)
-                    .unwrap_or(0);
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "post-link verbatim verification failed for machine {:?}: non-relocated byte at .text offset {offset:#x} drifted from {:#04x} to {:#04x}",
-                    function.machine, pre_link_text[offset], final_text_bytes[offset]
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
-            ]);
-        }
+        check_verbatim_slice(
+            function.machine,
+            pre_link_text,
+            final_text_bytes,
+            cursor,
+            end,
+        )?;
     }
     Ok(())
 }

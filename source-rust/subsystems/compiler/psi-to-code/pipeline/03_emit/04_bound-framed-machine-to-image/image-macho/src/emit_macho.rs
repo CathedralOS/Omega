@@ -150,7 +150,7 @@ impl<'a> Container<'a> {
     }
 }
 
-fn macho_emission_error(message: impl Into<String>) -> Diagnostic {
+pub(crate) fn macho_emission_error(message: impl Into<String>) -> Diagnostic {
     Diagnostic::error(message)
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
@@ -350,22 +350,19 @@ fn emit_macho_container_contents(
 ) -> Result<ExecutableImageOutput, Diagnostic> {
     let identity = container.identity();
     if identity.is_some() != !exports.is_empty() {
-        return Err(Diagnostic::error(
+        return Err(macho_emission_error(
             "Mach-O container kind differs from its exact export roster",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        ));
     }
     if code_signature_identifier.is_empty() || code_signature_identifier.as_bytes().contains(&0) {
-        return Err(Diagnostic::error(
+        return Err(macho_emission_error(
             "Mach-O code signature identifier must be non-empty and free of NUL bytes",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        ));
     }
     if !image.memory.bss_alignment.is_power_of_two() {
-        return Err(
-            Diagnostic::error("Mach-O BSS alignment must be a nonzero power of two")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
-        );
+        return Err(macho_emission_error(
+            "Mach-O BSS alignment must be a nonzero power of two",
+        ));
     }
     let stack_size = container.stack_size();
     if !stack_size.is_multiple_of(target::LOADER_STACK_HEADROOM_BYTES)
@@ -377,12 +374,11 @@ fn emit_macho_container_contents(
         )));
     }
     if MachoIsa::from_format(image.target.object_format, image.target.architecture) != Some(isa) {
-        return Err(Diagnostic::error(format!(
+        return Err(macho_emission_error(format!(
             "Mach-O {} emission cannot supply an image whose target is {:?}",
             isa.format_name(),
             image.target,
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        )));
     }
     let imports = install_import_thunks(image, isa, platform)?;
     let import_thunks = imports.thunks;
@@ -455,10 +451,9 @@ fn emit_macho_container_contents(
             || plan.data_offset != data_offset
             || plan.data_segment_index != data_segment
         {
-            return Err(Diagnostic::error(
+            return Err(macho_emission_error(
                 "Mach-O linkedit layout changed its admitted segment geometry",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            ));
         }
     }
     let entry_offset = if identity.is_none() {

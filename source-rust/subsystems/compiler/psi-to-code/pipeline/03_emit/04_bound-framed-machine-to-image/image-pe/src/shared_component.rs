@@ -56,16 +56,38 @@ image::rejection_carrier!(
     exports: Vec<PeComponentExport>,
 );
 
+fn is_windows_pe_target(target: target::NativeTarget) -> bool {
+    target == target::NativeTarget::windows_x64() || target == target::NativeTarget::windows_arm64()
+}
+
+fn write_export_directory_header(
+    bytes: &mut [u8],
+    dll_name_rva: u32,
+    ordinal_base: u32,
+    function_count: u32,
+    name_count: u32,
+    functions_rva: u32,
+    names_rva: u32,
+    ordinals_rva: u32,
+) {
+    write_u32_at(bytes, 0, 0);
+    write_u32_at(bytes, 4, 0);
+    write_u16_at(bytes, 8, 0);
+    write_u16_at(bytes, 10, 0);
+    write_u32_at(bytes, 12, dll_name_rva);
+    write_u32_at(bytes, 16, ordinal_base);
+    write_u32_at(bytes, 20, function_count);
+    write_u32_at(bytes, 24, name_count);
+    write_u32_at(bytes, 28, functions_rva);
+    write_u32_at(bytes, 32, names_rva);
+    write_u32_at(bytes, 36, ordinals_rva);
+}
+
 pub fn emit_pe_shared_component(
     mut image: FinalImage,
     exports: Vec<PeComponentExport>,
 ) -> Result<PeSharedComponentImage, Box<PeSharedComponentEmissionError>> {
-    if ![
-        target::NativeTarget::windows_x64(),
-        target::NativeTarget::windows_arm64(),
-    ]
-    .contains(&image.target)
-    {
+    if !is_windows_pe_target(image.target) {
         return Err(failure(
             image,
             exports,
@@ -144,12 +166,7 @@ pub fn emit_pe_foreign_shared_library(
     library_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
 ) -> Result<PeForeignSharedLibraryImage, Box<PeForeignSharedLibraryEmissionError>> {
-    if ![
-        target::NativeTarget::windows_x64(),
-        target::NativeTarget::windows_arm64(),
-    ]
-    .contains(&image.target)
-    {
+    if !is_windows_pe_target(image.target) {
         return Err(foreign_failure(
             image,
             library_name,
@@ -201,15 +218,11 @@ pub(crate) fn foreign_export_directory_bytes(
     directory_rva: u32,
 ) -> Result<(Vec<u8>, Vec<(usize, u32)>), Diagnostic> {
     if dll_name.is_empty() || dll_name.contains(&0) {
-        return Err(Diagnostic::error(
+        return Err(crate::pe_error(
             "foreign shared library name must be non-empty and NUL-free",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+        ));
     }
-    validate_shared_library_exports(image, exports, true).map_err(|reason| {
-        Diagnostic::error(reason)
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-    })?;
+    validate_shared_library_exports(image, exports, true).map_err(crate::pe_error)?;
 
     // Assign deterministic ordinals: explicit ordinals stay fixed; unnamed/named
     // entries without an explicit ordinal fill sequentially from 1 upward.
@@ -253,10 +266,8 @@ pub(crate) fn foreign_export_directory_bytes(
                 break;
             }
         }
-        let ordinal = u16::try_from(next_ordinal).map_err(|_| {
-            Diagnostic::error("PE export ordinal space exhausted")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })?;
+        let ordinal = u16::try_from(next_ordinal)
+            .map_err(|_| crate::pe_error("PE export ordinal space exhausted"))?;
         ordinals[index] = ordinal;
         next_ordinal += 1;
     }
@@ -268,14 +279,10 @@ pub(crate) fn foreign_export_directory_bytes(
             (min_ord.min(ord), max_ord.max(ord))
         });
     let function_slots = usize::from(max_ordinal - ordinal_base) + 1;
-    let function_count = u32::try_from(function_slots).map_err(|_| {
-        Diagnostic::error("PE export function table overflows")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-    })?;
-    let name_count = u32::try_from(named_order.len()).map_err(|_| {
-        Diagnostic::error("PE export name table overflows")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-    })?;
+    let function_count = u32::try_from(function_slots)
+        .map_err(|_| crate::pe_error("PE export function table overflows"))?;
+    let name_count = u32::try_from(named_order.len())
+        .map_err(|_| crate::pe_error("PE export name table overflows"))?;
 
     let functions_at = 40usize;
     let names_at = functions_at + function_slots * 4;
@@ -299,45 +306,39 @@ pub(crate) fn foreign_export_directory_bytes(
     bytes.push(0);
 
     let functions_rva = directory_rva_of(directory_rva, functions_at)?;
-    let names_rva = if named_order.is_empty() {
-        0
+    let (names_rva, ordinals_rva) = if named_order.is_empty() {
+        (0, 0)
     } else {
-        directory_rva_of(directory_rva, names_at)?
-    };
-    let ordinals_rva = if named_order.is_empty() {
-        0
-    } else {
-        directory_rva_of(directory_rva, ordinals_at)?
+        (
+            directory_rva_of(directory_rva, names_at)?,
+            directory_rva_of(directory_rva, ordinals_at)?,
+        )
     };
     let dll_name_rva = directory_rva_of(directory_rva, dll_name_at)?;
 
-    write_u32_at(&mut bytes, 0, 0);
-    write_u32_at(&mut bytes, 4, 0);
-    write_u16_at(&mut bytes, 8, 0);
-    write_u16_at(&mut bytes, 10, 0);
-    write_u32_at(&mut bytes, 12, dll_name_rva);
-    write_u32_at(&mut bytes, 16, u32::from(ordinal_base));
-    write_u32_at(&mut bytes, 20, function_count);
-    write_u32_at(&mut bytes, 24, name_count);
-    write_u32_at(&mut bytes, 28, functions_rva);
-    write_u32_at(&mut bytes, 32, names_rva);
-    write_u32_at(&mut bytes, 36, ordinals_rva);
+    write_export_directory_header(
+        &mut bytes,
+        dll_name_rva,
+        u32::from(ordinal_base),
+        function_count,
+        name_count,
+        functions_rva,
+        names_rva,
+        ordinals_rva,
+    );
 
     let mut data_patches = Vec::new();
     for (index, export) in exports.iter().enumerate() {
         let eat_slot = usize::from(ordinals[index] - ordinal_base);
         let eat_offset = functions_at + eat_slot * 4;
         let symbol = image.symbol_table.symbols.get(export.symbol);
-        let symbol_offset = u32::try_from(symbol.offset).map_err(|_| {
-            Diagnostic::error("PE export offset exceeds a 32-bit RVA")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })?;
+        let symbol_offset = u32::try_from(symbol.offset)
+            .map_err(|_| crate::pe_error("PE export offset exceeds a 32-bit RVA"))?;
         match symbol.section {
             FinalImageSection::Text => {
-                let rva = TEXT_RVA.checked_add(symbol_offset).ok_or_else(|| {
-                    Diagnostic::error("PE text export RVA overflows")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-                })?;
+                let rva = TEXT_RVA
+                    .checked_add(symbol_offset)
+                    .ok_or_else(|| crate::pe_error("PE text export RVA overflows"))?;
                 write_u32_at(&mut bytes, eat_offset, rva);
             }
             FinalImageSection::Data => {
@@ -346,10 +347,9 @@ pub(crate) fn foreign_export_directory_bytes(
                 data_patches.push((eat_offset, symbol_offset));
             }
             FinalImageSection::Bss | FinalImageSection::None => {
-                return Err(Diagnostic::error(
+                return Err(crate::pe_error(
                     "PE export must reside in .text or initialized .data",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                ));
             }
         }
     }
@@ -376,8 +376,7 @@ fn foreign_failure(
         image,
         library_name,
         exports,
-        diagnostic: Diagnostic::error(message)
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
+        diagnostic: crate::pe_error(message),
     })
 }
 
@@ -387,16 +386,12 @@ pub(crate) fn export_directory_bytes(
     directory_rva: u32,
 ) -> Result<Vec<u8>, Diagnostic> {
     if exports.is_empty() {
-        return Err(
-            Diagnostic::error("shared component has no selected exports")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
-        );
+        return Err(crate::pe_error("shared component has no selected exports"));
     }
     if exports.len() > usize::from(u16::MAX) {
-        return Err(Diagnostic::error(
+        return Err(crate::pe_error(
             "shared component export count exceeds 16-bit PE ordinal table",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+        ));
     }
     enum ExportOrder {
         Identity(usize),
@@ -440,10 +435,9 @@ pub(crate) fn export_directory_bytes(
         sorted.windows(2).any(|pair| pair[0] == pair[1])
     };
     if has_duplicate_commitment {
-        return Err(Diagnostic::error(
+        return Err(crate::pe_error(
             "shared component has absent, duplicate or invalid export custody",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+        ));
     }
     for position in 0..order.len() {
         let index = order.index_at(position);
@@ -454,10 +448,9 @@ pub(crate) fn export_directory_bytes(
             || (position > 0 && exports[order.index_at(position - 1)].name == export.name)
             || !image.symbol_table.symbols.is_valid(export.symbol)
         {
-            return Err(Diagnostic::error(
+            return Err(crate::pe_error(
                 "shared component has absent, duplicate or invalid export custody",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            ));
         }
         let symbol = image.symbol_table.symbols.get(export.symbol);
         if symbol.kind != SymbolKind::Function
@@ -468,17 +461,14 @@ pub(crate) fn export_directory_bytes(
                 .checked_add(symbol.size)
                 .is_none_or(|end| end > image.memory.text.len())
         {
-            return Err(Diagnostic::error(
+            return Err(crate::pe_error(
                 "component export is not a complete emitted text function",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            ));
         }
     }
 
-    let count = u32::try_from(exports.len()).map_err(|_| {
-        Diagnostic::error("shared component export count overflows")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-    })?;
+    let count = u32::try_from(exports.len())
+        .map_err(|_| crate::pe_error("shared component export count overflows"))?;
     let functions_at = 40usize;
     let names_at = functions_at + exports.len() * 4;
     let ordinals_at = names_at + exports.len() * 4;
@@ -495,14 +485,11 @@ pub(crate) fn export_directory_bytes(
         bytes.push(0);
         let symbol = image.symbol_table.symbols.get(exports[index].symbol);
         let function_rva = TEXT_RVA
-            .checked_add(u32::try_from(symbol.offset).map_err(|_| {
-                Diagnostic::error("component export offset exceeds a PE RVA")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?)
-            .ok_or_else(|| {
-                Diagnostic::error("component export RVA overflows")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?;
+            .checked_add(
+                u32::try_from(symbol.offset)
+                    .map_err(|_| crate::pe_error("component export offset exceeds a PE RVA"))?,
+            )
+            .ok_or_else(|| crate::pe_error("component export RVA overflows"))?;
         write_u32_at(&mut bytes, functions_at + sorted * 4, function_rva);
         let name_rva = directory_rva_of(directory_rva, name_offset)?;
         write_u32_at(&mut bytes, names_at + sorted * 4, name_rva);
@@ -510,44 +497,34 @@ pub(crate) fn export_directory_bytes(
             &mut bytes,
             ordinals_at + sorted * 2,
             u16::try_from(sorted).map_err(|_| {
-                Diagnostic::error("shared component export ordinal overflows 16-bit PE table")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+                crate::pe_error("shared component export ordinal overflows 16-bit PE table")
             })?,
         );
     }
     let dll_name_at = bytes.len();
     bytes.extend_from_slice(COMPONENT_DIRECTORY_NAME);
 
-    let functions_rva = directory_rva_of(directory_rva, functions_at)?;
-    let names_rva = directory_rva_of(directory_rva, names_at)?;
-    let ordinals_rva = directory_rva_of(directory_rva, ordinals_at)?;
-    let dll_name_rva = directory_rva_of(directory_rva, dll_name_at)?;
-
-    write_u32_at(&mut bytes, 0, 0);
-    write_u32_at(&mut bytes, 4, 0);
-    write_u16_at(&mut bytes, 8, 0);
-    write_u16_at(&mut bytes, 10, 0);
-    write_u32_at(&mut bytes, 12, dll_name_rva);
-    write_u32_at(&mut bytes, 16, 1);
-    write_u32_at(&mut bytes, 20, count);
-    write_u32_at(&mut bytes, 24, count);
-    write_u32_at(&mut bytes, 28, functions_rva);
-    write_u32_at(&mut bytes, 32, names_rva);
-    write_u32_at(&mut bytes, 36, ordinals_rva);
+    write_export_directory_header(
+        &mut bytes,
+        directory_rva_of(directory_rva, dll_name_at)?,
+        1,
+        count,
+        count,
+        directory_rva_of(directory_rva, functions_at)?,
+        directory_rva_of(directory_rva, names_at)?,
+        directory_rva_of(directory_rva, ordinals_at)?,
+    );
     directory_rva_of(directory_rva, bytes.len())?;
     Ok(bytes)
 }
 
 pub(crate) fn directory_rva_of(directory_rva: u32, offset: usize) -> Result<u32, Diagnostic> {
     directory_rva
-        .checked_add(u32::try_from(offset).map_err(|_| {
-            Diagnostic::error("PE export directory offset exceeds a 32-bit RVA")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })?)
-        .ok_or_else(|| {
-            Diagnostic::error("PE export directory RVA overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })
+        .checked_add(
+            u32::try_from(offset)
+                .map_err(|_| crate::pe_error("PE export directory offset exceeds a 32-bit RVA"))?,
+        )
+        .ok_or_else(|| crate::pe_error("PE export directory RVA overflows"))
 }
 
 fn failure(
@@ -558,17 +535,22 @@ fn failure(
     Box::new(PeSharedComponentEmissionError {
         image,
         exports,
-        diagnostic: Diagnostic::error(message)
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
+        diagnostic: crate::pe_error(message),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PeComponentExport, emit_pe_shared_component};
+    use super::{
+        PeComponentExport, emit_pe_foreign_shared_library, emit_pe_shared_component,
+        export_directory_bytes, foreign_export_directory_bytes,
+    };
+    use crate::test_helpers::{contains_bytes, read_u16, read_u32, returning_image_for};
     use arena::Handle;
-    use image::{FinalImage, FinalImageSection, FinalImageSymbol};
-    use native_object::SymbolKind;
+    use image::{
+        FinalImage, FinalImageRelocation, FinalImageSection, FinalImageSymbol, SharedLibraryExport,
+    };
+    use native_object::{RelocationKind, SymbolKind};
 
     #[test]
     fn emitted_component_names_its_export() {
@@ -581,23 +563,12 @@ mod tests {
                 .expect("windows component emits");
             let bytes = exported.contents();
             assert_eq!(&bytes[0..2], b"MZ");
-            assert!(
-                bytes
-                    .windows(b"answer\0".len())
-                    .any(|window| window == b"answer\0")
-            );
-            assert!(
-                bytes
-                    .windows(b"omega-component.dll\0".len())
-                    .any(|window| window == b"omega-component.dll\0")
-            );
-            let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
-            let encoded_machine = u16::from_le_bytes(bytes[pe + 4..pe + 6].try_into().unwrap());
-            assert_eq!(encoded_machine, machine);
-            let characteristics = u16::from_le_bytes(bytes[pe + 22..pe + 24].try_into().unwrap());
-            assert_eq!(characteristics & 0x2000, 0x2000);
-            let entry = u32::from_le_bytes(bytes[pe + 24 + 16..pe + 24 + 20].try_into().unwrap());
-            assert_eq!(entry, 0);
+            assert!(contains_bytes(bytes, b"answer\0"));
+            assert!(contains_bytes(bytes, b"omega-component.dll\0"));
+            let pe_offset = read_u32(bytes, 0x3c) as usize;
+            assert_eq!(read_u16(bytes, pe_offset + 4), machine);
+            assert_eq!(read_u16(bytes, pe_offset + 22) & 0x2000, 0x2000);
+            assert_eq!(read_u32(bytes, pe_offset + 24 + 16), 0);
         }
     }
 
@@ -624,39 +595,60 @@ mod tests {
     }
 
     fn answer_image(target: target::NativeTarget) -> (FinalImage, image::FinalImageSymbolHandle) {
-        let text = match target.architecture {
-            // mov eax, 42 followed by ret
-            target::Architecture::X86_64 => vec![0xb8, 42, 0, 0, 0, 0xc3],
-            // mov w0, #42 followed by ret
-            target::Architecture::Aarch64 => vec![0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6],
-            target::Architecture::Riscv64
-            | target::Architecture::Alpha
-            | target::Architecture::Wasm32
-            | target::Architecture::Wasm64 => {
-                unreachable!("PE tests only cover x86-64 and AArch64")
-            }
-        };
-        let size = text.len();
-        let mut image = FinalImage::with_capacity(
-            target,
-            image::FinalImageMemory {
-                text,
-                ..Default::default()
-            },
-            Handle::invalid(),
-            1,
-            0,
-            0,
-        );
-        let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "answer".into(),
-            section: FinalImageSection::Text,
-            offset: 0,
-            size,
-            kind: SymbolKind::Function,
-        });
-        image.symbol_table.entry_symbol = symbol;
+        let mut image = returning_image_for(target);
+        let symbol = image.symbol_table.entry_symbol;
+        image.symbol_table.symbols.get_mut(symbol).name = "answer".into();
         (image, symbol)
+    }
+
+    fn add_symbol(
+        image: &mut FinalImage,
+        name: &str,
+        section: FinalImageSection,
+        offset: usize,
+        size: usize,
+        kind: SymbolKind,
+    ) -> image::FinalImageSymbolHandle {
+        image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: name.into(),
+            section,
+            offset,
+            size,
+            kind,
+        })
+    }
+
+    fn add_relocation(
+        image: &mut FinalImage,
+        section: FinalImageSection,
+        offset: usize,
+        byte_width: usize,
+        symbol_handle: image::FinalImageSymbolHandle,
+        kind: RelocationKind,
+    ) {
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section,
+                offset,
+                byte_width,
+                symbol_handle,
+                addend: 0,
+                kind,
+            });
+    }
+
+    fn shared_export(
+        symbol: image::FinalImageSymbolHandle,
+        name: &[u8],
+        ordinal: Option<u16>,
+    ) -> SharedLibraryExport {
+        SharedLibraryExport {
+            symbol,
+            name: name.to_vec(),
+            ordinal,
+        }
     }
 
     #[cfg(windows)]
@@ -696,26 +688,25 @@ mod tests {
         image::FinalImageSymbolHandle,
         image::FinalImageSymbolHandle,
     ) {
-        use image::FinalImageRelocation;
-        use native_object::RelocationKind;
-
         let (text, callback_size, get_factory_offset, get_factory_size) = match target.architecture
         {
-            target::Architecture::X86_64 => {
-                // callback_fn: mov eax, 77; ret (6 bytes)
-                // get_factory: lea rax, [rip + disp32]; ret (8 bytes; disp32 at offset 9, next rip at 13)
-                let bytes = vec![0xb8, 77, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3];
-                (bytes, 6usize, 6usize, 8usize)
-            }
-            target::Architecture::Aarch64 => {
-                // callback_fn: mov w0, #77; ret (8 bytes)
-                // get_factory: adrp x0, page; add x0, x0, pageoff; ret (12 bytes)
-                let bytes = vec![
+            target::Architecture::X86_64 => (
+                // callback_fn: mov eax, 77; ret | get_factory: lea rax, [rip+disp32]; ret
+                vec![0xb8, 77, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3],
+                6usize,
+                6usize,
+                8usize,
+            ),
+            target::Architecture::Aarch64 => (
+                // callback_fn: mov w0, #77; ret | get_factory: adrp+add x0; ret
+                vec![
                     0xa0, 0x09, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x00, 0x90, 0x00,
                     0x00, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
-                ];
-                (bytes, 8usize, 8usize, 12usize)
-            }
+                ],
+                8usize,
+                8usize,
+                12usize,
+            ),
             target::Architecture::Riscv64
             | target::Architecture::Alpha
             | target::Architecture::Wasm32
@@ -738,110 +729,78 @@ mod tests {
             0,
             5,
         );
-        let callback_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "callback_fn".into(),
-            section: FinalImageSection::Text,
-            offset: 0,
-            size: callback_size,
-            kind: SymbolKind::Function,
-        });
-        let get_factory_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "get_factory".into(),
-            section: FinalImageSection::Text,
-            offset: get_factory_offset,
-            size: get_factory_size,
-            kind: SymbolKind::Function,
-        });
-        let vtable_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "vtable".into(),
-            section: FinalImageSection::Data,
-            offset: 0,
-            size: 16,
-            kind: SymbolKind::Object,
-        });
-        let factory_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "factory_table".into(),
-            section: FinalImageSection::Data,
-            offset: 16,
-            size: 16,
-            kind: SymbolKind::Object,
-        });
+        let callback_sym = add_symbol(
+            &mut image,
+            "callback_fn",
+            FinalImageSection::Text,
+            0,
+            callback_size,
+            SymbolKind::Function,
+        );
+        let get_factory_sym = add_symbol(
+            &mut image,
+            "get_factory",
+            FinalImageSection::Text,
+            get_factory_offset,
+            get_factory_size,
+            SymbolKind::Function,
+        );
+        let vtable_sym = add_symbol(
+            &mut image,
+            "vtable",
+            FinalImageSection::Data,
+            0,
+            16,
+            SymbolKind::Object,
+        );
+        let factory_sym = add_symbol(
+            &mut image,
+            "factory_table",
+            FinalImageSection::Data,
+            16,
+            16,
+            SymbolKind::Object,
+        );
         image.symbol_table.entry_symbol = get_factory_sym;
 
-        // .data -> .text: vtable[0] = callback_fn
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Data,
-                offset: 0,
-                symbol_handle: callback_sym,
-                kind: RelocationKind::Absolute64,
-                addend: 0,
-                byte_width: 8,
-            });
-        // .data -> .data: factory_table[0] = &vtable
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Data,
-                offset: 16,
-                symbol_handle: vtable_sym,
-                kind: RelocationKind::Absolute64,
-                addend: 0,
-                byte_width: 8,
-            });
-        // .data -> .text: factory_table[1] = callback_fn
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Data,
-                offset: 24,
-                symbol_handle: callback_sym,
-                kind: RelocationKind::Absolute64,
-                addend: 0,
-                byte_width: 8,
-            });
-        // .text -> .data: get_factory() returns &factory_table
+        // .data -> .text/.data pointer slots: vtable[0]=callback_fn, factory[0]=&vtable, factory[1]=callback_fn.
+        for (offset, symbol) in [(0, callback_sym), (16, vtable_sym), (24, callback_sym)] {
+            add_relocation(
+                &mut image,
+                FinalImageSection::Data,
+                offset,
+                8,
+                symbol,
+                RelocationKind::Absolute64,
+            );
+        }
+        // .text -> .data: get_factory() returns &factory_table.
         match target.architecture {
-            target::Architecture::X86_64 => {
-                image
-                    .relocation_table
-                    .relocations
-                    .insert(FinalImageRelocation {
-                        section: FinalImageSection::Text,
-                        offset: 9,
-                        symbol_handle: factory_sym,
-                        kind: RelocationKind::X86_64Relative32,
-                        addend: 0,
-                        byte_width: 4,
-                    });
-            }
+            target::Architecture::X86_64 => add_relocation(
+                &mut image,
+                FinalImageSection::Text,
+                9,
+                4,
+                factory_sym,
+                RelocationKind::X86_64Relative32,
+            ),
             target::Architecture::Aarch64 => {
-                image
-                    .relocation_table
-                    .relocations
-                    .insert(FinalImageRelocation {
-                        section: FinalImageSection::Text,
-                        offset: 8,
-                        symbol_handle: factory_sym,
-                        kind: RelocationKind::Aarch64Page21,
-                        addend: 0,
-                        byte_width: 4,
-                    });
-                image
-                    .relocation_table
-                    .relocations
-                    .insert(FinalImageRelocation {
-                        section: FinalImageSection::Text,
-                        offset: 12,
-                        symbol_handle: factory_sym,
-                        kind: RelocationKind::Aarch64PageOffset12,
-                        addend: 0,
-                        byte_width: 4,
-                    });
+                add_relocation(
+                    &mut image,
+                    FinalImageSection::Text,
+                    8,
+                    4,
+                    factory_sym,
+                    RelocationKind::Aarch64Page21,
+                );
+                add_relocation(
+                    &mut image,
+                    FinalImageSection::Text,
+                    12,
+                    4,
+                    factory_sym,
+                    RelocationKind::Aarch64PageOffset12,
+                );
             }
             target::Architecture::Riscv64
             | target::Architecture::Alpha
@@ -853,11 +812,20 @@ mod tests {
         (image, callback_sym, get_factory_sym, factory_sym)
     }
 
+    fn plugin_exports(
+        callback_sym: image::FinalImageSymbolHandle,
+        get_factory_sym: image::FinalImageSymbolHandle,
+        factory_sym: image::FinalImageSymbolHandle,
+    ) -> Vec<SharedLibraryExport> {
+        vec![
+            shared_export(get_factory_sym, b"get_factory", None),
+            shared_export(factory_sym, b"factory_table", None),
+            shared_export(callback_sym, b"", Some(7)),
+        ]
+    }
+
     #[test]
     fn foreign_shared_library_exports_text_and_relocated_data_tables() {
-        use super::emit_pe_foreign_shared_library;
-        use image::SharedLibraryExport;
-
         for target in [
             target::NativeTarget::windows_x64(),
             target::NativeTarget::windows_arm64(),
@@ -867,48 +835,16 @@ mod tests {
             let exported = emit_pe_foreign_shared_library(
                 image,
                 b"plugin.dll".to_vec(),
-                vec![
-                    SharedLibraryExport {
-                        symbol: get_factory_sym,
-                        name: b"get_factory".to_vec(),
-                        ordinal: None,
-                    },
-                    SharedLibraryExport {
-                        symbol: factory_sym,
-                        name: b"factory_table".to_vec(),
-                        ordinal: None,
-                    },
-                    SharedLibraryExport {
-                        symbol: callback_sym,
-                        name: Vec::new(),
-                        ordinal: Some(7),
-                    },
-                ],
+                plugin_exports(callback_sym, get_factory_sym, factory_sym),
             )
             .expect("foreign PE DLL emits");
             let bytes = exported.contents();
             assert_eq!(&bytes[0..2], b"MZ");
-            assert!(
-                bytes
-                    .windows(b"plugin.dll\0".len())
-                    .any(|w| w == b"plugin.dll\0")
-            );
-            assert!(
-                bytes
-                    .windows(b"factory_table\0".len())
-                    .any(|w| w == b"factory_table\0")
-            );
-            assert!(
-                bytes
-                    .windows(b"get_factory\0".len())
-                    .any(|w| w == b"get_factory\0")
-            );
-            let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
-            let reloc_dir_size = u32::from_le_bytes(
-                bytes[pe + 24 + 112 + 40 + 4..pe + 24 + 112 + 40 + 8]
-                    .try_into()
-                    .unwrap(),
-            );
+            assert!(contains_bytes(bytes, b"plugin.dll\0"));
+            assert!(contains_bytes(bytes, b"factory_table\0"));
+            assert!(contains_bytes(bytes, b"get_factory\0"));
+            let pe_offset = read_u32(bytes, 0x3c) as usize;
+            let reloc_dir_size = read_u32(bytes, pe_offset + 24 + 112 + 40 + 4);
             assert!(
                 reloc_dir_size > 0,
                 "base relocations emitted for .data pointers"
@@ -919,9 +855,6 @@ mod tests {
     #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     #[test]
     fn loaded_foreign_dll_resolves_relocated_data_and_callbacks() {
-        use super::emit_pe_foreign_shared_library;
-        use image::SharedLibraryExport;
-
         unsafe extern "system" {
             fn LoadLibraryA(name: *const u8) -> *mut core::ffi::c_void;
             fn GetProcAddress(
@@ -936,23 +869,7 @@ mod tests {
         let exported = emit_pe_foreign_shared_library(
             image,
             b"plugin_test.dll".to_vec(),
-            vec![
-                SharedLibraryExport {
-                    symbol: get_factory_sym,
-                    name: b"get_factory".to_vec(),
-                    ordinal: None,
-                },
-                SharedLibraryExport {
-                    symbol: factory_sym,
-                    name: b"factory_table".to_vec(),
-                    ordinal: None,
-                },
-                SharedLibraryExport {
-                    symbol: callback_sym,
-                    name: Vec::new(),
-                    ordinal: Some(7),
-                },
-            ],
+            plugin_exports(callback_sym, get_factory_sym, factory_sym),
         )
         .expect("foreign PE DLL emits");
         let path =
@@ -991,9 +908,6 @@ mod tests {
 
     #[test]
     fn foreign_shared_library_rejects_bss_and_duplicate_exports() {
-        use super::emit_pe_foreign_shared_library;
-        use image::SharedLibraryExport;
-
         for target in [
             target::NativeTarget::windows_x64(),
             target::NativeTarget::windows_arm64(),
@@ -1022,109 +936,65 @@ mod tests {
                 0,
                 0,
             );
-            let fn_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-                name: "f".into(),
-                section: FinalImageSection::Text,
-                offset: 0,
-                size: text_len,
-                kind: SymbolKind::Function,
-            });
-            let bss_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-                name: "g".into(),
-                section: FinalImageSection::Bss,
-                offset: 0,
-                size: 16,
-                kind: SymbolKind::Object,
-            });
+            let fn_sym = add_symbol(
+                &mut image,
+                "f",
+                FinalImageSection::Text,
+                0,
+                text_len,
+                SymbolKind::Function,
+            );
+            let bss_sym = add_symbol(
+                &mut image,
+                "g",
+                FinalImageSection::Bss,
+                0,
+                16,
+                SymbolKind::Object,
+            );
             image.symbol_table.entry_symbol = fn_sym;
 
-            assert!(
-                emit_pe_foreign_shared_library(
-                    image.clone(),
-                    b"bad.dll".to_vec(),
-                    vec![SharedLibraryExport {
-                        symbol: bss_sym,
-                        name: b"g".to_vec(),
-                        ordinal: None,
-                    }],
-                )
-                .is_err()
-            );
-            assert!(
-                emit_pe_foreign_shared_library(
-                    image.clone(),
-                    b"bad.dll".to_vec(),
-                    vec![
-                        SharedLibraryExport {
-                            symbol: fn_sym,
-                            name: b"dup".to_vec(),
-                            ordinal: None,
-                        },
-                        SharedLibraryExport {
-                            symbol: fn_sym,
-                            name: b"dup".to_vec(),
-                            ordinal: None,
-                        },
-                    ],
-                )
-                .is_err()
-            );
-            assert!(
-                emit_pe_foreign_shared_library(
-                    image,
-                    b"bad.dll".to_vec(),
-                    vec![SharedLibraryExport {
-                        symbol: fn_sym,
-                        name: Vec::new(),
-                        ordinal: Some(0),
-                    }],
-                )
-                .is_err()
-            );
+            for rejected_exports in [
+                vec![shared_export(bss_sym, b"g", None)],
+                vec![
+                    shared_export(fn_sym, b"dup", None),
+                    shared_export(fn_sym, b"dup", None),
+                ],
+                vec![shared_export(fn_sym, b"", Some(0))],
+            ] {
+                assert!(
+                    emit_pe_foreign_shared_library(
+                        image.clone(),
+                        b"bad.dll".to_vec(),
+                        rejected_exports,
+                    )
+                    .is_err()
+                );
+            }
         }
     }
 
     #[test]
     fn foreign_export_directory_rejects_ordinal_exhaustion_at_u16_max() {
-        use super::foreign_export_directory_bytes;
-        use image::SharedLibraryExport;
-
         let (image, symbol) = answer_image(target::NativeTarget::windows_x64());
         let mut exports: Vec<SharedLibraryExport> = (1u16..=u16::MAX - 1)
-            .map(|ordinal| SharedLibraryExport {
-                symbol,
-                name: Vec::new(),
-                ordinal: Some(ordinal),
-            })
+            .map(|ordinal| shared_export(symbol, b"", Some(ordinal)))
             .collect();
         // Positive twin: one auto-assigned named export fills slot 65535.
-        exports.push(SharedLibraryExport {
-            symbol,
-            name: b"last".to_vec(),
-            ordinal: None,
-        });
+        exports.push(shared_export(symbol, b"last", None));
         let (bytes, patches) =
             foreign_export_directory_bytes(&image, b"full.dll", &exports, 0x2000)
                 .expect("65535th ordinal fits in u16");
         assert!(patches.is_empty());
-        let ordinal_base = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
-        let function_count = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
-        let name_count = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
-        assert_eq!(ordinal_base, 1);
-        assert_eq!(function_count, u32::from(u16::MAX));
-        assert_eq!(name_count, 1);
+        assert_eq!(read_u32(&bytes, 16), 1);
+        assert_eq!(read_u32(&bytes, 20), u32::from(u16::MAX));
+        assert_eq!(read_u32(&bytes, 24), 1);
         let ordinals_at = 40 + usize::from(u16::MAX) * 4 + 4;
-        let last_unbiased =
-            u16::from_le_bytes(bytes[ordinals_at..ordinals_at + 2].try_into().unwrap());
-        assert_eq!(last_unbiased, u16::MAX - 1);
+        assert_eq!(read_u16(&bytes, ordinals_at), u16::MAX - 1);
 
         // Negative twin: a second auto-assigned named export exhausts the 16-bit
         // PE ordinal space instead of silently reusing ordinal 65535.
-        exports.push(SharedLibraryExport {
-            symbol,
-            name: b"overflow".to_vec(),
-            ordinal: None,
-        });
+        exports.push(shared_export(symbol, b"overflow", None));
         let error = foreign_export_directory_bytes(&image, b"full.dll", &exports, 0x2000)
             .expect_err("65536th export must fail instead of duplicating ordinal 65535");
         assert!(
@@ -1136,8 +1006,6 @@ mod tests {
 
     #[test]
     fn export_directory_bytes_rejects_export_count_above_u16_max() {
-        use super::export_directory_bytes;
-
         let (image, symbol) = answer_image(target::NativeTarget::windows_x64());
         let exports = vec![answer_export(symbol); usize::from(u16::MAX) + 1];
         let error = export_directory_bytes(&image, &exports, 0x2000)

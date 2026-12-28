@@ -174,6 +174,11 @@ pub fn align_to_u64(value: u64, alignment: u64) -> u64 {
     value.div_ceil(alignment) * alignment
 }
 
+pub(crate) fn layout_error(message: impl Into<String>) -> diagnostics::Diagnostic {
+    diagnostics::Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+}
+
 #[cfg(test)]
 mod tests;
 
