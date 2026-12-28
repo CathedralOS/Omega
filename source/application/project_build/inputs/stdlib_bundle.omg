@@ -43,6 +43,57 @@ public data MappedStdlibProductResult {
     case Miss;
 }
 
+// Target-partitioned release inventory classification shared by emission and
+// Product admission (`core`, catalog `<pkg>`, and supplementary `system.buffers`).
+public data StdlibProductKind [copy] {
+    case Package;
+    case Core;
+    case Buffers;
+}
+
+public data StdlibProductSpec [copy] {
+    kind: StdlibProductKind;
+    name_len: u64;
+    name: [u8; 128];
+}
+
+public data BundledProductSet [copy] {
+    count: u64;
+    items: [StdlibProductSpec; 2];
+}
+
+public data SelectedBundledPackage [copy] {
+    name_len: u64;
+    name: [u8; 128];
+    tree_digest: [u8; 32];
+}
+
+public data MappedProductSlot {
+    case Empty;
+    case Loaded(ledger: |section6|::MappedProductLedger);
+}
+
+// Fixed-capacity linear container holding an all-or-nothing verified set of
+// shipped target-partitioned Product `.psi` ledgers (`core` + selected bundled
+// packages + `system.buffers`). Capacity 8 covers all 5 bundled packages plus
+// `core` and `system.buffers` with headroom and zero heap allocations.
+public data MappedStdlibProductSet [linear] {
+    count: u64;
+    slot0: MappedProductSlot;
+    slot1: MappedProductSlot;
+    slot2: MappedProductSlot;
+    slot3: MappedProductSlot;
+    slot4: MappedProductSlot;
+    slot5: MappedProductSlot;
+    slot6: MappedProductSlot;
+    slot7: MappedProductSlot;
+}
+
+public data MappedStdlibProductSetResult {
+    case Ready(ledgers: MappedStdlibProductSet);
+    case Miss;
+}
+
 machine is_ascii_letter(
     byte_value: u8
 ) -> bool8 {
@@ -325,6 +376,175 @@ public machine bundled_build_source_digest(
     |digest|::dde_finish(@encoder)
 }
 
+machine ascii_lower_byte(
+    byte_value: u8
+) -> u8 {
+    transition byte_value >= 65u8 && byte_value <= 90u8 {
+        true -> byte_value + 32u8,
+        false -> byte_value
+    }
+}
+
+machine bytes_equal_exact(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match left.length != right.length {
+        true -> false,
+        false -> scan_exact(left, right, 0u64)
+    };
+    outcome
+
+    machine scan_exact(
+        left: @[u8],
+        right: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires left.length == right.length && cursor <= left.length
+        terminates by left.length - cursor
+    {
+        transition {
+            cursor == left.length -> true,
+            left[cursor] != right[cursor] -> false,
+            _ -> scan_exact(left, right, cursor + 1u64)
+        }
+    }
+}
+
+machine bytes_equal_ascii_ci(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match left.length != right.length {
+        true -> false,
+        false -> scan_ci(left, right, 0u64)
+    };
+    outcome
+
+    machine scan_ci(
+        left: @[u8],
+        right: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires left.length == right.length && cursor <= left.length
+        terminates by left.length - cursor
+    {
+        let matched: bool8 = match cursor == left.length {
+            true -> true,
+            false -> {
+                let left_lower: u8 = ascii_lower_byte(left[cursor]);
+                let right_lower: u8 = ascii_lower_byte(right[cursor]);
+                match left_lower != right_lower {
+                    true -> false,
+                    false -> scan_ci(left, right, cursor + 1u64)
+                }
+            }
+        };
+        matched
+    }
+}
+
+public machine stdlib_product_name<'view>(
+    spec: @'view StdlibProductSpec
+) -> @'view [u8] {
+    let length: u64 = spec.name_len;
+    transition length <= spec.name.length {
+        true -> @spec.name[..length],
+        false -> @spec.name[..0]
+    }
+}
+
+public machine make_stdlib_product(
+    kind: StdlibProductKind,
+    package_name: @[u8]
+) -> StdlibProductSpec {
+    let canonical_name: @[u8] = match kind {
+        StdlibProductKind::Core -> "core",
+        StdlibProductKind::Buffers -> "system.buffers",
+        StdlibProductKind::Package -> package_name
+    };
+    mutable name_buf: [u8; 128];
+    let write_res: |wire_bytes|::WriteResult = match canonical_name.length > 0u64 && canonical_name.length <= name_buf.length {
+        true -> |wire_bytes|::write_bytes(@mutable name_buf[..], 0u64, canonical_name),
+        false -> |wire_bytes|::WriteResult { .. }
+    };
+    let stored_len: u64 = match write_res.ok {
+        true -> write_res.next_pos,
+        false -> 0u64
+    };
+    StdlibProductSpec { kind: kind, name_len: stored_len, name: name_buf }
+}
+
+public machine make_selected_bundled_package(
+    package_name: @[u8],
+    tree_digest: [u8; 32]
+) -> SelectedBundledPackage {
+    mutable name_buf: [u8; 128];
+    let write_res: |wire_bytes|::WriteResult = match package_name.length > 0u64 && package_name.length <= name_buf.length {
+        true -> |wire_bytes|::write_bytes(@mutable name_buf[..], 0u64, package_name),
+        false -> |wire_bytes|::WriteResult { .. }
+    };
+    let stored_len: u64 = match write_res.ok {
+        true -> write_res.next_pos,
+        false -> 0u64
+    };
+    SelectedBundledPackage {
+        name_len: stored_len,
+        name: name_buf,
+        tree_digest: tree_digest
+    }
+}
+
+// Rejects any catalog package name colliding ASCII-case-insensitively with a
+// reserved shipped stdlib inventory (`core` or `system.buffers`).
+public machine package_name_collides_with_inventory(
+    package_name: @[u8]
+) -> bool8 {
+    bytes_equal_ascii_ci(package_name, "core") || bytes_equal_ascii_ci(package_name, "system.buffers")
+}
+
+// Shared release inventory enumeration matching Rust `stdlib_bundle::bundled_products`:
+// - `"core"` -> `[Core("core")]`
+// - `"system"` -> `[Package("system"), Buffers("system.buffers")]`
+// - any other valid package name -> `[Package(owner)]`
+public machine bundled_products(
+    owner_package: @[u8]
+) -> BundledProductSet {
+    let outcome: BundledProductSet = match owner_package.length == 0u64 || owner_package.length > 128u64 {
+        true -> BundledProductSet { .. },
+        false ->
+            match bytes_equal_exact(owner_package, "core") {
+                true -> BundledProductSet {
+                        count: 1u64,
+                        items: [
+                            make_stdlib_product(StdlibProductKind::Core, "core"),
+                            StdlibProductSpec { .. }
+                        ]
+                    },
+                false ->
+                    match bytes_equal_exact(owner_package, "system") {
+                        true ->
+                            BundledProductSet {
+                                count: 2u64,
+                                items: [
+                                    make_stdlib_product(StdlibProductKind::Package, "system"),
+                                    make_stdlib_product(StdlibProductKind::Buffers, "system.buffers")
+                                ]
+                            },
+                        false ->
+                            BundledProductSet {
+                                count: 1u64,
+                                items: [
+                                    make_stdlib_product(StdlibProductKind::Package, owner_package),
+                                    StdlibProductSpec { .. }
+                                ]
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
 // Domain-separated BLAKE3 digest committing to every live byte governing a
 // target-partitioned bundled Product `.psi` ledger (`omega-stdlib-product-psi-source-v1`).
 public machine bundled_product_source_digest(
@@ -340,6 +560,60 @@ public machine bundled_product_source_digest(
     |digest|::dde_raw(@mutable encoder, @package_tree_digest[..]);
     |digest|::dde_raw(@mutable encoder, @core_tree_digest[..]);
     |digest|::dde_finish(@encoder)
+}
+
+// Computes the canonical target-partitioned Product source digest for a
+// `StdlibProductSpec` (`Core`, `Package`, or `Buffers`). Returns all-zero on
+// missing product names or zero source-tree digests so admission fails closed.
+public machine stdlib_product_source_digest(
+    product: @StdlibProductSpec,
+    target_name: @[u8],
+    owner_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32]
+) -> [u8; 32] {
+    mutable zeros: [u8; 32];
+    let product_name: @[u8] = stdlib_product_name(product);
+    let outcome: [u8; 32] = match product_name.length == 0u64 || target_name.length == 0u64 || |section6|::is_zero_digest(core_tree_digest) {
+        true -> zeros,
+        false ->
+            match product.kind {
+                StdlibProductKind::Core -> bundled_product_source_digest("core", target_name, core_tree_digest, core_tree_digest),
+                StdlibProductKind::Buffers ->
+                    match |section6|::is_zero_digest(owner_tree_digest) {
+                        true -> zeros,
+                        false -> bundled_product_source_digest("system.buffers", target_name, owner_tree_digest, core_tree_digest)
+                    },
+                StdlibProductKind::Package ->
+                    match |section6|::is_zero_digest(owner_tree_digest) {
+                        true -> zeros,
+                        false -> bundled_product_source_digest(product_name, target_name, owner_tree_digest, core_tree_digest)
+                    }
+            }
+    };
+    outcome
+}
+
+// Canonical release inventory roots matching Rust `stdlib_bundle/core.omg` and
+// `stdlib_bundle/buffers/{build,main}.omg`. Only release emission opens these
+// roots; they never enter a consumer's source graph.
+public machine stdlib_core_inventory_build_source(
+) -> @[u8] {
+    "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"stdlib_core\" }; }\n"
+}
+
+public machine stdlib_core_inventory_source(
+) -> @[u8] {
+    "use {omega}/language/core/collections/slice.omg as slices;\nuse {omega}/language/core/cryptography/blake3.omg;\nuse {omega}/language/core/cryptography/sha256.omg;\nuse {omega}/language/core/encoding/base64.omg;\nuse {omega}/language/core/wire/compact_binary.omg as compact;\n"
+}
+
+public machine stdlib_buffers_inventory_build_source(
+) -> @[u8] {
+    "use {omega}/build/dependency.omg;\nuse {system}/virtual_memory/virtual_memory.omg;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"stdlib_buffers\" };\n    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];\n    _ = |dependency|::add(builder, system, @allowed[..]);\n}\n"
+}
+
+public machine stdlib_buffers_inventory_source(
+) -> @[u8] {
+    "use {system}/virtual_memory/dynamic_buffer.omg as buffers;\nuse {system}/virtual_memory/virtual_memory.omg;\n// Typed DynamicBuffer roots covering u8, u16, u32, u64, u128, and [u64; 2..8] (append_words_2..append_words_8).\n"
 }
 
 machine format_build_psi_path(
@@ -816,4 +1090,522 @@ public machine emit_stdlib_product_psi(
             }
     };
     outcome
+}
+
+machine release_mapped_product_slot(
+    slot: MappedProductSlot
+)
+    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    match move slot {
+        MappedProductSlot::Empty -> {},
+        MappedProductSlot::Loaded { ledger } -> {
+            blocks? |section6|::release_mapped_product(move ledger);
+        }
+    };
+}
+
+public machine release_mapped_product_set(
+    ledgers: MappedStdlibProductSet
+)
+    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    let {
+        count as _,
+        slot0,
+        slot1,
+        slot2,
+        slot3,
+        slot4,
+        slot5,
+        slot6,
+        slot7
+    } = move ledgers;
+    blocks? release_mapped_product_slot(move slot0);
+    blocks? release_mapped_product_slot(move slot1);
+    blocks? release_mapped_product_slot(move slot2);
+    blocks? release_mapped_product_slot(move slot3);
+    blocks? release_mapped_product_slot(move slot4);
+    blocks? release_mapped_product_slot(move slot5);
+    blocks? release_mapped_product_slot(move slot6);
+    blocks? release_mapped_product_slot(move slot7);
+}
+
+machine empty_mapped_product_set(
+) -> MappedStdlibProductSet {
+    MappedStdlibProductSet {
+        count: 0u64,
+        slot0: MappedProductSlot::Empty,
+        slot1: MappedProductSlot::Empty,
+        slot2: MappedProductSlot::Empty,
+        slot3: MappedProductSlot::Empty,
+        slot4: MappedProductSlot::Empty,
+        slot5: MappedProductSlot::Empty,
+        slot6: MappedProductSlot::Empty,
+        slot7: MappedProductSlot::Empty
+    }
+}
+
+machine append_mapped_product_ledger(
+    set: MappedStdlibProductSet,
+    ledger: |section6|::MappedProductLedger
+) -> MappedStdlibProductSetResult
+    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    let {
+        count,
+        slot0,
+        slot1,
+        slot2,
+        slot3,
+        slot4,
+        slot5,
+        slot6,
+        slot7
+    } = move set;
+    let outcome: MappedStdlibProductSetResult = match {
+        count == 0u64 -> {
+            blocks? release_mapped_product_slot(move slot0);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 1u64,
+                    slot0: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot1: move slot1,
+                    slot2: move slot2,
+                    slot3: move slot3,
+                    slot4: move slot4,
+                    slot5: move slot5,
+                    slot6: move slot6,
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 1u64 -> {
+            blocks? release_mapped_product_slot(move slot1);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 2u64,
+                    slot0: move slot0,
+                    slot1: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot2: move slot2,
+                    slot3: move slot3,
+                    slot4: move slot4,
+                    slot5: move slot5,
+                    slot6: move slot6,
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 2u64 -> {
+            blocks? release_mapped_product_slot(move slot2);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 3u64,
+                    slot0: move slot0,
+                    slot1: move slot1,
+                    slot2: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot3: move slot3,
+                    slot4: move slot4,
+                    slot5: move slot5,
+                    slot6: move slot6,
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 3u64 -> {
+            blocks? release_mapped_product_slot(move slot3);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 4u64,
+                    slot0: move slot0,
+                    slot1: move slot1,
+                    slot2: move slot2,
+                    slot3: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot4: move slot4,
+                    slot5: move slot5,
+                    slot6: move slot6,
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 4u64 -> {
+            blocks? release_mapped_product_slot(move slot4);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 5u64,
+                    slot0: move slot0,
+                    slot1: move slot1,
+                    slot2: move slot2,
+                    slot3: move slot3,
+                    slot4: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot5: move slot5,
+                    slot6: move slot6,
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 5u64 -> {
+            blocks? release_mapped_product_slot(move slot5);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 6u64,
+                    slot0: move slot0,
+                    slot1: move slot1,
+                    slot2: move slot2,
+                    slot3: move slot3,
+                    slot4: move slot4,
+                    slot5: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot6: move slot6,
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 6u64 -> {
+            blocks? release_mapped_product_slot(move slot6);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 7u64,
+                    slot0: move slot0,
+                    slot1: move slot1,
+                    slot2: move slot2,
+                    slot3: move slot3,
+                    slot4: move slot4,
+                    slot5: move slot5,
+                    slot6: MappedProductSlot::Loaded { ledger: move ledger },
+                    slot7: move slot7
+                }
+            }
+        },
+        count == 7u64 -> {
+            blocks? release_mapped_product_slot(move slot7);
+            MappedStdlibProductSetResult::Ready {
+                ledgers: MappedStdlibProductSet {
+                    count: 8u64,
+                    slot0: move slot0,
+                    slot1: move slot1,
+                    slot2: move slot2,
+                    slot3: move slot3,
+                    slot4: move slot4,
+                    slot5: move slot5,
+                    slot6: move slot6,
+                    slot7: MappedProductSlot::Loaded { ledger: move ledger }
+                }
+            }
+        },
+        _ -> {
+            blocks? release_mapped_product_slot(move slot0);
+            blocks? release_mapped_product_slot(move slot1);
+            blocks? release_mapped_product_slot(move slot2);
+            blocks? release_mapped_product_slot(move slot3);
+            blocks? release_mapped_product_slot(move slot4);
+            blocks? release_mapped_product_slot(move slot5);
+            blocks? release_mapped_product_slot(move slot6);
+            blocks? release_mapped_product_slot(move slot7);
+            blocks? |section6|::release_mapped_product(move ledger);
+            MappedStdlibProductSetResult::Miss
+        }
+    };
+    move outcome
+}
+
+machine collect_slot_seal_spans(
+    slot: @MappedProductSlot,
+    ledger_slot: u32,
+    identity_hash: @[u8; 32],
+    out_ledger_slots: @mutable [u32],
+    out_spans: @mutable [|section6|::MappedSealSlice],
+    written: u64
+) -> u64
+    requires written <= out_ledger_slots.length && written <= out_spans.length
+    ensures result <= out_ledger_slots.length && result <= out_spans.length
+{
+    let outcome: u64 = match slot {
+        MappedProductSlot::Empty -> written,
+        MappedProductSlot::Loaded { ledger } -> {
+            let remaining_slots: u64 = out_ledger_slots.length - written;
+            let remaining_spans: u64 = out_spans.length - written;
+            let capacity: u64 = match remaining_slots <= remaining_spans {
+                true -> remaining_slots,
+                false -> remaining_spans
+            };
+            match capacity == 0u64 {
+                true -> written,
+                false -> {
+                    let bytes: @[u8] = |section6|::mapped_product_bytes(ledger);
+                    let added: u64 = |section6|::collect_machine_seal_spans(
+                        bytes,
+                        @ledger.header,
+                        identity_hash,
+                        @mutable out_spans[written..written + capacity]
+                    );
+                    match added <= remaining_slots && added <= remaining_spans {
+                        false -> written,
+                        true -> {
+                            let next_written: u64 = written + added;
+                            fill_ledger_slots(out_ledger_slots, written, next_written, ledger_slot);
+                            next_written
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_ledger_slots(
+        out_ledger_slots: @mutable [u32],
+        cursor: u64,
+        end_pos: u64,
+        ledger_slot: u32
+    )
+        requires cursor <= end_pos && end_pos <= out_ledger_slots.length
+        terminates by end_pos - cursor
+    {
+        match cursor < end_pos {
+            false -> {},
+            true -> {
+                out_ledger_slots[cursor] = ledger_slot;
+                fill_ledger_slots(out_ledger_slots, cursor + 1u64, end_pos, ledger_slot)
+            }
+        };
+    }
+}
+
+// Collects every matching `MappedSealSlice` across all verified ledgers in a
+// `MappedStdlibProductSet` (`core`, catalog packages, and `system.buffers`) in
+// ledger order without deduplicating duplicate nominal machines.
+public machine collect_product_set_seal_spans(
+    ledgers: @MappedStdlibProductSet,
+    identity_hash: @[u8; 32],
+    out_ledger_slots: @mutable [u32],
+    out_spans: @mutable [|section6|::MappedSealSlice]
+) -> u64 {
+    let w0: u64 = collect_slot_seal_spans(@ledgers.slot0, 0u32, identity_hash, out_ledger_slots, out_spans, 0u64);
+    let w1: u64 = collect_slot_seal_spans(@ledgers.slot1, 1u32, identity_hash, out_ledger_slots, out_spans, w0);
+    let w2: u64 = collect_slot_seal_spans(@ledgers.slot2, 2u32, identity_hash, out_ledger_slots, out_spans, w1);
+    let w3: u64 = collect_slot_seal_spans(@ledgers.slot3, 3u32, identity_hash, out_ledger_slots, out_spans, w2);
+    let w4: u64 = collect_slot_seal_spans(@ledgers.slot4, 4u32, identity_hash, out_ledger_slots, out_spans, w3);
+    let w5: u64 = collect_slot_seal_spans(@ledgers.slot5, 5u32, identity_hash, out_ledger_slots, out_spans, w4);
+    let w6: u64 = collect_slot_seal_spans(@ledgers.slot6, 6u32, identity_hash, out_ledger_slots, out_spans, w5);
+    collect_slot_seal_spans(@ledgers.slot7, 7u32, identity_hash, out_ledger_slots, out_spans, w6)
+}
+
+// All-or-nothing Path B Product ledger set admission matching Rust
+// `ProductStage::open_verified_stdlib_ledgers`:
+// - Rejects any catalog package name colliding with `"core"` or `"system.buffers"`.
+// - Opens every product in `bundled_products(pkg)` for each selected package
+//   (`"system"` opens both `"system"` and `"system.buffers"`).
+// - Always opens `"core"` verified against `core_tree_digest`.
+// - If ANY required ledger fails admission (missing, tampered, substituted,
+//   compiler mismatch, or source-digest mismatch), releases all already-mapped
+//   ledgers and fails closed to `Miss`.
+public machine open_verified_stdlib_product_set_at(
+    stdlib_dir: @[u8],
+    compiler_id: @[u8; 32],
+    target_name: @[u8],
+    selected_packages: @[SelectedBundledPackage],
+    core_tree_digest: @[u8; 32]
+) -> MappedStdlibProductSetResult
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: MappedStdlibProductSetResult = match target_name.length == 0u64 || |section6|::is_zero_digest(core_tree_digest) {
+        true -> MappedStdlibProductSetResult::Miss,
+        false ->
+            match !all_selected_catalog_packages_valid(selected_packages, 0u64) {
+                true -> MappedStdlibProductSetResult::Miss,
+                false -> {
+                    let initial: MappedStdlibProductSet = empty_mapped_product_set();
+                    match blocks? open_packages_loop(stdlib_dir, compiler_id, target_name, selected_packages, core_tree_digest, 0u64, move initial) {
+                        MappedStdlibProductSetResult::Miss -> MappedStdlibProductSetResult::Miss,
+                        MappedStdlibProductSetResult::Ready { ledgers } -> {
+                            let core_spec: StdlibProductSpec = make_stdlib_product(StdlibProductKind::Core, "core");
+                            let core_digest: [u8; 32] = stdlib_product_source_digest(@core_spec, target_name, core_tree_digest, core_tree_digest);
+                            match blocks? open_verified_stdlib_product_at(stdlib_dir, compiler_id, target_name, "core", @core_digest) {
+                                MappedStdlibProductResult::Miss -> {
+                                    blocks? release_mapped_product_set(move ledgers);
+                                    MappedStdlibProductSetResult::Miss
+                                },
+                                MappedStdlibProductResult::Ready { ledger } -> blocks? append_mapped_product_ledger(move ledgers, move ledger)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    move outcome
+
+    machine all_selected_catalog_packages_valid(
+        selected_packages: @[SelectedBundledPackage],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= selected_packages.length
+        terminates by selected_packages.length - cursor
+    {
+        let valid: bool8 = match cursor == selected_packages.length {
+            true -> true,
+            false -> {
+                let entry: SelectedBundledPackage = selected_packages[cursor];
+                let name_ok: bool8 = entry.name_len > 0u64 && entry.name_len <= entry.name.length;
+                match !name_ok || |section6|::is_zero_digest(@entry.tree_digest) {
+                    true -> false,
+                    false ->
+                        match package_name_collides_with_inventory(@entry.name[..entry.name_len]) {
+                            true -> false,
+                            false -> all_selected_catalog_packages_valid(selected_packages, cursor + 1u64)
+                        }
+                }
+            }
+        };
+        valid
+    }
+
+    machine open_owner_products(
+        stdlib_dir: @[u8],
+        compiler_id: @[u8; 32],
+        target_name: @[u8],
+        products: @BundledProductSet,
+        owner_tree_digest: @[u8; 32],
+        core_tree_digest: @[u8; 32],
+        product_index: u64,
+        accumulated: MappedStdlibProductSet
+    ) -> MappedStdlibProductSetResult
+        requires product_index <= products.count && products.count <= 2u64
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: MappedStdlibProductSetResult = match product_index == products.count {
+            true -> MappedStdlibProductSetResult::Ready { ledgers: move accumulated },
+            false -> {
+                let spec: StdlibProductSpec = products.items[product_index];
+                let product_name: @[u8] = stdlib_product_name(@spec);
+                let expected_digest: [u8; 32] = stdlib_product_source_digest(@spec, target_name, owner_tree_digest, core_tree_digest);
+                match blocks? open_verified_stdlib_product_at(stdlib_dir, compiler_id, target_name, product_name, @expected_digest) {
+                    MappedStdlibProductResult::Miss -> {
+                        blocks? release_mapped_product_set(move accumulated);
+                        MappedStdlibProductSetResult::Miss
+                    },
+                    MappedStdlibProductResult::Ready { ledger } ->
+                        match blocks? append_mapped_product_ledger(move accumulated, move ledger) {
+                            MappedStdlibProductSetResult::Miss -> MappedStdlibProductSetResult::Miss,
+                            MappedStdlibProductSetResult::Ready { ledgers } ->
+                                blocks? open_owner_products(
+                                    stdlib_dir,
+                                    compiler_id,
+                                    target_name,
+                                    products,
+                                    owner_tree_digest,
+                                    core_tree_digest,
+                                    product_index + 1u64,
+                                    move ledgers
+                                )
+                        }
+                }
+            }
+        };
+        move outcome
+    }
+
+    machine open_packages_loop(
+        stdlib_dir: @[u8],
+        compiler_id: @[u8; 32],
+        target_name: @[u8],
+        selected_packages: @[SelectedBundledPackage],
+        core_tree_digest: @[u8; 32],
+        cursor: u64,
+        accumulated: MappedStdlibProductSet
+    ) -> MappedStdlibProductSetResult
+        requires cursor <= selected_packages.length
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: MappedStdlibProductSetResult = match cursor == selected_packages.length {
+            true -> MappedStdlibProductSetResult::Ready { ledgers: move accumulated },
+            false -> {
+                let entry: SelectedBundledPackage = selected_packages[cursor];
+                match entry.name_len == 0u64 || entry.name_len > entry.name.length {
+                    true -> {
+                        blocks? release_mapped_product_set(move accumulated);
+                        MappedStdlibProductSetResult::Miss
+                    },
+                    false -> {
+                        let products: BundledProductSet = bundled_products(@entry.name[..entry.name_len]);
+                        match products.count == 0u64 || products.count > 2u64 {
+                            true -> {
+                                blocks? release_mapped_product_set(move accumulated);
+                                MappedStdlibProductSetResult::Miss
+                            },
+                            false ->
+                                match blocks? open_owner_products(
+                                        stdlib_dir,
+                                        compiler_id,
+                                        target_name,
+                                        @products,
+                                        @entry.tree_digest,
+                                        core_tree_digest,
+                                        0u64,
+                                        move accumulated
+                                    ) {
+                                    MappedStdlibProductSetResult::Miss -> MappedStdlibProductSetResult::Miss,
+                                    MappedStdlibProductSetResult::Ready { ledgers } ->
+                                        blocks? open_packages_loop(
+                                            stdlib_dir,
+                                            compiler_id,
+                                            target_name,
+                                            selected_packages,
+                                            core_tree_digest,
+                                            cursor + 1u64,
+                                            move ledgers
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        move outcome
+    }
+}
+
+public machine open_verified_stdlib_product_set(
+    disabled: bool8,
+    compiler_id: @[u8; 32],
+    target_name: @[u8],
+    selected_packages: @[SelectedBundledPackage],
+    core_tree_digest: @[u8; 32]
+) -> MappedStdlibProductSetResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable dir_path: [u8; 4096];
+    let outcome: MappedStdlibProductSetResult = match blocks? resolve_shipped_stdlib_dir(disabled, @mutable dir_path[..]) {
+        StdlibDirOutcome::Unavailable -> MappedStdlibProductSetResult::Miss,
+        StdlibDirOutcome::Found { length } ->
+            match length > 0u64 && length <= dir_path.length {
+                true -> blocks? open_verified_stdlib_product_set_at(@dir_path[..length], compiler_id, target_name, selected_packages, core_tree_digest),
+                false -> MappedStdlibProductSetResult::Miss
+            }
+    };
+    move outcome
 }

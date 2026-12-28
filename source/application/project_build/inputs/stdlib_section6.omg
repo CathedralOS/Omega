@@ -576,17 +576,65 @@ public machine verify_section6_mapped(
     outcome
 }
 
-// Lazily locates a single machine's contiguous `PSIOEVD\0` seal byte span by
-// canonical `identity_hash` directly inside the verified read-only `mmap`
-// slice, without decoding any other machine's seals.
-public machine lookup_machine_seal_span(
+machine read_matching_row_span(
     bytes: @[u8],
     header: @VerifiedSection6Header,
-    identity_hash: @[u8; 32]
+    target_identity: @[u8; 32],
+    slot_index: u64
+) -> MappedSealSlice
+    requires slot_index <= 4294967295u64
+{
+    let row_offset: u64 = header.rows_start +| (slot_index *| STDLIB_ROW_BYTES);
+    let row_end: BoundedAddResult = bounded_add(row_offset, STDLIB_ROW_BYTES, bytes.length);
+    let outcome: MappedSealSlice = match !row_end.ok || row_offset > row_end.value || row_end.value - row_offset != STDLIB_ROW_BYTES {
+        true -> MappedSealSlice { .. },
+        false -> {
+            let row: @[u8] = @bytes[row_offset..row_end.value];
+            let candidate: [u8; 32] = read_digest_slice(@row[80u64..112u64]);
+            match digests_equal(@candidate, target_identity) {
+                false -> MappedSealSlice { .. },
+                true -> {
+                    let seal_count: u32 = |byte_obs|::load_u32_le(row, 12u64);
+                    let rel_offset: u64 = |byte_obs|::load_u64_le(row, 112u64);
+                    let byte_len: u64 = |byte_obs|::load_u32_le(row, 120u64) as u64;
+                    let seal_offset_check: BoundedAddResult = bounded_add(header.seals_start, rel_offset, bytes.length);
+                    match seal_offset_check.ok {
+                        false -> MappedSealSlice { .. },
+                        true -> {
+                            let file_offset: u64 = seal_offset_check.value;
+                            match byte_len > bytes.length - file_offset {
+                                true -> MappedSealSlice { .. },
+                                false ->
+                                    MappedSealSlice {
+                                        found: true,
+                                        machine_slot: slot_index as u32,
+                                        seal_count: seal_count,
+                                        file_offset: file_offset,
+                                        byte_len: byte_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Lazily locates the next machine's contiguous `PSIOEVD\0` seal byte span by
+// canonical `identity_hash` starting at `start_slot` directly inside the
+// verified read-only `mmap` slice, without decoding any other machine's seals.
+public machine lookup_machine_seal_span_from(
+    bytes: @[u8],
+    header: @VerifiedSection6Header,
+    identity_hash: @[u8; 32],
+    start_slot: u64
 ) -> MappedSealSlice {
+    let total: u64 = header.machine_count as u64;
     let outcome: MappedSealSlice = match {
-        !header.ok || is_zero_digest(identity_hash) || header.rows_start > bytes.length -> MappedSealSlice { .. },
-        _ -> scan_rows(bytes, header, identity_hash, 0u64, header.machine_count as u64)
+        !header.ok || is_zero_digest(identity_hash) || header.rows_start > bytes.length || start_slot >= total -> MappedSealSlice { .. },
+        _ -> scan_rows(bytes, header, identity_hash, start_slot, total)
     };
     outcome
 
@@ -603,41 +651,68 @@ public machine lookup_machine_seal_span(
         let outcome: MappedSealSlice = match slot_index == total {
             true -> MappedSealSlice { .. },
             false -> {
-                let row_offset: u64 = header.rows_start +| (slot_index *| STDLIB_ROW_BYTES);
-                let row_end: BoundedAddResult = bounded_add(row_offset, STDLIB_ROW_BYTES, bytes.length);
-                match !row_end.ok || row_offset > row_end.value || row_end.value > bytes.length || row_end.value - row_offset != STDLIB_ROW_BYTES {
-                    true -> MappedSealSlice { .. },
-                    false -> {
-                        let row: @[u8] = @bytes[row_offset..row_end.value];
-                        let candidate: [u8; 32] = read_digest_slice(@row[80u64..112u64]);
-                        match digests_equal(@candidate, target_identity) {
-                            true -> {
-                                let seal_count: u32 = |byte_obs|::load_u32_le(row, 12u64);
-                                let rel_offset: u64 = |byte_obs|::load_u64_le(row, 112u64);
-                                let byte_len: u64 = |byte_obs|::load_u32_le(row, 120u64) as u64;
-                                let seal_offset_check: BoundedAddResult = bounded_add(header.seals_start, rel_offset, bytes.length);
-                                match seal_offset_check.ok && seal_offset_check.value <= bytes.length {
-                                    false -> MappedSealSlice { .. },
-                                    true -> {
-                                        let file_offset: u64 = seal_offset_check.value;
-                                        match byte_len > bytes.length - file_offset {
-                                            true -> MappedSealSlice { .. },
-                                            false ->
-                                                MappedSealSlice {
-                                                    found: true,
-                                                    machine_slot: slot_index as u32,
-                                                    seal_count: seal_count,
-                                                    file_offset: file_offset,
-                                                    byte_len: byte_len
-                                                }
-                                        }
-                                    }
-                                }
-                            },
-                            false -> scan_rows(bytes, header, target_identity, slot_index + 1u64, total)
-                        }
-                    }
+                let candidate: MappedSealSlice = read_matching_row_span(bytes, header, target_identity, slot_index);
+                match candidate.found {
+                    true -> candidate,
+                    false -> scan_rows(bytes, header, target_identity, slot_index + 1u64, total)
                 }
+            }
+        };
+        outcome
+    }
+}
+
+// Lazily locates the first machine's contiguous `PSIOEVD\0` seal byte span by
+// canonical `identity_hash` directly inside the verified read-only `mmap`
+// slice, without decoding any other machine's seals.
+public machine lookup_machine_seal_span(
+    bytes: @[u8],
+    header: @VerifiedSection6Header,
+    identity_hash: @[u8; 32]
+) -> MappedSealSlice {
+    lookup_machine_seal_span_from(bytes, header, identity_hash, 0u64)
+}
+
+// Collects every machine row matching `identity_hash` in slot order so nested
+// declarations sharing a nominal local name are all preserved for live
+// proof-kernel verification rather than deduplicated away.
+public machine collect_machine_seal_spans(
+    bytes: @[u8],
+    header: @VerifiedSection6Header,
+    identity_hash: @[u8; 32],
+    out_spans: @mutable [MappedSealSlice]
+) -> u64 {
+    let total: u64 = header.machine_count as u64;
+    let outcome: u64 = match {
+        !header.ok || is_zero_digest(identity_hash) || header.rows_start > bytes.length || out_spans.length == 0u64 -> 0u64,
+        _ -> scan_all_rows(bytes, header, identity_hash, 0u64, total, out_spans, 0u64)
+    };
+    outcome
+
+    machine scan_all_rows(
+        bytes: @[u8],
+        header: @VerifiedSection6Header,
+        target_identity: @[u8; 32],
+        slot_index: u64,
+        total: u64,
+        out_spans: @mutable [MappedSealSlice],
+        written: u64
+    ) -> u64
+        requires slot_index <= total && total <= 4294967295u64 && written <= out_spans.length
+        terminates by total - slot_index
+    {
+        let outcome: u64 = match slot_index == total || written == out_spans.length {
+            true -> written,
+            false -> {
+                let candidate: MappedSealSlice = read_matching_row_span(bytes, header, target_identity, slot_index);
+                let next_written: u64 = match candidate.found {
+                    true -> {
+                        out_spans[written] = candidate;
+                        written + 1u64
+                    },
+                    false -> written
+                };
+                scan_all_rows(bytes, header, target_identity, slot_index + 1u64, total, out_spans, next_written)
             }
         };
         outcome

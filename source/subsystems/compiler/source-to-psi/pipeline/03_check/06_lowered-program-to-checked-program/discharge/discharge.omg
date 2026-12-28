@@ -110,6 +110,43 @@ public machine discharge_evidence_mode_needs_rows(
     |goals|::evidence_mode_needs_rows(mode)
 }
 
+public machine discharge_should_use_premise_free_fast_path(
+    seal_has_no_hypotheses: bool8,
+    record_output: bool8,
+    evidence_mode: u8
+) -> bool8 {
+    |goals|::should_use_premise_free_fast_path(seal_has_no_hypotheses, record_output, evidence_mode)
+}
+
+public machine discharge_build_stdlib_index(
+    expected_compiler: @[u8; 32],
+    entries: @mutable [|ledger|::StdlibMachineEntry],
+    entry_count: u32
+) -> u32 {
+    |ledger|::build_stdlib_index(expected_compiler, entries, entry_count)
+}
+
+public machine discharge_lookup_stdlib_candidates(
+    stdlib_entries: @[|ledger|::StdlibMachineEntry],
+    stdlib_count: u32,
+    identity_hash: @[u8; 32]
+) -> |ledger|::StdlibCandidateRange {
+    |ledger|::lookup_stdlib_candidates(stdlib_entries, stdlib_count, identity_hash)
+}
+
+public machine discharge_machine_counts_as_reused(
+    state: |ledger|::MachineReuseState
+) -> bool8 {
+    |ledger|::machine_counts_as_reused(state)
+}
+
+public machine discharge_summarize_stdlib_reuse(
+    states: @[|ledger|::MachineReuseState],
+    machine_count: u32
+) -> |ledger|::StdlibReuseReport {
+    |ledger|::summarize_stdlib_reuse(states, machine_count)
+}
+
 public machine discharge_verify_proof_dag(
     cells: @[|graph|::Cell],
     prop_count: u32,
