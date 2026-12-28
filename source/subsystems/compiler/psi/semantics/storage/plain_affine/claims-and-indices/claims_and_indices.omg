@@ -148,6 +148,53 @@ public machine claims_and_indices_paths_equal(
     |claims_state_and_bindings|::paths_equal(left, right)
 }
 
+public machine claims_and_indices_sparse_claims_put(
+    live: @mutable [|claims_state_and_bindings|::SparseClaimEntry],
+    live_count: u64,
+    windows: @[|claims_state_and_bindings|::VacancyWindowRow],
+    identity: u64,
+    place: u64,
+    path: |claims_state_and_bindings|::InlinePath
+) -> |claims_state_and_bindings|::ClaimOpOutcome
+    requires live_count <= live.length
+    ensures result.live_count <= live.length
+{
+    |claims_state_and_bindings|::sparse_claims_put(live, live_count, windows, identity, place, path)
+}
+
+public machine claims_and_indices_sparse_claims_take(
+    live: @mutable [|claims_state_and_bindings|::SparseClaimEntry],
+    live_count: u64,
+    windows: @[|claims_state_and_bindings|::VacancyWindowRow],
+    access_owned: bool8,
+    path_is_inline: bool8,
+    place: u64,
+    argument_path: |claims_state_and_bindings|::InlinePath
+) -> |claims_state_and_bindings|::ClaimOpOutcome
+    requires live_count <= live.length
+    ensures result.live_count <= live_count
+{
+    |claims_state_and_bindings|::sparse_claims_take(live, live_count, windows, access_owned, path_is_inline, place, argument_path)
+}
+
+public machine claims_and_indices_sparse_claims_eq(
+    left: @[|claims_state_and_bindings|::SparseClaimEntry],
+    left_count: u64,
+    right: @[|claims_state_and_bindings|::SparseClaimEntry],
+    right_count: u64,
+    left_windows: @[|claims_state_and_bindings|::VacancyWindowRow],
+    right_windows: @[|claims_state_and_bindings|::VacancyWindowRow]
+) -> bool8 {
+    |claims_state_and_bindings|::sparse_claims_eq(left, left_count, right, right_count, left_windows, right_windows)
+}
+
+public machine claims_and_indices_sparse_claims_require_empty_return(
+    live_count: u64,
+    windows_count: u64
+) -> |claims_state_and_bindings|::ClaimOpOutcome {
+    |claims_state_and_bindings|::sparse_claims_require_empty_return(live_count, windows_count)
+}
+
 public machine claims_and_indices_atom_eq(
     left: |index_relations_and_transfers|::Atom,
     right: |index_relations_and_transfers|::Atom

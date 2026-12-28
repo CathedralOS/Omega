@@ -936,3 +936,327 @@ public machine pruned_edge_table_insert_or_replace(
     };
     outcome
 }
+
+// =========================================================================
+// Wave 6 (#29757): Zero-Clone Pure-Passthrough Propagation, Monotonic
+// `state_at_cursor`, `BackingStateIdentity` Memoization, and Direct
+// Zero-Alloc Origin Root Extraction.
+// =========================================================================
+
+public data StepPassthroughFlags [copy] {
+    is_plain_step: bool8;
+    has_operation: bool8;
+    has_invocations: bool8;
+    has_cleanup: bool8;
+    has_block_parameters: bool8;
+    has_branch_refinement: bool8;
+    has_edge_bindings: bool8;
+}
+
+public machine step_is_pure_passthrough(
+    flags: StepPassthroughFlags
+) -> bool8
+    reaches none
+{
+    flags.is_plain_step && (!flags.has_operation) && (!flags.has_invocations) && (!flags.has_cleanup) && (!flags.has_block_parameters) && (!flags.has_branch_refinement)
+        && (!flags.has_edge_bindings)
+}
+
+public data PassthroughPropagateResult [copy] {
+    ok: bool8;
+    needs_join: bool8;
+    enqueued: bool8;
+    active_words: u64;
+}
+
+// Mirrors Rust #29757 zero-clone passthrough edge propagation:
+// - If `target` already carries the exact same `state_tag`, returns a zero-work no-op.
+// - If `target` is unvisited (`state_tag == 0`), copies `source`'s tag directly and enqueues.
+// - If `target` holds a different `state_tag`, signals `needs_join = true` for full join.
+public machine propagate_passthrough_rank(
+    links: @mutable [RankLink],
+    words: @mutable [RankWord],
+    active_words: u64,
+    source_row: u64,
+    target_row: u64
+) -> PassthroughPropagateResult
+    reaches none
+{
+    let refused: PassthroughPropagateResult = PassthroughPropagateResult {
+        ok: false,
+        needs_join: false,
+        enqueued: false,
+        active_words: active_words
+    };
+    let source_encoded: u64 = match source_row < links.length {
+        true -> links[source_row].rank_for_row,
+        false -> 0u64
+    };
+    let target_encoded: u64 = match target_row < links.length {
+        true -> links[target_row].rank_for_row,
+        false -> 0u64
+    };
+    let outcome: PassthroughPropagateResult = match source_encoded > 0u64 && target_encoded > 0u64 && active_words <= words.length {
+        false -> refused,
+        true -> {
+            let source_rank: u64 = source_encoded - 1u64;
+            let target_rank: u64 = target_encoded - 1u64;
+            let target_slot: u64 = target_rank / 64u64;
+            match source_rank < links.length && target_rank < links.length && target_slot < words.length && (links[source_rank].row_for_rank as u64) == source_row
+                    && (links[target_rank].row_for_rank as u64) == target_row {
+                false -> refused,
+                true -> {
+                    let source_tag: u64 = links[source_rank].state_tag;
+                    let target_tag: u64 = links[target_rank].state_tag;
+                    match {
+                        source_tag == 0u64 -> refused,
+                        target_tag == source_tag -> PassthroughPropagateResult {
+                                ok: true,
+                                needs_join: false,
+                                enqueued: false,
+                                active_words: active_words
+                            },
+                        target_tag == 0u64 -> {
+                            links[target_rank].state_tag = source_tag;
+                            words[target_slot].pending = words[target_slot].pending | (1u64 << (target_rank & 63u64));
+                            let next_active: u64 = match target_slot < active_words {
+                                true -> active_words,
+                                false -> target_slot + 1u64
+                            };
+                            PassthroughPropagateResult {
+                                ok: true,
+                                needs_join: false,
+                                enqueued: true,
+                                active_words: next_active
+                            }
+                        },
+                        _ -> PassthroughPropagateResult {
+                                ok: true,
+                                needs_join: true,
+                                enqueued: false,
+                                active_words: active_words
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data CursorLookup [copy] {
+    found: bool8;
+    state_tag: u64;
+    next_cursor: u64;
+}
+
+// Mirrors Rust #29757 `state_at_cursor`: amortized O(1) ascending cursor scan
+// over sorted `(position, state_tag)` arrays, with binary-search fallback when
+// `target_position < positions[cursor]`.
+public machine state_at_cursor(
+    positions: @[u64],
+    state_tags: @[u64],
+    target_position: u64,
+    cursor: u64
+) -> CursorLookup
+    reaches none
+{
+    let miss: CursorLookup = CursorLookup { found: false, state_tag: 0u64, next_cursor: cursor };
+    let outcome: CursorLookup = match positions.length != state_tags.length || cursor > positions.length {
+        true -> miss,
+        false ->
+            match positions.length == 0u64 {
+                true -> CursorLookup { found: false, state_tag: 0u64, next_cursor: 0u64 },
+                false -> {
+                    let needs_rewind: bool8 = cursor == positions.length || (cursor > 0u64 && target_position < positions[cursor]);
+                    match needs_rewind {
+                        true -> {
+                            let found_index: u64 = |sorted_keys|::lower_bound(positions, target_position);
+                            match found_index < positions.length && positions[found_index] == target_position {
+                                true -> CursorLookup {
+                                        found: true,
+                                        state_tag: state_tags[found_index],
+                                        next_cursor: found_index
+                                    },
+                                false -> CursorLookup { found: false, state_tag: 0u64, next_cursor: found_index }
+                            }
+                        },
+                        false -> scan_forward(positions, state_tags, target_position, cursor)
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine scan_forward(
+        positions: @[u64],
+        state_tags: @[u64],
+        target_position: u64,
+        index: u64
+    ) -> CursorLookup
+        reaches none
+        requires positions.length == state_tags.length && index <= positions.length
+        terminates by positions.length - index
+    {
+        let outcome: CursorLookup = match index == positions.length {
+            true -> CursorLookup { found: false, state_tag: 0u64, next_cursor: index },
+            false -> {
+                let current_pos: u64 = positions[index];
+                match {
+                    current_pos == target_position -> CursorLookup {
+                            found: true,
+                            state_tag: state_tags[index],
+                            next_cursor: index
+                        },
+                    current_pos < target_position -> scan_forward(positions, state_tags, target_position, index + 1u64),
+                    _ -> CursorLookup { found: false, state_tag: 0u64, next_cursor: index }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data BackingStateIdentity [copy] {
+    slots_tag: u64;
+    cases_tag: u64;
+    arrival_backing_tag: u64;
+    contents_tag: u64;
+    contents_invalidated: bool8;
+}
+
+public machine backing_state_identity_eq(
+    left: BackingStateIdentity,
+    right: BackingStateIdentity
+) -> bool8
+    reaches none
+{
+    left.slots_tag == right.slots_tag && left.cases_tag == right.cases_tag && left.arrival_backing_tag == right.arrival_backing_tag && left.contents_tag == right.contents_tag
+        && left.contents_invalidated == right.contents_invalidated
+}
+
+// Mirrors Rust #29757 single-input backing-root memoization hit condition.
+public machine backing_single_input_cache_hit(
+    cached_valid: bool8,
+    cached_identity: BackingStateIdentity,
+    current_identity: BackingStateIdentity,
+    cached_input: u64,
+    current_input: u64
+) -> bool8
+    reaches none
+{
+    cached_valid && cached_input != 0u64 && cached_input == current_input && backing_state_identity_eq(cached_identity, current_identity)
+}
+
+public const ORIGIN_EMPTY: u8 = 0u8;
+public const ORIGIN_STORAGE: u8 = 1u8;
+public const ORIGIN_PARAMETER: u8 = 2u8;
+public const ORIGIN_ARRIVAL: u8 = 3u8;
+public const ORIGIN_LOCAL_FORMATION: u8 = 4u8;
+public const ORIGIN_PRODUCED_CONTENTS: u8 = 5u8;
+public const ORIGIN_LITERAL: u8 = 6u8;
+
+public data OriginRecord [copy] {
+    kind: u8;
+    primary_id: u64;
+}
+
+public data OriginRootsResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+// Mirrors Rust #29757 zero-alloc direct backing-root extraction: resolves
+// exhaustive origin tags directly into a sorted unique caller buffer without
+// allocating intermediate `BackingOrigin` records. Fails closed on
+// `ORIGIN_PRODUCED_CONTENTS`, zero IDs, missing formations, unknown tags, or overflow.
+public machine collect_direct_origin_roots(
+    origins: @[OriginRecord],
+    local_formations: @[u64],
+    out_roots: @mutable [u64]
+) -> OriginRootsResult
+    reaches none
+    ensures result.count <= out_roots.length
+{
+    collect_loop(origins, local_formations, out_roots, 0u64, 0u64)
+
+    machine insert_unique_root(
+        out_roots: @mutable [u64],
+        count: u64,
+        root_id: u64
+    ) -> OriginRootsResult
+        reaches none
+        requires count <= out_roots.length
+        ensures result.count <= out_roots.length
+    {
+        let refused: OriginRootsResult = OriginRootsResult { ok: false, count: 0u64 };
+        let position: u64 = |sorted_keys|::insertion_position(@out_roots[..count], root_id);
+        let outcome: OriginRootsResult = match position < count && out_roots[position] == root_id {
+            true -> OriginRootsResult { ok: true, count: count },
+            false ->
+                match count < out_roots.length && position <= count {
+                    false -> refused,
+                    true -> {
+                        |sorted_keys|::shift_and_insert(out_roots, position, count, root_id);
+                        OriginRootsResult { ok: true, count: count + 1u64 }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine collect_loop(
+        origins: @[OriginRecord],
+        local_formations: @[u64],
+        out_roots: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> OriginRootsResult
+        reaches none
+        requires index <= origins.length && count <= out_roots.length
+        ensures result.count <= out_roots.length
+        terminates by origins.length - index
+    {
+        let refused: OriginRootsResult = OriginRootsResult { ok: false, count: 0u64 };
+        let outcome: OriginRootsResult = match index == origins.length {
+            true -> OriginRootsResult { ok: true, count: count },
+            false -> {
+                let record: OriginRecord = origins[index];
+                match {
+                    record.kind == ORIGIN_EMPTY || record.kind == ORIGIN_LITERAL -> collect_loop(origins, local_formations, out_roots, index + 1u64, count),
+                    record.kind == ORIGIN_STORAGE || record.kind == ORIGIN_PARAMETER || record.kind == ORIGIN_ARRIVAL ->
+                        match record.primary_id == 0u64 {
+                            true -> refused,
+                            false -> {
+                                let next: OriginRootsResult = insert_unique_root(out_roots, count, record.primary_id);
+                                match !next.ok {
+                                    true -> refused,
+                                    false -> collect_loop(origins, local_formations, out_roots, index + 1u64, next.count)
+                                }
+                            }
+                        },
+                    record.kind == ORIGIN_LOCAL_FORMATION ->
+                        match record.primary_id >= 1u64 && record.primary_id - 1u64 < local_formations.length {
+                            false -> refused,
+                            true -> {
+                                let resolved: u64 = local_formations[record.primary_id - 1u64];
+                                match resolved == 0u64 {
+                                    true -> refused,
+                                    false -> {
+                                        let next: OriginRootsResult = insert_unique_root(out_roots, count, resolved);
+                                        match !next.ok {
+                                            true -> refused,
+                                            false -> collect_loop(origins, local_formations, out_roots, index + 1u64, next.count)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    record.kind == ORIGIN_PRODUCED_CONTENTS -> refused,
+                    _ -> refused
+                }
+            }
+        };
+        outcome
+    }
+}

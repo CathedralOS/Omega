@@ -110,8 +110,9 @@ public machine path_overlaps(
     path_starts_with(left, right) || path_starts_with(right, left)
 }
 
-public data LiveClaimRow [copy] {
-    live: bool8;
+// Sparse live-only claim entry (1:1 mirror of Rust #29746 `ClaimsState::live`).
+// Entries in `live[0..live_count]` are strictly live and sorted by `(place, identity)`.
+public data SparseClaimEntry [copy] {
     identity: u64;
     place: u64;
     path: InlinePath;
@@ -122,19 +123,22 @@ public data VacancyWindowRow [copy] {
     path: InlinePath;
 }
 
-// Codes:
-//   0 = Ok
-//   1 = DuplicateLiveIdentity
-//   2 = InsideVacancyWindow
-//   3 = OverlapsOwnedPath
-//   4 = SplitIntrinsicClaim
-//   5 = OpenVacancyAtReturn
-//   6 = UntransferredClaimAtReturn
-//   7 = NonInlinePath
+public const CLAIM_OK: u64 = 0u64;
+public const CLAIM_ERR_DUPLICATE_IDENTITY: u64 = 1u64;
+public const CLAIM_ERR_INSIDE_VACANCY_WINDOW: u64 = 2u64;
+public const CLAIM_ERR_OVERLAPS_OWNED_PATH: u64 = 3u64;
+public const CLAIM_ERR_SPLIT_INTRINSIC: u64 = 4u64;
+public const CLAIM_ERR_OPEN_VACANCY_AT_RETURN: u64 = 5u64;
+public const CLAIM_ERR_UNTRANSFERRED_AT_RETURN: u64 = 6u64;
+public const CLAIM_ERR_NON_INLINE_PATH: u64 = 7u64;
+public const CLAIM_ERR_CAPACITY_OVERFLOW: u64 = 8u64;
+public const CLAIM_ERR_UNSORTED_STATE: u64 = 9u64;
+
 public data ClaimOpOutcome [copy] {
     ok: bool8;
     code: u64;
     taken_count: u64;
+    live_count: u64;
 }
 
 machine hits_window_loop(
@@ -149,8 +153,8 @@ machine hits_window_loop(
     let outcome: bool8 = match (index >= windows.length) {
         true -> false,
         false -> {
-            let width: VacancyWindowRow = windows[index];
-            match (width.place == place && path_overlaps(width.path, path)) {
+            let window: VacancyWindowRow = windows[index];
+            match (window.place == place && path_overlaps(window.path, path)) {
                 true -> true,
                 false -> hits_window_loop(windows, place, path, index + 1u64)
             }
@@ -159,65 +163,84 @@ machine hits_window_loop(
     outcome
 }
 
-machine has_live_identity_loop(
-    claims: @[LiveClaimRow],
-    identity: u64,
+machine sparse_claim_less_than(
+    left_entry: SparseClaimEntry,
+    right_entry: SparseClaimEntry
+) -> bool8 {
+    transition left_entry.place != right_entry.place {
+        true -> left_entry.place < right_entry.place,
+        false -> left_entry.identity < right_entry.identity
+    }
+}
+
+machine sparse_claims_sorted_loop(
+    live: @[SparseClaimEntry],
+    live_count: u64,
     index: u64
 ) -> bool8
-    requires index <= claims.length
-    terminates by claims.length - index
+    requires live_count <= live.length && index <= live_count
+    terminates by live_count - index
 {
-    let outcome: bool8 = match (index >= claims.length) {
-        true -> false,
-        false -> {
-            match (claims[index].live && claims[index].identity == identity) {
-                true -> true,
-                false -> has_live_identity_loop(claims, identity, index + 1u64)
+    let outcome: bool8 = match live_count <= 1u64 || index >= live_count - 1u64 {
+        true -> true,
+        false ->
+            match sparse_claim_less_than(live[index], live[index + 1u64]) {
+                true -> sparse_claims_sorted_loop(live, live_count, index + 1u64),
+                false -> false
             }
-        }
     };
     outcome
 }
 
-machine overlaps_live_at_place_loop(
-    claims: @[LiveClaimRow],
-    place: u64,
-    path: InlinePath,
+machine has_sparse_live_identity_loop(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    identity: u64,
     index: u64
 ) -> bool8
-    requires index <= claims.length
-    terminates by claims.length - index
+    requires live_count <= live.length && index <= live_count
+    terminates by live_count - index
 {
-    let outcome: bool8 = match (index >= claims.length) {
+    let outcome: bool8 = match index >= live_count {
         true -> false,
-        false -> {
-            let count: LiveClaimRow = claims[index];
-            match (count.live && count.place == place && path_overlaps(count.path, path)) {
+        false ->
+            match live[index].identity == identity {
                 true -> true,
-                false -> overlaps_live_at_place_loop(claims, place, path, index + 1u64)
+                false -> has_sparse_live_identity_loop(live, live_count, identity, index + 1u64)
             }
-        }
     };
     outcome
 }
 
-// Mirrors `ClaimsState::put`.
-public machine check_put_claim(
-    claims: @[LiveClaimRow],
-    windows: @[VacancyWindowRow],
-    identity: u64,
-    place: u64,
-    path: InlinePath
-) -> ClaimOpOutcome {
-    let outcome: ClaimOpOutcome = match (has_live_identity_loop(claims, identity, 0u64)) {
-        true -> ClaimOpOutcome { ok: false, code: 1u64, taken_count: 0u64 },
+machine sparse_lower_bound_place(
+    live: @[SparseClaimEntry],
+    target_place: u64,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
+) -> u64
+    requires upper_bound <= live.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            match (hits_window_loop(windows, place, path, 0u64)) {
-                true -> ClaimOpOutcome { ok: false, code: 2u64, taken_count: 0u64 },
-                false -> {
-                    match (overlaps_live_at_place_loop(claims, place, path, 0u64)) {
-                        true -> ClaimOpOutcome { ok: false, code: 3u64, taken_count: 0u64 },
-                        false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 }
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match live[mid_index].place < target_place {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> sparse_lower_bound_place(live, target_place, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> sparse_lower_bound_place(live, target_place, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -226,120 +249,422 @@ public machine check_put_claim(
     outcome
 }
 
-machine splits_intrinsic_claim_loop(
-    claims: @[LiveClaimRow],
-    place: u64,
-    argument_path: InlinePath,
-    index: u64
-) -> bool8
-    requires index <= claims.length
-    terminates by claims.length - index
+machine sparse_scan_place_end(
+    live: @[SparseClaimEntry],
+    live_count: u64,
+    target_place: u64,
+    cursor_index: u64
+) -> u64
+    requires live_count <= live.length && cursor_index <= live_count
+    ensures result >= cursor_index && result <= live_count
+    terminates by live_count - cursor_index
 {
-    let outcome: bool8 = match (index >= claims.length) {
+    let outcome: u64 = match cursor_index >= live_count {
+        true -> cursor_index,
+        false ->
+            match live[cursor_index].place == target_place {
+                true -> sparse_scan_place_end(live, live_count, target_place, cursor_index + 1u64),
+                false -> cursor_index
+            }
+    };
+    outcome
+}
+
+machine overlaps_in_place_span(
+    live: @[SparseClaimEntry],
+    end_index: u64,
+    path: InlinePath,
+    cursor_index: u64
+) -> bool8
+    requires end_index <= live.length && cursor_index <= end_index
+    terminates by end_index - cursor_index
+{
+    let outcome: bool8 = match cursor_index >= end_index {
+        true -> false,
+        false ->
+            match path_overlaps(live[cursor_index].path, path) {
+                true -> true,
+                false -> overlaps_in_place_span(live, end_index, path, cursor_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine search_sparse_claim_insert_index(
+    live: @[SparseClaimEntry],
+    incoming: SparseClaimEntry,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
+) -> u64
+    requires upper_bound <= live.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match sparse_claim_less_than(live[mid_index], incoming) {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> search_sparse_claim_insert_index(live, incoming, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> search_sparse_claim_insert_index(live, incoming, low_index, upper_bound, half_span)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine shift_sparse_claims_right(
+    live: @mutable [SparseClaimEntry],
+    insert_index: u64,
+    cursor: u64
+)
+    requires insert_index <= cursor && cursor < live.length
+    terminates by cursor - insert_index
+{
+    match cursor <= insert_index {
+        true -> {},
+        false -> {
+            live[cursor] = live[cursor - 1u64];
+            shift_sparse_claims_right(live, insert_index, cursor - 1u64)
+        }
+    };
+}
+
+// Mirrors Rust #29746 sparse `ClaimsState::put`: checks duplicate live identity,
+// open vacancy windows, and path overlap in `place`'s binary-searched span,
+// then inserts into sorted `(place, identity)` order.
+public machine sparse_claims_put(
+    live: @mutable [SparseClaimEntry],
+    live_count: u64,
+    windows: @[VacancyWindowRow],
+    identity: u64,
+    place: u64,
+    path: InlinePath
+) -> ClaimOpOutcome
+    requires live_count <= live.length
+    ensures result.live_count <= live.length
+{
+    let outcome: ClaimOpOutcome = match !sparse_claims_sorted_loop(@live[..], live_count, 0u64) {
+        true -> ClaimOpOutcome {
+                ok: false,
+                code: CLAIM_ERR_UNSORTED_STATE,
+                taken_count: 0u64,
+                live_count: live_count
+            },
+        false ->
+            match has_sparse_live_identity_loop(@live[..], live_count, identity, 0u64) {
+                true -> ClaimOpOutcome {
+                        ok: false,
+                        code: CLAIM_ERR_DUPLICATE_IDENTITY,
+                        taken_count: 0u64,
+                        live_count: live_count
+                    },
+                false ->
+                    match hits_window_loop(windows, place, path, 0u64) {
+                        true -> ClaimOpOutcome {
+                                ok: false,
+                                code: CLAIM_ERR_INSIDE_VACANCY_WINDOW,
+                                taken_count: 0u64,
+                                live_count: live_count
+                            },
+                        false -> {
+                            let start_index: u64 = sparse_lower_bound_place(@live[..], place, 0u64, live_count, live_count);
+                            let end_index: u64 = sparse_scan_place_end(@live[..], live_count, place, start_index);
+                            match overlaps_in_place_span(@live[..], end_index, path, start_index) {
+                                true -> ClaimOpOutcome {
+                                        ok: false,
+                                        code: CLAIM_ERR_OVERLAPS_OWNED_PATH,
+                                        taken_count: 0u64,
+                                        live_count: live_count
+                                    },
+                                false ->
+                                    match live_count >= live.length {
+                                        true -> ClaimOpOutcome {
+                                                ok: false,
+                                                code: CLAIM_ERR_CAPACITY_OVERFLOW,
+                                                taken_count: 0u64,
+                                                live_count: live_count
+                                            },
+                                        false -> {
+                                            let incoming: SparseClaimEntry = SparseClaimEntry { identity: identity, place: place, path: path };
+                                            match live_count == 0u64 {
+                                                true -> {
+                                                    live[0u64] = incoming;
+                                                    ClaimOpOutcome {
+                                                        ok: true,
+                                                        code: CLAIM_OK,
+                                                        taken_count: 0u64,
+                                                        live_count: 1u64
+                                                    }
+                                                },
+                                                false -> {
+                                                    let tail_index: u64 = live_count - 1u64;
+                                                    match sparse_claim_less_than(live[tail_index], incoming) {
+                                                        true -> {
+                                                            live[live_count] = incoming;
+                                                            ClaimOpOutcome {
+                                                                ok: true,
+                                                                code: CLAIM_OK,
+                                                                taken_count: 0u64,
+                                                                live_count: live_count + 1u64
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let insert_index: u64 = search_sparse_claim_insert_index(
+                                                                @live[..],
+                                                                incoming,
+                                                                0u64,
+                                                                live_count,
+                                                                live_count
+                                                            );
+                                                            shift_sparse_claims_right(live, insert_index, live_count);
+                                                            live[insert_index] = incoming;
+                                                            ClaimOpOutcome {
+                                                                ok: true,
+                                                                code: CLAIM_OK,
+                                                                taken_count: 0u64,
+                                                                live_count: live_count + 1u64
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine splits_in_place_span(
+    live: @[SparseClaimEntry],
+    end_index: u64,
+    argument_path: InlinePath,
+    cursor_index: u64
+) -> bool8
+    requires end_index <= live.length && cursor_index <= end_index
+    terminates by end_index - cursor_index
+{
+    let outcome: bool8 = match cursor_index >= end_index {
         true -> false,
         false -> {
-            let count: LiveClaimRow = claims[index];
-            match (count.live && count.place == place && path_starts_with(argument_path, count.path) && (!paths_equal(argument_path, count.path))) {
+            let entry: SparseClaimEntry = live[cursor_index];
+            match path_starts_with(argument_path, entry.path) && !paths_equal(argument_path, entry.path) {
                 true -> true,
-                false -> splits_intrinsic_claim_loop(claims, place, argument_path, index + 1u64)
+                false -> splits_in_place_span(live, end_index, argument_path, cursor_index + 1u64)
             }
         }
     };
     outcome
 }
 
-machine count_taken_claims_loop(
-    claims: @[LiveClaimRow],
+machine compact_taken_claims_loop(
+    live: @mutable [SparseClaimEntry],
+    live_count: u64,
     place: u64,
     argument_path: InlinePath,
-    index: u64,
-    accumulator: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires index <= claims.length
-    requires accumulator <= index
-    terminates by claims.length - index
+    requires live_count <= live.length && write_index <= read_index && read_index <= live_count
+    ensures result <= live_count
+    terminates by live_count - read_index
 {
-    let outcome: u64 = match (index >= claims.length) {
-        true -> accumulator,
+    let outcome: u64 = match read_index >= live_count {
+        true -> write_index,
         false -> {
-            let count: LiveClaimRow = claims[index];
-            match (count.live && count.place == place && path_starts_with(count.path, argument_path)) {
-                true -> count_taken_claims_loop(claims, place, argument_path, index + 1u64, accumulator + 1u64),
-                false -> count_taken_claims_loop(claims, place, argument_path, index + 1u64, accumulator)
+            let entry: SparseClaimEntry = live[read_index];
+            let taken: bool8 = entry.place == place && path_starts_with(entry.path, argument_path);
+            match taken {
+                true -> compact_taken_claims_loop(live, live_count, place, argument_path, read_index + 1u64, write_index),
+                false -> {
+                    live[write_index] = entry;
+                    compact_taken_claims_loop(live, live_count, place, argument_path, read_index + 1u64, write_index + 1u64)
+                }
             }
         }
     };
     outcome
 }
 
-// Mirrors `ClaimsState::take`.
-public machine check_take_claims(
-    claims: @[LiveClaimRow],
+// Mirrors Rust #29746 sparse `ClaimsState::take`: refuses split intrinsic claims
+// inside `place`'s binary-searched span and compacts taken claims out in place.
+public machine sparse_claims_take(
+    live: @mutable [SparseClaimEntry],
+    live_count: u64,
     windows: @[VacancyWindowRow],
     access_owned: bool8,
     path_is_inline: bool8,
     place: u64,
     argument_path: InlinePath
-) -> ClaimOpOutcome {
-    let outcome: ClaimOpOutcome = match (access_owned) {
-        false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 },
-        true -> {
-            match (path_is_inline) {
-                false -> ClaimOpOutcome { ok: false, code: 7u64, taken_count: 0u64 },
-                true -> {
-                    match (hits_window_loop(windows, place, argument_path, 0u64)) {
-                        true -> ClaimOpOutcome { ok: false, code: 2u64, taken_count: 0u64 },
-                        false -> {
-                            match (splits_intrinsic_claim_loop(claims, place, argument_path, 0u64)) {
-                                true -> ClaimOpOutcome { ok: false, code: 4u64, taken_count: 0u64 },
+) -> ClaimOpOutcome
+    requires live_count <= live.length
+    ensures result.live_count <= live_count
+{
+    let outcome: ClaimOpOutcome = match !access_owned {
+        true -> ClaimOpOutcome {
+                ok: true,
+                code: CLAIM_OK,
+                taken_count: 0u64,
+                live_count: live_count
+            },
+        false ->
+            match !path_is_inline {
+                true -> ClaimOpOutcome {
+                        ok: false,
+                        code: CLAIM_ERR_NON_INLINE_PATH,
+                        taken_count: 0u64,
+                        live_count: live_count
+                    },
+                false ->
+                    match !sparse_claims_sorted_loop(@live[..], live_count, 0u64) {
+                        true -> ClaimOpOutcome {
+                                ok: false,
+                                code: CLAIM_ERR_UNSORTED_STATE,
+                                taken_count: 0u64,
+                                live_count: live_count
+                            },
+                        false ->
+                            match hits_window_loop(windows, place, argument_path, 0u64) {
+                                true -> ClaimOpOutcome {
+                                        ok: false,
+                                        code: CLAIM_ERR_INSIDE_VACANCY_WINDOW,
+                                        taken_count: 0u64,
+                                        live_count: live_count
+                                    },
                                 false -> {
-                                    let taken: u64 = count_taken_claims_loop(claims, place, argument_path, 0u64, 0u64);
-                                    ClaimOpOutcome { ok: true, code: 0u64, taken_count: taken }
+                                    let start_index: u64 = sparse_lower_bound_place(@live[..], place, 0u64, live_count, live_count);
+                                    let end_index: u64 = sparse_scan_place_end(@live[..], live_count, place, start_index);
+                                    match splits_in_place_span(@live[..], end_index, argument_path, start_index) {
+                                        true -> ClaimOpOutcome {
+                                                ok: false,
+                                                code: CLAIM_ERR_SPLIT_INTRINSIC,
+                                                taken_count: 0u64,
+                                                live_count: live_count
+                                            },
+                                        false -> {
+                                            let remaining: u64 = compact_taken_claims_loop(live, live_count, place, argument_path, start_index, start_index);
+                                            ClaimOpOutcome {
+                                                ok: true,
+                                                code: CLAIM_OK,
+                                                taken_count: live_count - remaining,
+                                                live_count: remaining
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
-                }
             }
-        }
     };
     outcome
 }
 
-machine any_live_claim_loop(
-    claims: @[LiveClaimRow],
+machine sparse_claims_entries_eq_loop(
+    left: @[SparseClaimEntry],
+    right: @[SparseClaimEntry],
+    count: u64,
     index: u64
 ) -> bool8
-    requires index <= claims.length
-    terminates by claims.length - index
+    requires count <= left.length && count <= right.length && index <= count
+    terminates by count - index
 {
-    let outcome: bool8 = match (index >= claims.length) {
-        true -> false,
+    let outcome: bool8 = match index == count {
+        true -> true,
         false -> {
-            match (claims[index].live) {
-                true -> true,
-                false -> any_live_claim_loop(claims, index + 1u64)
+            let left_entry: SparseClaimEntry = left[index];
+            let right_entry: SparseClaimEntry = right[index];
+            match left_entry.identity == right_entry.identity && left_entry.place == right_entry.place && paths_equal(left_entry.path, right_entry.path) {
+                false -> false,
+                true -> sparse_claims_entries_eq_loop(left, right, count, index + 1u64)
             }
         }
     };
     outcome
 }
 
-// Mirrors `ClaimsState::require_empty_return`.
-public machine require_empty_return(
-    claims: @[LiveClaimRow],
-    windows: @[VacancyWindowRow]
-) -> ClaimOpOutcome {
-    let outcome: ClaimOpOutcome = match (windows.length > 0u64) {
-        true -> ClaimOpOutcome { ok: false, code: 5u64, taken_count: 0u64 },
+machine windows_eq_loop(
+    left: @[VacancyWindowRow],
+    right: @[VacancyWindowRow],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index == left.length {
+        true -> true,
         false -> {
-            match (any_live_claim_loop(claims, 0u64)) {
-                true -> ClaimOpOutcome { ok: false, code: 6u64, taken_count: 0u64 },
-                false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 }
+            let left_window: VacancyWindowRow = left[index];
+            let right_window: VacancyWindowRow = right[index];
+            match left_window.place == right_window.place && paths_equal(left_window.path, right_window.path) {
+                false -> false,
+                true -> windows_eq_loop(left, right, index + 1u64)
             }
         }
     };
     outcome
+}
+
+// Mirrors Rust #29746 canonical `ClaimsState` equality over sparse live entries + windows.
+public machine sparse_claims_eq(
+    left: @[SparseClaimEntry],
+    left_count: u64,
+    right: @[SparseClaimEntry],
+    right_count: u64,
+    left_windows: @[VacancyWindowRow],
+    right_windows: @[VacancyWindowRow]
+) -> bool8 {
+    let outcome: bool8 = match {
+        left_count != right_count || left_count > left.length || right_count > right.length -> false,
+        left_windows.length != right_windows.length -> false,
+        !sparse_claims_sorted_loop(left, left_count, 0u64) || !sparse_claims_sorted_loop(right, right_count, 0u64) -> false,
+        _ -> sparse_claims_entries_eq_loop(left, right, left_count, 0u64) && windows_eq_loop(left_windows, right_windows, 0u64)
+    };
+    outcome
+}
+
+// Mirrors Rust #29746 O(1) `ClaimsState::require_empty_return` (no dead tombstones to scan).
+public machine sparse_claims_require_empty_return(
+    live_count: u64,
+    windows_count: u64
+) -> ClaimOpOutcome {
+    transition {
+        windows_count > 0u64 -> ClaimOpOutcome {
+                ok: false,
+                code: CLAIM_ERR_OPEN_VACANCY_AT_RETURN,
+                taken_count: 0u64,
+                live_count: live_count
+            },
+        live_count > 0u64 -> ClaimOpOutcome {
+                ok: false,
+                code: CLAIM_ERR_UNTRANSFERRED_AT_RETURN,
+                taken_count: 0u64,
+                live_count: live_count
+            },
+        _ -> ClaimOpOutcome {
+                ok: true,
+                code: CLAIM_OK,
+                taken_count: 0u64,
+                live_count: 0u64
+            }
+    }
 }
 
 // 1:1 Omega mirrors of Rust's O(log E) sorted expected-path lookup and

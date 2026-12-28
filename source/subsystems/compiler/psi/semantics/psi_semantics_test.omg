@@ -1,11 +1,14 @@
 use {plain_affine}/plain_affine_test.omg as affine_tests;
+use {psi_semantics_plain_affine_claims_and_indices}/plain_affine_claims_and_indices_test.omg as claims_tests;
 use {psi_semantics_plain_affine_regions_and_access}/plain_affine_regions_and_access_test.omg as regions_tests;
 use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred_test.omg as liveness_tests;
 use {membership_analysis}/membership_analysis_test.omg as membership_tests;
 use {control_graph}/control_graph_test.omg as dominance_tests;
 use {psi_semantics_sync_linear}/flow_test.omg as sync_tests;
 use {psi_descriptor_dataflow_engine}/descriptor_dataflow_engine_test.omg as frames_tests;
+use {psi_descriptor_dataflow_transfer}/descriptor_dataflow_transfer_test.omg as transfer_tests;
 use {psi_semantics_descriptor_lifetimes_transport}/descriptor_lifetimes_transport_test.omg as occurrences_tests;
+use {descriptor_results_core}/descriptor_results_core_test.omg as results_core_tests;
 
 // Integration checks use the same semantic operations as their consumers.
 use {psi_default_integer_layouts}/default_integer_layouts.omg;
@@ -260,6 +263,7 @@ public machine test_regions_scratch()
     |regions_tests|::test_wired_regions_and_access_entrypoints();
     |regions_tests|::test_decomposition_residences_backing_and_stable_accessors();
     |regions_tests|::test_unbounded_residence_and_decomposition_csr_slices();
+    |regions_tests|::test_runtime_selector_flag_and_region_predicates();
 }
 
 public machine test_liveness_scratch()
@@ -305,6 +309,10 @@ public machine test_frames_scratch()
 {
     |frames_tests|::test_flat_requested_machine_frame_stack();
     |frames_tests|::test_ranked_state_frame_resets_permutation_words_and_states();
+    |frames_tests|::test_wave6_passthrough_cursor_backing_and_origin_roots();
+    |transfer_tests|::test_direct_storage_write_and_invocation_mutation_policy();
+    |claims_tests|::test_claims_bindings_and_transport_state();
+    |results_core_tests|::test_wave5_linear_sorted_flat_map_and_set_merges();
 }
 
 public machine test_occurrences_scratch()
@@ -312,4 +320,5 @@ public machine test_occurrences_scratch()
     crashes? Trap
 {
     |occurrences_tests|::test_occurrence_key_and_backward_liveness();
+    |occurrences_tests|::test_rpo_worklist_and_two_pass_transport();
 }

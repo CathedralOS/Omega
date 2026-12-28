@@ -516,3 +516,121 @@ public machine test_wired_all_engine_entrypoints()
     assert_true(!|entry|::engine_origin_set_contains(@keys[..], 25u64));
     assert_true(|entry|::engine_sorted_keys_lower_bound(@keys[..], 20u64) == 1u64);
 }
+
+public machine test_wave6_passthrough_cursor_backing_and_origin_roots()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    // 1. Step pure-passthrough classification (positive + all negative guards).
+    mutable flags: |edisp|::StepPassthroughFlags = |edisp|::StepPassthroughFlags { is_plain_step: true, .. };
+    assert_true(|entry|::engine_step_is_pure_passthrough(flags));
+    flags.has_operation = true;
+    assert_true(!|entry|::engine_step_is_pure_passthrough(flags));
+    flags.has_operation = false;
+    flags.has_invocations = true;
+    assert_true(!|entry|::engine_step_is_pure_passthrough(flags));
+    flags.has_invocations = false;
+    flags.has_cleanup = true;
+    assert_true(!|entry|::engine_step_is_pure_passthrough(flags));
+    flags.has_cleanup = false;
+    flags.has_branch_refinement = true;
+    assert_true(!|entry|::engine_step_is_pure_passthrough(flags));
+
+    // 2. Zero-clone passthrough rank propagation.
+    mutable starts: [|edisp|::RequestedFrameStackMeta; 1];
+    mutable links: [|edisp|::RankLink; 3];
+    mutable words: [|edisp|::RankWord; 1];
+    let order: [u32; 3] = [0u32, 1u32, 2u32];
+    let exits: [bool8; 3] = [false, false, true];
+    let empty: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { .. };
+    let pushed: |edisp|::FramePush = |edisp|::push_requested_frame(@mutable starts[..], empty, @order[..], @exits[..], @mutable links[..], @mutable words[..]);
+    assert_true(pushed.ok);
+    let queued: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..], @mutable words[..], 0u64, 0u64, 42u64);
+    assert_true(queued.ok);
+
+    // First arrival on row 1 copies tag directly and enqueues.
+    let first_prop: |edisp|::PassthroughPropagateResult = |entry|::engine_propagate_passthrough_rank(
+        @mutable links[..],
+        @mutable words[..],
+        queued.active_words,
+        0u64,
+        1u64
+    );
+    assert_true(first_prop.ok && first_prop.enqueued && !first_prop.needs_join && links[1u64].state_tag == 42u64);
+
+    // Identical tag arrival is a zero-work no-op (not re-enqueued).
+    let repeat_prop: |edisp|::PassthroughPropagateResult = |entry|::engine_propagate_passthrough_rank(
+        @mutable links[..],
+        @mutable words[..],
+        first_prop.active_words,
+        0u64,
+        1u64
+    );
+    assert_true(repeat_prop.ok && !repeat_prop.enqueued && !repeat_prop.needs_join);
+
+    // Distinct tag on row 2 signals `needs_join == true`.
+    let queued_2: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..], @mutable words[..], repeat_prop.active_words, 2u64, 99u64);
+    let join_prop: |edisp|::PassthroughPropagateResult = |entry|::engine_propagate_passthrough_rank(
+        @mutable links[..],
+        @mutable words[..],
+        queued_2.active_words,
+        0u64,
+        2u64
+    );
+    assert_true(join_prop.ok && join_prop.needs_join && !join_prop.enqueued);
+    // Negative twin: invalid row fails closed.
+    assert_true(!|entry|::engine_propagate_passthrough_rank(@mutable links[..], @mutable words[..], join_prop.active_words, 9u64, 1u64).ok);
+
+    // 3. Monotonic state_at_cursor forward scan + rewind fallback + miss.
+    let positions: [u64; 4] = [10u64, 20u64, 35u64, 50u64];
+    let tags: [u64; 4] = [100u64, 200u64, 350u64, 500u64];
+    let hit1: |edisp|::CursorLookup = |entry|::engine_state_at_cursor(@positions[..], @tags[..], 20u64, 0u64);
+    assert_true(hit1.found && hit1.state_tag == 200u64 && hit1.next_cursor == 1u64);
+    let hit2: |edisp|::CursorLookup = |entry|::engine_state_at_cursor(@positions[..], @tags[..], 50u64, hit1.next_cursor);
+    assert_true(hit2.found && hit2.state_tag == 500u64 && hit2.next_cursor == 3u64);
+    let rewind: |edisp|::CursorLookup = |entry|::engine_state_at_cursor(@positions[..], @tags[..], 10u64, hit2.next_cursor);
+    assert_true(rewind.found && rewind.state_tag == 100u64 && rewind.next_cursor == 0u64);
+    let miss: |edisp|::CursorLookup = |entry|::engine_state_at_cursor(@positions[..], @tags[..], 25u64, rewind.next_cursor);
+    assert_true(!miss.found && miss.next_cursor == 2u64);
+
+    // 4. BackingStateIdentity single-input cache hit/miss.
+    let base_id: |edisp|::BackingStateIdentity = |edisp|::BackingStateIdentity {
+        slots_tag: 11u64,
+        cases_tag: 22u64,
+        arrival_backing_tag: 33u64,
+        contents_tag: 44u64,
+        contents_invalidated: false
+    };
+    mutable mutated_id: |edisp|::BackingStateIdentity = base_id;
+    assert_true(|entry|::engine_backing_single_input_cache_hit(true, base_id, base_id, 7u64, 7u64));
+    assert_true(!|entry|::engine_backing_single_input_cache_hit(false, base_id, base_id, 7u64, 7u64));
+    assert_true(!|entry|::engine_backing_single_input_cache_hit(true, base_id, base_id, 0u64, 0u64));
+    assert_true(!|entry|::engine_backing_single_input_cache_hit(true, base_id, base_id, 7u64, 8u64));
+    mutated_id.contents_invalidated = true;
+    assert_true(!|entry|::engine_backing_single_input_cache_hit(true, base_id, mutated_id, 7u64, 7u64));
+
+    // 5. Direct zero-alloc origin root extraction (positive + fail-closed twins).
+    let formations: [u64; 2] = [30u64, 0u64];
+    let good_origins: [|edisp|::OriginRecord; 6] = [
+        |edisp|::OriginRecord { kind: |edisp|::ORIGIN_STORAGE, primary_id: 50u64 },
+        |edisp|::OriginRecord { kind: |edisp|::ORIGIN_EMPTY, primary_id: 0u64 },
+        |edisp|::OriginRecord { kind: |edisp|::ORIGIN_LOCAL_FORMATION, primary_id: 1u64 },
+        |edisp|::OriginRecord { kind: |edisp|::ORIGIN_PARAMETER, primary_id: 10u64 },
+        |edisp|::OriginRecord { kind: |edisp|::ORIGIN_ARRIVAL, primary_id: 30u64 },
+        |edisp|::OriginRecord { kind: |edisp|::ORIGIN_LITERAL, primary_id: 0u64 }
+    ];
+    mutable out_roots: [u64; 4];
+    let extracted: |edisp|::OriginRootsResult = |entry|::engine_collect_direct_origin_roots(@good_origins[..], @formations[..], @mutable out_roots[..]);
+    assert_true(extracted.ok && extracted.count == 3u64 && out_roots[0u64] == 10u64 && out_roots[1u64] == 30u64 && out_roots[2u64] == 50u64);
+    // Undersized output buffer fails closed.
+    assert_true(!|entry|::engine_collect_direct_origin_roots(@good_origins[..], @formations[..], @mutable out_roots[..2u64]).ok);
+    // Produced contents, unresolved local formation, zero storage ID, and unknown tag all fail closed.
+    let produced_origin: [|edisp|::OriginRecord; 1] = [|edisp|::OriginRecord { kind: |edisp|::ORIGIN_PRODUCED_CONTENTS, primary_id: 1u64 }];
+    let missing_form: [|edisp|::OriginRecord; 1] = [|edisp|::OriginRecord { kind: |edisp|::ORIGIN_LOCAL_FORMATION, primary_id: 2u64 }];
+    let zero_storage: [|edisp|::OriginRecord; 1] = [|edisp|::OriginRecord { kind: |edisp|::ORIGIN_STORAGE, primary_id: 0u64 }];
+    let bad_tag: [|edisp|::OriginRecord; 1] = [|edisp|::OriginRecord { kind: 99u8, primary_id: 1u64 }];
+    assert_true(!|entry|::engine_collect_direct_origin_roots(@produced_origin[..], @formations[..], @mutable out_roots[..]).ok);
+    assert_true(!|entry|::engine_collect_direct_origin_roots(@missing_form[..], @formations[..], @mutable out_roots[..]).ok);
+    assert_true(!|entry|::engine_collect_direct_origin_roots(@zero_storage[..], @formations[..], @mutable out_roots[..]).ok);
+    assert_true(!|entry|::engine_collect_direct_origin_roots(@bad_tag[..], @formations[..], @mutable out_roots[..]).ok);
+}

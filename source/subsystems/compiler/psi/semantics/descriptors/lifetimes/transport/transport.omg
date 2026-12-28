@@ -78,3 +78,49 @@ public machine transport_loc_set_is_empty(
 ) -> bool8 {
     |loc_set_and_arrivals|::loc_set_is_empty(set)
 }
+
+public machine transport_dead_tail_stop_for(
+    stops: @[|loc_set_and_arrivals|::DeadTailStop],
+    acyclic: bool8,
+    place_id: u64
+) -> |loc_set_and_arrivals|::DeadTailStop
+    reaches none
+{
+    |loc_set_and_arrivals|::dead_tail_stop_for(stops, acyclic, place_id)
+}
+
+public machine transport_cached_stop_blocks_at(
+    stop: |loc_set_and_arrivals|::DeadTailStop,
+    at_block: u64,
+    at_ordinal: u64
+) -> bool8
+    reaches none
+{
+    |loc_set_and_arrivals|::cached_stop_blocks_at(stop, at_block, at_ordinal)
+}
+
+public machine transport_build_rpo_order_csr(
+    node_count: u64,
+    entry: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64],
+    rpo_order_out: @mutable [u64],
+    rpo_rank_out: @mutable [u64],
+    dfs_nodes: @mutable [u64],
+    dfs_edge_cursors: @mutable [u64],
+    visited: @mutable [bool8]
+) -> bool8
+    reaches none
+{
+    |authority_transport|::build_rpo_order_csr(
+        node_count,
+        entry,
+        forward_offsets,
+        forward_targets,
+        rpo_order_out,
+        rpo_rank_out,
+        dfs_nodes,
+        dfs_edge_cursors,
+        visited
+    )
+}

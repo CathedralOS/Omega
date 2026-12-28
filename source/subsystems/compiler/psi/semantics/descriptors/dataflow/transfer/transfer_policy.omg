@@ -156,3 +156,32 @@ public machine classify_unresolved_indirect_write(
     };
     outcome
 }
+
+// Mirrors Rust #29746 widened `direct_storage_write_location`: accepts owned
+// local/parameter roots with whole or inline static-projected (`Field`,
+// `FixedIndex`, `Case`) paths whose location type resolves; fails closed on
+// borrowed roots, `Referent`/runtime segments, `UnknownContents`, or unresolved type.
+public machine classify_direct_storage_write_location(
+    is_owned_local_or_param: bool8,
+    all_segments_inline_static: bool8,
+    ends_with_unknown_contents: bool8,
+    descriptor_location_type_resolved: bool8
+) -> bool8
+    reaches none
+{
+    is_owned_local_or_param && all_segments_inline_static && (!ends_with_unknown_contents) && descriptor_location_type_resolved
+}
+
+// Mirrors Rust #29746 zero-clone `invocation_flow_may_mutate`: determines
+// whether an invocation can mutate tracked storage without allocating a
+// temporary write-frame summary.
+public machine invocation_flow_may_mutate_policy(
+    has_unknown_write_frame: bool8,
+    has_direct_call_writes: bool8,
+    has_indirect_writes: bool8,
+    has_unresolved_contents_writes: bool8
+) -> bool8
+    reaches none
+{
+    has_unknown_write_frame || has_direct_call_writes || has_indirect_writes || has_unresolved_contents_writes
+}

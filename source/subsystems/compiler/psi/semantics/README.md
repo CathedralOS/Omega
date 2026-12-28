@@ -28,10 +28,18 @@ handles and ranges are local to the current machine. Capacity failures
 refuse the operation. No pass reads a prior build's scratch.
 
 * [Affine frontiers](storage/plain_affine/machine_arena.omg) reset the
-  region and arrival cursors at machine entry. Straight-line bodies keep
-  the work slice. Other bodies intersect arrivals into one row per block
-  and place, preserving the order of surviving homes. A failed join
+  region, arrival, and sparse entering cursors at machine entry. Straight-line
+  bodies keep the work slice. Other bodies store and intersect only live places
+  in sparse CSR entering slabs (`O(B * K_live)` instead of `O(B * P)`),
+  compacting dropped regions and active homes in place and scanning only live
+  active/borrowed/lent roots for `open_window_sparse`. A failed join
   invalidates the machine until the next reset.
+* [Type dispositions](storage/plain_affine/permissions.omg) run sparse
+  iterative post-order DFS (`O(|reachable(ty_id)|)`) into a reusable
+  module-wide cache (`clear_disposition_cache` + `prepare_disposition_cached`).
+* [Linear claims](storage/plain_affine/claims-and-indices/claims_state_and_bindings.omg)
+  keep only live claims in sorted `(place, identity)` order with binary-searched
+  per-place spans and `O(1)` empty-return checks.
 * [Liveness](storage/plain_affine/liveness-transferred/plain_affine_liveness_transferred.omg)
   stores consecutive words for each block and builds predecessor ranges
   from the successor offsets. [Synchronization](storage/synchronization/linear/flow.omg)
@@ -39,11 +47,13 @@ refuse the operation. No pass reads a prior build's scratch.
 * [Membership](proofs/membership_facts/analysis/membership_analysis.omg)
   uses the pending column of its position rows as a min-heap.
   [Descriptor frames](descriptors/dataflow/engine/engine_dispatch.omg)
-  save rank and bitset cursors so a callee can return its space on pop.
-  [Residence analysis](descriptors/lifetimes/transport/authority_transport.omg)
-  walks occurrence predecessors and then reuses the edge and queue slices
-  to follow escaping observations forward. It returns each live position once
-  in descriptor flow order.
+  save rank and bitset cursors so a callee can return its space on pop, and
+  propagate pure-passthrough steps without cloning states.
+  [Residence & RPO transport](descriptors/lifetimes/transport/authority_transport.omg)
+  walks occurrence predecessors, reuses the edge and queue slices for escape
+  expansion, and runs two-pass RPO bitset authority transport with
+  `must_seed_stamp` deduplication, pre-resolved `DeadTailStop` cutoffs,
+  single-bit agreeing-join fast paths, and lazy `surviving` snapshots.
 * [Dominance](execution/control-graph/dominance.omg) already reuses the
   caller's node array. It consumes child links during the tour.
 

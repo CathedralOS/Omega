@@ -105,6 +105,17 @@ public machine loc_set_intersect(
     }
 }
 
+// Mirrors Rust #29757 single-bit fast path: true iff `set` has exactly one bit set.
+public machine loc_set_is_singleton(
+    set: LocSet128
+) -> bool8
+    reaches none
+{
+    let lo_one: bool8 = set.lo != 0u64 && (set.lo & (set.lo - 1u64)) == 0u64;
+    let hi_one: bool8 = set.hi != 0u64 && (set.hi & (set.hi - 1u64)) == 0u64;
+    (lo_one && set.hi == 0u64) || (hi_one && set.lo == 0u64)
+}
+
 // --- arrivals.rs: DescriptorContentsStep & DescriptorFlowBinding ---
 // StepKind: 1 = Field(id), 2 = FixedIndex(idx), 3 = Case(id), 4 = Referent, 5 = Element(type_id)
 
@@ -172,7 +183,7 @@ public machine indexed_borrow_source(
     }
 }
 
-// --- live_positions.rs: DeadTailCutoff ---
+// --- live_positions.rs: DeadTailCutoff (Wave 6 pre-resolved per-place cutoff) ---
 
 public data DeadTailStop [copy] {
     has_stop: bool8;
@@ -180,44 +191,35 @@ public data DeadTailStop [copy] {
     stop_ordinal: u64;
 }
 
-public data DeadTailCutoffTable [copy] {
-    acyclic: bool8;
-    len: u64;
-    p0: DeadTailStop;
-    p1: DeadTailStop;
-    p2: DeadTailStop;
-    p3: DeadTailStop;
+public machine dead_tail_no_stop(
+) -> DeadTailStop
+    reaches none
+{
+    DeadTailStop { has_stop: false, block: 0u64, stop_ordinal: 0u64 }
 }
 
-machine stop_at(
-    table: DeadTailCutoffTable,
-    index: u64
+// Mirrors Rust #29757 `DeadTailCutoff::stop_for` (1-based PlaceId) over an unbounded slice.
+public machine dead_tail_stop_for(
+    stops: @[DeadTailStop],
+    acyclic: bool8,
+    place_id: u64
 ) -> DeadTailStop
-    requires index < 4u64
+    reaches none
 {
-    transition (index) {
-        0u64 -> table.p0,
-        1u64 -> table.p1,
-        2u64 -> table.p2,
-        _ -> table.p3
+    transition (!acyclic || place_id == 0u64 || place_id > stops.length) {
+        true -> dead_tail_no_stop(),
+        false -> stops[place_id - 1u64]
     }
 }
 
-// Mirrors DeadTailCutoff::stops_after (1-based PlaceId).
-public machine dead_tail_stops_after(
-    table: DeadTailCutoffTable,
-    place_id: u64,
+// Mirrors pre-resolved `cutoff_stop` check inside `transport_may` (#29757):
+// checks the cached stop directly without re-indexing the cutoff table per step.
+public machine cached_stop_blocks_at(
+    stop: DeadTailStop,
     at_block: u64,
     at_ordinal: u64
 ) -> bool8
-    requires table.len <= 4u64
+    reaches none
 {
-    let outcome: bool8 = match (!table.acyclic || place_id == 0u64 || place_id > table.len) {
-        true -> false,
-        false -> {
-            let stop: DeadTailStop = stop_at(table, place_id - 1u64);
-            stop.has_stop && at_block == stop.block && at_ordinal >= stop.stop_ordinal
-        }
-    };
-    outcome
+    stop.has_stop && at_block == stop.block && at_ordinal >= stop.stop_ordinal
 }

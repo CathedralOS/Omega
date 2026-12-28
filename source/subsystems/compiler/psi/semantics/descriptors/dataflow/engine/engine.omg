@@ -46,3 +46,57 @@ public machine engine_sorted_keys_lower_bound(
 {
     |sorted_keys|::lower_bound(keys, target)
 }
+
+public machine engine_step_is_pure_passthrough(
+    flags: |edisp|::StepPassthroughFlags
+) -> bool8
+    reaches none
+{
+    |edisp|::step_is_pure_passthrough(flags)
+}
+
+public machine engine_propagate_passthrough_rank(
+    links: @mutable [|edisp|::RankLink],
+    words: @mutable [|edisp|::RankWord],
+    active_words: u64,
+    source_row: u64,
+    target_row: u64
+) -> |edisp|::PassthroughPropagateResult
+    reaches none
+{
+    |edisp|::propagate_passthrough_rank(links, words, active_words, source_row, target_row)
+}
+
+public machine engine_state_at_cursor(
+    positions: @[u64],
+    state_tags: @[u64],
+    target_position: u64,
+    cursor: u64
+) -> |edisp|::CursorLookup
+    reaches none
+{
+    |edisp|::state_at_cursor(positions, state_tags, target_position, cursor)
+}
+
+public machine engine_backing_single_input_cache_hit(
+    cached_valid: bool8,
+    cached_identity: |edisp|::BackingStateIdentity,
+    current_identity: |edisp|::BackingStateIdentity,
+    cached_input: u64,
+    current_input: u64
+) -> bool8
+    reaches none
+{
+    |edisp|::backing_single_input_cache_hit(cached_valid, cached_identity, current_identity, cached_input, current_input)
+}
+
+public machine engine_collect_direct_origin_roots(
+    origins: @[|edisp|::OriginRecord],
+    local_formations: @[u64],
+    out_roots: @mutable [u64]
+) -> |edisp|::OriginRootsResult
+    reaches none
+    ensures result.count <= out_roots.length
+{
+    |edisp|::collect_direct_origin_roots(origins, local_formations, out_roots)
+}

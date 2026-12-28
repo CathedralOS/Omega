@@ -1,6 +1,7 @@
 // Descriptor authority transport and residence reachability.
 // The same worker storage serves both directions of the liveness walk.
 
+use {omega}/language/core/numeric/integer.omg;
 use loc_set_and_arrivals.omg;
 
 // Root-bit bloom filter (mirrors lifetimes::root_bit).
@@ -617,4 +618,1486 @@ public machine residence_live_positions(
         }
     };
     outcome
+}
+
+// =========================================================================
+// Wave 5 (#29746) + Wave 6 (#29757): RPO Bitset Worklist, CSR RPO Ordering,
+// and Two-Pass `transport_may_and_must_rpo` with `must_seed_stamp`,
+// Single-Bit Agreeing-Join Fast Path, Lazy `surviving` Materialization,
+// and Pre-Resolved `DeadTailStop` Cutoff.
+// =========================================================================
+
+public data RpoWorklist [copy] {
+    word_count: u64;
+    min_word: u64;
+}
+
+public data RpoPopResult [copy] {
+    ok: bool8;
+    found: bool8;
+    rpo_pos: u64;
+    worklist: RpoWorklist;
+}
+
+machine zero_words_loop(
+    words: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    reaches none
+    requires count <= words.length && index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            words[index] = 0u64;
+            zero_words_loop(words, count, index + 1u64)
+        }
+    };
+}
+
+public machine rpo_worklist_reset(
+    words: @mutable [u64],
+    node_count: u64
+) -> RpoWorklist
+    reaches none
+{
+    let needed: u64 = match node_count == 0u64 {
+        true -> 0u64,
+        false -> (node_count - 1u64) / 64u64 + 1u64
+    };
+    let outcome: RpoWorklist = match needed <= words.length {
+        false -> RpoWorklist { word_count: 0u64, min_word: 0u64 },
+        true -> {
+            zero_words_loop(words, needed, 0u64);
+            RpoWorklist { word_count: needed, min_word: needed }
+        }
+    };
+    outcome
+}
+
+public machine rpo_worklist_enqueue(
+    worklist: RpoWorklist,
+    words: @mutable [u64],
+    rpo_pos: u64
+) -> RpoWorklist
+    reaches none
+{
+    let word_index: u64 = rpo_pos / 64u64;
+    let bit_offset: u64 = rpo_pos & 63u64;
+    let outcome: RpoWorklist = match word_index < worklist.word_count && word_index < words.length {
+        false -> worklist,
+        true -> {
+            words[word_index] = words[word_index] | (1u64 << bit_offset);
+            let next_min: u64 = match word_index < worklist.min_word {
+                true -> word_index,
+                false -> worklist.min_word
+            };
+            RpoWorklist { word_count: worklist.word_count, min_word: next_min }
+        }
+    };
+    outcome
+}
+
+public machine rpo_worklist_pop_min(
+    worklist: RpoWorklist,
+    words: @mutable [u64]
+) -> RpoPopResult
+    reaches none
+{
+    let outcome: RpoPopResult = match worklist.word_count <= words.length && worklist.min_word <= worklist.word_count {
+        false -> RpoPopResult { ok: false, found: false, rpo_pos: 0u64, worklist: worklist },
+        true -> scan_words(worklist.word_count, words, worklist.min_word)
+    };
+    outcome
+
+    machine scan_words(
+        word_count: u64,
+        words: @mutable [u64],
+        word_index: u64
+    ) -> RpoPopResult
+        reaches none
+        requires word_count <= words.length && word_index <= word_count
+        terminates by word_count - word_index
+    {
+        let outcome: RpoPopResult = match word_index == word_count {
+            true -> RpoPopResult {
+                    ok: true,
+                    found: false,
+                    rpo_pos: 0u64,
+                    worklist: RpoWorklist { word_count: word_count, min_word: word_count }
+                },
+            false -> {
+                let word: u64 = words[word_index];
+                match word == 0u64 {
+                    true -> scan_words(word_count, words, word_index + 1u64),
+                    false -> {
+                        let bit: u64 = |integer|::trailing_zeros_u64(word) & 63u64;
+                        let remaining: u64 = word & (word - 1u64);
+                        words[word_index] = remaining;
+                        let next_min: u64 = match remaining == 0u64 {
+                            true -> word_index + 1u64,
+                            false -> word_index
+                        };
+                        RpoPopResult {
+                            ok: true,
+                            found: true,
+                            rpo_pos: (word_index *| 64u64) | bit,
+                            worklist: RpoWorklist { word_count: word_count, min_word: next_min }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine csr_graph_valid(
+    node_count: u64,
+    offsets: @[u64],
+    targets: @[u64]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match node_count < offsets.length && offsets[0u64] == 0u64 {
+        false -> false,
+        true -> {
+            let edge_count: u64 = offsets[node_count];
+            match edge_count <= targets.length {
+                false -> false,
+                true -> check_offsets(offsets, node_count, 0u64) && check_targets(targets, edge_count, node_count, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine check_offsets(
+        offsets: @[u64],
+        node_count: u64,
+        index: u64
+    ) -> bool8
+        reaches none
+        requires node_count < offsets.length && index <= node_count
+        terminates by node_count - index
+    {
+        let outcome: bool8 = match index == node_count {
+            true -> true,
+            false ->
+                match offsets[index] <= offsets[index + 1u64] {
+                    false -> false,
+                    true -> check_offsets(offsets, node_count, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine check_targets(
+        targets: @[u64],
+        edge_count: u64,
+        node_count: u64,
+        index: u64
+    ) -> bool8
+        reaches none
+        requires edge_count <= targets.length && index <= edge_count
+        terminates by edge_count - index
+    {
+        let outcome: bool8 = match index == edge_count {
+            true -> true,
+            false ->
+                match targets[index] < node_count {
+                    false -> false,
+                    true -> check_targets(targets, edge_count, node_count, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+data DfsPostOutcome [copy] {
+    ok: bool8;
+    post_count: u64;
+}
+
+// Mirrors Rust #29746 RPO ordering over a CSR position/block graph.
+// Produces `rpo_order_out[rpo_pos] = node` and inverse `rpo_rank_out[node] = rpo_pos`.
+public machine build_rpo_order_csr(
+    node_count: u64,
+    entry: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64],
+    rpo_order_out: @mutable [u64],
+    rpo_rank_out: @mutable [u64],
+    dfs_nodes: @mutable [u64],
+    dfs_edge_cursors: @mutable [u64],
+    visited: @mutable [bool8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        node_count == 0u64 || entry >= node_count || node_count >= forward_offsets.length -> false,
+        !csr_graph_valid(node_count, forward_offsets, forward_targets) -> false,
+        node_count > rpo_order_out.length || node_count > rpo_rank_out.length -> false,
+        node_count > dfs_nodes.length || node_count > dfs_edge_cursors.length || node_count > visited.length -> false,
+        _ -> {
+            clear_visited(visited, node_count, 0u64);
+            let edge_count: u64 = forward_offsets[node_count];
+            let budget: u64 = (node_count *| 2u64) +| edge_count +| 2u64;
+            let from_entry: DfsPostOutcome = dfs_from_root(
+                node_count,
+                entry,
+                forward_offsets,
+                forward_targets,
+                rpo_order_out,
+                dfs_nodes,
+                dfs_edge_cursors,
+                visited,
+                0u64,
+                budget
+            );
+            match !from_entry.ok {
+                true -> false,
+                false -> {
+                    let all_visited: DfsPostOutcome = visit_remaining_roots(
+                        node_count,
+                        forward_offsets,
+                        forward_targets,
+                        rpo_order_out,
+                        dfs_nodes,
+                        dfs_edge_cursors,
+                        visited,
+                        0u64,
+                        from_entry.post_count,
+                        budget
+                    );
+                    match !all_visited.ok || all_visited.post_count != node_count {
+                        true -> false,
+                        false -> {
+                            let half_count: u64 = node_count / 2u64;
+                            match half_count <= node_count {
+                                true -> reverse_prefix(rpo_order_out, node_count, 0u64, half_count),
+                                false -> {}
+                            };
+                            write_inverse_ranks(@rpo_order_out[..], rpo_rank_out, node_count, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine clear_visited(
+        visited: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        reaches none
+        requires count <= visited.length && index <= count
+        terminates by count - index
+    {
+        match index == count {
+            true -> {},
+            false -> {
+                visited[index] = false;
+                clear_visited(visited, count, index + 1u64)
+            }
+        };
+    }
+
+    machine dfs_loop(
+        node_count: u64,
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        post_order: @mutable [u64],
+        dfs_nodes: @mutable [u64],
+        dfs_edge_cursors: @mutable [u64],
+        visited: @mutable [bool8],
+        depth: u64,
+        post_count: u64,
+        remaining_steps: u64
+    ) -> DfsPostOutcome
+        reaches none
+        requires node_count < forward_offsets.length
+        requires node_count <= post_order.length && node_count <= dfs_nodes.length
+        requires node_count <= dfs_edge_cursors.length && node_count <= visited.length
+        requires depth <= node_count && post_count <= node_count
+        ensures result.post_count <= node_count
+        terminates by remaining_steps
+    {
+        let refused: DfsPostOutcome = DfsPostOutcome { ok: false, post_count: post_count };
+        let outcome: DfsPostOutcome = match {
+            depth == 0u64 -> DfsPostOutcome { ok: true, post_count: post_count },
+            remaining_steps == 0u64 -> refused,
+            _ -> {
+                let top: u64 = depth - 1u64;
+                let node: u64 = dfs_nodes[top];
+                match node < node_count {
+                    false -> refused,
+                    true -> {
+                        let edge_cursor: u64 = dfs_edge_cursors[top];
+                        let edge_end: u64 = forward_offsets[node + 1u64];
+                        match edge_cursor < edge_end && edge_cursor < forward_targets.length {
+                            true -> {
+                                dfs_edge_cursors[top] = edge_cursor + 1u64;
+                                let target: u64 = forward_targets[edge_cursor];
+                                match target < node_count {
+                                    false -> refused,
+                                    true ->
+                                        match visited[target] {
+                                            true ->
+                                                dfs_loop(
+                                                    node_count,
+                                                    forward_offsets,
+                                                    forward_targets,
+                                                    post_order,
+                                                    dfs_nodes,
+                                                    dfs_edge_cursors,
+                                                    visited,
+                                                    depth,
+                                                    post_count,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            false ->
+                                                match depth < node_count {
+                                                    false -> refused,
+                                                    true -> {
+                                                        visited[target] = true;
+                                                        dfs_nodes[depth] = target;
+                                                        dfs_edge_cursors[depth] = forward_offsets[target];
+                                                        dfs_loop(
+                                                            node_count,
+                                                            forward_offsets,
+                                                            forward_targets,
+                                                            post_order,
+                                                            dfs_nodes,
+                                                            dfs_edge_cursors,
+                                                            visited,
+                                                            depth + 1u64,
+                                                            post_count,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                }
+                            },
+                            false ->
+                                match post_count < node_count {
+                                    false -> refused,
+                                    true -> {
+                                        post_order[post_count] = node;
+                                        dfs_loop(
+                                            node_count,
+                                            forward_offsets,
+                                            forward_targets,
+                                            post_order,
+                                            dfs_nodes,
+                                            dfs_edge_cursors,
+                                            visited,
+                                            top,
+                                            post_count + 1u64,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dfs_from_root(
+        node_count: u64,
+        root: u64,
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        post_order: @mutable [u64],
+        dfs_nodes: @mutable [u64],
+        dfs_edge_cursors: @mutable [u64],
+        visited: @mutable [bool8],
+        post_count: u64,
+        budget: u64
+    ) -> DfsPostOutcome
+        reaches none
+        requires node_count > 0u64 && root < node_count && node_count < forward_offsets.length
+        requires node_count <= post_order.length && node_count <= dfs_nodes.length
+        requires node_count <= dfs_edge_cursors.length && node_count <= visited.length
+        requires post_count <= node_count
+        ensures result.post_count <= node_count
+    {
+        visited[root] = true;
+        dfs_nodes[0u64] = root;
+        dfs_edge_cursors[0u64] = forward_offsets[root];
+        dfs_loop(node_count, forward_offsets, forward_targets, post_order, dfs_nodes, dfs_edge_cursors, visited, 1u64, post_count, budget)
+    }
+
+    machine visit_remaining_roots(
+        node_count: u64,
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        post_order: @mutable [u64],
+        dfs_nodes: @mutable [u64],
+        dfs_edge_cursors: @mutable [u64],
+        visited: @mutable [bool8],
+        candidate: u64,
+        post_count: u64,
+        budget: u64
+    ) -> DfsPostOutcome
+        reaches none
+        requires node_count > 0u64 && node_count < forward_offsets.length
+        requires node_count <= post_order.length && node_count <= dfs_nodes.length
+        requires node_count <= dfs_edge_cursors.length && node_count <= visited.length
+        requires candidate <= node_count && post_count <= node_count
+        ensures result.post_count <= node_count
+        terminates by node_count - candidate
+    {
+        let outcome: DfsPostOutcome = match candidate == node_count {
+            true -> DfsPostOutcome { ok: true, post_count: post_count },
+            false ->
+                match visited[candidate] {
+                    true ->
+                        visit_remaining_roots(
+                            node_count,
+                            forward_offsets,
+                            forward_targets,
+                            post_order,
+                            dfs_nodes,
+                            dfs_edge_cursors,
+                            visited,
+                            candidate + 1u64,
+                            post_count,
+                            budget
+                        ),
+                    false -> {
+                        let next: DfsPostOutcome = dfs_from_root(
+                            node_count,
+                            candidate,
+                            forward_offsets,
+                            forward_targets,
+                            post_order,
+                            dfs_nodes,
+                            dfs_edge_cursors,
+                            visited,
+                            post_count,
+                            budget
+                        );
+                        match !next.ok {
+                            true -> next,
+                            false ->
+                                visit_remaining_roots(
+                                    node_count,
+                                    forward_offsets,
+                                    forward_targets,
+                                    post_order,
+                                    dfs_nodes,
+                                    dfs_edge_cursors,
+                                    visited,
+                                    candidate + 1u64,
+                                    next.post_count,
+                                    budget
+                                )
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine reverse_prefix(
+        values: @mutable [u64],
+        count: u64,
+        index: u64,
+        remaining: u64
+    )
+        reaches none
+        requires count <= values.length && index <= count && remaining <= count - index
+        terminates by remaining
+    {
+        match remaining == 0u64 || count == 0u64 || index >= count {
+            true -> {},
+            false -> {
+                let mirror: u64 = count - 1u64 - index;
+                match index < mirror && mirror < count {
+                    false -> {},
+                    true -> {
+                        let saved: u64 = values[index];
+                        values[index] = values[mirror];
+                        values[mirror] = saved;
+                        reverse_prefix(values, count, index + 1u64, remaining - 1u64)
+                    }
+                }
+            }
+        };
+    }
+
+    machine write_inverse_ranks(
+        rpo_order: @[u64],
+        rpo_rank: @mutable [u64],
+        node_count: u64,
+        rpo_pos: u64
+    ) -> bool8
+        reaches none
+        requires node_count <= rpo_order.length && node_count <= rpo_rank.length && rpo_pos <= node_count
+        terminates by node_count - rpo_pos
+    {
+        let outcome: bool8 = match rpo_pos == node_count {
+            true -> true,
+            false -> {
+                let node: u64 = rpo_order[rpo_pos];
+                match node < node_count {
+                    false -> false,
+                    true -> {
+                        rpo_rank[node] = rpo_pos;
+                        write_inverse_ranks(rpo_order, rpo_rank, node_count, rpo_pos + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Slice-backed authority transport step (lifts the 4-location/4-derivation cap).
+public machine transport_authority_slice(
+    locs: @[SimpleLoc],
+    before: |loc_set_and_arrivals|::LocSet128,
+    def_loc: SimpleLoc,
+    has_def: bool8,
+    derivs: @[DerivEdge],
+    invalidate_containers: bool8,
+    may: bool8
+) -> |loc_set_and_arrivals|::LocSet128
+    requires locs.length <= 128u64
+{
+    let after_defs: |loc_set_and_arrivals|::LocSet128 = match has_def {
+        false -> before,
+        true -> filter_defs_slice(locs, before, def_loc, invalidate_containers, 0u64, |loc_set_and_arrivals|::loc_set_empty())
+    };
+    transition {
+        derivs.length == 0u64 -> after_defs,
+        may -> apply_may_derivs_slice(before, derivs, 0u64, after_defs),
+        _ -> apply_must_derivs_slice(before, derivs, 0u64, after_defs)
+    }
+
+    machine filter_defs_slice(
+        locs: @[SimpleLoc],
+        before: |loc_set_and_arrivals|::LocSet128,
+        def_loc: SimpleLoc,
+        invalidate_containers: bool8,
+        index: u64,
+        accumulator: |loc_set_and_arrivals|::LocSet128
+    ) -> |loc_set_and_arrivals|::LocSet128
+        requires locs.length <= 128u64 && index <= locs.length
+        terminates by locs.length - index
+    {
+        let outcome: |loc_set_and_arrivals|::LocSet128 = match index >= locs.length {
+            true -> accumulator,
+            false ->
+                match !|loc_set_and_arrivals|::loc_set_contains(before, index) {
+                    true -> filter_defs_slice(locs, before, def_loc, invalidate_containers, index + 1u64, accumulator),
+                    false ->
+                        match loc_conflicts_def(locs[index], def_loc, invalidate_containers) {
+                            true -> filter_defs_slice(locs, before, def_loc, invalidate_containers, index + 1u64, accumulator),
+                            false -> {
+                                let next: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(accumulator, index);
+                                filter_defs_slice(locs, before, def_loc, invalidate_containers, index + 1u64, next.set)
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine apply_may_derivs_slice(
+        before: |loc_set_and_arrivals|::LocSet128,
+        derivs: @[DerivEdge],
+        index: u64,
+        accumulator: |loc_set_and_arrivals|::LocSet128
+    ) -> |loc_set_and_arrivals|::LocSet128
+        requires index <= derivs.length
+        terminates by derivs.length - index
+    {
+        let outcome: |loc_set_and_arrivals|::LocSet128 = match index >= derivs.length {
+            true -> accumulator,
+            false -> {
+                let edge: DerivEdge = derivs[index];
+                match edge.src_id < 128u64 && edge.dst_id < 128u64 && |loc_set_and_arrivals|::loc_set_contains(before, edge.src_id) {
+                    true -> {
+                        let next: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(accumulator, edge.dst_id);
+                        apply_may_derivs_slice(before, derivs, index + 1u64, next.set)
+                    },
+                    false -> apply_may_derivs_slice(before, derivs, index + 1u64, accumulator)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine all_sources_present_slice(
+        before: |loc_set_and_arrivals|::LocSet128,
+        derivs: @[DerivEdge],
+        destination_id: u64,
+        index: u64,
+        any_source: bool8
+    ) -> bool8
+        requires index <= derivs.length
+        terminates by derivs.length - index
+    {
+        let outcome: bool8 = match index >= derivs.length {
+            true -> any_source,
+            false -> {
+                let edge: DerivEdge = derivs[index];
+                match edge.dst_id == destination_id {
+                    true ->
+                        match edge.src_id < 128u64 && |loc_set_and_arrivals|::loc_set_contains(before, edge.src_id) {
+                            true -> all_sources_present_slice(before, derivs, destination_id, index + 1u64, true),
+                            false -> false
+                        },
+                    false -> all_sources_present_slice(before, derivs, destination_id, index + 1u64, any_source)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine apply_must_derivs_slice(
+        before: |loc_set_and_arrivals|::LocSet128,
+        derivs: @[DerivEdge],
+        index: u64,
+        accumulator: |loc_set_and_arrivals|::LocSet128
+    ) -> |loc_set_and_arrivals|::LocSet128
+        requires index <= derivs.length
+        terminates by derivs.length - index
+    {
+        let outcome: |loc_set_and_arrivals|::LocSet128 = match index >= derivs.length {
+            true -> accumulator,
+            false -> {
+                let edge: DerivEdge = derivs[index];
+                match edge.dst_id < 128u64 && all_sources_present_slice(before, derivs, edge.dst_id, 0u64, false) {
+                    true -> {
+                        let next: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(accumulator, edge.dst_id);
+                        apply_must_derivs_slice(before, derivs, index + 1u64, next.set)
+                    },
+                    false -> apply_must_derivs_slice(before, derivs, index + 1u64, accumulator)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data PositionMeta [copy] {
+    block_id: u64;
+    ordinal: u64;
+    def_loc: SimpleLoc;
+    has_def: bool8;
+    deriv_start: u32;
+    deriv_len: u32;
+}
+
+public data TransportRpoOutcome [copy] {
+    ok: bool8;
+    ran_must_pass: bool8;
+    distinct_surviving: bool8;
+    may_steps: u64;
+    must_steps: u64;
+    must_seed_count: u64;
+}
+
+data MayPassState [copy] {
+    ok: bool8;
+    steps: u64;
+    seed_count: u64;
+    worklist: RpoWorklist;
+}
+
+data MustPassState [copy] {
+    ok: bool8;
+    distinct_surviving: bool8;
+    steps: u64;
+    worklist: RpoWorklist;
+}
+
+// Mirrors Rust #29746 + #29757 two-pass RPO authority transport:
+// - Pre-resolves `DeadTailStop` once for `seed_place_id`.
+// - Forward `may` pass runs in RPO bitset order and deduplicates must-seeds
+//   with `must_seed_stamp` + `stamp_epoch` (zero per-seed clearing).
+// - Skips the `must` pass outright when `must_seed_count == 0`.
+// - Must-refinement pass applies the Wave 6 single-bit agreeing-join fast path
+//   and lazily materializes `surviving_after` ONLY on the first actual shrink.
+public machine transport_may_and_must_rpo(
+    position_count: u64,
+    positions: @[PositionMeta],
+    locs: @[SimpleLoc],
+    deriv_edges: @[DerivEdge],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    pred_is_plain_fallthrough: @[bool8],
+    rpo_order: @[u64],
+    rpo_rank: @[u64],
+    dead_tail_stops: @[|loc_set_and_arrivals|::DeadTailStop],
+    acyclic: bool8,
+    seed_place_id: u64,
+    seed_pos: u64,
+    seed_loc: u64,
+    invalidate_containers: bool8,
+    stamp_epoch: u32,
+    may_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+    must_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+    surviving_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+    worklist_words: @mutable [u64],
+    must_seeds: @mutable [u64],
+    must_seed_stamp: @mutable [u32]
+) -> TransportRpoOutcome {
+    let refused: TransportRpoOutcome = TransportRpoOutcome { .. };
+    let needed_words: u64 = match position_count == 0u64 {
+        true -> 0u64,
+        false -> (position_count - 1u64) / 64u64 + 1u64
+    };
+    let outcome: TransportRpoOutcome = match {
+        position_count == 0u64 || locs.length == 0u64 || locs.length > 128u64 || stamp_epoch == 0u32 -> refused,
+        seed_pos >= position_count || seed_loc >= locs.length -> refused,
+        position_count >= succ_offsets.length || position_count >= pred_offsets.length -> refused,
+        position_count > positions.length || position_count > rpo_order.length || position_count > rpo_rank.length -> refused,
+        position_count > may_after.length || position_count > must_after.length || position_count > surviving_after.length -> refused,
+        needed_words > worklist_words.length || position_count > must_seeds.length || position_count > must_seed_stamp.length -> refused,
+        !csr_graph_valid(position_count, succ_offsets, succ_targets) || !csr_graph_valid(position_count, pred_offsets, pred_sources) -> refused,
+        pred_offsets[position_count] > pred_is_plain_fallthrough.length -> refused,
+        !rpo_bijection_valid(rpo_order, rpo_rank, position_count, 0u64) -> refused,
+        _ -> {
+            clear_loc_sets(may_after, position_count, 0u64);
+            let cutoff_stop: |loc_set_and_arrivals|::DeadTailStop = |loc_set_and_arrivals|::dead_tail_stop_for(dead_tail_stops, acyclic, seed_place_id);
+            let seed_insert: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(
+                |loc_set_and_arrivals|::loc_set_empty(),
+                seed_loc
+            );
+            let seed_set: |loc_set_and_arrivals|::LocSet128 = seed_insert.set;
+            may_after[seed_pos] = seed_set;
+            let initial_wl: RpoWorklist = rpo_worklist_enqueue(rpo_worklist_reset(worklist_words, position_count), worklist_words, rpo_rank[seed_pos]);
+            let pass_budget: u64 = (position_count *| (locs.length +| 1u64)) +| 1u64;
+            let may_done: MayPassState = run_may_loop(
+                position_count,
+                positions,
+                locs,
+                deriv_edges,
+                succ_offsets,
+                succ_targets,
+                pred_offsets,
+                rpo_order,
+                rpo_rank,
+                cutoff_stop,
+                invalidate_containers,
+                stamp_epoch,
+                may_after,
+                worklist_words,
+                must_seeds,
+                must_seed_stamp,
+                initial_wl,
+                0u64,
+                0u64,
+                pass_budget
+            );
+            match !may_done.ok {
+                true -> refused,
+                false ->
+                    match may_done.seed_count == 0u64 {
+                        true ->
+                            TransportRpoOutcome {
+                                ok: true,
+                                ran_must_pass: false,
+                                distinct_surviving: false,
+                                may_steps: may_done.steps,
+                                must_steps: 0u64,
+                                must_seed_count: 0u64
+                            },
+                        false -> {
+                            copy_loc_sets(@may_after[..], must_after, position_count, 0u64);
+                            let seeded_wl: RpoWorklist = enqueue_must_seeds(
+                                rpo_worklist_reset(worklist_words, position_count),
+                                worklist_words,
+                                @must_seeds[..],
+                                rpo_rank,
+                                position_count,
+                                may_done.seed_count,
+                                0u64
+                            );
+                            let must_done: MustPassState = run_must_loop(
+                                position_count,
+                                positions,
+                                locs,
+                                deriv_edges,
+                                succ_offsets,
+                                succ_targets,
+                                pred_offsets,
+                                pred_sources,
+                                pred_is_plain_fallthrough,
+                                rpo_order,
+                                rpo_rank,
+                                seed_pos,
+                                seed_set,
+                                invalidate_containers,
+                                must_after,
+                                surviving_after,
+                                worklist_words,
+                                seeded_wl,
+                                false,
+                                0u64,
+                                pass_budget
+                            );
+                            match !must_done.ok {
+                                true -> refused,
+                                false ->
+                                    TransportRpoOutcome {
+                                        ok: true,
+                                        ran_must_pass: true,
+                                        distinct_surviving: must_done.distinct_surviving,
+                                        may_steps: may_done.steps,
+                                        must_steps: must_done.steps,
+                                        must_seed_count: may_done.seed_count
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine rpo_bijection_valid(
+        rpo_order: @[u64],
+        rpo_rank: @[u64],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= rpo_order.length && count <= rpo_rank.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let node: u64 = rpo_order[index];
+                let rank: u64 = rpo_rank[index];
+                match node < count && rank < count && rpo_rank[node] == index && rpo_order[rank] == index {
+                    false -> false,
+                    true -> rpo_bijection_valid(rpo_order, rpo_rank, count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine clear_loc_sets(
+        sets: @mutable [|loc_set_and_arrivals|::LocSet128],
+        count: u64,
+        index: u64
+    )
+        requires count <= sets.length && index <= count
+        terminates by count - index
+    {
+        match index == count {
+            true -> {},
+            false -> {
+                sets[index] = |loc_set_and_arrivals|::loc_set_empty();
+                clear_loc_sets(sets, count, index + 1u64)
+            }
+        };
+    }
+
+    machine copy_loc_sets(
+        source: @[|loc_set_and_arrivals|::LocSet128],
+        destination: @mutable [|loc_set_and_arrivals|::LocSet128],
+        count: u64,
+        index: u64
+    )
+        requires count <= source.length && count <= destination.length && index <= count
+        terminates by count - index
+    {
+        match index == count {
+            true -> {},
+            false -> {
+                destination[index] = source[index];
+                copy_loc_sets(source, destination, count, index + 1u64)
+            }
+        };
+    }
+
+    machine step_position_authority(
+        locs: @[SimpleLoc],
+        deriv_edges: @[DerivEdge],
+        meta: PositionMeta,
+        before: |loc_set_and_arrivals|::LocSet128,
+        invalidate_containers: bool8,
+        may: bool8
+    ) -> |loc_set_and_arrivals|::LocSet128
+        requires locs.length <= 128u64
+    {
+        let deriv_start: u64 = meta.deriv_start as u64;
+        let deriv_len: u64 = meta.deriv_len as u64;
+        let outcome: |loc_set_and_arrivals|::LocSet128 = match !meta.has_def && deriv_len == 0u64 {
+            true -> before,
+            false ->
+                match deriv_start <= deriv_edges.length && deriv_len <= deriv_edges.length - deriv_start {
+                    false -> |loc_set_and_arrivals|::loc_set_empty(),
+                    true ->
+                        transport_authority_slice(
+                            locs,
+                            before,
+                            meta.def_loc,
+                            meta.has_def,
+                            @deriv_edges[deriv_start..deriv_start + deriv_len],
+                            invalidate_containers,
+                            may
+                        )
+                }
+        };
+        outcome
+    }
+
+    machine propagate_may_succs(
+        position_count: u64,
+        positions: @[PositionMeta],
+        locs: @[SimpleLoc],
+        deriv_edges: @[DerivEdge],
+        succ_targets: @[u64],
+        pred_offsets: @[u64],
+        rpo_rank: @[u64],
+        out_set: |loc_set_and_arrivals|::LocSet128,
+        invalidate_containers: bool8,
+        stamp_epoch: u32,
+        may_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+        worklist_words: @mutable [u64],
+        must_seeds: @mutable [u64],
+        must_seed_stamp: @mutable [u32],
+        worklist: RpoWorklist,
+        seed_count: u64,
+        edge_cursor: u64,
+        edge_end: u64
+    ) -> MayPassState
+        requires locs.length <= 128u64
+        requires position_count <= positions.length && position_count < pred_offsets.length && position_count <= rpo_rank.length
+        requires position_count <= may_after.length && position_count <= must_seeds.length && position_count <= must_seed_stamp.length
+        requires edge_cursor <= edge_end && edge_end <= succ_targets.length && seed_count <= position_count
+        ensures result.seed_count <= position_count
+        terminates by edge_end - edge_cursor
+    {
+        let outcome: MayPassState = match edge_cursor == edge_end {
+            true -> MayPassState {
+                    ok: true,
+                    steps: 0u64,
+                    seed_count: seed_count,
+                    worklist: worklist
+                },
+            false -> {
+                let succ: u64 = succ_targets[edge_cursor];
+                match succ < position_count && succ < pred_offsets.length - 1u64 {
+                    false -> MayPassState {
+                            ok: false,
+                            steps: 0u64,
+                            seed_count: seed_count,
+                            worklist: worklist
+                        },
+                    true -> {
+                        let succ_meta: PositionMeta = positions[succ];
+                        let stepped: |loc_set_and_arrivals|::LocSet128 = step_position_authority(
+                            locs,
+                            deriv_edges,
+                            succ_meta,
+                            out_set,
+                            invalidate_containers,
+                            true
+                        );
+                        let next_succ: u64 = succ + 1u64;
+                        let pred_degree: u64 = match next_succ < pred_offsets.length {
+                            true -> pred_offsets[next_succ] -| pred_offsets[succ],
+                            false -> 0u64
+                        };
+                        let needs_must: bool8 = pred_degree > 1u64 || succ_meta.deriv_len > 1u32;
+                        let next_seed_count: u64 = match needs_must && must_seed_stamp[succ] != stamp_epoch && seed_count < position_count {
+                            true -> {
+                                must_seed_stamp[succ] = stamp_epoch;
+                                must_seeds[seed_count] = succ;
+                                seed_count + 1u64
+                            },
+                            false -> seed_count
+                        };
+                        let merged: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_union(may_after[succ], stepped);
+                        let next_wl: RpoWorklist = match merged.changed {
+                            true -> {
+                                may_after[succ] = merged.set;
+                                rpo_worklist_enqueue(worklist, worklist_words, rpo_rank[succ])
+                            },
+                            false -> worklist
+                        };
+                        propagate_may_succs(
+                            position_count,
+                            positions,
+                            locs,
+                            deriv_edges,
+                            succ_targets,
+                            pred_offsets,
+                            rpo_rank,
+                            out_set,
+                            invalidate_containers,
+                            stamp_epoch,
+                            may_after,
+                            worklist_words,
+                            must_seeds,
+                            must_seed_stamp,
+                            next_wl,
+                            next_seed_count,
+                            edge_cursor + 1u64,
+                            edge_end
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_may_loop(
+        position_count: u64,
+        positions: @[PositionMeta],
+        locs: @[SimpleLoc],
+        deriv_edges: @[DerivEdge],
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        pred_offsets: @[u64],
+        rpo_order: @[u64],
+        rpo_rank: @[u64],
+        cutoff_stop: |loc_set_and_arrivals|::DeadTailStop,
+        invalidate_containers: bool8,
+        stamp_epoch: u32,
+        may_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+        worklist_words: @mutable [u64],
+        must_seeds: @mutable [u64],
+        must_seed_stamp: @mutable [u32],
+        worklist: RpoWorklist,
+        steps: u64,
+        seed_count: u64,
+        remaining_budget: u64
+    ) -> MayPassState
+        requires locs.length <= 128u64
+        requires position_count <= positions.length && position_count < succ_offsets.length && position_count < pred_offsets.length
+        requires position_count <= rpo_order.length && position_count <= rpo_rank.length
+        requires position_count <= may_after.length && position_count <= must_seeds.length && position_count <= must_seed_stamp.length
+        requires seed_count <= position_count
+        ensures result.seed_count <= position_count
+        terminates by remaining_budget
+    {
+        let refused: MayPassState = MayPassState {
+            ok: false,
+            steps: steps,
+            seed_count: seed_count,
+            worklist: worklist
+        };
+        let popped: RpoPopResult = rpo_worklist_pop_min(worklist, worklist_words);
+        let outcome: MayPassState = match {
+            !popped.ok -> refused,
+            !popped.found -> MayPassState {
+                    ok: true,
+                    steps: steps,
+                    seed_count: seed_count,
+                    worklist: popped.worklist
+                },
+            remaining_budget == 0u64 -> refused,
+            popped.rpo_pos >= position_count -> refused,
+            _ -> {
+                let pos: u64 = rpo_order[popped.rpo_pos];
+                match pos < position_count && pos < succ_offsets.length - 1u64 {
+                    false -> refused,
+                    true -> {
+                        let meta: PositionMeta = positions[pos];
+                        match |loc_set_and_arrivals|::cached_stop_blocks_at(cutoff_stop, meta.block_id, meta.ordinal) {
+                            true ->
+                                run_may_loop(
+                                    position_count,
+                                    positions,
+                                    locs,
+                                    deriv_edges,
+                                    succ_offsets,
+                                    succ_targets,
+                                    pred_offsets,
+                                    rpo_order,
+                                    rpo_rank,
+                                    cutoff_stop,
+                                    invalidate_containers,
+                                    stamp_epoch,
+                                    may_after,
+                                    worklist_words,
+                                    must_seeds,
+                                    must_seed_stamp,
+                                    popped.worklist,
+                                    steps +| 1u64,
+                                    seed_count,
+                                    remaining_budget - 1u64
+                                ),
+                            false -> {
+                                let edge_start: u64 = succ_offsets[pos];
+                                let next_pos: u64 = pos + 1u64;
+                                match next_pos < succ_offsets.length {
+                                    false -> refused,
+                                    true -> {
+                                        let edge_end: u64 = succ_offsets[next_pos];
+                                        match edge_start <= edge_end && edge_end <= succ_targets.length {
+                                            false -> refused,
+                                            true -> {
+                                                let prop: MayPassState = propagate_may_succs(
+                                                    position_count,
+                                                    positions,
+                                                    locs,
+                                                    deriv_edges,
+                                                    succ_targets,
+                                                    pred_offsets,
+                                                    rpo_rank,
+                                                    may_after[pos],
+                                                    invalidate_containers,
+                                                    stamp_epoch,
+                                                    may_after,
+                                                    worklist_words,
+                                                    must_seeds,
+                                                    must_seed_stamp,
+                                                    popped.worklist,
+                                                    seed_count,
+                                                    edge_start,
+                                                    edge_end
+                                                );
+                                                match !prop.ok {
+                                                    true -> refused,
+                                                    false ->
+                                                        run_may_loop(
+                                                            position_count,
+                                                            positions,
+                                                            locs,
+                                                            deriv_edges,
+                                                            succ_offsets,
+                                                            succ_targets,
+                                                            pred_offsets,
+                                                            rpo_order,
+                                                            rpo_rank,
+                                                            cutoff_stop,
+                                                            invalidate_containers,
+                                                            stamp_epoch,
+                                                            may_after,
+                                                            worklist_words,
+                                                            must_seeds,
+                                                            must_seed_stamp,
+                                                            prop.worklist,
+                                                            steps +| 1u64,
+                                                            prop.seed_count,
+                                                            remaining_budget - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_must_seeds(
+        worklist: RpoWorklist,
+        worklist_words: @mutable [u64],
+        must_seeds: @[u64],
+        rpo_rank: @[u64],
+        position_count: u64,
+        seed_count: u64,
+        index: u64
+    ) -> RpoWorklist
+        requires seed_count <= must_seeds.length && position_count <= rpo_rank.length && index <= seed_count
+        terminates by seed_count - index
+    {
+        let outcome: RpoWorklist = match index == seed_count {
+            true -> worklist,
+            false -> {
+                let seed_node: u64 = must_seeds[index];
+                let next_wl: RpoWorklist = match seed_node < position_count {
+                    true -> rpo_worklist_enqueue(worklist, worklist_words, rpo_rank[seed_node]),
+                    false -> worklist
+                };
+                enqueue_must_seeds(next_wl, worklist_words, must_seeds, rpo_rank, position_count, seed_count, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine all_preds_plain_and_equal(
+        pred_sources: @[u64],
+        pred_is_plain_fallthrough: @[bool8],
+        must_after: @[|loc_set_and_arrivals|::LocSet128],
+        position_count: u64,
+        expected: |loc_set_and_arrivals|::LocSet128,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end && end <= pred_sources.length && end <= pred_is_plain_fallthrough.length && position_count <= must_after.length
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> true,
+            false -> {
+                let pred: u64 = pred_sources[cursor];
+                match pred < position_count && pred_is_plain_fallthrough[cursor] && |loc_set_and_arrivals|::loc_set_eq(must_after[pred], expected) {
+                    false -> false,
+                    true -> all_preds_plain_and_equal(pred_sources, pred_is_plain_fallthrough, must_after, position_count, expected, cursor + 1u64, end)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine intersect_preds_loop(
+        pred_sources: @[u64],
+        must_after: @[|loc_set_and_arrivals|::LocSet128],
+        position_count: u64,
+        cursor: u64,
+        end: u64,
+        accumulator: |loc_set_and_arrivals|::LocSet128
+    ) -> |loc_set_and_arrivals|::LocSet128
+        requires cursor <= end && end <= pred_sources.length && position_count <= must_after.length
+        terminates by end - cursor
+    {
+        let outcome: |loc_set_and_arrivals|::LocSet128 = match cursor == end {
+            true -> accumulator,
+            false -> {
+                let pred: u64 = pred_sources[cursor];
+                match pred < position_count {
+                    false -> |loc_set_and_arrivals|::loc_set_empty(),
+                    true -> {
+                        let narrowed: |loc_set_and_arrivals|::LocSet128 = |loc_set_and_arrivals|::loc_set_intersect(accumulator, must_after[pred]);
+                        intersect_preds_loop(pred_sources, must_after, position_count, cursor + 1u64, end, narrowed)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_nonempty_succs(
+        succ_targets: @[u64],
+        rpo_rank: @[u64],
+        must_after: @[|loc_set_and_arrivals|::LocSet128],
+        position_count: u64,
+        worklist_words: @mutable [u64],
+        worklist: RpoWorklist,
+        cursor: u64,
+        end: u64
+    ) -> RpoWorklist
+        requires cursor <= end && end <= succ_targets.length && position_count <= rpo_rank.length && position_count <= must_after.length
+        terminates by end - cursor
+    {
+        let outcome: RpoWorklist = match cursor == end {
+            true -> worklist,
+            false -> {
+                let succ: u64 = succ_targets[cursor];
+                let next_wl: RpoWorklist = match succ < position_count && !|loc_set_and_arrivals|::loc_set_is_empty(must_after[succ]) {
+                    true -> rpo_worklist_enqueue(worklist, worklist_words, rpo_rank[succ]),
+                    false -> worklist
+                };
+                enqueue_nonempty_succs(succ_targets, rpo_rank, must_after, position_count, worklist_words, next_wl, cursor + 1u64, end)
+            }
+        };
+        outcome
+    }
+
+    machine run_must_loop(
+        position_count: u64,
+        positions: @[PositionMeta],
+        locs: @[SimpleLoc],
+        deriv_edges: @[DerivEdge],
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        pred_offsets: @[u64],
+        pred_sources: @[u64],
+        pred_is_plain_fallthrough: @[bool8],
+        rpo_order: @[u64],
+        rpo_rank: @[u64],
+        seed_pos: u64,
+        seed_set: |loc_set_and_arrivals|::LocSet128,
+        invalidate_containers: bool8,
+        must_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+        surviving_after: @mutable [|loc_set_and_arrivals|::LocSet128],
+        worklist_words: @mutable [u64],
+        worklist: RpoWorklist,
+        distinct_surviving: bool8,
+        steps: u64,
+        remaining_budget: u64
+    ) -> MustPassState
+        requires locs.length <= 128u64
+        requires position_count <= positions.length && position_count < succ_offsets.length && position_count < pred_offsets.length
+        requires position_count <= rpo_order.length && position_count <= rpo_rank.length
+        requires position_count <= must_after.length && position_count <= surviving_after.length
+        terminates by remaining_budget
+    {
+        let refused: MustPassState = MustPassState {
+            ok: false,
+            distinct_surviving: distinct_surviving,
+            steps: steps,
+            worklist: worklist
+        };
+        let popped: RpoPopResult = rpo_worklist_pop_min(worklist, worklist_words);
+        let outcome: MustPassState = match {
+            !popped.ok -> refused,
+            !popped.found -> MustPassState {
+                    ok: true,
+                    distinct_surviving: distinct_surviving,
+                    steps: steps,
+                    worklist: popped.worklist
+                },
+            remaining_budget == 0u64 -> refused,
+            popped.rpo_pos >= position_count -> refused,
+            _ -> {
+                let pos: u64 = rpo_order[popped.rpo_pos];
+                match pos < position_count && pos < succ_offsets.length - 1u64 && pos < pred_offsets.length - 1u64 {
+                    false -> refused,
+                    true -> {
+                        let current: |loc_set_and_arrivals|::LocSet128 = must_after[pos];
+                        let meta: PositionMeta = positions[pos];
+                        let next_pos: u64 = pos + 1u64;
+                        match next_pos < pred_offsets.length && next_pos < succ_offsets.length {
+                            false -> refused,
+                            true -> {
+                                let pred_start: u64 = pred_offsets[pos];
+                                let pred_end: u64 = pred_offsets[next_pos];
+                                let succ_start: u64 = succ_offsets[pos];
+                                let succ_end: u64 = succ_offsets[next_pos];
+                                match pred_start <= pred_end && pred_end <= pred_sources.length && pred_end <= pred_is_plain_fallthrough.length
+                                        && succ_start <= succ_end && succ_end <= succ_targets.length {
+                                    false -> refused,
+                                    true -> {
+                                        let refined: |loc_set_and_arrivals|::LocSet128 = match {
+                                            |loc_set_and_arrivals|::loc_set_is_empty(current) -> current,
+                                            pred_start == pred_end ->
+                                                match pos == seed_pos {
+                                                    true -> |loc_set_and_arrivals|::loc_set_intersect(current, seed_set),
+                                                    false -> |loc_set_and_arrivals|::loc_set_empty()
+                                                },
+                                            // Wave 6 single-bit agreeing-join fast path: skip intersection + step
+                                            // when a singleton survives unchanged across all plain-fallthrough preds.
+                                            |loc_set_and_arrivals|::loc_set_is_singleton(current) && !meta.has_def && meta.deriv_len == 0u32 && all_preds_plain_and_equal(pred_sources, pred_is_plain_fallthrough, @must_after[..], position_count, current, pred_start, pred_end) ->
+                                                current,
+                                            _ ->
+                                                match pred_start < pred_end && pred_start < pred_sources.length {
+                                                    false -> |loc_set_and_arrivals|::loc_set_empty(),
+                                                    true -> {
+                                                        let first_pred: u64 = pred_sources[pred_start];
+                                                        let next_pred: u64 = pred_start + 1u64;
+                                                        let pred_meet: |loc_set_and_arrivals|::LocSet128 = match first_pred < position_count && next_pred <= pred_end {
+                                                            false -> |loc_set_and_arrivals|::loc_set_empty(),
+                                                            true ->
+                                                                intersect_preds_loop(
+                                                                    pred_sources,
+                                                                    @must_after[..],
+                                                                    position_count,
+                                                                    next_pred,
+                                                                    pred_end,
+                                                                    must_after[first_pred]
+                                                                )
+                                                        };
+                                                        let stepped: |loc_set_and_arrivals|::LocSet128 = step_position_authority(
+                                                            locs,
+                                                            deriv_edges,
+                                                            meta,
+                                                            pred_meet,
+                                                            invalidate_containers,
+                                                            false
+                                                        );
+                                                        let with_seed: |loc_set_and_arrivals|::LocSet128 = match pos == seed_pos {
+                                                            true -> |loc_set_and_arrivals|::loc_set_union(stepped, seed_set).set,
+                                                            false -> stepped
+                                                        };
+                                                        |loc_set_and_arrivals|::loc_set_intersect(current, with_seed)
+                                                    }
+                                                }
+                                        };
+                                        match |loc_set_and_arrivals|::loc_set_eq(refined, current) {
+                                            true ->
+                                                run_must_loop(
+                                                    position_count,
+                                                    positions,
+                                                    locs,
+                                                    deriv_edges,
+                                                    succ_offsets,
+                                                    succ_targets,
+                                                    pred_offsets,
+                                                    pred_sources,
+                                                    pred_is_plain_fallthrough,
+                                                    rpo_order,
+                                                    rpo_rank,
+                                                    seed_pos,
+                                                    seed_set,
+                                                    invalidate_containers,
+                                                    must_after,
+                                                    surviving_after,
+                                                    worklist_words,
+                                                    popped.worklist,
+                                                    distinct_surviving,
+                                                    steps +| 1u64,
+                                                    remaining_budget - 1u64
+                                                ),
+                                            false -> {
+                                                // Wave 6 lazy `surviving` snapshot: materialize ONLY on first shrink.
+                                                match !distinct_surviving {
+                                                    true -> copy_loc_sets(@must_after[..], surviving_after, position_count, 0u64),
+                                                    false -> {}
+                                                };
+                                                must_after[pos] = refined;
+                                                surviving_after[pos] = refined;
+                                                let next_wl: RpoWorklist = enqueue_nonempty_succs(
+                                                    succ_targets,
+                                                    rpo_rank,
+                                                    @must_after[..],
+                                                    position_count,
+                                                    worklist_words,
+                                                    popped.worklist,
+                                                    succ_start,
+                                                    succ_end
+                                                );
+                                                run_must_loop(
+                                                    position_count,
+                                                    positions,
+                                                    locs,
+                                                    deriv_edges,
+                                                    succ_offsets,
+                                                    succ_targets,
+                                                    pred_offsets,
+                                                    pred_sources,
+                                                    pred_is_plain_fallthrough,
+                                                    rpo_order,
+                                                    rpo_rank,
+                                                    seed_pos,
+                                                    seed_set,
+                                                    invalidate_containers,
+                                                    must_after,
+                                                    surviving_after,
+                                                    worklist_words,
+                                                    next_wl,
+                                                    true,
+                                                    steps +| 1u64,
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }

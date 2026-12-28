@@ -1,5 +1,6 @@
-// Each worker lends disjoint slabs to its active machines. Reset cursors and
-// active block headers only. Handles never cross a machine boundary.
+// Each worker lends disjoint sparse CSR slabs to its active machines. Reset
+// cursors and active block headers only. Handles never cross a machine boundary.
+// Mirrors Rust #29757 sparse `EnteringTable` + sparse `WorkState` + `open_window`.
 use {psi_semantics_plain_affine_regions_and_access}/region_tree_and_meet.omg as regions;
 use {psi_semantics_plain_affine_regions_and_access}/resident_contents.omg as residents;
 use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as walk;
@@ -10,17 +11,33 @@ public data PlainAffineArena [copy] {
     arrivals: |cleanup|::ArrivalPool;
     block_count: u64;
     place_count: u64;
+    region_entry_count: u64;
+    erased_entry_count: u64;
+    active_entry_count: u64;
     streaming: bool8;
     next_block: u64;
     ready: bool8;
 }
 
-// Region and erased state are indexed by place. The active prefix stores
-// place slots in establishment order independently of their numeric IDs.
+// Working per-place buffer owned by the worker and reused across blocks.
+// Active owned places live in `active_slot` prefix `[0..frontier.active_count)`.
+// Only live slots are stored into the sparse CSR entering slabs.
 public data PlaceState [copy] {
     region: u32;
     active_slot: u32;
     tracks_erased: bool8;
+    retired: bool8;
+}
+
+// Sparse live region entry sorted strictly ascending by `slot` within each block.
+public data SparseRegionEntry [copy] {
+    slot: u32;
+    region: u32;
+}
+
+// Sparse erased-retirement entry sorted strictly ascending by `slot` within each block.
+public data SparseErasedEntry [copy] {
+    slot: u32;
     retired: bool8;
 }
 
@@ -33,8 +50,16 @@ public data Frontier [copy] {
     residents_count: u64;
 }
 
+// Per-block sparse CSR header. On subsequent arrivals, regions and active slots
+// only shrink monotonically so meets compact in place without growing the slab.
 public data EnteringBlock [copy] {
     present: bool8;
+    region_start: u32;
+    region_len: u32;
+    erased_start: u32;
+    erased_len: u32;
+    active_start: u32;
+    active_len: u32;
     frontier: Frontier;
 }
 
@@ -46,7 +71,6 @@ public data Meet [copy] {
 public machine begin_machine(
     arena: @mutable PlainAffineArena,
     blocks: @mutable [EnteringBlock],
-    capacity: u64,
     place_count: u64,
     entry_is_first: bool8,
     has_block_parameters: bool8,
@@ -56,10 +80,9 @@ public machine begin_machine(
     $arena = PlainAffineArena { .. };
     let streaming: bool8 = |walk|::is_straight_line_cfg_slice(entry_is_first, has_block_parameters, jumps, exits);
     let count: u64 = jumps.length;
-    let needed: u64 = count *| place_count;
     let ok: bool8 = match {
         count == 0u64 || count != exits.length || place_count > 4294967295u64 -> false,
-        !streaming && (count > blocks.length || needed > capacity || needed == 18446744073709551615u64) -> false,
+        !streaming && count > blocks.length -> false,
         _ -> {
             match !streaming && count <= blocks.length {
                 true -> clear_entries(blocks, count),
@@ -134,57 +157,833 @@ machine custody_agrees(
     }
 }
 
-machine meet_places(
+machine find_sparse_region_slot(
+    entries: @[SparseRegionEntry],
+    start: u64,
+    span: u64,
+    target_slot: u32
+) -> u64
+    requires start <= entries.length && span <= entries.length - start
+    ensures result <= entries.length
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
+        true -> entries.length,
+        false -> {
+            let rest: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= rest && half < entries.length - start {
+                false -> entries.length,
+                true -> {
+                    let middle: u64 = start + half;
+                    let slot: u32 = entries[middle].slot;
+                    match {
+                        slot == target_slot -> middle,
+                        slot < target_slot -> find_sparse_region_slot(entries, middle + 1u64, rest - half, target_slot),
+                        _ -> find_sparse_region_slot(entries, start, half, target_slot)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine entering_region_at(
+    region_entries: @[SparseRegionEntry],
+    block: EnteringBlock,
+    slot: u32
+) -> u32 {
+    let start: u64 = block.region_start as u64;
+    let count: u64 = block.region_len as u64;
+    let outcome: u32 = match block.present && start <= region_entries.length && count <= region_entries.length - start {
+        false -> |regions|::NONE,
+        true -> {
+            let found_index: u64 = find_sparse_region_slot(region_entries, start, count, slot);
+            match found_index < region_entries.length {
+                true -> region_entries[found_index].region,
+                false -> |regions|::NONE
+            }
+        }
+    };
+    outcome
+}
+
+machine find_sparse_erased_slot(
+    entries: @[SparseErasedEntry],
+    start: u64,
+    span: u64,
+    target_slot: u32
+) -> u64
+    requires start <= entries.length && span <= entries.length - start
+    ensures result <= entries.length
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
+        true -> entries.length,
+        false -> {
+            let rest: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= rest && half < entries.length - start {
+                false -> entries.length,
+                true -> {
+                    let middle: u64 = start + half;
+                    let slot: u32 = entries[middle].slot;
+                    match {
+                        slot == target_slot -> middle,
+                        slot < target_slot -> find_sparse_erased_slot(entries, middle + 1u64, rest - half, target_slot),
+                        _ -> find_sparse_erased_slot(entries, start, half, target_slot)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine entering_erased_retired(
+    erased_entries: @[SparseErasedEntry],
+    block: EnteringBlock,
+    slot: u32
+) -> bool8 {
+    let start: u64 = block.erased_start as u64;
+    let count: u64 = block.erased_len as u64;
+    let outcome: bool8 = match block.present && start <= erased_entries.length && count <= erased_entries.length - start {
+        false -> false,
+        true -> {
+            let found_index: u64 = find_sparse_erased_slot(erased_entries, start, count, slot);
+            match found_index < erased_entries.length {
+                true -> erased_entries[found_index].retired,
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+data SparseInsertOutcome [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine shift_sparse_regions_right(
+    entries: @mutable [SparseRegionEntry],
+    insert_index: u64,
+    cursor: u64
+)
+    requires insert_index <= cursor && cursor < entries.length
+    terminates by cursor - insert_index
+{
+    match cursor <= insert_index {
+        true -> {},
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_sparse_regions_right(entries, insert_index, cursor - 1u64)
+        }
+    };
+}
+
+machine sparse_region_lower_bound(
+    entries: @[SparseRegionEntry],
+    target_slot: u32,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
+) -> u64
+    requires upper_bound <= entries.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].slot < target_slot {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> sparse_region_lower_bound(entries, target_slot, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> sparse_region_lower_bound(entries, target_slot, low_index, upper_bound, half_span)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine insert_sparse_region_sorted(
+    entries: @mutable [SparseRegionEntry],
+    count: u64,
+    incoming: SparseRegionEntry
+) -> SparseInsertOutcome
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    let refused: SparseInsertOutcome = SparseInsertOutcome { ok: false, count: count };
+    let outcome: SparseInsertOutcome = match count == 0u64 {
+        true ->
+            match 0u64 < entries.length {
+                false -> refused,
+                true -> {
+                    entries[0u64] = incoming;
+                    SparseInsertOutcome { ok: true, count: 1u64 }
+                }
+            },
+        false -> {
+            let tail: SparseRegionEntry = entries[count - 1u64];
+            match {
+                tail.slot < incoming.slot ->
+                    match count < entries.length {
+                        false -> refused,
+                        true -> {
+                            entries[count] = incoming;
+                            SparseInsertOutcome { ok: true, count: count + 1u64 }
+                        }
+                    },
+                tail.slot == incoming.slot ->
+                    match tail.region == incoming.region {
+                        true -> SparseInsertOutcome { ok: true, count: count },
+                        false -> refused
+                    },
+                _ -> {
+                    let insert_pos: u64 = sparse_region_lower_bound(@entries[..], incoming.slot, 0u64, count, count);
+                    match insert_pos < count && entries[insert_pos].slot == incoming.slot {
+                        true ->
+                            match entries[insert_pos].region == incoming.region {
+                                true -> SparseInsertOutcome { ok: true, count: count },
+                                false -> refused
+                            },
+                        false ->
+                            match count < entries.length && insert_pos <= count {
+                                false -> refused,
+                                true -> {
+                                    shift_sparse_regions_right(entries, insert_pos, count);
+                                    entries[insert_pos] = incoming;
+                                    SparseInsertOutcome { ok: true, count: count + 1u64 }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine shift_sparse_erased_right(
+    entries: @mutable [SparseErasedEntry],
+    insert_index: u64,
+    cursor: u64
+)
+    requires insert_index <= cursor && cursor < entries.length
+    terminates by cursor - insert_index
+{
+    match cursor <= insert_index {
+        true -> {},
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_sparse_erased_right(entries, insert_index, cursor - 1u64)
+        }
+    };
+}
+
+machine sparse_erased_lower_bound(
+    entries: @[SparseErasedEntry],
+    target_slot: u32,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
+) -> u64
+    requires upper_bound <= entries.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].slot < target_slot {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> sparse_erased_lower_bound(entries, target_slot, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> sparse_erased_lower_bound(entries, target_slot, low_index, upper_bound, half_span)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine insert_sparse_erased_sorted(
+    entries: @mutable [SparseErasedEntry],
+    count: u64,
+    incoming: SparseErasedEntry
+) -> SparseInsertOutcome
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    let refused: SparseInsertOutcome = SparseInsertOutcome { ok: false, count: count };
+    let outcome: SparseInsertOutcome = match count == 0u64 {
+        true ->
+            match 0u64 < entries.length {
+                false -> refused,
+                true -> {
+                    entries[0u64] = incoming;
+                    SparseInsertOutcome { ok: true, count: 1u64 }
+                }
+            },
+        false -> {
+            let tail: SparseErasedEntry = entries[count - 1u64];
+            match {
+                tail.slot < incoming.slot ->
+                    match count < entries.length {
+                        false -> refused,
+                        true -> {
+                            entries[count] = incoming;
+                            SparseInsertOutcome { ok: true, count: count + 1u64 }
+                        }
+                    },
+                tail.slot == incoming.slot ->
+                    match tail.retired == incoming.retired {
+                        true -> SparseInsertOutcome { ok: true, count: count },
+                        false -> refused
+                    },
+                _ -> {
+                    let insert_pos: u64 = sparse_erased_lower_bound(@entries[..], incoming.slot, 0u64, count, count);
+                    match insert_pos < count && entries[insert_pos].slot == incoming.slot {
+                        true ->
+                            match entries[insert_pos].retired == incoming.retired {
+                                true -> SparseInsertOutcome { ok: true, count: count },
+                                false -> refused
+                            },
+                        false ->
+                            match count < entries.length && insert_pos <= count {
+                                false -> refused,
+                                true -> {
+                                    shift_sparse_erased_right(entries, insert_pos, count);
+                                    entries[insert_pos] = incoming;
+                                    SparseInsertOutcome { ok: true, count: count + 1u64 }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_sparse_active(
+    pool: |regions|::RegionPool,
+    work: @[PlaceState],
+    active_count: u64,
+    index: u64
+) -> bool8
+    requires active_count <= work.length && index <= active_count
+    terminates by active_count - index
+{
+    let outcome: bool8 = match index == active_count {
+        true -> true,
+        false -> {
+            let slot: u64 = work[index].active_slot as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    let handle: u32 = work[slot].region;
+                    match handle != |regions|::NONE && !|regions|::valid_handle(pool, handle) {
+                        true -> false,
+                        false -> validate_sparse_active(pool, work, active_count, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_sparse_roots(
+    pool: |regions|::RegionPool,
+    work: @[PlaceState],
+    roots: @[u32],
+    index: u64
+) -> bool8
+    requires index <= roots.length
+    terminates by roots.length - index
+{
+    let outcome: bool8 = match index == roots.length {
+        true -> true,
+        false -> {
+            let slot: u64 = roots[index] as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    let handle: u32 = work[slot].region;
+                    match handle != |regions|::NONE && !|regions|::valid_handle(pool, handle) {
+                        true -> false,
+                        false -> validate_sparse_roots(pool, work, roots, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_active_regions_and_slots(
+    pool: |regions|::RegionPool,
+    incoming: @[PlaceState],
+    active_count: u64,
+    active_tail: @mutable [u32],
+    region_tail: @mutable [SparseRegionEntry],
+    index: u64,
+    region_count: u64,
+    active_written: u64
+) -> SparseInsertOutcome
+    requires active_count <= incoming.length
+    requires index <= active_count
+    requires active_written <= index
+    requires active_count <= active_tail.length
+    requires region_count <= region_tail.length
+    ensures result.count <= region_tail.length
+    terminates by active_count - index
+{
+    let refused: SparseInsertOutcome = SparseInsertOutcome { ok: false, count: region_count };
+    let outcome: SparseInsertOutcome = match index == active_count {
+        true -> SparseInsertOutcome { ok: true, count: region_count },
+        false -> {
+            let slot_u32: u32 = incoming[index].active_slot;
+            let slot: u64 = slot_u32 as u64;
+            match slot < incoming.length {
+                false -> refused,
+                true -> {
+                    let handle: u32 = incoming[slot].region;
+                    match handle == |regions|::NONE {
+                        true ->
+                            collect_active_regions_and_slots(pool, incoming, active_count, active_tail, region_tail, index + 1u64, region_count, active_written),
+                        false ->
+                            match !|regions|::valid_handle(pool, handle) {
+                                true -> refused,
+                                false -> {
+                                    active_tail[active_written] = slot_u32;
+                                    let inserted: SparseInsertOutcome = insert_sparse_region_sorted(
+                                        region_tail,
+                                        region_count,
+                                        SparseRegionEntry { slot: slot_u32, region: handle }
+                                    );
+                                    match inserted.ok {
+                                        false -> refused,
+                                        true ->
+                                            collect_active_regions_and_slots(
+                                                pool,
+                                                incoming,
+                                                active_count,
+                                                active_tail,
+                                                region_tail,
+                                                index + 1u64,
+                                                inserted.count,
+                                                active_written + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine count_live_active_slots(
+    incoming: @[PlaceState],
+    active_count: u64,
+    index: u64,
+    kept: u64
+) -> u64
+    requires active_count <= incoming.length && index <= active_count && kept <= index
+    ensures result <= active_count
+    terminates by active_count - index
+{
+    let outcome: u64 = match index == active_count {
+        true -> kept,
+        false -> {
+            let slot: u64 = incoming[index].active_slot as u64;
+            match slot < incoming.length && incoming[slot].region != |regions|::NONE {
+                true -> count_live_active_slots(incoming, active_count, index + 1u64, kept + 1u64),
+                false -> count_live_active_slots(incoming, active_count, index + 1u64, kept)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_borrowed_regions(
+    pool: |regions|::RegionPool,
+    incoming: @[PlaceState],
+    borrowed_roots: @[u32],
+    region_tail: @mutable [SparseRegionEntry],
+    index: u64,
+    region_count: u64
+) -> SparseInsertOutcome
+    requires index <= borrowed_roots.length
+    requires region_count <= region_tail.length
+    ensures result.count <= region_tail.length
+    terminates by borrowed_roots.length - index
+{
+    let refused: SparseInsertOutcome = SparseInsertOutcome { ok: false, count: region_count };
+    let outcome: SparseInsertOutcome = match index == borrowed_roots.length {
+        true -> SparseInsertOutcome { ok: true, count: region_count },
+        false -> {
+            let slot_u32: u32 = borrowed_roots[index];
+            let slot: u64 = slot_u32 as u64;
+            match slot < incoming.length {
+                false -> refused,
+                true -> {
+                    let handle: u32 = incoming[slot].region;
+                    match handle == |regions|::NONE {
+                        true -> collect_borrowed_regions(pool, incoming, borrowed_roots, region_tail, index + 1u64, region_count),
+                        false ->
+                            match !|regions|::valid_handle(pool, handle) {
+                                true -> refused,
+                                false -> {
+                                    let inserted: SparseInsertOutcome = insert_sparse_region_sorted(
+                                        region_tail,
+                                        region_count,
+                                        SparseRegionEntry { slot: slot_u32, region: handle }
+                                    );
+                                    match inserted.ok {
+                                        false -> refused,
+                                        true -> collect_borrowed_regions(pool, incoming, borrowed_roots, region_tail, index + 1u64, inserted.count)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_erased_entries(
+    incoming: @[PlaceState],
+    erased_roots: @[u32],
+    erased_tail: @mutable [SparseErasedEntry],
+    index: u64,
+    erased_count: u64
+) -> SparseInsertOutcome
+    requires index <= erased_roots.length
+    requires erased_count <= erased_tail.length
+    ensures result.count <= erased_tail.length
+    terminates by erased_roots.length - index
+{
+    let refused: SparseInsertOutcome = SparseInsertOutcome { ok: false, count: erased_count };
+    let outcome: SparseInsertOutcome = match index == erased_roots.length {
+        true -> SparseInsertOutcome { ok: true, count: erased_count },
+        false -> {
+            let slot_u32: u32 = erased_roots[index];
+            let slot: u64 = slot_u32 as u64;
+            match slot < incoming.length && incoming[slot].tracks_erased {
+                false -> refused,
+                true -> {
+                    let inserted: SparseInsertOutcome = insert_sparse_erased_sorted(
+                        erased_tail,
+                        erased_count,
+                        SparseErasedEntry { slot: slot_u32, retired: incoming[slot].retired }
+                    );
+                    match inserted.ok {
+                        false -> refused,
+                        true -> collect_erased_entries(incoming, erased_roots, erased_tail, index + 1u64, inserted.count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data CompactMeetOutcome [copy] {
+    valid: bool8;
+    changed: bool8;
+    written: u64;
+}
+
+machine meet_erased_in_place(
+    region_entries: @[SparseRegionEntry],
+    block: EnteringBlock,
+    erased_entries: @mutable [SparseErasedEntry],
+    incoming: @[PlaceState],
+    erased_start: u64,
+    erased_len: u64,
+    index: u64,
+    changed: bool8
+) -> Meet
+    requires erased_start <= erased_entries.length && erased_len <= erased_entries.length - erased_start
+    requires index <= erased_len
+    terminates by erased_len - index
+{
+    let outcome: Meet = match index == erased_len {
+        true -> Meet { valid: true, changed: changed },
+        false -> {
+            let entry: SparseErasedEntry = erased_entries[erased_start + index];
+            let slot: u64 = entry.slot as u64;
+            match slot < incoming.length {
+                false -> Meet { .. },
+                true -> {
+                    let old_region: u32 = entering_region_at(region_entries, block, entry.slot);
+                    let next: PlaceState = incoming[slot];
+                    let both: bool8 = old_region != |regions|::NONE && next.region != |regions|::NONE;
+                    let mine: bool8 = old_region == |regions|::WHOLE_AVAILABLE || (old_region == |regions|::NONE && entry.retired);
+                    let theirs: bool8 = next.region == |regions|::WHOLE_AVAILABLE || (next.region == |regions|::NONE && next.tracks_erased && next.retired);
+                    let retired: bool8 = !both && mine && theirs;
+                    erased_entries[erased_start + index].retired = retired;
+                    meet_erased_in_place(
+                        region_entries,
+                        block,
+                        erased_entries,
+                        incoming,
+                        erased_start,
+                        erased_len,
+                        index + 1u64,
+                        changed || entry.retired != retired
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Intersect sparse live regions in place. Entries that become NONE are compacted
+// out, preserving strict ascending slot order without allocating new slab rows.
+machine meet_regions_in_place(
     pool: @mutable |regions|::RegionPool,
     nodes: @mutable [|regions|::RegionNode],
     children: @mutable [|regions|::RegionChild],
     frames: @mutable [|regions|::RegionFrame],
-    stored: @mutable [PlaceState],
+    region_entries: @mutable [SparseRegionEntry],
     incoming: @[PlaceState],
-    first: bool8,
-    changed: bool8,
-    index: u64
-) -> Meet
-    requires index <= incoming.length && incoming.length <= stored.length
-    terminates by incoming.length - index
+    region_start: u64,
+    region_len: u64,
+    read_index: u64,
+    write_index: u64,
+    changed: bool8
+) -> CompactMeetOutcome
+    requires region_start <= region_entries.length && region_len <= region_entries.length - region_start
+    requires write_index <= read_index && read_index <= region_len
+    ensures result.written <= region_len
+    terminates by region_len - read_index
 {
-    let outcome: Meet = match index == incoming.length {
-        true -> Meet { valid: true, changed: changed },
+    let refused: CompactMeetOutcome = CompactMeetOutcome { valid: false, changed: false, written: 0u64 };
+    let outcome: CompactMeetOutcome = match read_index == region_len {
+        true -> CompactMeetOutcome { valid: true, changed: changed, written: write_index },
         false -> {
-            let next: PlaceState = incoming[index];
-            match {
-                next.region != |regions|::NONE && !|regions|::valid_handle($pool, next.region) -> Meet { .. },
-                first -> {
-                    stored[index] = next;
-                    meet_places(pool, nodes, children, frames, stored, incoming, first, true, index + 1u64)
-                },
-                _ -> {
-                    let old: PlaceState = stored[index];
-                    let both: bool8 = old.region != |regions|::NONE && next.region != |regions|::NONE;
-                    let handle: u32 = match both {
-                        false -> |regions|::NONE,
-                        true -> |regions|::region_intersection(pool, nodes, children, frames, old.region, next.region)
-                    };
-                    match both && handle == |regions|::NONE {
-                        true -> Meet { .. },
-                        false -> {
-                            let mine: bool8 = old.region == |regions|::WHOLE_AVAILABLE || (old.region == |regions|::NONE && old.retired);
-                            let theirs: bool8 = next.region == |regions|::WHOLE_AVAILABLE || (next.region == |regions|::NONE && next.tracks_erased
-                                && next.retired);
-                            let retired: bool8 = old.tracks_erased && !both && mine && theirs;
-                            stored[index].region = handle;
-                            stored[index].retired = retired;
-                            meet_places(
+            let stored: SparseRegionEntry = region_entries[region_start + read_index];
+            let slot: u64 = stored.slot as u64;
+            match slot < incoming.length {
+                false -> refused,
+                true -> {
+                    let next_region: u32 = incoming[slot].region;
+                    match next_region == |regions|::NONE {
+                        true ->
+                            meet_regions_in_place(
                                 pool,
                                 nodes,
                                 children,
                                 frames,
-                                stored,
+                                region_entries,
                                 incoming,
-                                first,
-                                changed || old.region != handle || old.retired != retired,
-                                index + 1u64
-                            )
+                                region_start,
+                                region_len,
+                                read_index + 1u64,
+                                write_index,
+                                true
+                            ),
+                        false ->
+                            match !|regions|::valid_handle($pool, next_region) {
+                                true -> refused,
+                                false -> {
+                                    let joined: u32 = |regions|::region_intersection(pool, nodes, children, frames, stored.region, next_region);
+                                    match joined == |regions|::NONE {
+                                        true -> refused,
+                                        false -> {
+                                            region_entries[region_start + write_index] = SparseRegionEntry { slot: stored.slot, region: joined };
+                                            meet_regions_in_place(
+                                                pool,
+                                                nodes,
+                                                children,
+                                                frames,
+                                                region_entries,
+                                                incoming,
+                                                region_start,
+                                                region_len,
+                                                read_index + 1u64,
+                                                write_index + 1u64,
+                                                changed || stored.region != joined
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine compact_active_sparse(
+    region_entries: @[SparseRegionEntry],
+    block: EnteringBlock,
+    active_entries: @mutable [u32],
+    active_start: u64,
+    active_len: u64,
+    read_index: u64,
+    kept: u64
+) -> u64
+    requires active_start <= active_entries.length && active_len <= active_entries.length - active_start
+    requires kept <= read_index && read_index <= active_len
+    ensures result <= active_len
+    terminates by active_len - read_index
+{
+    let outcome: u64 = match read_index == active_len {
+        true -> kept,
+        false -> {
+            let slot: u32 = active_entries[active_start + read_index];
+            match entering_region_at(region_entries, block, slot) == |regions|::NONE {
+                true -> compact_active_sparse(region_entries, block, active_entries, active_start, active_len, read_index + 1u64, kept),
+                false -> {
+                    active_entries[active_start + kept] = slot;
+                    compact_active_sparse(region_entries, block, active_entries, active_start, active_len, read_index + 1u64, kept + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine order_agrees_sparse(
+    region_entries: @[SparseRegionEntry],
+    block: EnteringBlock,
+    active_slice: @[u32],
+    kept: u64,
+    incoming: @[PlaceState],
+    incoming_active: u64,
+    index: u64,
+    matched: u64
+) -> bool8
+    requires kept <= active_slice.length
+    requires incoming_active <= incoming.length && index <= incoming_active
+    terminates by incoming_active - index
+{
+    let outcome: bool8 = match index == incoming_active {
+        true -> matched == kept,
+        false -> {
+            let slot: u32 = incoming[index].active_slot;
+            match {
+                (slot as u64) >= incoming.length -> false,
+                entering_region_at(region_entries, block, slot) == |regions|::NONE ->
+                    order_agrees_sparse(region_entries, block, active_slice, kept, incoming, incoming_active, index + 1u64, matched),
+                matched >= kept || active_slice[matched] != slot -> false,
+                _ -> order_agrees_sparse(region_entries, block, active_slice, kept, incoming, incoming_active, index + 1u64, matched + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine store_first_block_sparse(
+    arena: @mutable PlainAffineArena,
+    entry: @mutable EnteringBlock,
+    region_entries: @mutable [SparseRegionEntry],
+    erased_entries: @mutable [SparseErasedEntry],
+    active_entries: @mutable [u32],
+    incoming: @[PlaceState],
+    borrowed_roots: @[u32],
+    erased_roots: @[u32],
+    frontier: Frontier,
+    claims: @[u64],
+    resident_rows: @[|residents|::ResidentEntry]
+) -> Meet {
+    let region_start: u64 = arena.region_entry_count;
+    let erased_start: u64 = arena.erased_entry_count;
+    let active_start: u64 = arena.active_entry_count;
+    let outcome: Meet = match {
+        frontier.active_count > incoming.length || !custody_agrees(frontier, frontier, claims, resident_rows) -> Meet { .. },
+        region_start > region_entries.length || erased_start > erased_entries.length || active_start > active_entries.length -> Meet { .. },
+        region_start > 4294967295u64 || erased_start > 4294967295u64 || active_start > 4294967295u64 -> Meet { .. },
+        frontier.active_count > active_entries.length - active_start -> Meet { .. },
+        _ -> {
+            let live_active: u64 = count_live_active_slots(incoming, frontier.active_count, 0u64, 0u64);
+            let from_active: SparseInsertOutcome = collect_active_regions_and_slots(
+                arena.pool,
+                incoming,
+                frontier.active_count,
+                @mutable active_entries[active_start..],
+                @mutable region_entries[region_start..],
+                0u64,
+                0u64,
+                0u64
+            );
+            match !from_active.ok {
+                true -> Meet { .. },
+                false -> {
+                    let from_borrowed: SparseInsertOutcome = collect_borrowed_regions(
+                        arena.pool,
+                        incoming,
+                        borrowed_roots,
+                        @mutable region_entries[region_start..],
+                        0u64,
+                        from_active.count
+                    );
+                    match !from_borrowed.ok {
+                        true -> Meet { .. },
+                        false -> {
+                            let from_erased: SparseInsertOutcome = collect_erased_entries(
+                                incoming,
+                                erased_roots,
+                                @mutable erased_entries[erased_start..],
+                                0u64,
+                                0u64
+                            );
+                            match !from_erased.ok || from_borrowed.count > 4294967295u64 || from_erased.count > 4294967295u64 || live_active > 4294967295u64 {
+                                true -> Meet { .. },
+                                false -> {
+                                    entry.present = true;
+                                    entry.region_start = region_start as u32;
+                                    entry.region_len = from_borrowed.count as u32;
+                                    entry.erased_start = erased_start as u32;
+                                    entry.erased_len = from_erased.count as u32;
+                                    entry.active_start = active_start as u32;
+                                    entry.active_len = live_active as u32;
+                                    entry.frontier = frontier;
+                                    entry.frontier.active_count = live_active;
+                                    arena.region_entry_count = region_start + from_borrowed.count;
+                                    arena.erased_entry_count = erased_start + from_erased.count;
+                                    arena.active_entry_count = active_start + live_active;
+                                    Meet { valid: true, changed: true }
+                                }
+                            }
                         }
                     }
                 }
@@ -194,94 +993,75 @@ machine meet_places(
     outcome
 }
 
-// Compact surviving homes in place, then require identical order on arrival.
-machine compact_active(
-    stored: @mutable [PlaceState],
-    count: u64,
-    index: u64,
-    kept: u64
-) -> u64
-    requires index <= count && count <= stored.length && kept <= index
-    terminates by count - index
-{
-    let outcome: u64 = match index == count {
-        true -> kept,
-        false -> {
-            let slot: u32 = stored[index].active_slot;
-            match {
-                (slot as u64) >= stored.length -> 18446744073709551615u64,
-                stored[slot as u64].region == |regions|::NONE -> compact_active(stored, count, index + 1u64, kept),
-                _ -> {
-                    stored[kept].active_slot = slot;
-                    compact_active(stored, count, index + 1u64, kept + 1u64)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine order_agrees(
-    stored: @[PlaceState],
-    incoming: @[PlaceState],
-    active: u64,
-    count: u64,
-    index: u64,
-    matched: u64
-) -> bool8
-    requires index <= count && count <= incoming.length && active <= stored.length
-    terminates by count - index
-{
-    let outcome: bool8 = match index == count {
-        true -> matched == active,
-        false -> {
-            let slot: u32 = incoming[index].active_slot;
-            match {
-                (slot as u64) >= stored.length -> false,
-                stored[slot as u64].region == |regions|::NONE -> order_agrees(stored, incoming, active, count, index + 1u64, matched),
-                matched >= active || stored[matched].active_slot != slot -> false,
-                _ -> order_agrees(stored, incoming, active, count, index + 1u64, matched + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine join_block(
+machine meet_existing_block_sparse(
     pool: @mutable |regions|::RegionPool,
     nodes: @mutable [|regions|::RegionNode],
     children: @mutable [|regions|::RegionChild],
     frames: @mutable [|regions|::RegionFrame],
     entry: @mutable EnteringBlock,
-    stored: @mutable [PlaceState],
+    region_entries: @mutable [SparseRegionEntry],
+    erased_entries: @mutable [SparseErasedEntry],
+    active_entries: @mutable [u32],
     incoming: @[PlaceState],
+    borrowed_roots: @[u32],
     frontier: Frontier,
     claims: @[u64],
     resident_rows: @[|residents|::ResidentEntry]
 ) -> Meet {
-    let first: bool8 = !entry.present;
-    let previous: Frontier = match first {
-        true -> frontier,
-        false -> entry.frontier
-    };
+    let region_start: u64 = entry.region_start as u64;
+    let region_len: u64 = entry.region_len as u64;
+    let erased_start: u64 = entry.erased_start as u64;
+    let erased_len: u64 = entry.erased_len as u64;
+    let active_start: u64 = entry.active_start as u64;
+    let active_len: u64 = entry.active_len as u64;
     let outcome: Meet = match {
-        incoming.length != stored.length || previous.active_count > stored.length || frontier.active_count > incoming.length -> Meet { .. },
-        !custody_agrees(previous, frontier, claims, resident_rows) -> Meet { .. },
+        frontier.active_count > incoming.length || !custody_agrees(entry.frontier, frontier, claims, resident_rows) -> Meet { .. },
+        region_start > region_entries.length || region_len > region_entries.length - region_start -> Meet { .. },
+        erased_start > erased_entries.length || erased_len > erased_entries.length - erased_start -> Meet { .. },
+        active_start > active_entries.length || active_len > active_entries.length - active_start -> Meet { .. },
+        !validate_sparse_active($pool, incoming, frontier.active_count, 0u64) || !validate_sparse_roots($pool, incoming, borrowed_roots, 0u64) -> Meet { .. },
         _ -> {
-            let update: Meet = meet_places(pool, nodes, children, frames, stored, incoming, first, first, 0u64);
-            match update.valid {
-                false -> Meet { .. },
-                true -> {
-                    let count: u64 = compact_active(stored, previous.active_count, 0u64, 0u64);
-                    match count <= stored.length && order_agrees(@stored[..], incoming, count, frontier.active_count, 0u64, 0u64) {
-                        false -> Meet { .. },
-                        true -> {
-                            entry.present = true;
-                            entry.frontier = previous;
-                            entry.frontier.active_count = count;
-                            Meet {
-                                valid: true,
-                                changed: update.changed || count != previous.active_count
+            let erased_update: Meet = meet_erased_in_place(@region_entries[..], $entry, erased_entries, incoming, erased_start, erased_len, 0u64, false);
+            match !erased_update.valid {
+                true -> Meet { .. },
+                false -> {
+                    let region_update: CompactMeetOutcome = meet_regions_in_place(
+                        pool,
+                        nodes,
+                        children,
+                        frames,
+                        region_entries,
+                        incoming,
+                        region_start,
+                        region_len,
+                        0u64,
+                        0u64,
+                        false
+                    );
+                    match !region_update.valid || region_update.written > 4294967295u64 {
+                        true -> Meet { .. },
+                        false -> {
+                            entry.region_len = region_update.written as u32;
+                            let kept_active: u64 = compact_active_sparse(@region_entries[..], $entry, active_entries, active_start, active_len, 0u64, 0u64);
+                            match kept_active <= active_len && kept_active <= 4294967295u64 && order_agrees_sparse(
+                                    @region_entries[..],
+                                    $entry,
+                                    @active_entries[active_start..active_start + active_len],
+                                    kept_active,
+                                    incoming,
+                                    frontier.active_count,
+                                    0u64,
+                                    0u64
+                                ) {
+                                false -> Meet { .. },
+                                true -> {
+                                    entry.active_len = kept_active as u32;
+                                    entry.frontier.active_count = kept_active;
+                                    Meet {
+                                        valid: true,
+                                        changed: erased_update.changed || region_update.changed || kept_active != active_len
+                                    }
+                                }
                             }
                         }
                     }
@@ -293,32 +1073,35 @@ machine join_block(
 }
 
 // Straight-line bodies carry the same work slice to the next block without
-// touching any entry slab. A refused join invalidates the current machine.
+// touching any entering slab. Non-streaming bodies store/intersect only sparse
+// live places (`active ∪ borrowed_roots` + `erased_roots`).
 public machine enter_block(
     arena: @mutable PlainAffineArena,
     nodes: @mutable [|regions|::RegionNode],
     children: @mutable [|regions|::RegionChild],
     frames: @mutable [|regions|::RegionFrame],
     blocks: @mutable [EnteringBlock],
-    slab: @mutable [PlaceState],
+    region_entries: @mutable [SparseRegionEntry],
+    erased_entries: @mutable [SparseErasedEntry],
+    active_entries: @mutable [u32],
     block: u64,
     incoming: @[PlaceState],
+    borrowed_roots: @[u32],
+    erased_roots: @[u32],
     frontier: Frontier,
     claims: @[u64],
     resident_rows: @[|residents|::ResidentEntry]
 ) -> Meet {
-    let start: u64 = block *| arena.place_count;
-    let end: u64 = start +| incoming.length;
     let outcome: Meet = match {
         !arena.ready || block >= arena.block_count || incoming.length != arena.place_count || frontier.active_count > incoming.length -> Meet { .. },
         arena.pool.node_count > nodes.length || arena.pool.child_count > children.length -> Meet { .. },
         arena.streaming -> {
-            match block == arena.next_block && custody_agrees(frontier, frontier, claims, resident_rows) && valid_work(
+            match block == arena.next_block && custody_agrees(frontier, frontier, claims, resident_rows) && validate_sparse_active(
                     arena.pool,
                     incoming,
                     frontier.active_count,
                     0u64
-                ) {
+                ) && validate_sparse_roots(arena.pool, incoming, borrowed_roots, 0u64) {
                 false -> Meet { .. },
                 true -> {
                     arena.next_block = block + 1u64;
@@ -326,16 +1109,33 @@ public machine enter_block(
                 }
             }
         },
-        block >= blocks.length || start > end || end > slab.length || end - start != incoming.length -> Meet { .. },
+        block >= blocks.length -> Meet { .. },
+        !blocks[block].present ->
+            store_first_block_sparse(
+                arena,
+                @mutable blocks[block],
+                region_entries,
+                erased_entries,
+                active_entries,
+                incoming,
+                borrowed_roots,
+                erased_roots,
+                frontier,
+                claims,
+                resident_rows
+            ),
         _ ->
-            join_block(
+            meet_existing_block_sparse(
                 @mutable arena.pool,
                 nodes,
                 children,
                 frames,
                 @mutable blocks[block],
-                @mutable slab[start..end],
+                region_entries,
+                erased_entries,
+                active_entries,
                 incoming,
+                borrowed_roots,
                 frontier,
                 claims,
                 resident_rows
@@ -345,20 +1145,381 @@ public machine enter_block(
     outcome
 }
 
-machine valid_work(
-    pool: |regions|::RegionPool,
-    work: @[PlaceState],
-    active: u64,
+// =========================================================================
+// Sparse WorkState load, copy, and open_window (#29757)
+// =========================================================================
+
+machine clear_active_slots_loop(
+    work: @mutable [PlaceState],
+    active_count: u64,
     index: u64
 ) -> bool8
-    requires index <= work.length
-    terminates by work.length - index
+    requires active_count <= work.length && index <= active_count
+    terminates by active_count - index
 {
-    let ok: bool8 = match {
-        index == work.length -> true,
-        work[index].region != |regions|::NONE && !|regions|::valid_handle(pool, work[index].region) -> false,
-        index < active && (work[index].active_slot as u64) >= work.length -> false,
-        _ -> valid_work(pool, work, active, index + 1u64)
+    let outcome: bool8 = match index == active_count {
+        true -> true,
+        false -> {
+            let slot: u64 = work[index].active_slot as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    work[slot].region = |regions|::NONE;
+                    clear_active_slots_loop(work, active_count, index + 1u64)
+                }
+            }
+        }
     };
-    ok
+    outcome
+}
+
+machine clear_root_regions_loop(
+    work: @mutable [PlaceState],
+    roots: @[u32],
+    index: u64
+) -> bool8
+    requires index <= roots.length
+    terminates by roots.length - index
+{
+    let outcome: bool8 = match index == roots.length {
+        true -> true,
+        false -> {
+            let slot: u64 = roots[index] as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    work[slot].region = |regions|::NONE;
+                    clear_root_regions_loop(work, roots, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine clear_erased_retired_loop(
+    work: @mutable [PlaceState],
+    erased_roots: @[u32],
+    index: u64
+) -> bool8
+    requires index <= erased_roots.length
+    terminates by erased_roots.length - index
+{
+    let outcome: bool8 = match index == erased_roots.length {
+        true -> true,
+        false -> {
+            let slot: u64 = erased_roots[index] as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    work[slot].retired = false;
+                    clear_erased_retired_loop(work, erased_roots, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine apply_sparse_regions_loop(
+    work: @mutable [PlaceState],
+    region_entries: @[SparseRegionEntry],
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires start <= region_entries.length && count <= region_entries.length - start && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let entry: SparseRegionEntry = region_entries[start + index];
+            let slot: u64 = entry.slot as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    work[slot].region = entry.region;
+                    apply_sparse_regions_loop(work, region_entries, start, count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine apply_sparse_erased_loop(
+    work: @mutable [PlaceState],
+    erased_entries: @[SparseErasedEntry],
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires start <= erased_entries.length && count <= erased_entries.length - start && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let entry: SparseErasedEntry = erased_entries[start + index];
+            let slot: u64 = entry.slot as u64;
+            match slot < work.length {
+                false -> false,
+                true -> {
+                    work[slot].retired = entry.retired;
+                    apply_sparse_erased_loop(work, erased_entries, start, count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine apply_sparse_active_loop(
+    work: @mutable [PlaceState],
+    active_entries: @[u32],
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires start <= active_entries.length && count <= active_entries.length - start && count <= work.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            work[index].active_slot = active_entries[start + index];
+            apply_sparse_active_loop(work, active_entries, start, count, index + 1u64)
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust #29757 `EnteringTable::load_into`: clears only previously touched
+// slots in O(K_prev) and loads only the block's sparse entries in O(K_block).
+public machine load_block_into_work_sparse(
+    work: @mutable [PlaceState],
+    previous_active_count: u64,
+    borrowed_roots: @[u32],
+    erased_roots: @[u32],
+    block: EnteringBlock,
+    region_entries: @[SparseRegionEntry],
+    erased_entries: @[SparseErasedEntry],
+    active_entries: @[u32]
+) -> bool8 {
+    let region_start: u64 = block.region_start as u64;
+    let region_len: u64 = block.region_len as u64;
+    let erased_start: u64 = block.erased_start as u64;
+    let erased_len: u64 = block.erased_len as u64;
+    let active_start: u64 = block.active_start as u64;
+    let active_len: u64 = block.active_len as u64;
+    let outcome: bool8 = match {
+        !block.present || previous_active_count > work.length || active_len > work.length -> false,
+        region_start > region_entries.length || region_len > region_entries.length - region_start -> false,
+        erased_start > erased_entries.length || erased_len > erased_entries.length - erased_start -> false,
+        active_start > active_entries.length || active_len > active_entries.length - active_start -> false,
+        !clear_active_slots_loop(work, previous_active_count, 0u64) -> false,
+        !clear_root_regions_loop(work, borrowed_roots, 0u64) -> false,
+        !clear_erased_retired_loop(work, erased_roots, 0u64) -> false,
+        !apply_sparse_regions_loop(work, region_entries, region_start, region_len, 0u64) -> false,
+        !apply_sparse_erased_loop(work, erased_entries, erased_start, erased_len, 0u64) -> false,
+        _ -> apply_sparse_active_loop(work, active_entries, active_start, active_len, 0u64)
+    };
+    outcome
+}
+
+machine copy_active_sparse_loop(
+    destination: @mutable [PlaceState],
+    source: @[PlaceState],
+    source_active_count: u64,
+    index: u64
+) -> bool8
+    requires source_active_count <= source.length && source.length == destination.length && index <= source_active_count
+    terminates by source_active_count - index
+{
+    let outcome: bool8 = match index == source_active_count {
+        true -> true,
+        false -> {
+            let slot_u32: u32 = source[index].active_slot;
+            let slot: u64 = slot_u32 as u64;
+            match slot < destination.length {
+                false -> false,
+                true -> {
+                    destination[index].active_slot = slot_u32;
+                    destination[slot].region = source[slot].region;
+                    copy_active_sparse_loop(destination, source, source_active_count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_roots_sparse_loop(
+    destination: @mutable [PlaceState],
+    source: @[PlaceState],
+    roots: @[u32],
+    index: u64
+) -> bool8
+    requires source.length == destination.length && index <= roots.length
+    terminates by roots.length - index
+{
+    let outcome: bool8 = match index == roots.length {
+        true -> true,
+        false -> {
+            let slot: u64 = roots[index] as u64;
+            match slot < destination.length {
+                false -> false,
+                true -> {
+                    destination[slot].region = source[slot].region;
+                    copy_roots_sparse_loop(destination, source, roots, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_erased_sparse_loop(
+    destination: @mutable [PlaceState],
+    source: @[PlaceState],
+    erased_roots: @[u32],
+    index: u64
+) -> bool8
+    requires source.length == destination.length && index <= erased_roots.length
+    terminates by erased_roots.length - index
+{
+    let outcome: bool8 = match index == erased_roots.length {
+        true -> true,
+        false -> {
+            let slot: u64 = erased_roots[index] as u64;
+            match slot < destination.length {
+                false -> false,
+                true -> {
+                    destination[slot].retired = source[slot].retired;
+                    copy_erased_sparse_loop(destination, source, erased_roots, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust #29757 `WorkState::copy_from_sparse`: O(K) sparse copy without
+// touching dead places in `[0..place_count)`.
+public machine copy_work_sparse(
+    destination: @mutable [PlaceState],
+    destination_active_count: u64,
+    source: @[PlaceState],
+    source_active_count: u64,
+    borrowed_roots: @[u32],
+    erased_roots: @[u32]
+) -> bool8 {
+    let outcome: bool8 = match {
+        destination.length != source.length || destination_active_count > destination.length || source_active_count > source.length -> false,
+        !clear_active_slots_loop(destination, destination_active_count, 0u64) -> false,
+        !clear_root_regions_loop(destination, borrowed_roots, 0u64) -> false,
+        !clear_erased_retired_loop(destination, erased_roots, 0u64) -> false,
+        !copy_active_sparse_loop(destination, source, source_active_count, 0u64) -> false,
+        !copy_roots_sparse_loop(destination, source, borrowed_roots, 0u64) -> false,
+        _ -> copy_erased_sparse_loop(destination, source, erased_roots, 0u64)
+    };
+    outcome
+}
+
+machine min_open_slot_update(
+    best_one_based: u64,
+    candidate_slot: u32
+) -> u64 {
+    let candidate_one_based: u64 = (candidate_slot as u64) + 1u64;
+    transition best_one_based == 0u64 || candidate_one_based < best_one_based {
+        true -> candidate_one_based,
+        false -> best_one_based
+    }
+}
+
+machine scan_active_open_window(
+    work: @[PlaceState],
+    active_count: u64,
+    pool: |regions|::RegionPool,
+    nodes: @[|regions|::RegionNode],
+    index: u64,
+    best_one_based: u64
+) -> u64
+    requires active_count <= work.length && index <= active_count
+    terminates by active_count - index
+{
+    let outcome: u64 = match index == active_count {
+        true -> best_one_based,
+        false -> {
+            let slot_u32: u32 = work[index].active_slot;
+            let slot: u64 = slot_u32 as u64;
+            let next_best: u64 = match slot < work.length {
+                false -> best_one_based,
+                true -> {
+                    let handle: u32 = work[slot].region;
+                    match handle != |regions|::NONE && !|regions|::region_is_whole(pool, nodes, handle) {
+                        true -> min_open_slot_update(best_one_based, slot_u32),
+                        false -> best_one_based
+                    }
+                }
+            };
+            scan_active_open_window(work, active_count, pool, nodes, index + 1u64, next_best)
+        }
+    };
+    outcome
+}
+
+machine scan_roots_open_window(
+    work: @[PlaceState],
+    roots: @[u32],
+    pool: |regions|::RegionPool,
+    nodes: @[|regions|::RegionNode],
+    index: u64,
+    best_one_based: u64
+) -> u64
+    requires index <= roots.length
+    terminates by roots.length - index
+{
+    let outcome: u64 = match index == roots.length {
+        true -> best_one_based,
+        false -> {
+            let slot_u32: u32 = roots[index];
+            let slot: u64 = slot_u32 as u64;
+            let next_best: u64 = match slot < work.length {
+                false -> best_one_based,
+                true -> {
+                    let handle: u32 = work[slot].region;
+                    match handle != |regions|::NONE && !|regions|::region_is_whole(pool, nodes, handle) {
+                        true -> min_open_slot_update(best_one_based, slot_u32),
+                        false -> best_one_based
+                    }
+                }
+            };
+            scan_roots_open_window(work, roots, pool, nodes, index + 1u64, next_best)
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust #29757 `WorkState::open_window`: scans only `active ∪ borrowed_roots
+// ∪ lent_window_roots` (O(K), never O(P)) and returns the smallest 1-based slot
+// with an open non-whole region window (or 0u64 if none).
+public machine open_window_sparse(
+    work: @[PlaceState],
+    active_count: u64,
+    borrowed_roots: @[u32],
+    lent_window_roots: @[u32],
+    pool: |regions|::RegionPool,
+    nodes: @[|regions|::RegionNode]
+) -> u64 {
+    let outcome: u64 = match active_count > work.length {
+        true -> 0u64,
+        false -> {
+            let from_active: u64 = scan_active_open_window(work, active_count, pool, nodes, 0u64, 0u64);
+            let from_borrowed: u64 = scan_roots_open_window(work, borrowed_roots, pool, nodes, 0u64, from_active);
+            scan_roots_open_window(work, lent_window_roots, pool, nodes, 0u64, from_borrowed)
+        }
+    };
+    outcome
 }
