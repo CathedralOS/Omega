@@ -43,7 +43,8 @@ public const X86_ALL_FEATURES: [u8; X86_FEATURE_COUNT] = |catalog|::X86_FEATURE_
 public const X86_SET_ALL_BITS: u32 = |catalog|::X86_ALL_BITS;
 
 public const X86_SET_EMPTY_BITS: u32 = 0u32;
-public const X86_SET_BASELINE_BITS: u32 = 1u32 << ((X86_FEAT_SSE2 - 1u8) as u32);
+const X86_SET_BASELINE_SHIFT: u32 = (X86_FEAT_SSE2 as u32) - 1u32;
+public const X86_SET_BASELINE_BITS: u32 = 1u32 << X86_SET_BASELINE_SHIFT;
 
 // X86ScalarFmaSlot tags.
 public const X86_SLOT_BINARY32: u8 = 1u8;
