@@ -57,4 +57,5 @@ machine build(
     _ = builder.tests.group::<|lower_tests|::AtomicLoweringTests::run>();
     _ = builder.tests.group::<|lower_tests|::StaticConstLiteralLowerTests::run>();
     _ = builder.tests.group::<|lower_tests|::ConstDestinationAndPreludeLowerTests::run>();
+    _ = builder.tests.group::<|lower_tests|::SpecializedZeroLocalTests::run>();
 }

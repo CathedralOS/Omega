@@ -22968,3 +22968,151 @@ public machine test_build_prelude_return_zero_opcodes()
         require_ok(inst.op == expected_op && inst.type_id == ret_ty && inst.imm_u64 == 0u64);
     }
 }
+
+public trait SpecializedZeroLocalTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_can_zero_specialized_fixed_array_twins()
+    satisfies SpecializedZeroLocalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = test_resolved();
+            init_test_resolved(@mutable resolved);
+            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = test_typed();
+            init_test_typed(@mutable typed);
+            mutable program: |lowered_program|::LoweredProgram = test_make_program();
+
+            let cap_sym: u32 = 50u32;
+            let generic_t_sym: u32 = 51u32;
+            let sym_arr_ty: u32 = |typed_syntax_side_table|::intern_array(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TYPE_U8,
+                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol: cap_sym }
+            );
+            let lit16_arr_ty: u32 = |typed_syntax_side_table|::intern_array(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TYPE_U8,
+                |typed_syntax_side_table|::FixedArrayLength::Literal { value: 16u64 }
+            );
+            let generic_t_ty: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                generic_t_sym,
+                0u32,
+                0u32
+            );
+            let sym_generic_arr_ty: u32 = |typed_syntax_side_table|::intern_array(
+                @mutable typed.pool,
+                generic_t_ty,
+                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol: cap_sym }
+            );
+
+            // Seed builtin u8 symbol (1) in resolved table
+            |resolved_syntax_side_table|::symbol_kind_set(@mutable resolved, 0u64, |resolved_syntax_side_table|::KIND_BUILTIN_TYPE);
+            resolved.symbol_count = 1u32;
+
+            // TypeRef 1: Named u8
+            let tref_u8: |relocation|::PageHandle = make_handle(0u64);
+            |references|::tref_nodes_set(
+                @mutable tables.type_references,
+                0u64,
+                |references|::TypeReferenceNode::Named { name: |references|::StaticName { .. } }
+            );
+            |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, 1u32);
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U8);
+
+            // TypeRef 2: [u8; Cap]
+            let tref_sym_arr: |relocation|::PageHandle = make_handle(1u64);
+            |references|::tref_nodes_set(
+                @mutable tables.type_references,
+                1u64,
+                |references|::TypeReferenceNode::FixedArray {
+                    element_type: tref_u8,
+                    length: |references|::FixedArrayLength::Expression { type_reference: |relocation|::PageHandle { .. } }
+                }
+            );
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 1u64, sym_arr_ty);
+
+            // TypeRef 3: Named generic T
+            let tref_t: |relocation|::PageHandle = make_handle(2u64);
+            |references|::tref_nodes_set(
+                @mutable tables.type_references,
+                2u64,
+                |references|::TypeReferenceNode::Named { name: |references|::StaticName { .. } }
+            );
+            |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 2u64, generic_t_sym);
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 2u64, generic_t_ty);
+
+            // TypeRef 4: [T; Cap]
+            let tref_t_arr: |relocation|::PageHandle = make_handle(3u64);
+            |references|::tref_nodes_set(
+                @mutable tables.type_references,
+                3u64,
+                |references|::TypeReferenceNode::FixedArray {
+                    element_type: tref_t,
+                    length: |references|::FixedArrayLength::Expression { type_reference: |relocation|::PageHandle { .. } }
+                }
+            );
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 3u64, sym_generic_arr_ty);
+
+            // TypeRef 5: Constrained u8 (refinement must NOT inherit carrier zero default)
+            let tref_constrained_u8: |relocation|::PageHandle = make_handle(4u64);
+            |references|::tref_nodes_set(@mutable tables.type_references, 4u64, |references|::TypeReferenceNode::Constrained { .. });
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U8);
+
+            // TypeRef 6: [u8 in NonZero; Cap]
+            let tref_constrained_arr: |relocation|::PageHandle = make_handle(5u64);
+            |references|::tref_nodes_set(
+                @mutable tables.type_references,
+                5u64,
+                |references|::TypeReferenceNode::FixedArray {
+                    element_type: tref_constrained_u8,
+                    length: |references|::FixedArrayLength::Expression { type_reference: |relocation|::PageHandle { .. } }
+                }
+            );
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 5u64, sym_arr_ty);
+
+            // TypeRef 7: [u8; 4] literal mismatch against [u8; 16]
+            let tref_lit4_arr: |relocation|::PageHandle = make_handle(6u64);
+            |references|::tref_nodes_set(
+                @mutable tables.type_references,
+                6u64,
+                |references|::TypeReferenceNode::FixedArray {
+                    element_type: tref_u8,
+                    length: |references|::FixedArrayLength::Literal { value: 4u64 }
+                }
+            );
+            |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 6u64, sym_arr_ty);
+
+            tables.type_references.count = 7u64;
+
+            // Positive 1: specialized [u8; Cap] -> [u8; 16]
+            require_ok(|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_sym_arr, lit16_arr_ty, 8u64));
+            // Positive 2: specialized [T; Cap] -> [u8; 16]
+            require_ok(|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_t_arr, lit16_arr_ty, 8u64));
+            // Negative 1: unspecialized [u8; Cap] stays non-zeroable
+            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_sym_arr, sym_arr_ty, 8u64));
+            // Negative 2: constrained element [u8 in NonZero; Cap] fails closed
+            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_constrained_arr, lit16_arr_ty, 8u64));
+            // Negative 3: mismatched source literal [u8; 4] vs specialized [u8; 16] fails closed
+            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_lit4_arr, lit16_arr_ty, 8u64));
+
+            |lowered_program|::lowered_program_release(move program);
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+}
