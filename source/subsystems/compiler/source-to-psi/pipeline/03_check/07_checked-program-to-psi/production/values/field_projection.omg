@@ -231,18 +231,62 @@ public machine projected_root(
     path: @mutable Projection
 ) -> u64 {
     let at: u64 = value.first_seg as u64;
+    let seg_count: u64 = value.seg_count as u64;
     let depth: u64 = path.count;
+    let borrow_access: bool8 = value.access == |tags|::ACCESS_SHARED_BORROW || value.access == |tags|::ACCESS_MUTABLE_BORROW || value.access == |tags|::ACCESS_WRITE_ONLY_BORROW;
     let outcome: u64 = match {
-        value.seg_count == 0 -> value.id,
-        value.id == 0 || value.resident_source == 0 || value.seg_count != 1 || depth >= path.segments.length -> 0,
-        at >= input.path_seg_count || at >= input.path_segs.length || input.path_segs[at].tag != |tags|::SEG_REFERENT -> 0,
+        seg_count == 0u64 -> value.id,
+        value.id == 0u64 || !borrow_access || depth > path.segments.length || seg_count > path.segments.length - depth -> 0u64,
+        at > input.path_seg_count || seg_count > input.path_seg_count - at || at > input.path_segs.length || seg_count > input.path_segs.length - at -> 0u64,
+        !append_prefix_reversed(input, path, at, depth, seg_count) -> 0u64,
         _ -> {
-            path.segments[depth] = input.path_segs[at];
-            path.count = depth + 1;
+            path.count = depth + seg_count;
             value.id
         }
     };
     outcome
+
+    machine valid_stored_segment(
+        segment: |codec|::PublishedPathSeg
+    ) -> bool8 {
+        transition segment.tag {
+            |tags|::SEG_FIELD -> segment.u64_a != 0u64,
+            |tags|::SEG_CASE -> segment.u64_a != 0u64,
+            |tags|::SEG_FIXED_INDEX -> true,
+            |tags|::SEG_RUNTIME_INDEX -> segment.u64_a != 0u64 && segment.u64_b != 0u64,
+            |tags|::SEG_REFERENT -> true,
+            _ -> false
+        }
+    }
+
+    // Stored borrow segments live in wire (root-to-leaf) order. Copy them in
+    // reverse onto `path.segments[depth..]` so `path` stays in leaf-to-root order.
+    machine append_prefix_reversed(
+        input: @|codec|::CanonicalPublishInput,
+        path: @mutable Projection,
+        at: u64,
+        dest: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let src: u64 = at +| (remaining -| 1u64);
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            src >= input.path_segs.length || dest >= path.segments.length -> false,
+            _ -> {
+                let seg: |codec|::PublishedPathSeg = input.path_segs[src];
+                match valid_stored_segment(seg) {
+                    false -> false,
+                    true -> {
+                        path.segments[dest] = seg;
+                        append_prefix_reversed(input, path, at, dest +| 1u64, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Stage 06 assigns a unique call argument to the field read. Capture

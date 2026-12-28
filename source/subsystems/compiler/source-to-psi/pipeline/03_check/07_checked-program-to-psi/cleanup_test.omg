@@ -1,5 +1,6 @@
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use production/values/field_projection.omg as projection;
+use production/publication/places/place_updates.omg;
 use production/values/structural_joins.omg as joins;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -848,4 +849,109 @@ public machine nested_affine_join_forwarded_carry_twins()
     check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
 
     |cleanup|::release(move flow);
+}
+
+public machine projected_borrow_root_and_runtime_index_field_read_twins()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable input: |codec|::CanonicalPublishInput;
+    // Stored borrow path for `let shape: @Shape = @sig.shapes[sig.result]`:
+    // wire (root-to-leaf) order: [SEG_FIELD(shapes=10), SEG_RUNTIME_INDEX(val=7, oblig=3)]
+    input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 10u64, .. };
+    input.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_RUNTIME_INDEX, u64_a: 7u64, u64_b: 3u64, .. };
+    // Malformed runtime index (missing obligation u64_b == 0) at slot 2
+    input.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_RUNTIME_INDEX, u64_a: 7u64, u64_b: 0u64, .. };
+    // Unknown segment tag at slot 3
+    input.path_segs[3] = |codec|::PublishedPathSeg { tag: 250u8, u64_a: 1u64, .. };
+    input.path_seg_count = 4u64;
+
+    // Positive 1: shared borrow place carrying [SEG_FIELD(10), SEG_RUNTIME_INDEX(7, 3)]
+    // traced under leaf [SEG_FIELD(byte_size=22)] produces leaf-to-root order:
+    // [SEG_FIELD(22), SEG_RUNTIME_INDEX(7, 3), SEG_FIELD(10)] and returns root id 5.
+    let borrow_place: |projection|::Place = |projection|::Place {
+        id: 5u64,
+        storage: 1u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 2u32,
+        ..
+    };
+    mutable path: |projection|::Projection;
+    path.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 22u64, .. };
+    path.count = 1u64;
+    check(|projection|::projected_root(@input, borrow_place, @mutable path) == 5u64);
+    check(path.count == 3u64);
+    check(path.segments[0].tag == |tags|::SEG_FIELD && path.segments[0].u64_a == 22u64);
+    check(path.segments[1].tag == |tags|::SEG_RUNTIME_INDEX && path.segments[1].u64_a == 7u64 && path.segments[1].u64_b == 3u64);
+    check(path.segments[2].tag == |tags|::SEG_FIELD && path.segments[2].u64_a == 10u64);
+    check(|place_updates|::path_has_fixed_index(@path, 0u64));
+
+    // Positive 2: `push_indexed_field_read` accepts wire-order [SEG_FIELD(10), SEG_RUNTIME_INDEX(7, 3), SEG_FIELD(22)].
+    let wire_first: u64 = input.path_seg_count;
+    check(|projection|::append_path(@path, @mutable input, path.count, false));
+    check(|codec|::push_indexed_field_read(@mutable input, 1u64, 5u64, wire_first, |scalar|::ScalarValue { id: 9u64, scalar_type: |scalar|::unsigned_type(64) }));
+
+    // Negative twin 1: owned place with `seg_count > 0` MUST fail closed.
+    let owned_place: |projection|::Place = |projection|::Place {
+        id: 5u64,
+        storage: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 2u32,
+        ..
+    };
+    mutable neg_path_1: |projection|::Projection;
+    neg_path_1.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 22u64, .. };
+    neg_path_1.count = 1u64;
+    check(|projection|::projected_root(@input, owned_place, @mutable neg_path_1) == 0u64);
+
+    // Negative twin 2: runtime index segment missing obligation (`u64_b == 0`) MUST fail closed.
+    let bad_idx_place: |projection|::Place = |projection|::Place {
+        id: 5u64,
+        storage: 1u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first_seg: 2u32,
+        seg_count: 1u32,
+        ..
+    };
+    mutable neg_path_2: |projection|::Projection;
+    neg_path_2.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 22u64, .. };
+    neg_path_2.count = 1u64;
+    check(|projection|::projected_root(@input, bad_idx_place, @mutable neg_path_2) == 0u64);
+
+    // Negative twin 3: unknown segment tag (`250u8`) MUST fail closed.
+    let bad_tag_place: |projection|::Place = |projection|::Place {
+        id: 5u64,
+        storage: 1u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first_seg: 3u32,
+        seg_count: 1u32,
+        ..
+    };
+    mutable neg_path_3: |projection|::Projection;
+    neg_path_3.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 22u64, .. };
+    neg_path_3.count = 1u64;
+    check(|projection|::projected_root(@input, bad_tag_place, @mutable neg_path_3) == 0u64);
+
+    // Negative twin 4: `push_indexed_field_read` with malformed runtime index (`u64_b == 0`) MUST fail closed.
+    let bad_wire_first: u64 = input.path_seg_count;
+    match bad_wire_first <= input.path_segs.length - 2u64 {
+        true -> {
+            input.path_segs[bad_wire_first] = |codec|::PublishedPathSeg { tag: |tags|::SEG_RUNTIME_INDEX, u64_a: 7u64, u64_b: 0u64, .. };
+            input.path_segs[bad_wire_first + 1u64] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 22u64, .. };
+            input.path_seg_count = bad_wire_first + 2u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    check(!|codec|::push_indexed_field_read(
+        @mutable input,
+        2u64,
+        5u64,
+        bad_wire_first,
+        |scalar|::ScalarValue { id: 10u64, scalar_type: |scalar|::unsigned_type(64) }
+    ));
 }
