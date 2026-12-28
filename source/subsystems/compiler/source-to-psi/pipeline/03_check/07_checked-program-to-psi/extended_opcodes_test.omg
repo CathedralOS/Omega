@@ -390,6 +390,41 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
     check(fma_ok.error_code == |publisher|::CANONICAL_PUB_OK);
     check(workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_NEAREST_IEEE_FLOAT_FMA);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+    // Out-of-range index (104) and structural Float::classify (56) fail closed.
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_F32,
+            arg_a: 104u32,
+            arg_b: 0u32,
+            imm_u64: 2u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_F32,
+            arg_a: 56u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    // Positive + fail-closed negative twins for binary, unary, predicate, and conversion float ops.
+    reset_workspace(@mutable workspace);
     check(|scalar_operations|::emit_float_operation_op(
         @types,
         @program,
@@ -399,6 +434,108 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
             arg_a: 0u32,
             arg_b: 0u32,
             imm_u64: 2u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
+    reset_workspace(@mutable workspace);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_F32,
+            arg_a: 16u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
+    reset_workspace(@mutable workspace);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_BOOL,
+            arg_a: 58u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_F32,
+            arg_a: 58u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    reset_workspace(@mutable workspace);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_F64,
+            arg_a: 23u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
+    reset_workspace(@mutable workspace);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 47u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            selection: 3u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 47u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            selection: 2u32,
             ..
         },
         8u64,

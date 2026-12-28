@@ -1,3 +1,4 @@
+use {wire}/numerics/carrier.omg as num_carrier;
 use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
@@ -798,6 +799,9 @@ machine checked_numeric(
     let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(operation);
     let result: |types|::ScalarTypeWire = spec.result.scalar_type;
     let start: u64 = spec.first_scalar_param;
+    let kind_supported: bool8 = operation.kind == |ni|::INTRINSIC_BUILTIN || operation.kind == |ni|::INTRINSIC_FLOAT_BINARY || operation.kind == |ni|::INTRINSIC_NEGATION
+        || operation.kind == |ni|::INTRINSIC_CONVERSION;
+    let result_supported: bool8 = signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE || signature.result.kind == |ni|::NUMERIC_RES_BOOLEAN;
     let outcome: bool8 = match {
         !spec.source.present || !spec.source.toolchain || spec.source.may_suspend || spec.source.may_block || spec.has_attachment || spec.has_owning_service ->
             false,
@@ -805,21 +809,58 @@ machine checked_numeric(
             false,
         spec.fixed_reach_count != 0 || spec.service_ceiling_count != 0 || spec.require_count != 0 || spec.scalar_require_count != 0 || spec.struct_param_count != 0 || spec.sync_entry_count != 0 ->
             false,
-        !signature.valid || operation.kind != |ni|::INTRINSIC_FLOAT_BINARY || signature.result.kind != |ni|::NUMERIC_RES_PRIMITIVE -> false,
-        spec.param_order_count != signature.operand_count || spec.scalar_param_count != signature.operand_count || signature.operand_count != 2 -> false,
-        spec.result.tag != |decl_tags|::CALL_RESULT_SCALAR || result.tag != |types|::SCALAR_IEEE_FLOAT -> false,
-        start >= input.boundary_scalar_params.length || start + 1 >= input.boundary_scalar_params.length -> false,
+        !signature.valid || !kind_supported || !result_supported -> false,
+        signature.operand_count == 0u64 || signature.operand_count > 3u64 -> false,
+        spec.param_order_count != signature.operand_count || spec.scalar_param_count != signature.operand_count -> false,
+        spec.result.tag != |decl_tags|::CALL_RESULT_SCALAR -> false,
+        start > input.boundary_scalar_params.length || signature.operand_count > input.boundary_scalar_params.length - start -> false,
         _ -> {
-            let format: u8 = match operation.format == |ni|::FLOAT_FORMAT_F32 {
-                true -> |types|::FLOAT_BINARY32,
-                false -> |types|::FLOAT_BINARY64
+            let result_ok: bool8 = match signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE {
+                true -> matches_numeric_type(result, signature.result.primitive),
+                false -> |types|::boolean_width(result) > 0u16
             };
-            let left: |types|::ScalarTypeWire = input.boundary_scalar_params[start];
-            let right: |types|::ScalarTypeWire = input.boundary_scalar_params[start + 1];
-            result.sub_tag == format && left.tag == result.tag && right.tag == result.tag && left.sub_tag == format && right.sub_tag == format
+            result_ok && params_match(input, start, signature.operand_count, signature.operand, 0u64)
         }
     };
     outcome
+
+    machine matches_numeric_type(
+        wire_ty: |types|::ScalarTypeWire,
+        numeric_ty: |ni|::NumericType
+    ) -> bool8 {
+        let sign_matches: bool8 = (numeric_ty.sign == |num_carrier|::SIGN_SIGNED && wire_ty.sub_tag == |types|::INT_WIRE_SIGNED) || (numeric_ty.sign == |num_carrier|::SIGN_UNSIGNED
+            && wire_ty.sub_tag == |types|::INT_WIRE_UNSIGNED);
+        transition {
+            numeric_ty.kind == |ni|::NUMERIC_TYPE_F32 -> wire_ty.tag == |types|::SCALAR_IEEE_FLOAT && wire_ty.sub_tag == |types|::FLOAT_BINARY32,
+            numeric_ty.kind == |ni|::NUMERIC_TYPE_F64 -> wire_ty.tag == |types|::SCALAR_IEEE_FLOAT && wire_ty.sub_tag == |types|::FLOAT_BINARY64,
+            numeric_ty.kind == |ni|::NUMERIC_TYPE_INTEGER ->
+                wire_ty.tag == |types|::SCALAR_INTEGER && sign_matches && (wire_ty.width_bits as u64) == numeric_ty.width,
+            _ -> false
+        }
+    }
+
+    machine params_match(
+        publish_input: @|canon|::CanonicalPublishInput,
+        first_param: u64,
+        count: u64,
+        expected: |ni|::NumericType,
+        offset: u64
+    ) -> bool8
+        requires first_param <= publish_input.boundary_scalar_params.length
+        requires count <= publish_input.boundary_scalar_params.length - first_param
+        requires offset <= count
+        terminates by count - offset
+    {
+        let matched: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match matches_numeric_type(publish_input.boundary_scalar_params[first_param + offset], expected) {
+                    true -> params_match(publish_input, first_param, count, expected, offset + 1u64),
+                    false -> false
+                }
+        };
+        matched
+    }
 }
 
 machine checked_execution(

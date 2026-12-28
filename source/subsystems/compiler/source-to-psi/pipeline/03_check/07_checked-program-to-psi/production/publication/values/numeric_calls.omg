@@ -57,38 +57,63 @@ machine emit(
         !|scalar|::same_type(carrier, |values|::lookup_remapped_type(types, instruction.arg_a)) -> false,
         !|scalar|::same_type(carrier, |values|::lookup_remapped_type(types, instruction.arg_b)) -> false,
         _ -> {
-            let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: carrier };
-            append(@mutable workspace.input, @mutable workspace.boundaries, intrinsic, left, right, op, result)
+            emit_intrinsic(intrinsic, intrinsic.op_tag as u64, carrier, carrier, 2u64, left, right, 0u64, op, value, workspace)
         }
     };
     outcome
+}
+
+public machine emit_intrinsic(
+    intrinsic: |ni|::NumericIntrinsic,
+    op_index: u64,
+    param_carrier: |scalar|::ScalarType,
+    result_carrier: |scalar|::ScalarType,
+    arg_count: u64,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64,
+    op: u64,
+    value: u64,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> bool8
+    requires arg_count >= 1u64 && arg_count <= 3u64
+{
+    let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: result_carrier };
+    append(@mutable workspace.input, @mutable workspace.boundaries, intrinsic, op_index, param_carrier, arg_count, arg0, arg1, arg2, op, result)
 }
 
 machine append(
     input: @mutable |codec|::CanonicalPublishInput,
     catalog: @mutable |boundary_calls|::Catalog,
     intrinsic: |ni|::NumericIntrinsic,
-    left: u64,
-    right: u64,
+    op_index: u64,
+    param_carrier: |scalar|::ScalarType,
+    arg_count: u64,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64,
     op: u64,
     result: |scalar|::ScalarValue
-) -> bool8 {
+) -> bool8
+    requires arg_count >= 1u64 && arg_count <= 3u64
+{
     let start: u64 = input.arg_count;
     let order: u64 = input.boundary_param_order_count;
     let first: u64 = input.boundary_scalar_param_count;
     let old: u64 = lookup(input, intrinsic, 0);
     let rows: |args|::Arguments = |args|::Arguments {
         formals: |args|::Formals::Requirement { first: order, declare: old == 0 },
-        count: 2,
+        count: arg_count,
         first_struct: input.struct_arg_count,
         ..
     };
     let outcome: bool8 = match {
-        !|args|::scalar_argument(result.scalar_type, left, old == 0, input) -> false,
-        !|args|::scalar_argument(result.scalar_type, right, old == 0, input) -> false,
+        !|args|::scalar_argument(param_carrier, arg0, old == 0, input) -> false,
+        arg_count >= 2u64 && !|args|::scalar_argument(param_carrier, arg1, old == 0, input) -> false,
+        arg_count == 3u64 && !|args|::scalar_argument(param_carrier, arg2, old == 0, input) -> false,
         _ -> {
             let id: u64 = match old == 0 {
-                true -> declare(input, catalog, intrinsic, result.scalar_type, order, first),
+                true -> declare(input, catalog, intrinsic, op_index, param_carrier, result.scalar_type, arg_count, order, first),
                 false -> old
             };
             |args|::finish(input, rows, start, op, id, result, 0).ok
@@ -122,12 +147,17 @@ machine declare(
     input: @mutable |codec|::CanonicalPublishInput,
     catalog: @mutable |boundary_calls|::Catalog,
     intrinsic: |ni|::NumericIntrinsic,
-    carrier: |scalar|::ScalarType,
+    op_index: u64,
+    param_carrier: |scalar|::ScalarType,
+    result_carrier: |scalar|::ScalarType,
+    arg_count: u64,
     order: u64,
     first: u64
-) -> u64 {
+) -> u64
+    requires arg_count >= 1u64 && arg_count <= 3u64
+{
     let slot: u64 = input.boundary_machine_count;
-    let path: @[u8] = |floats|::float_operation_name(intrinsic.op_tag as u64);
+    let path: @[u8] = |floats|::float_operation_name(op_index);
     let outcome: u64 = match {
         path.length == 0 || slot >= catalog.applications.length || slot >= input.boundary_machines.length -> 0,
         _ -> {
@@ -138,11 +168,11 @@ machine declare(
                 completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
                 unconditional_termination: true,
                 first_param_order: order,
-                param_order_count: 2,
+                param_order_count: arg_count,
                 first_scalar_param: first,
-                scalar_param_count: 2,
+                scalar_param_count: arg_count,
                 first_struct_param: input.boundary_struct_param_count,
-                result: |codec|::boundary_call_result_scalar(carrier),
+                result: |codec|::boundary_call_result_scalar(result_carrier),
                 source: |codec|::PublishedBoundarySource {
                     numeric_intrinsic: |ni|::OptNumericIntrinsic { some: true, value: intrinsic },
                     execution: |execution|::Execution { tag: |execution|::NUMERIC_PRIMITIVE, .. },
@@ -151,7 +181,15 @@ machine declare(
                 ..
             };
             let start: u64 = |codec|::push_name_bytes(input, path);
-            match |identity|::encode_toolchain_callable(input, slot, start, path.length, |core_files|::FLOAT_OPERATIONS_REVISION, carrier) {
+            match |identity|::encode_toolchain_callable_with_result(
+                    input,
+                    slot,
+                    start,
+                    path.length,
+                    |core_files|::FLOAT_OPERATIONS_REVISION,
+                    param_carrier,
+                    result_carrier
+                ) {
                 false -> 0,
                 true -> {
                     catalog.applications[slot] = 0;

@@ -705,7 +705,37 @@ public machine numeric_intrinsic_write_float_op_name(
         0u8 -> float_builtin_write_name(intrinsic.op_tag, output_bytes, position),
         1u8 -> primitive_float_op_write_name(intrinsic.op_tag, output_bytes, position),
         3u8 -> write_op_name(10u64, output_bytes, position),
+        4u8 -> conversion_write_name(intrinsic, output_bytes, position),
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
+    }
+
+    machine conversion_write_name(
+        conversion: NumericIntrinsic,
+        target_bytes: @mutable [u8],
+        start_pos: u64
+    ) -> |codec_bytes|::WriteResult
+        requires start_pos <= target_bytes.length
+    {
+        let sig: NumericSignature = numeric_intrinsic_signature(conversion);
+        let source_ty: NumericType = conversion.source;
+        let name: @[u8] = match {
+            !sig.valid -> "",
+            source_ty.kind == NUMERIC_TYPE_F32 -> "from_f32",
+            source_ty.kind == NUMERIC_TYPE_F64 -> "from_f64",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_SIGNED && source_ty.width == 8u64 -> "from_i8",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_SIGNED && source_ty.width == 16u64 -> "from_i16",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_SIGNED && source_ty.width == 32u64 -> "from_i32",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_SIGNED && source_ty.width == 64u64 -> "from_i64",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_UNSIGNED && source_ty.width == 8u64 -> "from_u8",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_UNSIGNED && source_ty.width == 16u64 -> "from_u16",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_UNSIGNED && source_ty.width == 32u64 -> "from_u32",
+            source_ty.kind == NUMERIC_TYPE_INTEGER && source_ty.sign == |contracts|::SIGN_UNSIGNED && source_ty.width == 64u64 -> "from_u64",
+            _ -> ""
+        };
+        transition name.length > 0u64 {
+            true -> |codec_bytes|::write_bytes(target_bytes, start_pos, name),
+            false -> |codec_bytes|::WriteResult { ok: false, next_pos: start_pos }
+        }
     }
 }
 

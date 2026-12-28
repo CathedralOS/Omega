@@ -17,6 +17,19 @@ const SCALAR_VALUE: u8 = 1u8;
 const FORMAT: u8 = 0u8;
 const MEANING: u8 = 1u8;
 
+public machine applies(
+    intrinsic: |ni|::NumericIntrinsic
+) -> bool8 {
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    let arity: u64 = signature.operand_count;
+    let row: u8 = |catalogue|::semantic_row(intrinsic.kind, intrinsic.op_tag);
+    let application: |catalogue|::Operation = |catalogue|::fixed(row);
+    signature.valid && |ni|::numeric_type_is_float(signature.operand) && signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE && |ni|::numeric_type_eq(
+        signature.operand,
+        signature.result.primitive
+    ) && arity > 0 && arity <= 3 && application.formatted && application.result == |catalogue|::MEANING && (application.operands as u64) == arity
+}
+
 public machine write(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
@@ -27,11 +40,8 @@ public machine write(
     let row: u8 = |catalogue|::semantic_row(intrinsic.kind, intrinsic.op_tag);
     let application: |catalogue|::Operation = |catalogue|::fixed(row);
     let outcome: u8 = match {
-        !signature.valid || !|ni|::numeric_type_is_float(signature.operand) || signature.result.kind != |ni|::NUMERIC_RES_PRIMITIVE ->
-            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        !|ni|::numeric_type_eq(signature.operand, signature.result.primitive) || arity == 0 || arity > 3 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        !application.formatted || application.result != |catalogue|::MEANING || (application.operands as u64) != arity ->
-            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        !applies(intrinsic) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        arity == 0 || arity > 3 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let format: u8 = match signature.operand.kind == |ni|::NUMERIC_TYPE_F64 {
                 true -> |places|::FLOAT_BINARY64,

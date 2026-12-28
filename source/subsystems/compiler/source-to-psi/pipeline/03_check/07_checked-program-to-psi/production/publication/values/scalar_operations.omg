@@ -16,6 +16,8 @@ use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {wire}/cpu_feature_tags.omg as cpu_tags;
+use {wire}/numerics/carrier.omg as num_carrier;
+use {wire}/numerics/intrinsics.omg as ni;
 
 // Scalar successors carry one value. A checked case can refine the
 // source type, but a wire edge cannot change its payload carrier.
@@ -700,10 +702,261 @@ public machine emit_cpu_supports_op(
     outcome
 }
 
-// Publishes exact nearest IEEE F32/F64 fused multiply-add (float_operations
-// indices 14 and 15 with default rounding policy 0) as Psi wire tag 45.
-// Other float operations have no direct Psi OperationKind wire tag and fail
-// closed with CANONICAL_PUB_UNSUPPORTED_OP.
+data FloatOpResolution [copy] {
+    supported: bool8;
+    intrinsic: |ni|::NumericIntrinsic;
+    arity: u64;
+    param_type_id: u32;
+    result_type_id: u32;
+}
+
+machine int_offset_numeric_type(
+    offset: u32
+) -> |ni|::NumericType {
+    transition offset {
+        0u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 8u64),
+        1u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 16u64),
+        2u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 32u64),
+        3u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 64u64),
+        4u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_UNSIGNED, 8u64),
+        5u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_UNSIGNED, 16u64),
+        6u32 -> |ni|::numeric_type_integer(|num_carrier|::SIGN_UNSIGNED, 32u64),
+        _ -> |ni|::numeric_type_integer(|num_carrier|::SIGN_UNSIGNED, 64u64)
+    }
+}
+
+machine int_offset_type_id(
+    offset: u32
+) -> u32 {
+    transition offset {
+        0u32 -> |typed_table|::TYPE_I8,
+        1u32 -> |typed_table|::TYPE_I16,
+        2u32 -> |typed_table|::TYPE_I32,
+        3u32 -> |typed_table|::TYPE_I64,
+        4u32 -> |typed_table|::TYPE_U8,
+        5u32 -> |typed_table|::TYPE_U16,
+        6u32 -> |typed_table|::TYPE_U32,
+        _ -> |typed_table|::TYPE_U64
+    }
+}
+
+machine resolve_float_operation(
+    op_index: u32,
+    selection: u32,
+    first_arg_is_f32: bool8,
+    first_arg_is_f64: bool8
+) -> FloatOpResolution {
+    let unsupported: FloatOpResolution = FloatOpResolution { .. };
+    let is_f64_odd: bool8 = (op_index & 1u32) != 0u32;
+    let odd_format: u8 = match is_f64_odd {
+        true -> |ni|::FLOAT_FORMAT_F64,
+        false -> |ni|::FLOAT_FORMAT_F32
+    };
+    let odd_float_type_id: u32 = match is_f64_odd {
+        true -> |typed_table|::TYPE_F64,
+        false -> |typed_table|::TYPE_F32
+    };
+    let outcome: FloatOpResolution = match {
+        op_index >= 104u32 || op_index == 14u32 || op_index == 15u32 || op_index == 56u32 || op_index == 57u32 -> unsupported,
+        op_index <= 9u32 ->
+            match selection == 0u32 && (first_arg_is_f32 || first_arg_is_f64) {
+                false -> unsupported,
+                true -> {
+                    let format: u8 = match first_arg_is_f64 {
+                        true -> |ni|::FLOAT_FORMAT_F64,
+                        false -> |ni|::FLOAT_FORMAT_F32
+                    };
+                    let operand_type_id: u32 = match first_arg_is_f64 {
+                        true -> |typed_table|::TYPE_F64,
+                        false -> |typed_table|::TYPE_F32
+                    };
+                    let result_type_id: u32 = match op_index <= 3u32 {
+                        true -> operand_type_id,
+                        false -> |typed_table|::TYPE_BOOL
+                    };
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_float_binary(op_index as u8, format),
+                        arity: 2u64,
+                        param_type_id: operand_type_id,
+                        result_type_id: result_type_id
+                    }
+                }
+            },
+        op_index <= 11u32 ->
+            match selection == 0u32 {
+                true ->
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_negation(odd_format),
+                        arity: 1u64,
+                        param_type_id: odd_float_type_id,
+                        result_type_id: odd_float_type_id
+                    },
+                false -> unsupported
+            },
+        op_index <= 13u32 ->
+            match selection == 0u32 {
+                true ->
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_builtin(|ni|::FLOAT_BUILTIN_MULTIPLY_THEN_ADD, odd_format),
+                        arity: 3u64,
+                        param_type_id: odd_float_type_id,
+                        result_type_id: odd_float_type_id
+                    },
+                false -> unsupported
+            },
+        op_index <= 21u32 ->
+            match selection == 0u32 {
+                false -> unsupported,
+                true -> {
+                    let builtin: u8 = match {
+                        op_index <= 17u32 -> |ni|::FLOAT_BUILTIN_SQUARE_ROOT,
+                        op_index <= 19u32 -> |ni|::FLOAT_BUILTIN_MINIMUM,
+                        _ -> |ni|::FLOAT_BUILTIN_MAXIMUM
+                    };
+                    let arity: u64 = match op_index <= 17u32 {
+                        true -> 1u64,
+                        false -> 2u64
+                    };
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_builtin(builtin, odd_format),
+                        arity: arity,
+                        param_type_id: odd_float_type_id,
+                        result_type_id: odd_float_type_id
+                    }
+                }
+            },
+        op_index == 22u32 ->
+            match selection == 0u32 || selection == 1u32 {
+                true ->
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_conversion(|ni|::numeric_type_f64(), |ni|::numeric_type_f32(), 1u8),
+                        arity: 1u64,
+                        param_type_id: |typed_table|::TYPE_F64,
+                        result_type_id: |typed_table|::TYPE_F32
+                    },
+                false -> unsupported
+            },
+        op_index == 23u32 ->
+            match selection == 0u32 || selection == 1u32 {
+                true ->
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_conversion(|ni|::numeric_type_f32(), |ni|::numeric_type_f64(), 1u8),
+                        arity: 1u64,
+                        param_type_id: |typed_table|::TYPE_F32,
+                        result_type_id: |typed_table|::TYPE_F64
+                    },
+                false -> unsupported
+            },
+        op_index <= 39u32 ->
+            match selection == 0u32 || selection == 1u32 {
+                false -> unsupported,
+                true -> {
+                    let to_f64: bool8 = op_index >= 32u32;
+                    let offset: u32 = match to_f64 {
+                        true -> op_index - 32u32,
+                        false -> op_index - 24u32
+                    };
+                    let target_numeric: |ni|::NumericType = match to_f64 {
+                        true -> |ni|::numeric_type_f64(),
+                        false -> |ni|::numeric_type_f32()
+                    };
+                    let target_type_id: u32 = match to_f64 {
+                        true -> |typed_table|::TYPE_F64,
+                        false -> |typed_table|::TYPE_F32
+                    };
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_conversion(int_offset_numeric_type(offset), target_numeric, 1u8),
+                        arity: 1u64,
+                        param_type_id: int_offset_type_id(offset),
+                        result_type_id: target_type_id
+                    }
+                }
+            },
+        op_index <= 55u32 -> {
+            let domain: u8 = match selection {
+                0u32 -> 1u8,
+                1u32 -> 1u8,
+                3u32 -> 3u8,
+                4u32 -> 4u8,
+                _ -> 0u8
+            };
+            match domain == 0u8 {
+                true -> unsupported,
+                false -> {
+                    let from_f64: bool8 = op_index >= 48u32;
+                    let offset: u32 = match from_f64 {
+                        true -> op_index - 48u32,
+                        false -> op_index - 40u32
+                    };
+                    let source_numeric: |ni|::NumericType = match from_f64 {
+                        true -> |ni|::numeric_type_f64(),
+                        false -> |ni|::numeric_type_f32()
+                    };
+                    let source_type_id: u32 = match from_f64 {
+                        true -> |typed_table|::TYPE_F64,
+                        false -> |typed_table|::TYPE_F32
+                    };
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_conversion(source_numeric, int_offset_numeric_type(offset), domain),
+                        arity: 1u64,
+                        param_type_id: source_type_id,
+                        result_type_id: int_offset_type_id(offset)
+                    }
+                }
+            }
+        },
+        op_index <= 67u32 ->
+            match selection == 0u32 {
+                false -> unsupported,
+                true -> {
+                    let builtin: u8 = match {
+                        op_index <= 59u32 -> |ni|::FLOAT_BUILTIN_IS_NAN,
+                        op_index <= 61u32 -> |ni|::FLOAT_BUILTIN_IS_INFINITE,
+                        op_index <= 63u32 -> |ni|::FLOAT_BUILTIN_IS_FINITE,
+                        op_index <= 65u32 -> |ni|::FLOAT_BUILTIN_IS_NORMAL,
+                        _ -> |ni|::FLOAT_BUILTIN_IS_SUBNORMAL
+                    };
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_builtin(builtin, odd_format),
+                        arity: 1u64,
+                        param_type_id: odd_float_type_id,
+                        result_type_id: |typed_table|::TYPE_BOOL
+                    }
+                }
+            },
+        _ ->
+            match selection == 0u32 {
+                false -> unsupported,
+                true -> {
+                    let group: u32 = (op_index - 68u32) >> 1u32;
+                    let builtin: u8 = (11u32 + group) as u8;
+                    let arity: u64 = match {
+                        group < 12u32 -> 2u64,
+                        group < 15u32 -> 1u64,
+                        _ -> 3u64
+                    };
+                    FloatOpResolution {
+                        supported: true,
+                        intrinsic: |ni|::numeric_intrinsic_builtin(builtin, odd_format),
+                        arity: arity,
+                        param_type_id: odd_float_type_id,
+                        result_type_id: odd_float_type_id
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 public machine emit_float_operation_op(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
@@ -720,45 +973,141 @@ public machine emit_float_operation_op(
     let arguments_start: u64 = instruction.arg_b as u64;
     let argument_count: u64 = instruction.imm_u64;
     let outcome: |block_state|::MachineBlockState = match {
-        !is_f32_fma && !is_f64_fma -> unsupported,
-        argument_count != 3u64 || arguments_start >(program.arg_count as u64) || 3u64 >(program.arg_count as u64) - arguments_start || arguments_start > program.args.length || 3u64 > program.args.length - arguments_start ->
+        is_f32_fma || is_f64_fma ->
+            match argument_count != 3u64 || arguments_start >(program.arg_count as u64) || 3u64 >(program.arg_count as u64) - arguments_start
+                    || arguments_start > program.args.length || 3u64 > program.args.length - arguments_start {
+                true -> invalid,
+                false -> {
+                    let expected_type_id: u32 = match is_f32_fma {
+                        true -> |typed_table|::TYPE_F32,
+                        false -> |typed_table|::TYPE_F64
+                    };
+                    let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+                    let left_raw: u32 = |lowered_ir|::args_at(program, arguments_start);
+                    let right_raw: u32 = |lowered_ir|::args_at(program, arguments_start + 1u64);
+                    let addend_raw: u32 = |lowered_ir|::args_at(program, arguments_start + 2u64);
+                    let left_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), left_raw);
+                    let right_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), right_raw);
+                    let addend_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), addend_raw);
+                    let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), left_raw);
+                    let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), right_raw);
+                    let addend_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), addend_raw);
+                    match instruction.type_id == expected_type_id && left_id != 0u64 && right_id != 0u64 && addend_id != 0u64 && |scalar_body|::same_type(
+                            left_type,
+                            result_scalar
+                        ) && |scalar_body|::same_type(right_type, result_scalar) && |scalar_body|::same_type(addend_type, result_scalar) {
+                        false -> invalid,
+                        true ->
+                            emit_scalar_dispatch_value(
+                                inst_slot,
+                                result_scalar,
+                                |canonical_publish|::PublishedStructOp {
+                                    op_tag: 45u8,
+                                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                    id_a: left_id,
+                                    id_b: right_id,
+                                    id_c: addend_id,
+                                    ..
+                                },
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    }
+                }
+            },
+        instruction.arg_a == 14u32 || instruction.arg_a == 15u32 || instruction.arg_a == 56u32 || instruction.arg_a == 57u32 || instruction.arg_a >= 104u32 ->
+            unsupported,
+        argument_count == 0u64 || argument_count > 3u64 || arguments_start >(program.arg_count as u64) || argument_count >(program.arg_count as u64) - arguments_start || arguments_start > program.args.length || argument_count > program.args.length - arguments_start ->
             invalid,
         _ -> {
-            let expected_type_id: u32 = match is_f32_fma {
-                true -> |typed_table|::TYPE_F32,
-                false -> |typed_table|::TYPE_F64
-            };
-            let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-            let left_raw: u32 = |lowered_ir|::args_at(program, arguments_start);
-            let right_raw: u32 = |lowered_ir|::args_at(program, arguments_start + 1u64);
-            let addend_raw: u32 = |lowered_ir|::args_at(program, arguments_start + 2u64);
-            let left_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), left_raw);
-            let right_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), right_raw);
-            let addend_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), addend_raw);
-            let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), left_raw);
-            let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), right_raw);
-            let addend_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), addend_raw);
-            match instruction.type_id == expected_type_id && left_id != 0u64 && right_id != 0u64 && addend_id != 0u64 && |scalar_body|::same_type(
-                    left_type,
-                    result_scalar
-                ) && |scalar_body|::same_type(right_type, result_scalar) && |scalar_body|::same_type(addend_type, result_scalar) {
-                false -> invalid,
-                true ->
-                    emit_scalar_dispatch_value(
-                        inst_slot,
-                        result_scalar,
-                        |canonical_publish|::PublishedStructOp {
-                            op_tag: 45u8,
-                            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-                            id_a: left_id,
-                            id_b: right_id,
-                            id_c: addend_id,
-                            ..
-                        },
-                        state,
-                        workspace,
-                        arenas
-                    )
+            let raw0: u32 = |lowered_ir|::args_at(program, arguments_start);
+            let type0: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw0);
+            let resolved: FloatOpResolution = resolve_float_operation(
+                instruction.arg_a,
+                instruction.selection,
+                |value_bindings|::is_ieee_float_scalar(type0) && type0.width == 32u16,
+                |value_bindings|::is_ieee_float_scalar(type0) && type0.width == 64u16
+            );
+            match {
+                !resolved.supported -> unsupported,
+                argument_count != resolved.arity || resolved.arity < 1u64 || resolved.arity > 3u64 || instruction.type_id != resolved.result_type_id -> invalid,
+                _ -> {
+                    let param_carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, resolved.param_type_id);
+                    let result_carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, resolved.result_type_id);
+                    let id0: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw0);
+                    let ok0: bool8 = id0 != 0u64 && |scalar_body|::same_type(type0, param_carrier);
+                    let id1: u64 = match resolved.arity >= 2u64 {
+                        true ->
+                            |value_bindings|::lookup_remapped_value(
+                                |arenas_mod|::val_remap_slice(arenas),
+                                |lowered_ir|::args_at(program, arguments_start + 1u64)
+                            ),
+                        false -> 0u64
+                    };
+                    let ok1: bool8 = match resolved.arity >= 2u64 {
+                        true ->
+                            id1 != 0u64 && |scalar_body|::same_type(
+                                |value_bindings|::lookup_remapped_type(
+                                    |arenas_mod|::val_types_slice(arenas),
+                                    |lowered_ir|::args_at(program, arguments_start + 1u64)
+                                ),
+                                param_carrier
+                            ),
+                        false -> true
+                    };
+                    let id2: u64 = match resolved.arity == 3u64 {
+                        true ->
+                            |value_bindings|::lookup_remapped_value(
+                                |arenas_mod|::val_remap_slice(arenas),
+                                |lowered_ir|::args_at(program, arguments_start + 2u64)
+                            ),
+                        false -> 0u64
+                    };
+                    let ok2: bool8 = match resolved.arity == 3u64 {
+                        true ->
+                            id2 != 0u64 && |scalar_body|::same_type(
+                                |value_bindings|::lookup_remapped_type(
+                                    |arenas_mod|::val_types_slice(arenas),
+                                    |lowered_ir|::args_at(program, arguments_start + 2u64)
+                                ),
+                                param_carrier
+                            ),
+                        false -> true
+                    };
+                    match ok0 && ok1 && ok2 {
+                        false -> invalid,
+                        true ->
+                            match |numeric_calls|::emit_intrinsic(
+                                    resolved.intrinsic,
+                                    instruction.arg_a as u64,
+                                    param_carrier,
+                                    result_carrier,
+                                    resolved.arity,
+                                    id0,
+                                    id1,
+                                    id2,
+                                    state.next_op_id,
+                                    state.next_value_id,
+                                    workspace
+                                ) {
+                                true -> {
+                                    |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+                                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_carrier));
+                                    |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                    )
+                                },
+                                false ->
+                                    match workspace.input.exhausted {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> invalid
+                                    }
+                            }
+                    }
+                }
             }
         }
     };

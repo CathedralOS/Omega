@@ -2706,6 +2706,23 @@ machine report_check_failure(
                     },
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
                     match {
+                        refusal.kind == |verdict|::CHECK_REFUSAL_NONE -> {
+                            let diagnostic: |frontend|::PublicationDiagnostic = |frontend|::product_publication_diagnostic(workspace);
+                            mutable detail: [u8; 256];
+                            let p0: u64 = |source_tools|::append_bytes(@mutable detail[..], 0u64, fallback);
+                            let p1: u64 = |source_tools|::append_bytes(@mutable detail[..], p0, " (step=");
+                            let p2: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p1, diagnostic.step as u64);
+                            let p3: u64 = |source_tools|::append_bytes(@mutable detail[..], p2, ", code=");
+                            let p4: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p3, diagnostic.code as u64);
+                            let p5: u64 = |source_tools|::append_bytes(@mutable detail[..], p4, ", machine=");
+                            let p6: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p5, diagnostic.machine_slot);
+                            let p7: u64 = |source_tools|::append_bytes(@mutable detail[..], p6, ", inst=");
+                            let p8: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p7, diagnostic.inst);
+                            let p9: u64 = |source_tools|::append_bytes(@mutable detail[..], p8, ", op=");
+                            let p10: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p9, diagnostic.op as u64);
+                            let p11: u64 = |source_tools|::append_bytes(@mutable detail[..], p10, ")");
+                            failure(@detail[..p11])
+                        },
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
                         |diagnostics|::report_requires(workspace, refusal, path, package_name, position) -> false,
                         |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,

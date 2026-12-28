@@ -415,7 +415,7 @@ machine float_builtin(
         row.result_tag != |tags|::CALL_RESULT_SCALAR -> |scalar|::ExternalCall::None,
         _ -> {
             mutable parameters: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
-            let count: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable parameters, bytes, 2);
+            let count: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable parameters, bytes, 3);
             mutable result: |encoding|::WireReader = |encoding|::WireReader { offset: row.result_start };
             let tag: |encoding|::ReadU8Result = |encoding|::read_u8(@mutable result, bytes);
             let scalar_type_read: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable result, bytes);
